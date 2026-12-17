@@ -96,12 +96,13 @@ pub(crate) fn new_child_command_calls_for_test() -> usize {
 ///     terminal, the child is SIGTTOU/SIGTTIN-stopped during its own job-control
 ///     init and never exits, wedging a synchronous `call-process` wait forever.
 ///
-/// On Unix pipe children use `posix_spawn` where supported (Linux
-/// glibc/musl) and GNU's `vfork` path on Darwin (issue #1030) so spawn cost
-/// never scales with the editor's heap. Pseudoterminal children use the
-/// explicit fork driver via [`ChildCommand::spawn_pty`] and acquire the PTY
-/// slave as their controlling terminal. On Windows the explicit non-Unix
-/// driver gives the child its own process group (`CREATE_NEW_PROCESS_GROUP`).
+/// On Unix pipe children use `posix_spawn` where supported (Linux glibc and
+/// macOS 10.15+, issue #1030) so spawn cost never scales with the editor's
+/// heap, and fall back to the explicit fork driver on other Unixes.
+/// Pseudoterminal children use the explicit fork driver via
+/// [`ChildCommand::spawn_pty`] and acquire the PTY slave as their controlling
+/// terminal. On Windows the explicit non-Unix driver gives the child its own
+/// process group (`CREATE_NEW_PROCESS_GROUP`).
 pub(crate) fn new_child_command<S: AsRef<std::ffi::OsStr>>(program: S) -> ChildCommand {
     // The re-homed editfns test asserts this counter, so it must move in the
     // test-support build too.
@@ -114,8 +115,8 @@ pub(crate) fn new_child_command<S: AsRef<std::ffi::OsStr>>(program: S) -> ChildC
 /// `emacs_posix_spawn_init_attributes` (`src/callproc.c:1387-1406`) and the
 /// `vfork`/`fork` child path before `child_setup` (`src/callproc.c:1624-1643`).
 ///
-/// Shared by the `posix_spawn`, `vfork`, and `fork` drivers in `spawn.rs` so
-/// their child signal hygiene cannot drift.
+/// Shared by the `posix_spawn` and `fork` drivers in `spawn.rs` so their
+/// child signal hygiene cannot drift.
 #[cfg(unix)]
 pub(super) const CHILD_DEFAULT_SIGNALS: &[libc::c_int] = &[
     #[cfg(target_os = "macos")]

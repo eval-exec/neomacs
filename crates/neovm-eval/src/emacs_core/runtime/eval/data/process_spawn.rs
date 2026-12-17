@@ -136,7 +136,7 @@ pub struct SpawnedChild {
 pub enum ChildWaitBackend {
     /// Reaped with `waitpid`; `status` caches the exit once collected so a
     /// later `kill` can never signal a reused pid.  Used by every native Unix
-    /// launch driver (`posix_spawn`, `vfork`, and `fork`).
+    /// launch driver (`posix_spawn` and `fork`).
     #[cfg(unix)]
     Reapable { status: Option<ExitStatus> },
     /// A handle created by `std::process::Command` (the non-Unix fallback).

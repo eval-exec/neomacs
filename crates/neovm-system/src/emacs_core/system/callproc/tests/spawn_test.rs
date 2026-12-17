@@ -4,7 +4,7 @@
 //! wiring, environment and working-directory semantics, output draining,
 //! and the `posix_spawn` engine selection.
 
-use super::{ChildCommand, ChildStdio, LaunchDriver, SessionPolicy, SpawnedChildIo};
+use super::{ChildCommand, ChildStdio, LaunchDriver, SpawnedChildIo};
 use std::io::{Read, Write};
 
 fn sh(script: &str) -> ChildCommand {
@@ -46,27 +46,14 @@ fn child_runs_in_its_own_session() {
         "isolated child should lead its own process group"
     );
     assert!(child_sid > 0, "getsid failed for live child");
-    #[cfg(target_os = "macos")]
-    {
-        // GNU's Darwin non-PTY vfork path cannot call setsid; it detaches the
-        // controlling tty and leads a new process group in the parent's
-        // session (`src/callproc.c:1527-1571`, `src/process.c:2121-2138`).
-        assert_eq!(
-            child_sid, parent_sid,
-            "Darwin vfork child keeps the editor's session but must not share its group"
-        );
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        assert_eq!(
-            child_sid, pid,
-            "isolated child should lead its own session (setsid)"
-        );
-        assert_ne!(
-            child_sid, parent_sid,
-            "child shares the editor's session/controlling terminal (#132 hang)"
-        );
-    }
+    assert_eq!(
+        child_sid, pid,
+        "isolated child should lead its own session (setsid)"
+    );
+    assert_ne!(
+        child_sid, parent_sid,
+        "child shares the editor's session/controlling terminal (#132 hang)"
+    );
 }
 
 /// The explicit fork driver (used for PTY children and fallback) carries
@@ -79,7 +66,6 @@ fn fork_exec_driver_keeps_the_session_isolation() {
         .stdin(ChildStdio::Null)
         .stdout(ChildStdio::Null)
         .stderr(ChildStdio::Null)
-        .force_session_policy(SessionPolicy::NewSession)
         .force_driver(LaunchDriver::ForkExec);
     let mut child = command.spawn().expect("spawn forked child");
     let pid = child.id() as libc::pid_t;
@@ -92,25 +78,23 @@ fn fork_exec_driver_keeps_the_session_isolation() {
 
 #[test]
 fn default_pipe_driver_avoids_fork_page_copy_where_supported() {
-    let expected = if cfg!(all(target_os = "linux", target_env = "gnu")) {
+    let expected = if cfg!(any(
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos"
+    )) {
         LaunchDriver::PosixSpawn
-    } else if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
-        LaunchDriver::Vfork
     } else {
         LaunchDriver::ForkExec
     };
     assert_eq!(
         ChildCommand::default_pipe_driver_for_test(),
         expected,
-        "pipe children must use posix_spawn or vfork, never classic fork, where supported (issue #1030)"
+        "pipe children must use posix_spawn on Linux glibc and macOS, never classic fork (issue #1030)"
     );
 }
 
 fn test_drivers() -> Vec<Option<LaunchDriver>> {
-    let mut drivers = vec![None, Some(LaunchDriver::ForkExec)];
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    drivers.push(Some(LaunchDriver::Vfork));
-    drivers
+    vec![None, Some(LaunchDriver::ForkExec)]
 }
 
 #[test]
@@ -638,59 +622,168 @@ fn child_path_relative_entries_resolve_against_the_child_cwd() {
 }
 
 #[test]
-fn detached_process_group_policy_isolates_without_a_new_session() {
-    let parent_sid = unsafe { libc::getsid(0) };
-    let mut drivers = vec![LaunchDriver::ForkExec];
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    drivers.push(LaunchDriver::Vfork);
-    for driver in drivers {
-        let mut command = sh("sleep 1");
+fn absolute_program_does_not_query_parent_cwd() {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    let env = super::PreparedEnvironment::Materialized(vec![(
+        OsString::from("PATH"),
+        OsString::from("relative-dir:/bin:/usr/bin"),
+    )]);
+    let failing_cwd = || Err(std::io::Error::from_raw_os_error(libc::ENOENT));
+
+    let abs =
+        super::prepare_executable_with_current_dir(OsStr::new("/bin/sh"), &env, None, failing_cwd)
+            .expect("absolute program must not require reading parent cwd");
+    assert_eq!(abs.path, Path::new("/bin/sh"));
+
+    let bare =
+        super::prepare_executable_with_current_dir(OsStr::new("sh"), &env, None, failing_cwd)
+            .expect(
+                "bare program in absolute PATH entry must survive relative entry when cwd is gone",
+            );
+    assert!(bare.path.is_absolute());
+
+    let rel_err =
+        super::prepare_executable_with_current_dir(OsStr::new("./sh"), &env, None, failing_cwd)
+            .err()
+            .expect("relative program with slash requires a valid cwd");
+    assert_eq!(rel_err.raw_os_error(), Some(libc::ENOENT));
+}
+
+#[test]
+fn program_not_found_preserves_enoent_on_io_error_conversion() {
+    let error = ChildCommand::new("neomacs-spawn-missing-bare-program-enoent")
+        .stdin(ChildStdio::Null)
+        .stdout(ChildStdio::Null)
+        .stderr(ChildStdio::Null)
+        .spawn()
+        .err()
+        .expect("missing bare program must fail");
+    assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+    let io_error = std::io::Error::from(error);
+    assert_eq!(io_error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(io_error.raw_os_error(), Some(libc::ENOENT));
+}
+
+#[test]
+fn non_executable_program_on_path_reports_permission_denied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("neomacs-spawn-nonexec-probe");
+    std::fs::write(&script, "#!/bin/sh\necho nope\n").expect("write script");
+    let mut permissions = std::fs::metadata(&script).expect("metadata").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o644);
+    std::fs::set_permissions(&script, permissions).expect("chmod");
+
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("neomacs-spawn-nonexec-probe");
         command
+            .env("PATH", dir.path())
             .stdin(ChildStdio::Null)
             .stdout(ChildStdio::Null)
-            .stderr(ChildStdio::Null)
-            .force_driver(driver)
-            .force_session_policy(SessionPolicy::DetachedProcessGroup);
-        let mut child = command.spawn().expect("spawn detached-group child");
-        let pid = child.id() as libc::pid_t;
-        let child_pgid = unsafe { libc::getpgid(pid) };
-        let child_sid = unsafe { libc::getsid(pid) };
-        let _ = child.kill();
-        let _ = child.wait();
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let error = command
+            .spawn()
+            .err()
+            .expect("non-executable file on PATH must fail");
         assert_eq!(
-            child_pgid, pid,
-            "driver {driver:?} should lead its own group"
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "driver {driver:?}"
         );
         assert_eq!(
-            child_sid, parent_sid,
-            "driver {driver:?} should match GNU's Darwin vfork fallback (detached tty, inherited session)"
+            error.raw_os_error(),
+            Some(libc::EACCES),
+            "driver {driver:?}"
         );
     }
 }
 
 #[test]
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-fn vfork_driver_spawns_after_retaining_a_large_touched_heap() {
-    let mut heap = vec![0u8; 64 * 1024 * 1024];
-    for page in heap.chunks_mut(4096) {
-        page[0] = 1;
+fn default_pipe_driver_spawns_with_fragmented_vm_mappings() {
+    // Regression guard for issue #1030: create many distinct non-coalescing
+    // VM regions (each RW + guard page) and verify the default pipe driver
+    // (`posix_spawn` on Linux glibc and macOS) launches cleanly and stays fast.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }.max(4096);
+    let region_size = page * 3;
+    let mut mappings: Vec<*mut libc::c_void> = Vec::new();
+    for _ in 0..2048 {
+        // SAFETY: anonymous private mapping, tracked for unmapping below.
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                region_size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            break;
+        }
+        // SAFETY: `ptr` has at least `page * 3` writable bytes; touch the
+        // first two pages and guard the third so the kernel keeps distinct VM
+        // entries.
+        unsafe {
+            *(ptr as *mut u8) = 1;
+            *((ptr as *mut u8).add(page)) = 2;
+            libc::mprotect((ptr as *mut u8).add(page * 2).cast(), page, libc::PROT_NONE);
+        }
+        mappings.push(ptr);
     }
+
     let started = std::time::Instant::now();
-    for _ in 0..8 {
+    for _ in 0..16 {
         let mut command = ChildCommand::new("true");
         command
             .stdin(ChildStdio::Null)
             .stdout(ChildStdio::Null)
-            .stderr(ChildStdio::Null)
-            .force_driver(LaunchDriver::Vfork);
-        let mut child = command.spawn().expect("vfork child");
+            .stderr(ChildStdio::Null);
+        let mut child = command.spawn().expect("default pipe spawn");
         assert!(child.wait().expect("wait").success());
     }
+    let elapsed = started.elapsed();
+
+    for ptr in mappings {
+        // SAFETY: every pointer in `mappings` came from `mmap` with `region_size`.
+        unsafe {
+            libc::munmap(ptr, region_size);
+        }
+    }
+
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "vfork launches after retaining a touched heap must not copy page tables"
+        elapsed < std::time::Duration::from_secs(5),
+        "default pipe spawns under fragmented VM took {elapsed:?}"
     );
-    std::hint::black_box(heap[0]);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn macos_posix_spawn_closes_extra_non_cloexec_fds() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    // Open a pipe *without* FD_CLOEXEC and verify `POSIX_SPAWN_CLOEXEC_DEFAULT`
+    // prevents the child from inheriting it.
+    let mut fds = [-1 as libc::c_int; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: pipe succeeded, both descriptors are owned here.
+    let (read_fd, write_fd) =
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let leaked_fd = write_fd.as_raw_fd();
+
+    let script = format!("exec 2>/dev/null; printf x >&{leaked_fd} && echo LEAKED || echo CLOSED");
+    let output = sh(&script).output().expect("run fd leak probe");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "CLOSED",
+        "POSIX_SPAWN_CLOEXEC_DEFAULT must close non-stdio descriptors in macOS children"
+    );
+    drop((read_fd, write_fd));
 }
 
 struct SigActionGuard {
