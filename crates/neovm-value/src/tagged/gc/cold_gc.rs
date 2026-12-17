@@ -288,6 +288,7 @@ const _: () = {
                 + size_of::<Option<std::num::NonZeroU64>>()
                 + size_of::<std::sync::OnceLock<super::super::cons_cell::sink::BoundConsWriteSink>>(
                 )
+                + size_of::<std::cell::Cell<u64>>()
                 + size_of::<std::cell::Cell<u8>>()
                 + (align_of::<TaggedHeap>() - size_of::<std::cell::Cell<u8>>())
     );

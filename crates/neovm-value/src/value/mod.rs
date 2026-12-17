@@ -134,12 +134,19 @@ static SYNTAX_CONS_WRITE_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic:
 #[inline]
 #[doc(hidden)]
 pub fn syntax_cons_write_tick() -> u64 {
-    SYNTAX_CONS_WRITE_TICK.load(std::sync::atomic::Ordering::Relaxed)
+    SYNTAX_CONS_WRITE_TICK
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .wrapping_add(crate::tagged::gc::current_heap_jit_cons_write_tick())
 }
 
 #[inline]
 pub(crate) fn bump_syntax_cons_write_tick() {
     SYNTAX_CONS_WRITE_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn advance_syntax_cons_write_tick(delta: u64) {
+    SYNTAX_CONS_WRITE_TICK.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
 }
 pub use crate::tagged::value::ValueKind;
 
