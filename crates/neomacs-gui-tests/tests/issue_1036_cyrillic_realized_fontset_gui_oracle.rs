@@ -19,11 +19,28 @@ use std::{
     time::Duration,
 };
 
+fn escape_xml_text(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 fn write_private_fontconfig(dir: &Path) -> PathBuf {
     let fonts_dir = neomacs_test_fonts::desktop_fonts().directory();
     let cache_dir = dir.join("fc-cache");
     fs::create_dir_all(&cache_dir).unwrap();
     let conf = dir.join("fonts.conf");
+    let fonts_xml = escape_xml_text(&fonts_dir.display().to_string());
+    let cache_xml = escape_xml_text(&cache_dir.display().to_string());
     fs::write(
         &conf,
         format!(
@@ -37,8 +54,7 @@ fn write_private_fontconfig(dir: &Path) -> PathBuf {
                 "  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n",
                 "</fontconfig>\n"
             ),
-            fonts_dir.display(),
-            cache_dir.display()
+            fonts_xml, cache_xml
         ),
     )
     .unwrap();

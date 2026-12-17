@@ -56,13 +56,29 @@ pub(crate) struct RealizedFontsetKey {
     pub(crate) fontset_generation: u64,
 }
 
+/// Independent font-group scope mirroring GNU's per-char-table-range /
+/// per-stage `font_group` vector (`src/fontset.c:553, 689-729`).
+///
+/// Two disjoint character ranges (or different stages) do not share realized
+/// `RFONT-DEF` opened-font lists even when their `font-spec` values are equal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum RealizedFontGroupScope {
+    BaseSpecific(Option<(u32, u32)>),
+    DefaultSpecific(Option<(u32, u32)>),
+    BaseFallback,
+    DefaultFallback,
+    GenericFallback,
+}
+
 /// Complete identity of one `FONT-DEF` inside a [`RealizedFontsetKey`].
 ///
 /// Unlike the legacy `OpenedFallbackKey`, every native-selection property
-/// (`family`, `registry`, `lang`, `script`, style overrides, `:otf`, `:size`) is
-/// retained so distinct fontset entries never collide on opened-font reuse.
+/// (`family`, `registry`, `lang`, `script`, style overrides, `:otf`, `:size`)
+/// plus the owning font-group scope is retained so independent groups and
+/// distinct fontset entries never collide on opened-font reuse.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct RealizedFontDefKey {
+    group: RealizedFontGroupScope,
     family: Option<String>,
     registry: Option<String>,
     lang: Option<String>,
@@ -75,8 +91,12 @@ pub(crate) struct RealizedFontDefKey {
 }
 
 impl RealizedFontDefKey {
-    pub(crate) fn from_rendering_spec(spec: &FontsetRenderingSpec) -> Self {
+    pub(crate) fn from_rendering_spec(
+        group: RealizedFontGroupScope,
+        spec: &FontsetRenderingSpec,
+    ) -> Self {
         Self {
+            group,
             family: spec.family.as_deref().map(str::to_owned),
             registry: spec.registry.as_deref().map(str::to_owned),
             lang: spec.lang.as_deref().map(str::to_owned),
@@ -90,6 +110,16 @@ impl RealizedFontDefKey {
     }
 }
 
+/// One font opened for a `FONT-DEF`, paired with the effective layout pixel
+/// size override it was opened at:
+/// - Phase 1 (`src/fontset.c:668-669`) passes `FONT_DEF_SPEC` → `Some(spec_px)` when `:size` overrides face height.
+/// - Phase 2 (`src/fontset.c:714-715`) passes `Qnil` → `None` (face size for scalable fonts).
+#[derive(Clone, Debug)]
+pub(crate) struct RealizedOpenedFont {
+    pub(crate) matched: PlatformFontMatch,
+    pub(crate) open_layout_px: Option<f32>,
+}
+
 /// Realized state of one `FONT-DEF` inside a realized fontset.
 ///
 /// Mirrors GNU's per-`FONT-DEF` `RFONT-DEF` slots (`src/fontset.c:643-731`).
@@ -100,10 +130,11 @@ pub(crate) enum RealizedFontDefState {
     /// Phase 1 (`c = None`) proved no candidate exists for this `FONT-DEF`
     /// (GNU `RFONT_DEF_FACE == -1`, `src/fontset.c:662-666`).
     Unavailable,
-    /// Fonts opened for this `FONT-DEF` in open order: index 0 is the Phase 1
+    /// Fonts opened for this `FONT-DEF` in search order: index 0 is the Phase 1
     /// (`c = None`) primary open when one succeeded, followed by any Phase 2
-    /// (`c = Some(ch)`) per-character opens (`src/fontset.c:681-730`).
-    Opened(Vec<PlatformFontMatch>),
+    /// (`c = Some(ch)`) per-character opens (`src/fontset.c:681-730`). In
+    /// fallback groups, the winning font is promoted to index 0 (`src/fontset.c:741-750`).
+    Opened(Vec<RealizedOpenedFont>),
 }
 
 /// Table of realized fontsets owned by a [`FontResolver`].
@@ -161,7 +192,7 @@ impl RealizedFontsetTable {
         &self,
         fontset_key: &RealizedFontsetKey,
         def_key: RealizedFontDefKey,
-        matched: PlatformFontMatch,
+        opened: RealizedOpenedFont,
     ) {
         let Ok(mut guard) = self.fontsets.lock() else {
             return;
@@ -171,22 +202,50 @@ impl RealizedFontsetTable {
             Some(RealizedFontDefState::Opened(fonts)) => {
                 if !fonts
                     .iter()
-                    .any(|existing| existing.identity == matched.identity)
+                    .any(|existing| existing.matched.identity == opened.matched.identity)
                 {
-                    fonts.push(matched);
+                    fonts.push(opened);
                 }
             }
             _ => {
-                defs.insert(def_key, RealizedFontDefState::Opened(vec![matched]));
+                defs.insert(def_key, RealizedFontDefState::Opened(vec![opened]));
             }
         }
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.fontsets
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+    /// GNU `fontset_find_font` (`src/fontset.c:741-750`): in fallback font
+    /// groups, move the winning opened font itself to index 0 (shifting prior
+    /// entries right, preserving their relative order). Character-specific
+    /// groups never call this.
+    pub(crate) fn promote_opened_in_fallback(
+        &self,
+        fontset_key: &RealizedFontsetKey,
+        def_key: &RealizedFontDefKey,
+        winner: &PlatformFontMatch,
+    ) {
+        let Ok(mut guard) = self.fontsets.lock() else {
+            return;
+        };
+        let Some(RealizedFontDefState::Opened(fonts)) = guard
+            .get_mut(fontset_key)
+            .and_then(|defs| defs.get_mut(def_key))
+        else {
+            return;
+        };
+        if let Some(pos) = fonts
+            .iter()
+            .position(|entry| entry.matched.identity == winner.identity)
+            && pos > 0
+        {
+            let promoted = fonts.remove(pos);
+            fonts.insert(0, promoted);
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut guard) = self.fontsets.lock() {
+            guard.clear();
+        }
     }
 
     pub(crate) fn prune(&mut self, drop_fontset: &impl Fn(&FaceFontsetId) -> bool) {
@@ -247,7 +306,9 @@ impl FontsetStageEntry {
 /// Complete 4-stage GNU `fontset_font` (`src/fontset.c:759-815`) plan.
 pub(crate) struct FontsetStagePlan {
     pub(crate) base_specific: Vec<FontsetStageEntry>,
+    pub(crate) base_specific_range: Option<(u32, u32)>,
     pub(crate) default_specific: Vec<FontsetStageEntry>,
+    pub(crate) default_specific_range: Option<(u32, u32)>,
     pub(crate) base_fallback: Vec<FontsetStageEntry>,
     pub(crate) default_fallback: Vec<FontsetStageEntry>,
     pub(crate) has_separate_default: bool,
@@ -261,11 +322,13 @@ impl FontsetStagePlan {
                 .into_iter()
                 .map(FontsetStageEntry::from_stored)
                 .collect(),
+            base_specific_range: groups.base_specific_range,
             default_specific: groups
                 .default_specific
                 .into_iter()
                 .map(FontsetStageEntry::from_stored)
                 .collect(),
+            default_specific_range: groups.default_specific_range,
             base_fallback: groups
                 .base_fallback
                 .into_iter()
@@ -287,11 +350,13 @@ impl FontsetStagePlan {
                 .into_iter()
                 .map(FontsetStageEntry::from_captured)
                 .collect(),
+            base_specific_range: groups.base_specific_range,
             default_specific: groups
                 .default_specific
                 .into_iter()
                 .map(FontsetStageEntry::from_captured)
                 .collect(),
+            default_specific_range: groups.default_specific_range,
             base_fallback: groups
                 .base_fallback
                 .into_iter()
@@ -385,6 +450,7 @@ impl FontResolver {
         let mut default_allows_fallback = true;
 
         // Stage 1: base fontset's character-specific entries.
+        let base_specific_scope = RealizedFontGroupScope::BaseSpecific(stages.base_specific_range);
         for entry in stages.base_specific {
             match entry {
                 FontsetStageEntry::ExplicitNone => {
@@ -394,12 +460,14 @@ impl FontResolver {
                 FontsetStageEntry::Font(font) => {
                     if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                         realized_key,
+                        base_specific_scope,
                         inherited_families,
                         ch,
                         requested_slant,
                         requested_width,
                         prefer_monospace,
                         &font.spec,
+                        false,
                     ) {
                         return CharacterResolution {
                             font: Some(font),
@@ -413,6 +481,8 @@ impl FontResolver {
 
         // Stage 2: default fontset's character-specific entries (when base != default).
         if stages.has_separate_default {
+            let default_specific_scope =
+                RealizedFontGroupScope::DefaultSpecific(stages.default_specific_range);
             for entry in stages.default_specific {
                 match entry {
                     FontsetStageEntry::ExplicitNone => {
@@ -422,12 +492,14 @@ impl FontResolver {
                     FontsetStageEntry::Font(font) => {
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
+                            default_specific_scope,
                             inherited_families,
                             ch,
                             requested_slant,
                             requested_width,
                             prefer_monospace,
                             &font.spec,
+                            false,
                         ) {
                             return CharacterResolution {
                                 font: Some(font),
@@ -456,12 +528,14 @@ impl FontResolver {
                         } = *stage_font;
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
+                            RealizedFontGroupScope::BaseFallback,
                             inherited_families,
                             ch,
                             requested_slant,
                             requested_width,
                             prefer_monospace,
                             &spec,
+                            true,
                         ) {
                             let generation = promote_fallback(base_order_key, &promotion_entry);
                             return CharacterResolution {
@@ -500,12 +574,14 @@ impl FontResolver {
                         } = *stage_font;
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
+                            RealizedFontGroupScope::DefaultFallback,
                             inherited_families,
                             ch,
                             requested_slant,
                             requested_width,
                             prefer_monospace,
                             &spec,
+                            true,
                         ) {
                             let generation = promote_fallback(&default_order_key, &promotion_entry);
                             return CharacterResolution {
@@ -535,12 +611,14 @@ impl FontResolver {
         let generic_spec = empty_rendering_spec();
         match self.resolve_realized_font_def(
             realized_key,
+            RealizedFontGroupScope::GenericFallback,
             inherited_families,
             ch,
             requested_slant,
             requested_width,
             prefer_monospace,
             &generic_spec,
+            false,
         ) {
             Some((font, open_layout_px)) => CharacterResolution {
                 font: Some(font),
@@ -552,28 +630,36 @@ impl FontResolver {
     }
 
     /// Resolve one `FONT-DEF` inside `realized_key` following GNU
-    /// `fontset_find_font` (`src/fontset.c:643-731`):
+    /// `fontset_find_font` (`src/fontset.c:643-752`):
     ///
     /// 1. If `Unopened`, try Phase 1 (`c = None` / charless discovery), open &
-    ///    record the winner, and return it immediately if `opened_font_covers(ch)`.
-    /// 2. If `Opened`, scan already-opened fonts in open order via
-    ///    `opened_font_covers(ch)` (O(1), no native catalog query).
-    /// 3. If none covered `ch`, try Phase 2 (`c = Some(ch)`), open & append to
-    ///    this `FONT-DEF`'s realized list.
+    ///    record the winner with `spec_open_layout_px`, and return it immediately
+    ///    if `opened_font_covers(ch)`.
+    /// 2. If `Opened`, scan already-opened fonts in order via
+    ///    `opened_font_covers(ch)` (O(1), no native catalog query), returning
+    ///    each font's stored effective `open_layout_px`.
+    /// 3. If none covered `ch`, try Phase 2 (`c = Some(ch)`), open (at face
+    ///    size `None` when Phase 1 already opened a font for this `FONT-DEF`,
+    ///    matching GNU `src/fontset.c:714-715` `font_open_for_lface(..., Qnil)`),
+    ///    and record on this `FONT-DEF`.
+    /// 4. In fallback groups (`promote_winner == true`), promote the winning
+    ///    font to index 0 (`src/fontset.c:741-750`).
     #[allow(clippy::too_many_arguments)]
     fn resolve_realized_font_def(
         &self,
         realized_key: &RealizedFontsetKey,
+        group: RealizedFontGroupScope,
         inherited_families: &CapturedFontFamilyPolicy,
         ch: char,
         requested_slant: FontSlant,
         requested_width: FontWidth,
         prefer_monospace: bool,
         spec: &FontsetRenderingSpec,
+        promote_winner: bool,
     ) -> Option<(PlatformFontMatch, Option<f32>)> {
-        let def_key = RealizedFontDefKey::from_rendering_spec(spec);
+        let def_key = RealizedFontDefKey::from_rendering_spec(group, spec);
         let open_size = fontset_entry_open_size(realized_key.size, spec.size, self.point_dpi());
-        let open_layout_px = (open_size != realized_key.size).then_some(open_size.layout_px());
+        let spec_open_layout_px = (open_size != realized_key.size).then_some(open_size.layout_px());
 
         let state = self.realized_fontsets.state(realized_key, &def_key);
         let build_policy = || {
@@ -607,6 +693,7 @@ impl FontResolver {
         };
 
         let mut built_policy: Option<CapturedCharacterPolicy> = None;
+        let mut phase1_already_opened = false;
 
         match state {
             RealizedFontDefState::Unavailable => return None,
@@ -628,13 +715,17 @@ impl FontResolver {
                         RequiredFontCoverage::Any,
                     ) {
                         if let Some(opened) = self.finalize_and_enrich(candidate) {
+                            phase1_already_opened = true;
                             self.realized_fontsets.record_opened(
                                 realized_key,
                                 def_key.clone(),
-                                opened.clone(),
+                                RealizedOpenedFont {
+                                    matched: opened.clone(),
+                                    open_layout_px: spec_open_layout_px,
+                                },
                             );
                             if self.opened_font_covers(&opened, ch) {
-                                return Some((opened, open_layout_px));
+                                return Some((opened, spec_open_layout_px));
                             }
                         }
                     } else if matches!(policy.families, CapturedFontFamilyPolicy::Explicit(_)) {
@@ -654,13 +745,17 @@ impl FontResolver {
                             RequiredFontCoverage::Any,
                         ) {
                             if let Some(opened) = self.finalize_and_enrich(candidate) {
+                                phase1_already_opened = true;
                                 self.realized_fontsets.record_opened(
                                     realized_key,
                                     def_key.clone(),
-                                    opened.clone(),
+                                    RealizedOpenedFont {
+                                        matched: opened.clone(),
+                                        open_layout_px: spec_open_layout_px,
+                                    },
                                 );
                                 if self.opened_font_covers(&opened, ch) {
-                                    return Some((opened, open_layout_px));
+                                    return Some((opened, spec_open_layout_px));
                                 }
                             }
                         } else {
@@ -677,18 +772,34 @@ impl FontResolver {
                 }
             },
             RealizedFontDefState::Opened(opened_fonts) => {
-                // GNU `fontset.c:684-703`: check already-opened fonts in open order.
+                phase1_already_opened = !opened_fonts.is_empty();
+                // GNU `fontset.c:684-703`: check already-opened fonts in order.
                 if let Some(reused) = opened_fonts
                     .into_iter()
-                    .find(|matched| self.opened_font_covers(matched, ch))
+                    .find(|entry| self.opened_font_covers(&entry.matched, ch))
                 {
-                    return Some((reused, open_layout_px));
+                    if promote_winner {
+                        self.realized_fontsets.promote_opened_in_fallback(
+                            realized_key,
+                            &def_key,
+                            &reused.matched,
+                        );
+                    }
+                    return Some((reused.matched, reused.open_layout_px));
                 }
             }
         }
 
         // Phase 2 (`c = Some(ch)`, GNU `src/fontset.c:706-731`): none of the
         // already-opened fonts for this `FONT-DEF` covered `ch`.
+        // GNU `fontset.c:714-715` calls `font_open_for_lface(..., Qnil)` here,
+        // so a scalable Phase 2 winner uses the face size (`None`) rather than
+        // the fontset spec's `:size` override whenever Phase 1 already ran.
+        let phase2_open_layout_px = if phase1_already_opened {
+            None
+        } else {
+            spec_open_layout_px
+        };
         let policy = built_policy.get_or_insert_with(build_policy);
         let candidate = self
             .resolve_from_policy_with_coverage(
@@ -706,8 +817,18 @@ impl FontResolver {
                 )
             })?;
         let opened = self.finalize_and_enrich(candidate)?;
-        self.realized_fontsets
-            .record_opened(realized_key, def_key, opened.clone());
-        Some((opened, open_layout_px))
+        self.realized_fontsets.record_opened(
+            realized_key,
+            def_key.clone(),
+            RealizedOpenedFont {
+                matched: opened.clone(),
+                open_layout_px: phase2_open_layout_px,
+            },
+        );
+        if promote_winner {
+            self.realized_fontsets
+                .promote_opened_in_fallback(realized_key, &def_key, &opened);
+        }
+        Some((opened, phase2_open_layout_px))
     }
 }

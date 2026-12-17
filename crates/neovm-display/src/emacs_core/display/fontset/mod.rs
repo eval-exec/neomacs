@@ -328,12 +328,17 @@ impl FontsetRegistry {
         {
             let (base_specific, base_fallback) =
                 base_data.rendering_groups_for_char_matching(code, matches);
+            let base_specific_range = base_data.specific_range_bounds(code);
             let (default_specific, default_fallback) = default_data
                 .map(|data| data.rendering_groups_for_char_matching(code, matches))
                 .unwrap_or_default();
+            let default_specific_range =
+                default_data.and_then(|data| data.specific_range_bounds(code));
             return FontsetRenderingGroups {
                 base_specific,
+                base_specific_range,
                 default_specific,
+                default_specific_range,
                 base_fallback,
                 default_fallback,
                 has_separate_default: true,
@@ -342,9 +347,12 @@ impl FontsetRegistry {
         let (base_specific, base_fallback) = default_data
             .map(|data| data.rendering_groups_for_char_matching(code, matches))
             .unwrap_or_default();
+        let base_specific_range = default_data.and_then(|data| data.specific_range_bounds(code));
         FontsetRenderingGroups {
             base_specific,
+            base_specific_range,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback,
             default_fallback: Vec::new(),
             has_separate_default: false,
@@ -421,6 +429,11 @@ impl FontsetData {
         self.find_range(code)
             .map(|range| range.entries.clone())
             .unwrap_or_default()
+    }
+
+    /// Inclusive `(from, to)` bounds of the character-specific font group covering `code`.
+    fn specific_range_bounds(&self, code: u32) -> Option<(u32, u32)> {
+        self.find_range(code).map(|range| (range.from, range.to))
     }
 
     /// Raw (definition-order) fallback entries.
@@ -1263,7 +1276,9 @@ pub fn matching_entries_for_char(ch: char) -> Vec<FontSpecEntry> {
 #[derive(Clone, Debug)]
 pub struct FontsetRenderingGroups<T = FontSpecEntry> {
     pub base_specific: Vec<T>,
+    pub base_specific_range: Option<(u32, u32)>,
     pub default_specific: Vec<T>,
+    pub default_specific_range: Option<(u32, u32)>,
     pub base_fallback: Vec<T>,
     pub default_fallback: Vec<T>,
     pub has_separate_default: bool,
@@ -1273,7 +1288,9 @@ impl<T> Default for FontsetRenderingGroups<T> {
     fn default() -> Self {
         Self {
             base_specific: Vec::new(),
+            base_specific_range: None,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback: Vec::new(),
             default_fallback: Vec::new(),
             has_separate_default: false,

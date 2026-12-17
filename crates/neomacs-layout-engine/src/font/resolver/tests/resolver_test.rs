@@ -3876,3 +3876,329 @@ fn realized_fontset_separates_distinct_registries_and_forwards_vector_script_any
         *worker_queries.lock().unwrap()
     );
 }
+
+#[test]
+fn realized_fontset_dpi_change_invalidates_opened_fonts() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingDpiBackend {
+        listings: Arc<AtomicUsize>,
+    }
+
+    impl FontBackend for CountingDpiBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("DpiFace").expect("family")]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            if !matches!(&query.scope, FontCandidateScope::Family(f) if f.as_str() == "DpiFace") {
+                return Vec::new();
+            }
+            self.listings.fetch_add(1, Ordering::Relaxed);
+            let mut c = candidate("DpiFace", 400, FontSlant::Normal, 0);
+            c.matched.identity = ResolvedFontIdentity::from_file("/fonts/DpiFace.ttf", 0, None);
+            c.matched.locator = PlatformFontCandidateLocator::File(
+                FontFileAsset::new("/fonts/DpiFace.ttf", 0).expect("path"),
+            );
+            vec![c]
+        }
+        fn opened_font_has_char(&self, _matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(ch, 'Д' | 'Ж')
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let _eval = hold_fontset(
+        r#"(set-fontset-font t '(#x400 . #x4FF) (font-spec :family "DpiFace" :size 12.0))"#,
+    );
+    let listings = Arc::new(AtomicUsize::new(0));
+    let resolver = FontResolver::new(Box::new(CountingDpiBackend {
+        listings: Arc::clone(&listings),
+    }));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 84,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    resolver.set_point_dpi(96.0);
+    let first = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Д',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(first.open_layout_px, Some(16.0));
+    assert_eq!(listings.load(Ordering::Relaxed), 1);
+
+    // Same DPI reuses opened font without re-listing.
+    let reused = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Ж',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(reused.open_layout_px, Some(16.0));
+    assert_eq!(listings.load(Ordering::Relaxed), 1);
+
+    // Changing DPI must clear realized_fontsets and re-open at the new pixel size.
+    assert!(resolver.set_point_dpi(144.0));
+    let after_dpi = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Ж',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(after_dpi.open_layout_px, Some(24.0));
+    assert_eq!(
+        listings.load(Ordering::Relaxed),
+        2,
+        "set_point_dpi change must invalidate realized_fontsets"
+    );
+}
+
+#[test]
+fn realized_fontset_phase2_uses_face_size_and_fallback_promotes_winning_font() {
+    struct SiblingPromotionBackend;
+
+    impl FontBackend for SiblingPromotionBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("SibFam").expect("family")]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            if !matches!(&query.scope, FontCandidateScope::Family(f) if f.as_str() == "SibFam") {
+                return Vec::new();
+            }
+            let make = |path: &str| {
+                let mut c = candidate("SibFam", 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match query.required.single_char() {
+                None => vec![make("/fonts/SibA1.ttf"), make("/fonts/SibA2.ttf")],
+                // Only A2 covers 'Ж'; both A1 and A2 cover 'Я'.
+                Some('Ж') => vec![make("/fonts/SibA2.ttf")],
+                Some('Я') => vec![make("/fonts/SibA1.ttf"), make("/fonts/SibA2.ttf")],
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            match matched.file_path() {
+                Some("/fonts/SibA1.ttf") => ch == 'Я',
+                Some("/fonts/SibA2.ttf") => matches!(ch, 'Ж' | 'Я'),
+                _ => false,
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Fallback group with :size 20: Phase 1 opens A1 (20px), misses 'Ж',
+    // Phase 2 opens A2 at face size (open_layout_px == None) and promotes A2
+    // ahead of A1 so subsequent 'Я' (covered by both) reuses A2 with None.
+    let _eval = hold_fontset(r#"(set-fontset-font t nil (font-spec :family "SibFam" :size 20))"#);
+    let resolver = FontResolver::new(Box::new(SiblingPromotionBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 85,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    let res_x = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Ж',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(
+        res_x.font.as_ref().and_then(|f| f.file_path()),
+        Some("/fonts/SibA2.ttf")
+    );
+    assert_eq!(
+        res_x.open_layout_px, None,
+        "GNU src/fontset.c:714-715 opens Phase 2 scalable font with Qnil (face size)"
+    );
+
+    let res_y = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Я',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(
+        res_y.font.as_ref().and_then(|f| f.file_path()),
+        Some("/fonts/SibA2.ttf"),
+        "fallback promotion moves winning Phase 2 font A2 ahead of A1 (GNU src/fontset.c:741-750)"
+    );
+    assert_eq!(
+        res_y.open_layout_px, None,
+        "reused Phase 2 font retains its face-size opening (None)"
+    );
+}
+
+#[test]
+fn realized_fontset_disjoint_ranges_keep_independent_opened_fonts() {
+    struct DisjointRangeBackend;
+
+    impl FontBackend for DisjointRangeBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("RangeFam").expect("family")]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            if !matches!(&query.scope, FontCandidateScope::Family(f) if f.as_str() == "RangeFam") {
+                return Vec::new();
+            }
+            let make = |path: &str, weight: u16| {
+                let mut c = candidate("RangeFam", weight, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match query.required.single_char() {
+                // Primary sibling (weight 400) covers neither α nor Ж.
+                None => vec![make("/fonts/Primary.ttf", 400)],
+                // α only covered by lower-ranked weight-700 sibling.
+                Some('α') => vec![make("/fonts/FallbackBoth.ttf", 700)],
+                // Ж covered by better-ranked weight-500 sibling AND weight-700 sibling.
+                Some('Ж') => vec![
+                    make("/fonts/BetterForCyr.ttf", 500),
+                    make("/fonts/FallbackBoth.ttf", 700),
+                ],
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            match matched.file_path() {
+                Some("/fonts/Primary.ttf") => false,
+                Some("/fonts/BetterForCyr.ttf") => ch == 'Ж',
+                Some("/fonts/FallbackBoth.ttf") => matches!(ch, 'α' | 'Ж'),
+                _ => false,
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let _eval = hold_fontset(
+        r#"(progn
+             (set-fontset-font t '(#x3B1 . #x3B1) (font-spec :family "RangeFam"))
+             (set-fontset-font t '(#x416 . #x416) (font-spec :family "RangeFam")))"#,
+    );
+    let resolver = FontResolver::new(Box::new(DisjointRangeBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 86,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    let greek = resolver
+        .resolve_character(
+            "OtherFace",
+            None,
+            None,
+            'α',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+        )
+        .font
+        .expect("greek font");
+    assert_eq!(greek.file_path(), Some("/fonts/FallbackBoth.ttf"));
+
+    // Disjoint range for 'Ж' must select its own better sibling rather than
+    // reusing 'α''s opened fallback font.
+    let cyr = resolver
+        .resolve_character(
+            "OtherFace",
+            None,
+            None,
+            'Ж',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+        )
+        .font
+        .expect("cyrillic font");
+    assert_eq!(
+        cyr.file_path(),
+        Some("/fonts/BetterForCyr.ttf"),
+        "disjoint fontset ranges must not share realized opened-font state"
+    );
+}

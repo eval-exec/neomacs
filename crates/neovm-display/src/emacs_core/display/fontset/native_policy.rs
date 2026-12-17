@@ -451,6 +451,8 @@ pub struct CapturedFontsetChain {
     raw_default_specific: Option<SharedFontsetEntries>,
     raw_fallback: Option<SharedFontsetEntries>,
     raw_default_fallback: Option<SharedFontsetEntries>,
+    base_specific_range: Option<(u32, u32)>,
+    default_specific_range: Option<(u32, u32)>,
     has_separate_default: bool,
 }
 
@@ -475,21 +477,25 @@ impl CapturedFontsetChain {
     ) -> Self {
         let code = ch as u32;
         let (specific, raw_specific) = capture_stage(data.raw_specific_entries(code));
+        let base_specific_range = data.specific_range_bounds(code);
         let (fallback, raw_fallback) = capture_stage(data.raw_fallback_entries());
         let (
             default_specific,
             raw_default_specific,
+            default_specific_range,
             default_fallback,
             raw_default_fallback,
             has_separate_default,
         ) = match separate_default {
             Some(default_data) => {
                 let (ds, raw_ds) = capture_stage(default_data.raw_specific_entries(code));
+                let ds_range = default_data.specific_range_bounds(code);
                 let (df, raw_df) = capture_stage(default_data.raw_fallback_entries());
-                (ds, raw_ds, df, raw_df, true)
+                (ds, raw_ds, ds_range, df, raw_df, true)
             }
             None => (
                 SharedFontsetEntries::default(),
+                None,
                 None,
                 SharedFontsetEntries::default(),
                 None,
@@ -506,6 +512,8 @@ impl CapturedFontsetChain {
             raw_default_specific,
             raw_fallback,
             raw_default_fallback,
+            base_specific_range,
+            default_specific_range,
             has_separate_default,
         }
     }
@@ -551,7 +559,9 @@ impl CapturedFontsetChain {
     pub fn rendering_stage_groups(&self) -> CapturedFontsetStageGroups {
         super::FontsetRenderingGroups {
             base_specific: rendering_view(&self.specific),
+            base_specific_range: self.base_specific_range,
             default_specific: rendering_view(&self.default_specific),
+            default_specific_range: self.default_specific_range,
             base_fallback: rendering_view(&self.fallback),
             default_fallback: rendering_view(&self.default_fallback),
             has_separate_default: self.has_separate_default,
@@ -568,10 +578,16 @@ impl CapturedFontsetChain {
         let reorder = |entries: &SharedFontsetEntries| entries.in_charset_order_matching(matches);
         super::FontsetRenderingGroups {
             base_specific: rendering_view(&reorder(self.raw_specific())),
+            base_specific_range: self.base_specific_range,
             default_specific: if self.has_separate_default {
                 rendering_view(&reorder(self.raw_default_specific()))
             } else {
                 Vec::new()
+            },
+            default_specific_range: if self.has_separate_default {
+                self.default_specific_range
+            } else {
+                None
             },
             base_fallback: rendering_view(&reorder(self.raw_fallback())),
             default_fallback: if self.has_separate_default {

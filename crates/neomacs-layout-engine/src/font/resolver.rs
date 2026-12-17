@@ -363,7 +363,14 @@ impl FontResolver {
         } else {
             0
         };
-        self.point_dpi_bits.swap(bits, Ordering::Relaxed) != bits
+        let changed = self.point_dpi_bits.swap(bits, Ordering::Relaxed) != bits;
+        if changed {
+            if let Ok(mut guard) = self.char_cache.lock() {
+                guard.clear();
+            }
+            self.realized_fontsets.clear();
+        }
+        changed
     }
 
     pub(super) fn point_dpi(&self) -> f32 {
@@ -1845,7 +1852,11 @@ impl FontResolver {
                     let (tie, sort_ranks) = if family.as_family().is_none() {
                         (
                             EqualScoreTie::Fallback,
-                            self.fallback_sort_ranks(policy, &foundry_candidates),
+                            self.fallback_sort_ranks(
+                                policy,
+                                required.single_char(),
+                                &foundry_candidates,
+                            ),
                         )
                     } else {
                         (EqualScoreTie::Discovery, Vec::new())
@@ -1863,7 +1874,7 @@ impl FontResolver {
             let (tie, sort_ranks) = if family.as_family().is_none() {
                 (
                     EqualScoreTie::Fallback,
-                    self.fallback_sort_ranks(policy, &candidates),
+                    self.fallback_sort_ranks(policy, required.single_char(), &candidates),
                 )
             } else {
                 (EqualScoreTie::Discovery, Vec::new())
@@ -1876,10 +1887,13 @@ impl FontResolver {
     }
 
     /// `FcFontSort` order for this face and the character's language.
-    /// A fontset language wins; otherwise kana, Hangul, and Bopomofo name one.
+    /// A fontset language wins; otherwise, for character-constrained lookup
+    /// (`target_char = Some(ch)`), kana, Hangul, and Bopomofo name one.
+    /// Charless Phase 1 (`target_char = None`) never leaks `policy.ch` into ranking.
     fn fallback_sort_ranks(
         &self,
         policy: &CapturedCharacterPolicy,
+        target_char: Option<char>,
         candidates: &[FontCandidate],
     ) -> Vec<Option<u32>> {
         let Some(lang) = policy
@@ -1887,7 +1901,7 @@ impl FontResolver {
             .first()
             .map(String::as_str)
             .filter(|lang| !lang.is_empty())
-            .or_else(|| tie_break_language(policy.ch))
+            .or_else(|| target_char.and_then(tie_break_language))
         else {
             return Vec::new();
         };
