@@ -4937,45 +4937,28 @@ fn symbol_font_policy_inputs(
     (use_primary_font, char_script_table)
 }
 
-/// GNU `Fget_char_property (pos, Qcharset, Qnil)` remapped via
+/// GNU `Fget_char_property (pos, Qcharset, object)` remapped via
 /// `font-encoding-charset-alist` (`src/fontset.c:991-1003`, `:1058-1070`).
-fn preferred_charset_at_buffer_byte(
+///
+/// Delegates to the canonical edit-layer `get-char-property` implementation so
+/// cons-valued overlay priorities `(major . minor)`, `category`-inherited
+/// `charset`/`priority` properties, `char-property-alias-alist`, and
+/// `default-text-properties` all match GNU Emacs 31.1.
+fn preferred_charset_from_char_property(
     eval: &neovm_eval::emacs_core::eval::Context,
-    buffer: &Buffer,
-    bytepos: EmacsBytePos,
+    pos: i64,
+    object: Value,
 ) -> Option<SymId> {
-    let charset_sym = Value::symbol("charset");
-    let priority_sym = Value::symbol("priority");
-    let mut best_overlay: Option<(i64, Value)> = None;
-    for overlay_id in buffer.overlays().iter_overlays_at_emacs_byte_pos(bytepos) {
-        if let Some(value) = buffer.overlays().overlay_get_named(overlay_id, charset_sym)
-            && !value.is_nil()
-        {
-            let priority = buffer
-                .overlays()
-                .overlay_get_named(overlay_id, priority_sym)
-                .and_then(|v| v.as_int())
-                .unwrap_or(0);
-            if best_overlay.is_none_or(|(best_prio, _)| priority >= best_prio) {
-                best_overlay = Some((priority, value));
-            }
-        }
-    }
-    let prop = best_overlay
-        .map(|(_, value)| value)
-        .or_else(|| buffer.text_props_get_property_at_emacs_byte_pos(bytepos, charset_sym))?;
-    super::fontset::preferred_charset_from_property(eval, prop)
-}
-
-/// GNU `Fget_char_property (pos, Qcharset, string)` remapped via
-/// `font-encoding-charset-alist` (`src/fontset.c:991-1003`, `:1058-1070`).
-fn preferred_charset_at_string_char_pos(
-    eval: &neovm_eval::emacs_core::eval::Context,
-    str_value: Value,
-    char_pos: CharPos0,
-) -> Option<SymId> {
-    let table = get_string_text_properties_table_for_value(str_value)?;
-    let prop = table.get_property_at_char_pos(char_pos, Value::symbol("charset"))?;
+    let args = [Value::fixnum(pos), Value::symbol("charset"), object];
+    let prop = neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
+        eval.variables(),
+        &eval.edit.buffers,
+        neovm_eval::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
+            &eval.frame_manager(),
+        )),
+        &args,
+    )
+    .ok()?;
     super::fontset::preferred_charset_from_property(eval, prop)
 }
 
@@ -5156,7 +5139,7 @@ pub(crate) fn font_at(
             return Ok(Value::NIL);
         };
         let preferred_charset =
-            preferred_charset_at_string_char_pos(eval, *string_value, CharPos0::new(char_pos));
+            preferred_charset_from_char_property(eval, char_pos as i64, *string_value);
         // A string position has no buffer face cache. GNU resolves it through
         // `face_at_string_position`; this caller keeps the implicit fontset.
         if let Some(matched) =
@@ -5215,7 +5198,7 @@ pub(crate) fn font_at(
                 vec![args[0], Value::fixnum(beg), Value::fixnum(end)],
             )
         })?;
-    let preferred_charset = preferred_charset_at_buffer_byte(eval, buffer, bytepos);
+    let preferred_charset = preferred_charset_from_char_property(eval, pos, Value::NIL);
     let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
     if let Some(matched) = resolve_font_match(
         eval,
@@ -5344,8 +5327,7 @@ pub(crate) fn composition_font_or_frame_at(
         let face_view = FrameFaceView::from_cached(eval, &face_table);
         let face =
             resolved_face_at_string_char_pos(eval, &face_view, string, CharPos0::new(char_pos));
-        let preferred_charset =
-            preferred_charset_at_string_char_pos(eval, string, CharPos0::new(char_pos));
+        let preferred_charset = preferred_charset_from_char_property(eval, char_pos as i64, string);
         let result = resolve_font_match(eval, frame_id, character, &face, None, preferred_charset);
         let matched = resolved_or_deferred_quit(eval, result)?;
         return Some(realized_face_font_object(eval, frame_id, &face, &matched));
@@ -5365,7 +5347,7 @@ pub(crate) fn composition_font_or_frame_at(
             .char_code_at_emacs_byte_pos(bytepos)
             .and_then(neovm_value::emacs_char::EmacsChar::from_code)?;
         let face = resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos);
-        let preferred_charset = preferred_charset_at_buffer_byte(eval, buffer, bytepos);
+        let preferred_charset = preferred_charset_from_char_property(eval, pos, Value::NIL);
         (character, face, preferred_charset)
     };
     let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
@@ -5504,7 +5486,7 @@ pub(crate) fn internal_char_font(
         };
         let face_view = FrameFaceView::from_cached(eval, &face_table);
         let face = resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos);
-        let preferred_charset = preferred_charset_at_buffer_byte(eval, buffer, bytepos);
+        let preferred_charset = preferred_charset_from_char_property(eval, pos, Value::NIL);
         let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
         (
             frame_id,

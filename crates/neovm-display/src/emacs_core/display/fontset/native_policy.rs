@@ -376,25 +376,12 @@ impl SharedFontsetEntries {
         let Some(target) = preferred_charset else {
             return self.clone();
         };
-        let target_canonical = charset_canonical_name(target);
         let index = self
             .0
             .entries
             .iter()
             .take_while(|entry| !matches!(entry.original(), FontSpecEntry::ExplicitNone))
-            .position(|entry| match entry.original() {
-                FontSpecEntry::Font(spec) => spec
-                    .definition
-                    .as_ref()
-                    .and_then(|definition| definition.repertory.as_ref())
-                    .is_some_and(|repertory| match repertory {
-                        FontRepertory::Charset(name) => {
-                            *name == target || charset_canonical_name(*name) == target_canonical
-                        }
-                        FontRepertory::CharTableRanges(_) => false,
-                    }),
-                FontSpecEntry::ExplicitNone => false,
-            });
+            .position(|entry| entry_matches_preferred_charset(entry.original(), target));
         let Some(index) = index else {
             return self.clone();
         };
@@ -410,7 +397,40 @@ impl SharedFontsetEntries {
     pub(super) fn as_slice(&self) -> &[StoredFontsetEntry] {
         &self.0.entries
     }
+}
 
+/// Return the `FontRepertory::Charset` symbol recorded on `entry`, if any.
+pub fn entry_repertory_charset(entry: &FontSpecEntry) -> Option<SymId> {
+    match entry {
+        FontSpecEntry::Font(spec) => spec
+            .definition
+            .as_ref()
+            .and_then(|definition| definition.repertory.as_ref())
+            .and_then(|repertory| match repertory {
+                FontRepertory::Charset(name) => Some(*name),
+                FontRepertory::CharTableRanges(_) => None,
+            }),
+        FontSpecEntry::ExplicitNone => None,
+    }
+}
+
+/// Whether `repertory` matches `preferred_charset` (either directly or via
+/// canonical charset name, matching GNU `fontset_find_font`'s `EQ (repertory,
+/// lcsetid)` check at `src/fontset.c:573-592`).
+pub fn repertory_charset_matches(repertory: SymId, preferred_charset: SymId) -> bool {
+    repertory == preferred_charset
+        || charset_canonical_name(repertory) == charset_canonical_name(preferred_charset)
+}
+
+/// Whether `entry`'s fontset definition repertory matches `preferred_charset`
+/// (matching GNU `fontset_find_font`'s `EQ (repertory, lcsetid)` check at
+/// `src/fontset.c:573-592`).
+pub fn entry_matches_preferred_charset(entry: &FontSpecEntry, preferred_charset: SymId) -> bool {
+    entry_repertory_charset(entry)
+        .is_some_and(|repertory| repertory_charset_matches(repertory, preferred_charset))
+}
+
+impl SharedFontsetEntries {
     pub(super) fn to_original_entries(&self) -> Vec<FontSpecEntry> {
         self.0
             .entries
@@ -563,7 +583,9 @@ impl CapturedFontsetChain {
             default_specific: rendering_view(&self.default_specific),
             default_specific_range: self.default_specific_range,
             base_fallback: rendering_view(&self.fallback),
+            base_fallback_repertories: repertory_charsets_view(&self.fallback),
             default_fallback: rendering_view(&self.default_fallback),
+            default_fallback_repertories: repertory_charsets_view(&self.default_fallback),
             has_separate_default: self.has_separate_default,
         }
     }
@@ -576,6 +598,12 @@ impl CapturedFontsetChain {
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> CapturedFontsetStageGroups {
         let reorder = |entries: &SharedFontsetEntries| entries.in_charset_order_matching(matches);
+        let base_fallback = reorder(self.raw_fallback());
+        let default_fallback = if self.has_separate_default {
+            Some(reorder(self.raw_default_fallback()))
+        } else {
+            None
+        };
         super::FontsetRenderingGroups {
             base_specific: rendering_view(&reorder(self.raw_specific())),
             base_specific_range: self.base_specific_range,
@@ -589,12 +617,16 @@ impl CapturedFontsetChain {
             } else {
                 None
             },
-            base_fallback: rendering_view(&reorder(self.raw_fallback())),
-            default_fallback: if self.has_separate_default {
-                rendering_view(&reorder(self.raw_default_fallback()))
-            } else {
-                Vec::new()
-            },
+            base_fallback: rendering_view(&base_fallback),
+            base_fallback_repertories: repertory_charsets_view(&base_fallback),
+            default_fallback: default_fallback
+                .as_ref()
+                .map(rendering_view)
+                .unwrap_or_default(),
+            default_fallback_repertories: default_fallback
+                .as_ref()
+                .map(repertory_charsets_view)
+                .unwrap_or_default(),
             has_separate_default: self.has_separate_default,
         }
     }
@@ -625,6 +657,18 @@ fn rendering_view(entries: &SharedFontsetEntries) -> Vec<(FontSpecEntry, Fontset
                 .original()
                 .for_lookup(0, super::FontsetLookupPurpose::Rendering)?;
             Some((spec, entry.rendering().clone()))
+        })
+        .collect()
+}
+
+fn repertory_charsets_view(entries: &SharedFontsetEntries) -> Vec<Option<SymId>> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .original()
+                .for_lookup(0, super::FontsetLookupPurpose::Rendering)?;
+            Some(entry_repertory_charset(entry.original()))
         })
         .collect()
 }

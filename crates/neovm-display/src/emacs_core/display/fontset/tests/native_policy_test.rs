@@ -1037,7 +1037,7 @@ fn repertory_without_charset_text_property_does_not_override_ascii_matched_unico
     // With an explicit `charset` text property (`iso-8859-1`), GNU
     // `fontset_find_font` (`src/fontset.c:573-592, 984-1003`) DOES promote the
     // matching repertory entry ahead of the ASCII-matched iso10646-1 entry.
-    let (promoted_specific, _) = data.rendering_groups_for_char_matching_charset(
+    let (promoted_specific, _, _) = data.rendering_groups_for_char_matching_charset(
         'é' as u32,
         Some(intern("iso-8859-1")),
         &|spec| stored_spec_matches_ascii_font(spec, &probe),
@@ -1096,5 +1096,19 @@ fn preferred_charset_from_property_validates_charset_and_remaps_via_alist() {
         preferred_charset_from_property(&eval, Value::fixnum(42)),
         None,
         "non-symbol property must yield None"
+    );
+
+    // GNU `assq_no_quit` stops at the first matching key: if that first
+    // entry's cdr is not a valid charset, the original charset is kept even
+    // when a later duplicate key maps to a valid charset.
+    let dup_alist = Value::list(vec![
+        Value::cons(Value::symbol("ascii"), Value::NIL),
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+    ]);
+    eval.set_variable("font-encoding-charset-alist", dup_alist);
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("ascii")),
+        Some(intern("ascii")),
+        "duplicate alist key after an invalid first match must not be used"
     );
 }

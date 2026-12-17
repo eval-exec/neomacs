@@ -1468,7 +1468,10 @@ impl FontResolver {
             size,
             fontset_generation: generation,
         };
-        let stages = crate::font::realized_fontset::FontsetStagePlan::from_stored_groups(groups);
+        let stages = crate::font::realized_fontset::FontsetStagePlan::from_stored_groups(
+            groups,
+            preferred_charset,
+        );
         let resolution = self.resolve_realized_fontset_stages(
             &realized_key,
             &base_order_key,

@@ -34,8 +34,9 @@ use crate::font_backend::{
 use neovm_core::emacs_core::fontset::{
     CapturedFontsetStageGroups, FontSpecEntry, FontsetRenderingEntry, FontsetRenderingGroups,
     FontsetRenderingSpec, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfSpec,
-    native_font_name,
+    native_font_name, repertory_charset_matches,
 };
+use neovm_core::emacs_core::intern::SymId;
 use neovm_core::face::{FontSlant, FontWidth};
 use rustc_hash::FxHashMap as HashMap;
 use std::sync::{Arc, Mutex};
@@ -263,6 +264,10 @@ pub(crate) struct FontsetStageFont {
     pub(crate) promotion_entry: FontSpecEntry,
     /// Non-lossy rendering spec used for `RealizedFontDefKey` and native discovery.
     pub(crate) spec: FontsetRenderingSpec,
+    /// Lightweight `FontRepertory::Charset` symbol from the unstripped fontset
+    /// definition (populated for fallback groups so explicit `preferred_charset`
+    /// promotion can run AFTER restoring stored fallback order).
+    pub(crate) repertory_charset: Option<SymId>,
 }
 
 /// One entry in a 4-stage fontset resolution plan, shared verbatim by both
@@ -274,24 +279,27 @@ pub(crate) enum FontsetStageEntry {
 }
 
 impl FontsetStageEntry {
-    pub(crate) fn from_stored(entry: FontSpecEntry) -> Self {
+    pub(crate) fn from_stored(entry: FontSpecEntry, repertory_charset: Option<SymId>) -> Self {
         match entry {
             FontSpecEntry::ExplicitNone => Self::ExplicitNone,
             FontSpecEntry::Font(ref spec) => Self::Font(Box::new(FontsetStageFont {
                 spec: rendering_spec_from_stored(spec),
                 promotion_entry: entry,
+                repertory_charset,
             })),
         }
     }
 
     pub(crate) fn from_captured(
         (promotion_entry, rendering): (FontSpecEntry, FontsetRenderingEntry),
+        repertory_charset: Option<SymId>,
     ) -> Self {
         match rendering {
             FontsetRenderingEntry::ExplicitNone => Self::ExplicitNone,
             FontsetRenderingEntry::Font(spec) => Self::Font(Box::new(FontsetStageFont {
                 promotion_entry,
                 spec,
+                repertory_charset,
             })),
         }
     }
@@ -313,62 +321,90 @@ pub(crate) struct FontsetStagePlan {
     pub(crate) base_fallback: Vec<FontsetStageEntry>,
     pub(crate) default_fallback: Vec<FontsetStageEntry>,
     pub(crate) has_separate_default: bool,
+    pub(crate) preferred_charset: Option<SymId>,
 }
 
 impl FontsetStagePlan {
-    pub(crate) fn from_stored_groups(groups: FontsetRenderingGroups<FontSpecEntry>) -> Self {
+    pub(crate) fn from_stored_groups(
+        groups: FontsetRenderingGroups<FontSpecEntry>,
+        preferred_charset: Option<SymId>,
+    ) -> Self {
+        let base_reps = groups.base_fallback_repertories;
+        let default_reps = groups.default_fallback_repertories;
         Self {
             base_specific: groups
                 .base_specific
                 .into_iter()
-                .map(FontsetStageEntry::from_stored)
+                .map(|entry| FontsetStageEntry::from_stored(entry, None))
                 .collect(),
             base_specific_range: groups.base_specific_range,
             default_specific: groups
                 .default_specific
                 .into_iter()
-                .map(FontsetStageEntry::from_stored)
+                .map(|entry| FontsetStageEntry::from_stored(entry, None))
                 .collect(),
             default_specific_range: groups.default_specific_range,
             base_fallback: groups
                 .base_fallback
                 .into_iter()
-                .map(FontsetStageEntry::from_stored)
+                .enumerate()
+                .map(|(idx, entry)| {
+                    FontsetStageEntry::from_stored(entry, base_reps.get(idx).copied().flatten())
+                })
                 .collect(),
             default_fallback: groups
                 .default_fallback
                 .into_iter()
-                .map(FontsetStageEntry::from_stored)
+                .enumerate()
+                .map(|(idx, entry)| {
+                    FontsetStageEntry::from_stored(entry, default_reps.get(idx).copied().flatten())
+                })
                 .collect(),
             has_separate_default: groups.has_separate_default,
+            preferred_charset,
         }
     }
 
-    pub(crate) fn from_captured_groups(groups: CapturedFontsetStageGroups) -> Self {
+    pub(crate) fn from_captured_groups(
+        groups: CapturedFontsetStageGroups,
+        preferred_charset: Option<SymId>,
+    ) -> Self {
+        let base_reps = groups.base_fallback_repertories;
+        let default_reps = groups.default_fallback_repertories;
         Self {
             base_specific: groups
                 .base_specific
                 .into_iter()
-                .map(FontsetStageEntry::from_captured)
+                .map(|entry| FontsetStageEntry::from_captured(entry, None))
                 .collect(),
             base_specific_range: groups.base_specific_range,
             default_specific: groups
                 .default_specific
                 .into_iter()
-                .map(FontsetStageEntry::from_captured)
+                .map(|entry| FontsetStageEntry::from_captured(entry, None))
                 .collect(),
             default_specific_range: groups.default_specific_range,
             base_fallback: groups
                 .base_fallback
                 .into_iter()
-                .map(FontsetStageEntry::from_captured)
+                .enumerate()
+                .map(|(idx, entry)| {
+                    FontsetStageEntry::from_captured(entry, base_reps.get(idx).copied().flatten())
+                })
                 .collect(),
             default_fallback: groups
                 .default_fallback
                 .into_iter()
-                .map(FontsetStageEntry::from_captured)
+                .enumerate()
+                .map(|(idx, entry)| {
+                    FontsetStageEntry::from_captured(
+                        entry,
+                        default_reps.get(idx).copied().flatten(),
+                    )
+                })
                 .collect(),
             has_separate_default: groups.has_separate_default,
+            preferred_charset,
         }
     }
 }
@@ -394,10 +430,14 @@ fn rendering_spec_from_stored(spec: &StoredFontSpec) -> FontsetRenderingSpec {
 }
 
 /// Apply `order_fallback_group` while keeping each stage entry's pre-resolved
-/// [`FontsetRenderingSpec`] paired with its [`FontSpecEntry`] promotion key.
+/// [`FontsetRenderingSpec`] paired with its [`FontSpecEntry`] promotion key,
+/// then apply explicit `preferred_charset` repertory promotion AFTER restoring
+/// stored fallback order (matching GNU `src/fontset.c:573-616` without mutating
+/// stored fallback promotion state).
 fn order_stage_fallback_entries(
     order_key: &FallbackOrderKey,
     entries: Vec<FontsetStageEntry>,
+    preferred_charset: Option<SymId>,
 ) -> Vec<FontsetStageEntry> {
     let base: Vec<FontSpecEntry> = entries
         .iter()
@@ -405,7 +445,7 @@ fn order_stage_fallback_entries(
         .collect();
     let ordered_keys = order_fallback_group(order_key, base);
     let mut pool: Vec<Option<FontsetStageEntry>> = entries.into_iter().map(Some).collect();
-    ordered_keys
+    let mut ordered: Vec<FontsetStageEntry> = ordered_keys
         .into_iter()
         .filter_map(|wanted| {
             let index = pool.iter().position(|slot| {
@@ -414,7 +454,23 @@ fn order_stage_fallback_entries(
             })?;
             pool[index].take()
         })
-        .collect()
+        .collect();
+    if let Some(target) = preferred_charset
+        && let Some(index) = ordered
+            .iter()
+            .take_while(|entry| !matches!(entry, FontsetStageEntry::ExplicitNone))
+            .position(|entry| match entry {
+                FontsetStageEntry::Font(font) => font
+                    .repertory_charset
+                    .is_some_and(|repertory| repertory_charset_matches(repertory, target)),
+                FontsetStageEntry::ExplicitNone => false,
+            })
+        && index > 0
+    {
+        let matched = ordered.remove(index);
+        ordered.insert(0, matched);
+    }
+    ordered
 }
 
 fn empty_rendering_spec() -> FontsetRenderingSpec {
@@ -515,7 +571,11 @@ impl FontResolver {
 
         // Stage 3: base fontset's fallback group (skipped if stage 1 hit nil).
         if base_allows_fallback {
-            let ordered = order_stage_fallback_entries(base_order_key, stages.base_fallback);
+            let ordered = order_stage_fallback_entries(
+                base_order_key,
+                stages.base_fallback,
+                stages.preferred_charset,
+            );
             for entry in ordered {
                 match entry {
                     FontsetStageEntry::ExplicitNone => {
@@ -526,6 +586,7 @@ impl FontResolver {
                         let FontsetStageFont {
                             promotion_entry,
                             spec,
+                            ..
                         } = *stage_font;
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
@@ -567,7 +628,11 @@ impl FontResolver {
                 default_fallback: true,
                 ..base_order_key.clone()
             };
-            let ordered = order_stage_fallback_entries(&default_order_key, stages.default_fallback);
+            let ordered = order_stage_fallback_entries(
+                &default_order_key,
+                stages.default_fallback,
+                stages.preferred_charset,
+            );
             for entry in ordered {
                 match entry {
                     FontsetStageEntry::ExplicitNone => {
@@ -578,6 +643,7 @@ impl FontResolver {
                         let FontsetStageFont {
                             promotion_entry,
                             spec,
+                            ..
                         } = *stage_font;
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,

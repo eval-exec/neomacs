@@ -4547,3 +4547,119 @@ fn resolve_character_with_preferred_charset_promotes_matching_repertory_and_cach
         .expect("plain font again");
     assert_eq!(plain_again.family(), "FaceMono");
 }
+
+#[test]
+fn resolve_character_with_preferred_charset_overrides_warm_fallback_order() {
+    struct FallbackCharsetBackend;
+
+    impl FontBackend for FallbackCharsetBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FallbackA").expect("family"),
+                FontFamilyName::new("FallbackB").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match &query.scope {
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackA" => {
+                    vec![make("FallbackA", "/fonts/FallbackA.ttf")]
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackB" => {
+                    vec![make("FallbackB", "/fonts/FallbackB.ttf")]
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(
+                (matched.file_path(), ch),
+                (Some("/fonts/FallbackA.ttf"), 'é') | (Some("/fonts/FallbackB.ttf"), 'é')
+            )
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Configure fallback entries [FallbackA (iso10646-1), FallbackB (iso8859-1)]
+    // with no specific range for 'é' so resolution runs through the fallback
+    // group (`order_stage_fallback_entries`).
+    let _eval = hold_fontset(
+        r#"(let ((font-encoding-alist
+                  '(("iso8859-1" . iso-8859-1)
+                    ("iso10646-1" . unicode-bmp))))
+             (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1"))
+             (set-fontset-font t nil
+                               (font-spec :family "FallbackB" :registry "iso8859-1")
+                               nil 'append))"#,
+    );
+    let resolver = FontResolver::new(Box::new(FallbackCharsetBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 88,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // Warm the stored fallback order with a plain lookup: FallbackA wins and
+    // stores [FallbackA, FallbackB] in FallbackOrder.
+    let plain = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("warm plain fallback");
+    assert_eq!(plain.family(), "FallbackA");
+
+    // A subsequent annotated lookup with `preferred_charset = Some(iso-8859-1)`
+    // must apply repertory preference AFTER restoring stored fallback order and
+    // select FallbackB instead of being overridden by stored [FallbackA, FallbackB].
+    let annotated = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("annotated fallback");
+    assert_eq!(
+        annotated.family(),
+        "FallbackB",
+        "explicit preferred_charset must take effect after stored fallback ordering"
+    );
+}

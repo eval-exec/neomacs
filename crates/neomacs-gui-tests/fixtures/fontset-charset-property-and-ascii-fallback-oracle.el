@@ -42,6 +42,18 @@
         (overlay-put ov-high 'charset 'iso-8859-5)
         (overlay-put ov-high 'priority 10))
       (insert (propertize "Д" 'charset 'not-a-valid-charset))           ; pos 5: invalid charset
+      (insert "Д")                                                      ; pos 6: cons-priority overlay
+      (let ((ov-int (make-overlay 6 7))
+            (ov-cons (make-overlay 6 7)))
+        (overlay-put ov-int 'charset 'utf-8)
+        (overlay-put ov-int 'priority 10)
+        (overlay-put ov-cons 'charset 'iso-8859-5)
+        (overlay-put ov-cons 'priority '(20 . 0)))
+      (put 'followups-iso5-cat 'charset 'iso-8859-5)
+      (insert (propertize "Д" 'category 'followups-iso5-cat))           ; pos 7: category text prop
+      (insert "Д")                                                      ; pos 8: category overlay
+      (let ((ov-cat (make-overlay 8 9)))
+        (overlay-put ov-cat 'category 'followups-iso5-cat))
       (goto-char (point-min))
       (redisplay t)
 
@@ -49,7 +61,10 @@
                       (2 . "BUF-ISO8859-5")
                       (3 . "BUF-ALIST-MAP")
                       (4 . "BUF-OVERLAY")
-                      (5 . "BUF-INVALID")))
+                      (5 . "BUF-INVALID")
+                      (6 . "BUF-CONS-PRIO-OVERLAY")
+                      (7 . "BUF-CAT-TEXTPROP")
+                      (8 . "BUF-CAT-OVERLAY")))
         (let ((pos (car case))
               (label (cdr case)))
           (push (format "CHARSET %s font-at=[%s] internal=[%s]"
@@ -61,6 +76,7 @@
       (let ((s-plain "Д")
             (s-iso (propertize "Д" 'charset 'iso-8859-5))
             (s-alist (propertize "Д" 'charset 'cyrillic-iso8859-5))
+            (s-cat (propertize "Д" 'category 'followups-iso5-cat))
             (s-invalid (propertize "Д" 'charset 'not-a-valid-charset)))
         (push (format "CHARSET STR-PLAIN font-at=[%s]"
                       (followups--font-desc (font-at 0 nil s-plain)))
@@ -70,6 +86,9 @@
               lines)
         (push (format "CHARSET STR-ALIST-MAP font-at=[%s]"
                       (followups--font-desc (font-at 0 nil s-alist)))
+              lines)
+        (push (format "CHARSET STR-CAT font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-cat)))
               lines)
         (push (format "CHARSET STR-INVALID font-at=[%s]"
                       (followups--font-desc (font-at 0 nil s-invalid)))

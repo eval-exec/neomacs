@@ -186,8 +186,12 @@ fn fontset_charset_property_and_ascii_fallback_match_gnu_31_1() {
         "CHARSET BUF-ISO8859-5 ",
         "CHARSET BUF-ALIST-MAP ",
         "CHARSET BUF-OVERLAY ",
+        "CHARSET BUF-CONS-PRIO-OVERLAY ",
+        "CHARSET BUF-CAT-TEXTPROP ",
+        "CHARSET BUF-CAT-OVERLAY ",
         "CHARSET STR-ISO8859-5 ",
         "CHARSET STR-ALIST-MAP ",
+        "CHARSET STR-CAT ",
     ] {
         let line = find_line(promoted);
         assert!(

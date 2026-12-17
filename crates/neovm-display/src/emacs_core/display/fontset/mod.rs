@@ -27,7 +27,8 @@ pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
     FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec,
-    capture_default_fontset_chain, capture_fontset_chain, native_font_name,
+    capture_default_fontset_chain, capture_fontset_chain, entry_matches_preferred_charset,
+    entry_repertory_charset, native_font_name, repertory_charset_matches,
     stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
@@ -336,10 +337,10 @@ impl FontsetRegistry {
         if let Some(base_name) = self.resolve_rendering_base(fontset)
             && let Some(base_data) = self.fontsets.get(&base_name)
         {
-            let (base_specific, base_fallback) = base_data
+            let (base_specific, base_fallback, base_fallback_repertories) = base_data
                 .rendering_groups_for_char_matching_charset(code, preferred_charset, matches);
             let base_specific_range = base_data.specific_range_bounds(code);
-            let (default_specific, default_fallback) = default_data
+            let (default_specific, default_fallback, default_fallback_repertories) = default_data
                 .map(|data| {
                     data.rendering_groups_for_char_matching_charset(
                         code,
@@ -356,11 +357,13 @@ impl FontsetRegistry {
                 default_specific,
                 default_specific_range,
                 base_fallback,
+                base_fallback_repertories,
                 default_fallback,
+                default_fallback_repertories,
                 has_separate_default: true,
             };
         }
-        let (base_specific, base_fallback) = default_data
+        let (base_specific, base_fallback, base_fallback_repertories) = default_data
             .map(|data| {
                 data.rendering_groups_for_char_matching_charset(code, preferred_charset, matches)
             })
@@ -372,7 +375,9 @@ impl FontsetRegistry {
             default_specific: Vec::new(),
             default_specific_range: None,
             base_fallback,
+            base_fallback_repertories,
             default_fallback: Vec::new(),
+            default_fallback_repertories: Vec::new(),
             has_separate_default: false,
         }
     }
@@ -492,7 +497,9 @@ impl FontsetData {
         code: u32,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
-        self.rendering_groups_for_char_matching_charset(code, None, matches)
+        let (specific, fallback, _) =
+            self.rendering_groups_for_char_matching_charset(code, None, matches);
+        (specific, fallback)
     }
 
     fn rendering_groups_for_char_matching_charset(
@@ -500,7 +507,7 @@ impl FontsetData {
         code: u32,
         preferred_charset: Option<SymId>,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
-    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>, Vec<Option<SymId>>) {
         let specific = self
             .find_range(code)
             .map(|range| {
@@ -510,18 +517,27 @@ impl FontsetData {
                     .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
+        // Fallback groups keep their pure charset-priority order here so
+        // `order_fallback_group` never pollutes stored fallback promotion state
+        // with a per-lookup `charset` text property; explicit `preferred_charset`
+        // preference is applied AFTER restoring stored fallback order (GNU
+        // `src/fontset.c:573-616`), using the lightweight `repertory` charset
+        // symbols captured alongside each fallback entry before `for_rendering`
+        // strips definition metadata.
         let fallback = self
             .fallback
             .as_ref()
-            .map(|entries| {
-                entries
-                    .in_charset_order_matching(matches)
-                    .with_preferred_charset(preferred_charset)
-            })
+            .map(|entries| entries.in_charset_order_matching(matches))
             .unwrap_or_default();
+        let fallback_repertories = fallback
+            .as_slice()
+            .iter()
+            .map(|entry| entry_repertory_charset(entry.original()))
+            .collect();
         (
             lookup_group(&specific, code, FontsetLookupPurpose::Rendering),
             lookup_group(&fallback, code, FontsetLookupPurpose::Rendering),
+            fallback_repertories,
         )
     }
 
@@ -1299,7 +1315,9 @@ pub struct FontsetRenderingGroups<T = FontSpecEntry> {
     pub default_specific: Vec<T>,
     pub default_specific_range: Option<(u32, u32)>,
     pub base_fallback: Vec<T>,
+    pub base_fallback_repertories: Vec<Option<SymId>>,
     pub default_fallback: Vec<T>,
+    pub default_fallback_repertories: Vec<Option<SymId>>,
     pub has_separate_default: bool,
 }
 
@@ -1311,7 +1329,9 @@ impl<T> Default for FontsetRenderingGroups<T> {
             default_specific: Vec::new(),
             default_specific_range: None,
             base_fallback: Vec::new(),
+            base_fallback_repertories: Vec::new(),
             default_fallback: Vec::new(),
+            default_fallback_repertories: Vec::new(),
             has_separate_default: false,
         }
     }
@@ -1378,12 +1398,14 @@ pub fn preferred_charset_from_property(
     let mut cursor = alist;
     while cursor.is_cons() {
         let entry = cursor.cons_car();
-        if entry.is_cons()
-            && entry.cons_car().as_bare_symbol_id() == Some(charset)
-            && let Some(mapped) = entry.cons_cdr().as_bare_symbol_id()
-            && charset_exists(resolve_sym(mapped))
-        {
-            charset = mapped;
+        // Match GNU `assq_no_quit (charset, Vfont_encoding_charset_alist)`:
+        // stop at the first entry whose key matches and validate only its cdr.
+        if entry.is_cons() && entry.cons_car().as_bare_symbol_id() == Some(charset) {
+            if let Some(mapped) = entry.cons_cdr().as_bare_symbol_id()
+                && charset_exists(resolve_sym(mapped))
+            {
+                charset = mapped;
+            }
             break;
         }
         cursor = cursor.cons_cdr();
