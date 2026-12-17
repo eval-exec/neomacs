@@ -601,11 +601,16 @@ struct CategoryCaptureWalkState<'a> {
     obarray: &'a Obarray,
     plists: FxHashMap<SymId, Value>,
     /// Shallowest `depth` at which a category's nested string-bearing plist
-    /// entries were already expanded (with non-zero budget). Recording this
-    /// separately from `plists` ensures a category first stored at the depth
-    /// limit or after budget exhaustion is still expanded if reached later on
-    /// a shallower path or in a fresh root walk.
-    expanded_category_depth: FxHashMap<SymId, usize>,
+    /// entries were expanded during a root walk that finished with budget
+    /// remaining. Persisted across root walks so repeated overlays sharing a
+    /// category do not re-walk its plist, while incomplete expansions from a
+    /// budget-exhausted root walk are never retained.
+    completed_category_depth: FxHashMap<SymId, usize>,
+    /// Shallowest `depth` at which a category has been entered during the
+    /// current root walk. Provides cycle protection and intra-walk dedup, and
+    /// is promoted to `completed_category_depth` only if the root walk finishes
+    /// without exhausting `budget`.
+    walk_category_depth: FxHashMap<SymId, usize>,
     display_props: Vec<Value>,
     budget: usize,
     /// Maps each visited string/cons/vector `Value::bits()` to the shallowest
@@ -619,7 +624,8 @@ impl<'a> CategoryCaptureWalkState<'a> {
         Self {
             obarray,
             plists: FxHashMap::default(),
-            expanded_category_depth: FxHashMap::default(),
+            completed_category_depth: FxHashMap::default(),
+            walk_category_depth: FxHashMap::default(),
             display_props,
             budget: MAX_STRING_CATEGORY_CAPTURE_NODES,
             visited_containers: FxHashMap::default(),
@@ -629,6 +635,26 @@ impl<'a> CategoryCaptureWalkState<'a> {
     fn reset_value_walk(&mut self) {
         self.budget = MAX_STRING_CATEGORY_CAPTURE_NODES;
         self.visited_containers.clear();
+        self.walk_category_depth.clear();
+    }
+
+    fn commit_completed_categories(&mut self) {
+        if self.budget == 0 {
+            self.walk_category_depth.clear();
+            return;
+        }
+        for (category_id, depth) in self.walk_category_depth.drain() {
+            self.completed_category_depth
+                .entry(category_id)
+                .and_modify(|prev| *prev = (*prev).min(depth))
+                .or_insert(depth);
+        }
+    }
+
+    fn remember_root_category_symbol(&mut self, category: Value) {
+        self.reset_value_walk();
+        self.remember_category_symbol(category, 0);
+        self.commit_completed_categories();
     }
 
     fn remember_category_symbol(&mut self, category: Value, depth: usize) {
@@ -644,13 +670,17 @@ impl<'a> CategoryCaptureWalkState<'a> {
             return;
         }
         if self
-            .expanded_category_depth
+            .completed_category_depth
             .get(&category_id)
             .is_some_and(|&prev_depth| prev_depth <= depth)
+            || self
+                .walk_category_depth
+                .get(&category_id)
+                .is_some_and(|&prev_depth| prev_depth <= depth)
         {
             return;
         }
-        self.expanded_category_depth.insert(category_id, depth);
+        self.walk_category_depth.insert(category_id, depth);
         for prop in [
             Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
             Value::symbol(&crate::fixed_symbols::AFTER_STRING),
@@ -670,6 +700,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
     fn remember_categories_in_root_value(&mut self, value: Value) {
         self.reset_value_walk();
         self.remember_categories_in_value(value, 0);
+        self.commit_completed_categories();
     }
 
     fn remember_categories_in_value(&mut self, value: Value, depth: usize) {
@@ -871,8 +902,7 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
             if let Some(category) =
                 buffer.text_props_get_property_at_char_pos(pos, category_property)
             {
-                walk.reset_value_walk();
-                walk.remember_category_symbol(category, 0);
+                walk.remember_root_category_symbol(category);
             }
             // This indexed run guarantees constant syntax-table AND category
             // values. A generic single-property walk also reads every unrelated
@@ -955,8 +985,7 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         if overlays_have_category
             && let Some(category) = overlays.overlay_get_named(overlay, category_property)
         {
-            walk.reset_value_walk();
-            walk.remember_category_symbol(category, 0);
+            walk.remember_root_category_symbol(category);
         }
         if overlays_have_strings {
             for &prop in &overlay_string_props {
@@ -1538,6 +1567,52 @@ mod category_capture_tests {
         assert!(
             captured.contains_key(&Value::symbol("tail-cat").as_bare_symbol_id().unwrap()),
             "sibling category run in the same string must still be recorded after an earlier category exhausts the expansion budget"
+        );
+    }
+
+    #[test]
+    fn category_capture_reexpands_incomplete_category_at_same_depth_with_fresh_budget() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn
+              ;; 1. In a buffer `display` string, `heavy-cat` consumes almost the
+              ;; entire 2048-node budget (~1952 nodes), leaving ~96 nodes.
+              (let ((heavy (make-vector 30 0))
+                    (i 0))
+                (while (< i 30)
+                  (aset heavy i (make-vector 64 0))
+                  (setq i (1+ i)))
+                (put 'heavy-cat 'before-string heavy))
+
+              ;; 2. `outer-cat` is reached at depth 1 in the same string: its own
+              ;; `before-string` (2x64 = 131 nodes) exhausts the remaining budget
+              ;; before its `display` string (`inner-cat`) is scanned.
+              (put 'inner-cat 'face 'bold)
+              (let ((medium (make-vector 2 0)))
+                (aset medium 0 (make-vector 64 0))
+                (aset medium 1 (make-vector 64 0))
+                (put 'outer-cat 'before-string medium))
+              (put 'outer-cat 'display (propertize "X" 'category 'inner-cat))
+
+              (insert "ab")
+              (put-text-property 1 2 'display
+                                 (concat (propertize "a" 'category 'heavy-cat)
+                                         (propertize "b" 'category 'outer-cat)))
+
+              ;; 3. A later overlay `before-string` reaches `outer-cat` at the
+              ;; SAME depth (1) with a fresh root budget. Because the earlier
+              ;; expansion was cut short by budget exhaustion, this fresh root
+              ;; must revisit `outer-cat` and capture `inner-cat`.
+              (overlay-put (make-overlay 2 3) 'before-string
+                           (propertize "c" 'category 'outer-cat)))"#,
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let captured = capture_layout_category_symbol_plists(buffer, eval.obarray());
+        assert!(
+            captured.contains_key(&Value::symbol("inner-cat").as_bare_symbol_id().unwrap()),
+            "category whose earlier expansion exhausted the per-root budget must be revisited at the same depth on a later root with a fresh budget"
         );
     }
 }
