@@ -5179,6 +5179,39 @@ fn self_insert_command_non_character_second_arg_beeps() {
 }
 
 #[test]
+fn self_insert_command_zero_gc_allocations_and_large_repeat_change_hooks() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+    let results = eval_all_with(
+        &mut ev,
+        r#"(progn
+             (garbage-collect)
+             (let ((gc0 gcs-done)
+                   (hook-calls 0)
+                   (bc 0)
+                   (ac 0))
+               (list
+                (with-temp-buffer
+                  (setq buffer-undo-list t)
+                  (let ((last-command-event ?a)
+                        (post-self-insert-hook nil)
+                        (i 0))
+                    (while (< i 50000)
+                      (self-insert-command 1)
+                      (setq i (1+ i))))
+                  (list (buffer-size) (- gcs-done gc0)))
+                (with-temp-buffer
+                  (let ((last-command-event ?z)
+                        (post-self-insert-hook (list (lambda () (setq hook-calls (1+ hook-calls)))))
+                        (before-change-functions (list (lambda (_a _b) (setq bc (1+ bc)))))
+                        (after-change-functions (list (lambda (_a _b _l) (setq ac (1+ ac))))))
+                    (self-insert-command 5000)
+                    (list (buffer-size) hook-calls bc ac))))))"#,
+    );
+    assert_eq!(results[0], "OK ((50000 0) (5000 1 1 1))");
+}
+
+#[test]
 fn command_execute_self_insert_uses_last_command_event_when_available() {
     crate::test_utils::init_test_tracing();
     let mut ev = gnu_simple_command_execute_eval();
@@ -7395,5 +7428,61 @@ fn shared_state_interactive_reads_honour_inhibit_interaction() {
     assert_eq!(
         crate::emacs_core::print::print_value(&unread),
         "(97 (mouse-1))"
+    );
+}
+
+#[test]
+fn insert_byte_preserves_raw_byte_identity_across_unibyte_to_multibyte_hook_switch() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let res = ev
+        .eval_str(
+            r#"(let ((mb (get-buffer-create " *mb-insert-byte*"))
+                     (ub (get-buffer-create " *ub-insert-byte*")))
+                 (unwind-protect
+                     (list
+                      ;; Unchanged unibyte buffer receives single byte 0xE9.
+                      (progn
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (erase-buffer)
+                        (insert-byte 233 1)
+                        (list enable-multibyte-characters (buffer-size) (char-after 1)))
+                      ;; Hook switching unibyte -> multibyte preserves raw-byte identity.
+                      (progn
+                        (set-buffer mb)
+                        (erase-buffer)
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert-byte 233 1)))
+                      (progn
+                        (set-buffer mb)
+                        (list enable-multibyte-characters
+                              (buffer-size)
+                              (char-after 1)
+                              (= (char-after 1) (unibyte-char-to-multibyte 233))))
+                      ;; Hook switching unibyte -> multibyte during insert-char / insert
+                      ;; preserves the byte already encoded for the initial unibyte buffer
+                      ;; (#x4e2d -> low byte 0x2d == ?-, NOT ?中).
+                      (progn
+                        (set-buffer mb)
+                        (erase-buffer)
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert-char #x4e2d 1))
+                        (set-buffer ub)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert #x4e2d))
+                        (set-buffer mb)
+                        (buffer-string)))
+                   (kill-buffer mb)
+                   (kill-buffer ub)))"#,
+        )
+        .expect("insert-byte hook switch should evaluate");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res),
+        "((nil 1 233) nil (t 1 4194281 t) \"--\")"
     );
 }

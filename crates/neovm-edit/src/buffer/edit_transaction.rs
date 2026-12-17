@@ -1698,6 +1698,32 @@ impl InsertTextPlan {
         )
     }
 
+    /// Build a plan for plain `bytes` whose character length `char_len` is
+    /// already known in the target buffer's multibyte mode, avoiding both a
+    /// temporary `LispString` allocation and a redundant character recount.
+    pub(in crate::buffer) fn for_measured_bytes(
+        bytes: &[u8],
+        char_len: CharLen,
+        multibyte: bool,
+        anchor: TextPositionAnchor,
+        marker_placement: InsertMarkerPlacement,
+        marker_adjustment: InsertMarkerAdjustment,
+    ) -> Self {
+        let extent = TextExtent::new(char_len, EmacsByteLen::new(bytes.len()));
+        debug_assert_eq!(
+            extent,
+            TextExtent::from_emacs_bytes(bytes, multibyte),
+            "caller-supplied char_len must describe bytes in target buffer mode"
+        );
+        Self::for_extent(
+            extent,
+            TextPropertyTable::new(),
+            anchor,
+            marker_placement,
+            marker_adjustment,
+        )
+    }
+
     /// Measure an insertion of `text`'s own payload, which the caller hands
     /// separately to [`Buffer::execute_insert_text_plan`].
     ///

@@ -3419,13 +3419,15 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "insert-and-inherit",
-        NativeFn::ContextVec(|ctx, args| builtin_insert_and_inherit(ctx, args)),
+        NativeFn::ContextSlice(|ctx, args| builtin_insert_and_inherit_slice(ctx, args)),
         SubrArity::new(0, None),
     ))
     .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "insert-before-markers-and-inherit",
-        NativeFn::ContextVec(|ctx, args| builtin_insert_before_markers_and_inherit(ctx, args)),
+        NativeFn::ContextSlice(|ctx, args| {
+            builtin_insert_before_markers_and_inherit_slice(ctx, args)
+        }),
         SubrArity::new(0, None),
     ))
     .requires_eval_state(),
@@ -3440,9 +3442,8 @@ crate::emacs_core::subr::define_subrs! {
     .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "insert-char",
-        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_insert_char(ctx, args)
+        |ctx, char_arg, count_arg, inherit_arg| {
+            builtin_insert_char_3(ctx, char_arg, count_arg, inherit_arg)
         },
         FixedMin3::One,
     ))
@@ -4155,7 +4156,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "insert-before-markers",
-        NativeFn::ContextVec(|ctx, args| builtin_insert_before_markers(ctx, args)),
+        NativeFn::ContextSlice(|ctx, args| builtin_insert_before_markers_slice(ctx, args)),
         SubrArity::new(0, None),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
