@@ -430,7 +430,9 @@ fn rendering_spec_from_stored(spec: &StoredFontSpec) -> FontsetRenderingSpec {
 }
 
 /// Apply `order_fallback_group` while keeping each stage entry's pre-resolved
-/// [`FontsetRenderingSpec`] paired with its [`FontSpecEntry`] promotion key,
+/// [`FontsetRenderingSpec`] paired with its [`FontSpecEntry`] promotion key
+/// (retaining repertory-distinct entries on the same side of any `ExplicitNone`
+/// sentinel so deduplicating stripped keys never drops a matching repertory),
 /// then apply explicit `preferred_charset` repertory promotion AFTER restoring
 /// stored fallback order (matching GNU `src/fontset.c:573-616` without mutating
 /// stored fallback promotion state).
@@ -444,17 +446,56 @@ fn order_stage_fallback_entries(
         .map(FontsetStageEntry::as_promotion_entry)
         .collect();
     let ordered_keys = order_fallback_group(order_key, base);
+    let first_explicit_none = entries
+        .iter()
+        .position(|entry| matches!(entry, FontsetStageEntry::ExplicitNone))
+        .unwrap_or(entries.len());
     let mut pool: Vec<Option<FontsetStageEntry>> = entries.into_iter().map(Some).collect();
-    let mut ordered: Vec<FontsetStageEntry> = ordered_keys
-        .into_iter()
-        .filter_map(|wanted| {
-            let index = pool.iter().position(|slot| {
-                slot.as_ref()
-                    .is_some_and(|candidate| candidate.as_promotion_entry() == wanted)
-            })?;
-            pool[index].take()
-        })
-        .collect();
+    let mut ordered = Vec::with_capacity(pool.len());
+    for wanted in ordered_keys {
+        let Some(first_idx) = pool.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|candidate| candidate.as_promotion_entry() == wanted)
+        }) else {
+            continue;
+        };
+        let first_before_none = first_idx < first_explicit_none;
+        let Some(first_entry) = pool[first_idx].take() else {
+            continue;
+        };
+        let mut seen_repertories: Vec<Option<SymId>> = match &first_entry {
+            FontsetStageEntry::Font(font) => vec![font.repertory_charset],
+            FontsetStageEntry::ExplicitNone => Vec::new(),
+        };
+        ordered.push(first_entry);
+        if matches!(wanted, FontSpecEntry::ExplicitNone) {
+            continue;
+        }
+        // Retain additional entries with the same stripped rendering key on the
+        // same side of `ExplicitNone` whenever they carry a distinct repertory
+        // charset so `preferred_charset` matching below still sees them.
+        for (idx, slot) in pool.iter_mut().enumerate().skip(first_idx + 1) {
+            if (idx < first_explicit_none) != first_before_none {
+                continue;
+            }
+            let distinct_repertory = match slot.as_ref() {
+                Some(FontsetStageEntry::Font(font))
+                    if font.promotion_entry == wanted
+                        && font.repertory_charset.is_some()
+                        && !seen_repertories.contains(&font.repertory_charset) =>
+                {
+                    Some(font.repertory_charset)
+                }
+                _ => None,
+            };
+            if let Some(rep) = distinct_repertory {
+                seen_repertories.push(rep);
+                if let Some(entry) = slot.take() {
+                    ordered.push(entry);
+                }
+            }
+        }
+    }
     if let Some(target) = preferred_charset
         && let Some(index) = ordered
             .iter()
