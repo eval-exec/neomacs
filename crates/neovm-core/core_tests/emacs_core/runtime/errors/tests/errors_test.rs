@@ -1149,3 +1149,42 @@ fn error_message_string_keeps_properties_only_for_a_lone_error_string() {
         r#"OK ((#("SYM" 0 3 (p 1)) (p 1)) ("SYM" nil) ("SYM: \"extra\"" nil) ("SYM: more" nil))"#
     );
 }
+
+/// Issue #1012: GNU `unwind_to_catch` interleaves popping each handler with
+/// `unbind_to (handler->pdlcount)`, so a cleanup's nonlocal exit during the
+/// same bytecode frame still sees every enclosing catch/condition-case
+/// handler. Before the fix the compiled function signaled
+/// `(no-catch rescue cleanup-rescued)` while interpreted evaluation worked.
+#[test]
+fn byte_compiled_unwind_protect_cleanup_nonlocal_exit_sees_enclosing_handlers() {
+    crate::test_utils::init_test_tracing();
+    let results = bootstrap_eval_all(
+        r#"(progn
+              (defun neovm--issue1012-repro ()
+                (list
+                 (catch 'outer
+                   (catch 'inner
+                     (unwind-protect
+                         (throw 'inner 'from-body)
+                       (throw 'outer 'from-cleanup))))
+                 (condition-case e
+                     (catch 'tag
+                       (unwind-protect
+                           (throw 'tag 'ignored)
+                         (signal 'arith-error '("cleanup-wins"))))
+                   (error e))
+                 (catch 'rescue
+                   (unwind-protect
+                       (signal 'error '("orig-err"))
+                     (throw 'rescue 'cleanup-rescued)))))
+              (let ((interpreted (neovm--issue1012-repro)))
+                (byte-compile 'neovm--issue1012-repro)
+                (list interpreted (neovm--issue1012-repro))))"#,
+    );
+    assert_eq!(
+        results,
+        vec![
+            r#"OK ((from-cleanup (arith-error "cleanup-wins") cleanup-rescued) (from-cleanup (arith-error "cleanup-wins") cleanup-rescued))"#
+        ]
+    );
+}

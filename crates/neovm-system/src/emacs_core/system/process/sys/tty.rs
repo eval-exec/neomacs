@@ -29,7 +29,7 @@ fn set_cc(settings: &mut libc::termios, index: usize, value: u8) {
 /// settings (`src/sysdep.c`, called from `src/callproc.c:1649-1650`).
 ///
 /// Uses only async-signal-safe syscalls (`tcgetattr`, `tcsetattr`) and performs
-/// no heap allocations, so it is safe inside a `CommandExt::pre_exec` closure.
+/// no heap allocations, so it is safe in the post-fork/pre-exec child context.
 ///
 /// # Safety
 /// `fd` must be an open PTY slave file descriptor in the current process.
@@ -72,9 +72,8 @@ unsafe fn configure_child_pty_tty_fd(fd: RawFd) -> std::io::Result<()> {
 /// GNU `child_setup_tty` termios and initial window size (`rows` x `cols`), and
 /// attach it to fds 0/1 (and fd 2 when `merge_stderr` is `true`).
 ///
-/// Runs inside a `Command` `pre_exec` closure -- i.e. in the forked child
-/// between fork and exec -- so it uses only async-signal-safe syscalls and never
-/// allocates. `setsid` is assumed already done (the child is a session leader
+/// Runs inside the spawn driver's forked child between fork and exec, so it
+/// uses only async-signal-safe syscalls and never allocates. `setsid` is assumed already done (the child is a session leader
 /// with no controlling tty), matching GNU's `emacs_spawn` + `child_setup`
 /// (`src/callproc.c:1556-1659`): open the slave, make it the controlling
 /// terminal (`TIOCSCTTY`), configure termios and window size (needed on Darwin
@@ -84,8 +83,9 @@ unsafe fn configure_child_pty_tty_fd(fd: RawFd) -> std::io::Result<()> {
 /// pipe, GNU's `forkin`/`forkout` = pty, `forkerr` = stderr-pipe arrangement).
 ///
 /// # Safety
-/// Must only be called from a `pre_exec` context (post-fork, pre-exec), where
-/// running async-signal-safe syscalls on the child's fds is sound.
+/// Must only be called from a post-fork, pre-exec child context (or an
+/// equivalent `posix_spawn` child context), where running async-signal-safe
+/// syscalls on the child's fds is sound.
 pub(crate) unsafe fn establish_pty_controlling_terminal(
     tty: &std::ffi::CStr,
     merge_stderr: bool,

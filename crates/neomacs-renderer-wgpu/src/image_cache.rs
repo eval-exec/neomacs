@@ -35,6 +35,7 @@ use crate::image_bands::{
     BandFilling, BandSource, BandStep, BandedDecoder, DecodedBand, RasterBand, RowRange,
     TextureRows, classify_alpha, png_source_mask,
 };
+use crate::image_scale::RasterTarget;
 use crate::image_sequence::{ImageSequenceCache, ImageSequenceResolution};
 
 #[cfg(target_os = "linux")]
@@ -409,7 +410,21 @@ impl NativePixels {
         let (native_width, native_height) = self.extent.dimensions();
         let rgba = if geometry.raster() == ImageRasterExtent::new(native_width, native_height) {
             self.rgba
+        } else if let Some(mut target) = RasterTarget::new(self.extent, geometry.raster()) {
+            // Reductions whose filter runs the fixed-point target can hold go
+            // through the same streaming Lanczos3 target as banded decodes.
+            // That removes the float intermediate and per-channel `roundf`
+            // from the `image` crate path, and makes a banded preview and the
+            // finished upload agree byte for byte instead of within a level.
+            let stride = native_width as usize * 4;
+            for row in self.rgba.chunks_exact(stride) {
+                target.push_row(row);
+            }
+            target.into_pixels()?
         } else {
+            // Magnification, and reductions whose filter runs are too deep for
+            // the quantized weights to keep their shape (or too large for the
+            // weight table), keep the float Lanczos3 path.
             let source = image::RgbaImage::from_raw(native_width, native_height, self.rgba)?;
             image::imageops::resize(
                 &source,

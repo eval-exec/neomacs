@@ -5170,9 +5170,9 @@ impl SystemProcessExt for ProcessManager {
     /// Spawn an OS child process for a tracked process record.
     ///
     /// When `use_pty` is true (and on Unix), the child is attached to a
-    /// pseudo-terminal (opened via `portable-pty`, spawned via
-    /// `ChildCommand::into_forking_command`). Otherwise the pipe-based
-    /// `ChildCommand` path is used.
+    /// pseudo-terminal (opened via `portable-pty`, spawned through the typed
+    /// `ChildCommand::spawn_pty` plan). Otherwise the pipe-based `ChildCommand`
+    /// path is used.
     fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), String> {
         self.spawn_child_with_environment(id, use_pty, None)
             .map(|_| ())
@@ -5270,7 +5270,7 @@ impl SystemProcessExt for ProcessManager {
             cmd.stderr(child_writer);
             None
         } else {
-            let (reader, writer) = os_pipe::pipe()
+            let (reader, writer) = crate::emacs_core::cloexec_pipe::os_pipe()
                 .map_err(|error| format!("Failed to create child output pipe: {error}"))?;
             // GNU enlarges the child's stdout pipe before forking it.
             enlarge_child_output_pipe(&reader, readmax);
@@ -5376,8 +5376,8 @@ impl SystemProcessExt for ProcessManager {
     }
 
     /// PTY-based child spawn: allocates the master/slave pair via `portable-pty`
-    /// and spawns the child via `ChildCommand::into_forking_command` +
-    /// `sys::establish_pty_controlling_terminal`.
+    /// and spawns the child through `ChildCommand::spawn_pty`, whose explicit
+    /// fork driver runs `sys::establish_pty_controlling_terminal` in the child.
     ///
     /// The child is attached to a pseudo-terminal. The master side provides
     /// a single combined I/O stream (PTY merges stdout and stderr) — UNLESS a
@@ -5454,7 +5454,7 @@ impl SystemProcessExt for ProcessManager {
         // `ttywait()`, self-deadlocking the parent for ~600 ms until Darwin's
         // drain timeout discards the bytes.
         //
-        // Because the child opens `tty_path` by name inside `pre_exec`
+        // Because the child opens `tty_path` by name during child setup
         // (`sys::establish_pty_controlling_terminal`, which also applies GNU's
         // `child_setup_tty` termios and `TIOCSWINSZ` before `execve` completes,
         // matching `src/callproc.c:1649-1650`), dropping `pty_pair.slave` here
@@ -5467,30 +5467,18 @@ impl SystemProcessExt for ProcessManager {
         let program_os = argv_os[0].clone();
         let mut outcome = ChildSpawnOutcome::Spawned;
 
-        // Spawn every Unix PTY child (both plain PTY and separate `:stderr`
-        // pipe) via `ChildCommand::into_forking_command` +
-        // `sys::establish_pty_controlling_terminal`, rather than
-        // `portable_pty`'s `spawn_command`: `portable_pty` resets
-        // SIGHUP/SIGTERM/SIGALRM to SIG_DFL, leaves SIGPROF ignored, and
-        // allocates in `close_random_fds` inside `pre_exec`.  Routing both
-        // through `into_forking_command` gives every PTY child GNU's exact
-        // `emacs_spawn` signal dispositions and empty mask
-        // (`src/callproc.c:1624-1647`, `src/keyboard.c:13277`), and merges
-        // stderr onto the PTY slave when no separate `:stderr` pipe exists.
+        // Every Unix PTY child (plain PTY or separate `:stderr` pipe) goes
+        // through the typed `spawn_pty` plan.  It runs the explicit
+        // `ForkExec` driver with GNU's signal hygiene, session setup, and
+        // `establish_pty_controlling_terminal`, rather than `portable_pty`'s
+        // `spawn_command` (which resets SIGHUP/SIGTERM/SIGALRM, leaves
+        // SIGPROF ignored, and allocates during its child setup).
         let separate_stderr = stderr_transfer.pipe_id().is_some();
         let Some(tty_path) = tty_name_path.clone() else {
             return Err("PTY has no tty name for PTY spawn".to_string());
         };
         let mut cmd = crate::emacs_core::callproc::new_child_command(&argv_os[0]);
         cmd.args(&argv_os[1..]);
-        if separate_stderr {
-            let child_writer = stderr_transfer
-                .writer()
-                .expect("a transferred stderr pipe id always has its writer")
-                .try_clone()
-                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
-            cmd.stderr(child_writer);
-        }
         if let Some(dir) = &default_directory {
             cmd.current_dir(dir);
         }
@@ -5508,35 +5496,27 @@ impl SystemProcessExt for ProcessManager {
                 }
             }
         }
-        // A pty child needs post-fork setup `posix_spawn` cannot express, so
-        // take the forking `Command` (GNU likewise falls back to `vfork` for
-        // pty children).  It already carries `isolate_child_command`'s
-        // `pre_exec` (`setsid`, GNU child-default signal dispositions, empty
-        // signal mask).  Chain a second `pre_exec` that opens the PTY slave by
-        // path, makes it the controlling terminal, and dup2s it onto fds 0/1
-        // (plus fd 2 when `merge_stderr` is true; otherwise leaving fd 2 on
-        // the separate stderr pipe).
-        let mut cmd = cmd
-            .into_forking_command()
-            .map_err(|error| error.to_string())?;
-        let tty_cstr = match std::ffi::CString::new(tty_path.as_os_str().as_bytes()) {
-            Ok(path) => path,
-            Err(_) => return Err("PTY tty name contains an interior NUL".to_string()),
+        let stderr = if separate_stderr {
+            let child_writer = stderr_transfer
+                .writer()
+                .expect("a transferred stderr pipe id always has its writer")
+                .try_clone()
+                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
+            Some(std::fs::File::from(std::os::fd::OwnedFd::from(
+                child_writer,
+            )))
+        } else {
+            None
         };
-        let merge_stderr = !separate_stderr;
-        // SAFETY: `pre_exec` runs in the forked child before exec; the closure
-        // calls only `sys::establish_pty_controlling_terminal`, which is itself
-        // restricted to async-signal-safe syscalls for exactly this context.
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            cmd.pre_exec(move || {
-                sys::establish_pty_controlling_terminal(&tty_cstr, merge_stderr, rows, cols)
-            });
-        }
+        let pty = crate::emacs_core::callproc::PtySpawnIo {
+            tty_path: tty_path.clone(),
+            rows,
+            cols,
+            stderr,
+        };
 
-        match cmd.spawn() {
+        match cmd.spawn_pty(pty) {
             Ok(child) => {
-                let child = SpawnedChild::from_std(child);
                 if separate_stderr {
                     stderr_transfer.commit();
                 }

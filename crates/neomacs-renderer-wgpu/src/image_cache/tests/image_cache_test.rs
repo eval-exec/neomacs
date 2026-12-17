@@ -2440,13 +2440,12 @@ fn test_band() -> DecodedBand {
     DecodedBand::new(rows, RasterBand::new(placement, vec![0u8; 4].into()))
 }
 
-/// Below the banding threshold nothing about the decode changes. The source
-/// goes through the whole-image path, which resamples with the filter it has
-/// always resampled with — so the cheaper filter the banded path now uses
-/// reaches no image small enough not to band, and the wording "nothing below
-/// the threshold changes" is a test rather than a hope.
+/// Below the banding threshold the source still decodes whole rather than in
+/// bands, but its reduction uses the same fixed-point resampler as the banded
+/// path — one filter for every image, so a preview and its finished upload
+/// cannot disagree about a pixel.
 #[test]
-fn a_source_below_the_threshold_keeps_the_whole_image_paths_filter() {
+fn a_source_below_the_threshold_uses_the_shared_fixed_point_resampler() {
     let (width, height) = (40_u32, 30_u32);
     assert!(
         u64::from(width) * u64::from(height) < crate::image_bands::BANDING_MIN_PIXELS,
@@ -2476,12 +2475,67 @@ fn a_source_below_the_threshold_keeps_the_whole_image_paths_filter() {
 
     let whole = image::load_from_memory(&data)
         .expect("the fixture decodes")
-        .to_rgba8();
-    let expected =
-        image::imageops::resize(&whole, 20, 15, image::imageops::FilterType::Lanczos3).into_raw();
+        .to_rgba8()
+        .into_raw();
+    let mut target = crate::image_scale::RasterTarget::new(
+        ImageNativeExtent::new(width, height),
+        ImageRasterExtent::new(20, 15),
+    )
+    .expect("a reducible extent");
+    for row in whole.chunks_exact(width as usize * 4) {
+        target.push_row(row);
+    }
+    let expected = target.into_pixels().expect("every row was pushed");
     assert_eq!(
         decoded.rgba, expected,
-        "a source below the threshold is still resampled the old way"
+        "a source below the threshold is resampled by the shared fixed-point filter"
+    );
+}
+
+/// The banded and whole-image decode paths end in the same pixels at a reduced
+/// raster: both feed source rows through the same `RasterTarget`, so the
+/// streamed preview is not one filter's answer and the finished upload another's.
+#[test]
+fn a_banded_reduction_matches_the_whole_image_path_byte_for_byte() {
+    let (width, height) = (2000_u32, 2000_u32);
+    assert!(u64::from(width) * u64::from(height) >= crate::image_bands::BANDING_MIN_PIXELS);
+    let data = varying_png(width, height);
+    let size = ImageSizeSpec::new(AxisSize::Exact(500), AxisSize::Exact(500));
+
+    let mut bands = Vec::new();
+    let decoded = ImageCache::decode_data(
+        EncodedBytes::copy_of(&data),
+        size,
+        ImageRotation::None,
+        ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+        &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
+        ImageRealization::default(),
+        ImageMaskPolicy::Preserve,
+        ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        crate::svg::SvgResourceContext::Isolated,
+        &ImageSequenceCache::new(),
+        ImageSequenceId::new(1).expect("non-zero test sequence"),
+        Some(&mut |band| bands.push(band)),
+    )
+    .expect("banded decode");
+    assert!(!bands.is_empty(), "a four-megapixel source bands");
+
+    let whole = ImageCache::decode_whole(EncodedBytes::copy_of(&data))
+        .expect("whole decode")
+        .realize_bitmap(
+            size,
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageMaskPolicy::Preserve,
+        )
+        .expect("realize");
+    assert_eq!(decoded.geometry.raster(), whole.geometry.raster());
+    assert_eq!(
+        decoded.rgba, whole.rgba,
+        "banded and whole-image reductions must share the fixed-point resampler"
     );
 }
 
@@ -2728,19 +2782,9 @@ fn a_large_baseline_jpeg_bands_that_add_up_to_the_whole_image() {
 /// Two things are pinned. **The bands are slices of the finished pixels** —
 /// they assemble into exactly the raster the decode ends with, so the preview
 /// during a decode is not an approximation of the image but the part of it that
-/// exists. And **the finished texture is the whole-image path's**: the same
-/// kernel over the same source rows, differing only where two implementations
-/// of one kernel round differently, by at most one level of 255 here.
-///
-/// That last clause is the same one the PNG arm carries and is not new here:
-/// `RasterTarget` accumulates in `i32` and clamps once at the end, where
-/// `image::imageops::resize` clamps per axis, so the two agree exactly wherever
-/// the filter is the identity — which is what
-/// `a_large_baseline_jpeg_bands_that_add_up_to_the_whole_image` pins byte for
-/// byte — and differ by rounding at a reduced raster. The bound is asserted
-/// rather than the equality so that a wrong kernel, a dropped band or a band at
-/// the wrong offset, all of which move a channel by far more than one level,
-/// still fail this test.
+/// exists. And **the finished texture is the whole-image path's**, byte for
+/// byte: both paths now reduce through the same fixed-point `RasterTarget`,
+/// accumulate in `i32`, and clamp once at the end.
 #[test]
 fn a_clamped_baseline_jpeg_ends_as_the_whole_image_paths_texture() {
     let (width, height) = (4400_u32, 1000_u32);
@@ -2792,30 +2836,16 @@ fn a_clamped_baseline_jpeg_ends_as_the_whole_image_paths_texture() {
         )
         .expect("realize");
     assert_eq!(whole.geometry.raster(), raster);
-    let (mut differing, mut worst) = (0_usize, 0_i32);
-    for (banded, whole) in decoded.rgba.iter().zip(&whole.rgba) {
-        let delta = i32::from(*banded) - i32::from(*whole);
-        if delta != 0 {
-            differing += 1;
-        }
-        worst = worst.max(delta.abs());
-    }
-    assert!(
-        worst <= 1,
-        "the banded raster is {worst} levels from the whole-image path's; \
-         one level is the filter's rounding, more is a different filter"
-    );
-    assert!(
-        differing * 4 < decoded.rgba.len(),
-        "{differing} of {} bytes differ, which is more than rounding",
-        decoded.rgba.len()
-    );
-    tracing::debug!(
-        differing,
-        worst,
-        width = raster.width(),
-        height = raster.height(),
-        "banded against whole at the clamped raster"
+    let differing = decoded
+        .rgba
+        .iter()
+        .zip(&whole.rgba)
+        .filter(|(banded, whole)| banded != whole)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "{differing} bytes differ between the banded and whole-image reductions; \
+         both paths use the same fixed-point RasterTarget and must agree exactly"
     );
 }
 
@@ -3054,4 +3084,90 @@ fn emacs_mask_bytes_matches_gnu_cairo_a8_stride_policy() {
         ),
         84
     );
+}
+
+/// A reduction whose tap run is too long for the fixed-point weight table is
+/// realized by the float Lanczos3 path, so the filter's shape survives.
+#[test]
+fn a_whole_image_reduction_too_deep_for_fixed_point_weights_matches_float_lanczos() {
+    let (width, height) = (65_000_u32, 1_u32);
+    let mut rgba = vec![0_u8; width as usize * height as usize * 4];
+    for x in (width / 4)..(width * 3 / 4) {
+        let at = x as usize * 4;
+        rgba[at..at + 4].copy_from_slice(&[255, 0, 0, 255]);
+    }
+    let realized = NativePixels::raster(width, height, rgba.clone())
+        .realize_bitmap(
+            ImageSizeSpec::new(AxisSize::Exact(1), AxisSize::Exact(1)),
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageMaskPolicy::Preserve,
+        )
+        .expect("realized");
+    let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+    let expected =
+        image::imageops::resize(&source, 1, 1, image::imageops::FilterType::Lanczos3).into_raw();
+    assert_eq!(
+        realized.rgba, expected,
+        "a deep reduction must use the float Lanczos3 resizer"
+    );
+    assert!(
+        realized.rgba[0] > 140,
+        "the red band's weight shape must survive: got {:?}",
+        realized.rgba
+    );
+}
+
+/// Within the tap cap, fixed-point reductions stay within one level of the
+/// float Lanczos3 resize they replaced, including high-contrast patterns.
+#[test]
+fn fixed_point_reductions_within_the_tap_cap_stay_within_one_level_of_float_lanczos() {
+    let cases = [
+        ((100_u32, 80_u32), (20_u32, 16_u32)),
+        ((500, 40), (12, 1)),
+        ((1_000, 2), (24, 1)),
+        ((255, 255), (6, 6)),
+    ];
+    for (native, raster) in cases {
+        let (width, height) = native;
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = match (x / 3 + y / 5) % 4 {
+                    0 => [0, 0, 0, 255],
+                    1 => [255, 255, 255, 255],
+                    2 => [255, 0, 0, 255],
+                    _ => [(x * 37 + y * 53) as u8, (x * 11 ^ y * 97) as u8, 128, 255],
+                };
+                rgba.extend_from_slice(&pixel);
+            }
+        }
+        let realized = NativePixels::raster(width, height, rgba.clone())
+            .realize_bitmap(
+                ImageSizeSpec::new(AxisSize::Exact(raster.0), AxisSize::Exact(raster.1)),
+                ImageRotation::None,
+                ImageRealization::default(),
+                ImageMaskPolicy::Preserve,
+            )
+            .expect("realized");
+        let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+        let expected = image::imageops::resize(
+            &source,
+            raster.0,
+            raster.1,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_raw();
+        let max_diff = realized
+            .rgba
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "{native:?} -> {raster:?}: fixed point differs from float Lanczos3 by {max_diff}"
+        );
+    }
 }
