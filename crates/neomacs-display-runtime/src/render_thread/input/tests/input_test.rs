@@ -1754,9 +1754,43 @@ fn nested_child_ime_cursor_area_uses_presented_root_relative_placement() {
         area,
         crate::render_thread::state::ImeCursorArea {
             x: 122,
-            y: 117,
+            y: 101,
             width: 8,
             height: 16,
+        }
+    );
+}
+
+#[test]
+fn ime_cursor_area_uses_cursor_top_left_corner_for_winit_contract() {
+    let mut app = make_test_app(800, 600, 2.0);
+    let render = ensure_primary_frame(&mut app).expect("primary render");
+    render.set_emacs_frame_id(0x42);
+
+    let mut root = FrameGlyphBuffer::with_size(800.0, 600.0);
+    set_test_frame_placement(&mut root, 0x42, 0, 0.0, 0.0, 0);
+    render.set_current_frame(Some(root), None, Default::default(), Default::default());
+
+    let area = app.ime_cursor_area_for_target(&crate::render_thread::cursor::CursorTarget {
+        window_id: 1,
+        x: 10.0,
+        y: 24.0,
+        width: 9.0,
+        height: 18.0,
+        style: crate::core::frame_glyphs::CursorStyle::FilledBox,
+        frame_id: 0x42,
+    });
+
+    // winit's ImeRequestData::with_cursor_area(position, size) takes the
+    // top-left corner of the cursor area; adding target.height would shift
+    // the IME candidate window down by a full line height.
+    assert_eq!(
+        area,
+        crate::render_thread::state::ImeCursorArea {
+            x: 20,
+            y: 48,
+            width: 18,
+            height: 36,
         }
     );
 }
