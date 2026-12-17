@@ -7461,13 +7461,28 @@ fn insert_byte_preserves_raw_byte_identity_across_unibyte_to_multibyte_hook_swit
                         (list enable-multibyte-characters
                               (buffer-size)
                               (char-after 1)
-                              (= (char-after 1) (unibyte-char-to-multibyte 233)))))
+                              (= (char-after 1) (unibyte-char-to-multibyte 233))))
+                      ;; Hook switching unibyte -> multibyte during insert-char / insert
+                      ;; preserves the byte already encoded for the initial unibyte buffer
+                      ;; (#x4e2d -> low byte 0x2d == ?-, NOT ?中).
+                      (progn
+                        (set-buffer mb)
+                        (erase-buffer)
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert-char #x4e2d 1))
+                        (set-buffer ub)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert #x4e2d))
+                        (set-buffer mb)
+                        (buffer-string)))
                    (kill-buffer mb)
                    (kill-buffer ub)))"#,
         )
         .expect("insert-byte hook switch should evaluate");
     assert_eq!(
         crate::emacs_core::print::print_value(&res),
-        "((nil 1 233) nil (t 1 4194281 t))"
+        "((nil 1 233) nil (t 1 4194281 t) \"--\")"
     );
 }

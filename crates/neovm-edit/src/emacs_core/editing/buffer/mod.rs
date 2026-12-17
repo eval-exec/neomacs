@@ -3157,7 +3157,8 @@ fn insert_one_pending<H: EditHost>(
             let encoded = if live_multibyte == multibyte {
                 encoded
             } else {
-                EncodedBufferChar::encode(code, live_multibyte)
+                let effective_code = effective_pre_hook_char_code(code, multibyte);
+                EncodedBufferChar::encode(effective_code, live_multibyte)
                     .expect("validated character must re-encode after multibyte switch")
             };
             let mode = host.symbol_mode();
@@ -3622,6 +3623,19 @@ fn fill_repeated_unit<'a>(buf: &'a mut [u8], unit: &[u8], repeat_count: usize) -
     &buf[..total]
 }
 
+/// Effective pre-hook character code: when insertion starts in a unibyte
+/// buffer, GNU encodes `c` as the single byte `c & 0xFF` before calling the
+/// insertion primitive (so high bits are already discarded, and bytes `>= 128`
+/// keep raw-byte identity if a hook switches to a multibyte buffer).
+#[inline]
+fn effective_pre_hook_char_code(code: u32, initial_multibyte: bool) -> u32 {
+    if initial_multibyte {
+        code
+    } else {
+        neovm_value::emacs_char::unibyte_to_char((code & 0xFF) as u8)
+    }
+}
+
 /// GNU `Finsert_char`'s 4000-byte stack-buffered chunk loop (`src/editfns.c:1484-1518`).
 ///
 /// Inserts `count` copies of `code` in chunks of at most 4000 bytes with zero
@@ -3643,12 +3657,13 @@ fn insert_repeated_char_chunks<H: EditHost>(
         let (edit, _) = host.edit_and_vars();
         current_buffer_multibyte(&edit.buffers)?
     };
-    let mut encoded = EncodedBufferChar::encode(code, multibyte)
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
+    let mut encoded = EncodedBufferChar::encode(effective_code, multibyte)
         .expect("caller must validate character code before chunked insertion");
     if count == 1 {
         return insert_repeated_char_run_with_change_hooks(
             host,
-            code,
+            effective_code,
             1,
             encoded.as_bytes(),
             multibyte,
@@ -3662,7 +3677,7 @@ fn insert_repeated_char_chunks<H: EditHost>(
         let filled = fill_repeated_unit(&mut small_buf, encoded.as_bytes(), count);
         return insert_repeated_char_run_with_change_hooks(
             host,
-            code,
+            effective_code,
             count,
             filled,
             multibyte,
@@ -3694,7 +3709,7 @@ fn insert_repeated_char_chunks<H: EditHost>(
             };
             if live_multibyte != multibyte {
                 multibyte = live_multibyte;
-                encoded = EncodedBufferChar::encode(code, multibyte)
+                encoded = EncodedBufferChar::encode(effective_code, multibyte)
                     .expect("validated character must re-encode for buffer multibyte mode");
                 max_chunk_chars = (CHUNK_BUF_LEN / encoded.len()).max(1);
                 filled_chars = remaining.min(max_chunk_chars);
@@ -3705,7 +3720,7 @@ fn insert_repeated_char_chunks<H: EditHost>(
         let chunk_bytes = &stack_buf[..chunk_chars * encoded.len()];
         insert_repeated_char_run_with_change_hooks(
             host,
-            code,
+            effective_code,
             chunk_chars,
             chunk_bytes,
             multibyte,
@@ -3743,11 +3758,12 @@ pub fn insert_repeated_char_and_inherit<H: EditHost>(
             vec![Value::symbol("characterp"), Value::fixnum(code as i64)],
         )
     })?;
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
     let unit = encoded.as_bytes();
     if repeat_count == 1 {
         return insert_repeated_char_run_with_change_hooks(
             host,
-            code,
+            effective_code,
             1,
             unit,
             multibyte,
@@ -3761,7 +3777,7 @@ pub fn insert_repeated_char_and_inherit<H: EditHost>(
             let filled = fill_repeated_unit(&mut small_buf, unit, repeat_count);
             return insert_repeated_char_run_with_change_hooks(
                 host,
-                code,
+                effective_code,
                 repeat_count,
                 filled,
                 multibyte,
@@ -3773,7 +3789,7 @@ pub fn insert_repeated_char_and_inherit<H: EditHost>(
             let filled = fill_repeated_unit(&mut stack_buf, unit, repeat_count);
             return insert_repeated_char_run_with_change_hooks(
                 host,
-                code,
+                effective_code,
                 repeat_count,
                 filled,
                 multibyte,
@@ -3803,7 +3819,7 @@ pub fn insert_repeated_char_and_inherit<H: EditHost>(
     }
     insert_repeated_char_run_with_change_hooks(
         host,
-        code,
+        effective_code,
         repeat_count,
         &owned,
         multibyte,
