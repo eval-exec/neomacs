@@ -4216,6 +4216,101 @@ fn realized_fontset_failed_phase1_finalize_marks_unavailable() {
 }
 
 #[test]
+fn resolve_face_policy_prefers_iso8859_1_over_icon_font_when_family_missing() {
+    struct IconAndTextBackend;
+
+    impl FontBackend for IconAndTextBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FileIcons").expect("family"),
+                FontFamilyName::new("LatinText").expect("family"),
+                FontFamilyName::new("AsciiOnly").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let mut icon = candidate("FileIcons", 400, FontSlant::Normal, 0);
+            icon.matched.metadata.foundry = Some("PfEd".into());
+            let mut latin = candidate("LatinText", 400, FontSlant::Normal, 0);
+            latin.matched.metadata.foundry = Some("PfEd".into());
+            let mut ascii_only = candidate("AsciiOnly", 400, FontSlant::Normal, 0);
+            ascii_only.matched.metadata.foundry = Some("PfEd".into());
+
+            let requires_latin1 = [0x00A0, 0x00A1, 0x00B4, 0x00BC, 0x00D0]
+                .into_iter()
+                .all(|cp| {
+                    query
+                        .charset_ranges
+                        .iter()
+                        .any(|&(from, to)| from <= cp && cp <= to)
+                });
+            match &query.scope {
+                FontCandidateScope::All => {
+                    if requires_latin1 {
+                        vec![latin]
+                    } else {
+                        vec![icon, latin, ascii_only]
+                    }
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "AsciiOnly" => {
+                    if requires_latin1 {
+                        Vec::new()
+                    } else {
+                        vec![ascii_only]
+                    }
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let resolver = FontResolver::new(Box::new(IconAndTextBackend));
+    // Unavailable family with foundry PfEd must try iso8859-1 first (GNU
+    // src/font.c:3230-3236), skipping FileIcons and picking LatinText.
+    let selected = resolver
+        .resolve_face_font(
+            "UnavailableFamily",
+            Some("PfEd"),
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+        )
+        .expect("LatinText fallback");
+    assert_eq!(
+        selected.family(),
+        "LatinText",
+        "ASCII face fallback must try DEFAULT_ENCODING (iso8859-1) before unconstrained listing"
+    );
+
+    // Explicitly requested ASCII-only family still wins via the ascii-0 pass
+    // before relaxing the family to nil.
+    let explicit_ascii = resolver
+        .resolve_face_font(
+            "AsciiOnly",
+            Some("PfEd"),
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+        )
+        .expect("AsciiOnly explicit family");
+    assert_eq!(explicit_ascii.family(), "AsciiOnly");
+}
+
+#[test]
 fn realized_fontset_disjoint_ranges_keep_independent_opened_fonts() {
     struct DisjointRangeBackend;
 
@@ -4321,5 +4416,558 @@ fn realized_fontset_disjoint_ranges_keep_independent_opened_fonts() {
         cyr.file_path(),
         Some("/fonts/BetterForCyr.ttf"),
         "disjoint fontset ranges must not share realized opened-font state"
+    );
+}
+
+#[test]
+fn resolve_character_with_preferred_charset_promotes_matching_repertory_and_caches_separately() {
+    struct CharsetPropBackend;
+
+    impl FontBackend for CharsetPropBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FaceMono").expect("family"),
+                FontFamilyName::new("IsoSans").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, family: &str) -> bool {
+            family == "FaceMono"
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match &query.scope {
+                FontCandidateScope::Family(f) if f.as_str() == "FaceMono" => {
+                    vec![make("FaceMono", "/fonts/FaceMono.ttf")]
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "IsoSans" => {
+                    vec![make("IsoSans", "/fonts/IsoSans.ttf")]
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(
+                (matched.file_path(), ch),
+                (Some("/fonts/FaceMono.ttf"), 'é' | 'a') | (Some("/fonts/IsoSans.ttf"), 'é' | 'a')
+            )
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Bind `font-encoding-alist` so `iso8859-1` receives repertory `iso-8859-1`,
+    // matching GNU's `fontset.el` setup.
+    let _eval = hold_fontset(
+        r#"(let ((font-encoding-alist
+                  '(("iso8859-1" . iso-8859-1)
+                    ("iso10646-1" . unicode-bmp))))
+             (set-fontset-font t ?é (font-spec :registry "iso10646-1"))
+             (set-fontset-font t ?é
+                               (font-spec :family "IsoSans" :registry "iso8859-1")
+                               nil 'append))"#,
+    );
+    let resolver = FontResolver::new(Box::new(CharsetPropBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 87,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // Without an explicit `charset` property, the ASCII face family (`FaceMono`)
+    // wins via the first `(iso10646-1)` entry.
+    let plain = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("plain font");
+    assert_eq!(plain.family(), "FaceMono");
+
+    // With explicit `charset` property `iso-8859-1`, the second entry
+    // `("IsoSans" . "iso8859-1")` must be promoted and cached independently
+    // from the plain `None` answer.
+    let promoted = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("promoted font");
+    assert_eq!(promoted.family(), "IsoSans");
+
+    // Re-querying plain `None` must still return `FaceMono` (no cache poisoning).
+    let plain_again = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("plain font again");
+    assert_eq!(plain_again.family(), "FaceMono");
+}
+
+#[test]
+fn resolve_character_with_preferred_charset_overrides_warm_fallback_order() {
+    struct FallbackCharsetBackend;
+
+    impl FontBackend for FallbackCharsetBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FallbackA").expect("family"),
+                FontFamilyName::new("FallbackB").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match &query.scope {
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackA" => {
+                    vec![make("FallbackA", "/fonts/FallbackA.ttf")]
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackB" => {
+                    vec![make("FallbackB", "/fonts/FallbackB.ttf")]
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(
+                (matched.file_path(), ch),
+                (Some("/fonts/FallbackA.ttf"), 'é') | (Some("/fonts/FallbackB.ttf"), 'é')
+            )
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Configure fallback entries [FallbackA (iso10646-1), FallbackB (iso8859-1)]
+    // with no specific range for 'é' so resolution runs through the fallback
+    // group (`order_stage_fallback_entries`).
+    let _eval = hold_fontset(
+        r#"(let ((font-encoding-alist
+                  '(("iso8859-1" . iso-8859-1)
+                    ("iso10646-1" . unicode-bmp))))
+             (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1"))
+             (set-fontset-font t nil
+                               (font-spec :family "FallbackB" :registry "iso8859-1")
+                               nil 'append))"#,
+    );
+    let resolver = FontResolver::new(Box::new(FallbackCharsetBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 88,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // Warm the stored fallback order with a plain lookup: FallbackA wins and
+    // stores [FallbackA, FallbackB] in FallbackOrder.
+    let plain = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("warm plain fallback");
+    assert_eq!(plain.family(), "FallbackA");
+
+    // A subsequent annotated lookup with `preferred_charset = Some(iso-8859-1)`
+    // must apply repertory preference AFTER restoring stored fallback order and
+    // select FallbackB instead of being overridden by stored [FallbackA, FallbackB].
+    let annotated = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("annotated fallback");
+    assert_eq!(
+        annotated.family(),
+        "FallbackB",
+        "explicit preferred_charset must take effect after stored fallback ordering"
+    );
+}
+
+#[test]
+fn resolve_character_with_preferred_charset_preserves_distinct_repertory_on_duplicate_fallback_spec()
+ {
+    struct DuplicateFallbackBackend;
+
+    impl FontBackend for DuplicateFallbackBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FallbackA").expect("family"),
+                FontFamilyName::new("FallbackB").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match &query.scope {
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackA" => {
+                    vec![make("FallbackA", "/fonts/FallbackA.ttf")]
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "FallbackB" => {
+                    vec![make("FallbackB", "/fonts/FallbackB.ttf")]
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(
+                (matched.file_path(), ch),
+                (Some("/fonts/FallbackA.ttf"), 'é') | (Some("/fonts/FallbackB.ttf"), 'é')
+            )
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Append [FallbackB/no-repertory, FallbackA/no-repertory, FallbackA/iso-8859-1]
+    // where both FallbackA entries have identical stripped rendering keys
+    // (`family = "FallbackA"`, `registry = "iso10646-1"`) and equal encoding
+    // ranks, differing only in repertory metadata.
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((font-encoding-alist '(("iso10646-1" unicode))))
+               (set-fontset-font t nil (font-spec :family "FallbackB" :registry "iso10646-1"))
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")
+                                 nil 'append))
+             (let ((font-encoding-alist '(("iso10646-1" unicode . iso-8859-1))))
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")
+                                 nil 'append)))"#,
+    );
+    let resolver = FontResolver::new(Box::new(DuplicateFallbackBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 89,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // Warm fallback order with plain lookup -> FallbackB wins.
+    let plain = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("plain fallback");
+    assert_eq!(plain.family(), "FallbackB");
+
+    // Annotated `iso-8859-1` lookup must preserve the second FallbackA entry's
+    // repertory rather than losing it when `order_fallback_group` deduplicates
+    // stripped rendering keys.
+    let annotated = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("annotated fallback");
+    assert_eq!(
+        annotated.family(),
+        "FallbackA",
+        "repertory-distinct duplicate fallback spec must remain visible for preferred_charset"
+    );
+
+    // Ordering case: [FallbackA/no-repertory, FallbackB/iso-8859-1, FallbackA/iso-8859-1].
+    // Retaining the duplicate FallbackA/iso-8859-1 must NOT pull it ahead of
+    // FallbackB/iso-8859-1; stored order must keep FallbackB ahead of the second
+    // FallbackA so an `iso-8859-1` lookup selects FallbackB.
+    drop(_eval);
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((font-encoding-alist '(("iso10646-1" unicode))))
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")))
+             (let ((font-encoding-alist '(("iso10646-1" unicode . iso-8859-1))))
+               (set-fontset-font t nil (font-spec :family "FallbackB" :registry "iso10646-1")
+                                 nil 'append)
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")
+                                 nil 'append)))"#,
+    );
+    let resolver2 = FontResolver::new(Box::new(DuplicateFallbackBackend));
+    let face_id2 = crate::font::fallback_order::FaceFontsetId {
+        frame: 90,
+        face: 1,
+        face_epoch: 1,
+    };
+    let plain2 = resolver2
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id2,
+            None,
+        )
+        .font
+        .expect("plain fallback 2");
+    assert_eq!(plain2.family(), "FallbackA");
+
+    let annotated2 = resolver2
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id2,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("annotated fallback 2");
+    assert_eq!(
+        annotated2.family(),
+        "FallbackB",
+        "later duplicate FallbackA/iso-8859-1 must not leapfrog earlier FallbackB/iso-8859-1"
+    );
+}
+
+#[test]
+fn realized_fontset_keeps_opened_font_history_separate_for_repertory_distinct_fallbacks() {
+    struct SharedSpecFallbackBackend;
+
+    impl FontBackend for SharedSpecFallbackBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("SharedFam").expect("family")]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            if !matches!(&query.scope, FontCandidateScope::Family(f) if f.as_str() == "SharedFam") {
+                return Vec::new();
+            }
+            let make = |path: &str, weight: u16| {
+                let mut c = candidate("SharedFam", weight, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match query.required.single_char() {
+                // Phase 1 opens F1 (covers 'é', not 'β').
+                None => vec![make("/fonts/SharedF1.ttf", 400)],
+                // Phase 2 for 'β' opens F2 (covers both 'é' and 'β').
+                Some('β') => vec![make("/fonts/SharedF2.ttf", 700)],
+                _ => vec![make("/fonts/SharedF1.ttf", 400)],
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            match matched.file_path() {
+                Some("/fonts/SharedF1.ttf") => ch == 'é',
+                Some("/fonts/SharedF2.ttf") => matches!(ch, 'é' | 'β'),
+                _ => false,
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Two fallback definitions with identical rendering spec (`SharedFam`,
+    // `iso10646-1`) and distinct built-in repertories (`iso-8859-1` vs `ascii`).
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((font-encoding-alist '(("iso10646-1" unicode . iso-8859-1))))
+               (set-fontset-font t nil (font-spec :family "SharedFam" :registry "iso10646-1")))
+             (let ((font-encoding-alist '(("iso10646-1" unicode . ascii))))
+               (set-fontset-font t nil (font-spec :family "SharedFam" :registry "iso10646-1")
+                                 nil 'append)))"#,
+    );
+    let resolver = FontResolver::new(Box::new(SharedSpecFallbackBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 91,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // 1. Resolve 'é' with iso-8859-1 -> opens SharedF1 under iso-8859-1's def.
+    let first_l = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("iso-8859-1 first");
+    assert_eq!(first_l.file_path(), Some("/fonts/SharedF1.ttf"));
+
+    // 2. Resolve 'β' with ascii -> opens SharedF2 and promotes it under
+    // ascii's own def (must not mutate iso-8859-1's opened-font vector).
+    let g_res = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'β',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("ascii")),
+        )
+        .font
+        .expect("ascii beta");
+    assert_eq!(g_res.file_path(), Some("/fonts/SharedF2.ttf"));
+
+    // 3. Re-resolving 'é' with iso-8859-1 (even after iso-8859-2 invalidated
+    // the fallback order stamp) must still return SharedF1 from iso-8859-1's
+    // independent opened-font history.
+    let second_l = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("iso-8859-1 second");
+    assert_eq!(
+        second_l.file_path(),
+        Some("/fonts/SharedF1.ttf"),
+        "repertory-distinct fallback defs must not share opened-font history"
     );
 }

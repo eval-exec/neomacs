@@ -254,6 +254,7 @@ impl FrozenCharacterPolicies {
             let key = CharCacheKey {
                 fontset,
                 fontset_name: fontset_name.map(str::to_owned),
+                preferred_charset: None,
                 family: family.to_owned(),
                 foundry: foundry.map(str::to_owned),
                 ch,
@@ -482,7 +483,10 @@ impl FontResolver {
             size: key.size,
             fontset_generation: key.fontset_generation,
         };
-        let stages = crate::font::realized_fontset::FontsetStagePlan::from_captured_groups(groups);
+        let stages = crate::font::realized_fontset::FontsetStagePlan::from_captured_groups(
+            groups,
+            key.preferred_charset,
+        );
         self.resolve_realized_fontset_stages(
             &realized_key,
             base_order_key,

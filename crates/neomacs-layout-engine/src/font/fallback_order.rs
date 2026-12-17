@@ -15,6 +15,7 @@
 use crate::font_backend::FontSelectionSize;
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neovm_core::emacs_core::fontset::FontSpecEntry;
+use neovm_core::emacs_core::intern::SymId;
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -73,10 +74,32 @@ impl OrderGeneration {
     }
 }
 
+/// Identity of one fallback `FONT-DEF` entry in a realized fallback group.
+///
+/// Pairing the stripped rendering [`FontSpecEntry`] with its lightweight
+/// `Option<SymId>` repertory charset keeps definitions that differ only in
+/// repertory distinct in [`FallbackGroup::entries`] (matching GNU
+/// `src/fontset.c`, where every `RFONT-DEF` retains its `FONT_DEF_REPERTORY`),
+/// preserving exact stored order across all duplicate-spec cases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FallbackEntryKey {
+    pub(crate) entry: FontSpecEntry,
+    pub(crate) repertory_charset: Option<SymId>,
+}
+
+impl FallbackEntryKey {
+    pub(crate) fn new(entry: FontSpecEntry, repertory_charset: Option<SymId>) -> Self {
+        Self {
+            entry,
+            repertory_charset,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct FallbackAnswerStamp {
     pub(crate) order_key: FallbackOrderKey,
-    pub(crate) winner: FontSpecEntry,
+    pub(crate) winner: FallbackEntryKey,
     /// Identity of the winning opened font inside `winner`, so promoting a
     /// sibling font within the same fallback spec invalidates stale caches
     /// (GNU `src/fontset.c:741-750`).
@@ -86,7 +109,7 @@ pub(crate) struct FallbackAnswerStamp {
 }
 
 struct FallbackGroup {
-    entries: Vec<FontSpecEntry>,
+    entries: Vec<FallbackEntryKey>,
     front_font: Option<ResolvedFontIdentity>,
     generation: Arc<AtomicU64>,
 }
@@ -277,8 +300,8 @@ pub(crate) fn stamp_still_front(stamp: &mut FallbackAnswerStamp) -> bool {
 /// Charset order, with fallbacks already found for this face moved forward.
 pub(crate) fn order_fallback_group(
     key: &FallbackOrderKey,
-    base: Vec<FontSpecEntry>,
-) -> Vec<FontSpecEntry> {
+    base: Vec<FallbackEntryKey>,
+) -> Vec<FallbackEntryKey> {
     let mut orders = lock();
     let previous_front = orders
         .get(key)
@@ -309,7 +332,7 @@ pub(crate) fn order_fallback_group(
 /// same lock, after the move.
 #[cfg(test)]
 pub(crate) fn promote_fallback(key: &FallbackOrderKey, found: &FontSpecEntry) -> OrderGeneration {
-    promote_fallback_with_font(key, found, None)
+    promote_fallback_with_font(key, &FallbackEntryKey::new(found.clone(), None), None)
 }
 
 /// Move `found` to index 0 and record `winner_font` as the group's front
@@ -318,7 +341,7 @@ pub(crate) fn promote_fallback(key: &FallbackOrderKey, found: &FontSpecEntry) ->
 /// generation was loaded under the same lock, after the move.
 pub(crate) fn promote_fallback_with_font(
     key: &FallbackOrderKey,
-    found: &FontSpecEntry,
+    found: &FallbackEntryKey,
     winner_font: Option<&ResolvedFontIdentity>,
 ) -> OrderGeneration {
     let mut orders = lock();

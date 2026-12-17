@@ -33,8 +33,7 @@ use neovm_core::emacs_core::eval::FontSpecSelection;
 use neovm_core::emacs_core::fontset::{
     AsciiFontProbe, StoredFontSize, StoredFontSpec, StoredOtfSpec,
     fontset_char_needs_ascii_font_for_reordering, fontset_generation,
-    rendering_groups_for_fontset_char, rendering_groups_for_fontset_char_matching,
-    stored_spec_matches_ascii_font,
+    rendering_groups_for_fontset_char_matching_charset, stored_spec_matches_ascii_font,
 };
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -1159,6 +1158,22 @@ impl FontResolver {
         width: FontWidth,
         size: FontSelectionSize,
     ) -> Option<PlatformFontMatch> {
+        // GNU `font_find_for_lface` (`src/font.c:3230-3236`, `:3347-3376`):
+        // when realizing an ASCII face font (no explicit `:registry`), GNU
+        // tries `registry[0] = DEFAULT_ENCODING` (`iso8859-1`) before
+        // `registry[1] = ascii-0` (unconstrained) inside each `(family, foundry)`
+        // pair. That prevents icon fonts (e.g. FontForge `file-icons.ttf`) from
+        // winning an unavailable-family fallback ahead of Latin text fonts while
+        // still admitting an explicitly requested ASCII-only family before
+        // relaxing `family` to `nil`.
+        let iso8859_1_ranges: Vec<(u32, u32)> = GnuFontPolicy::constraints_for_fontset_spec(
+            &crate::font::policy::FontPolicySpec::from_registry("iso8859-1"),
+        )
+        .coverage()
+        .ranges()
+        .to_vec();
+        let registry_passes: [&[(u32, u32)]; 2] = [&iso8859_1_ranges, &[]];
+
         for family in families.search_order(|family| self.backend.resolve_family(family)) {
             let (scope, prefer_monospace, queried_family) = match &family {
                 FontFamilyCandidate::Family(family) => {
@@ -1175,53 +1190,61 @@ impl FontResolver {
                 // native fallback cascade or a generic monospace request.
                 FontFamilyCandidate::NativeFallback => (FontCandidateScope::All, false, None),
             };
-            let query = FontCandidateQuery {
-                scope,
-                required: RequiredFontCoverage::Any,
-                charset_ranges: Vec::new(),
-                any_of_chars: None,
-                languages: Vec::new(),
-                requested_weight: weight,
-                requested_slant: slant,
-                requested_width: width,
-                direction: TextDirection::LeftToRight,
-            };
-            let candidates = self.backend.list_candidates(&query);
+            let mut cached_by_pass: [Option<Vec<FontCandidate>>; 2] = [None, None];
             for foundry in foundry.into_iter().map(Some).chain(std::iter::once(None)) {
-                let matching = candidates
-                    .iter()
-                    .filter(|candidate| {
-                        foundry.is_none_or(|foundry| {
-                            candidate
-                                .matched
-                                .metadata
-                                .foundry
-                                .as_ref()
-                                .is_some_and(|actual| actual.eq_ignore_ascii_case(foundry))
+                for (pass_idx, ranges) in registry_passes.iter().enumerate() {
+                    let candidates = cached_by_pass[pass_idx].get_or_insert_with(|| {
+                        let query = FontCandidateQuery {
+                            scope: scope.clone(),
+                            required: RequiredFontCoverage::Any,
+                            charset_ranges: ranges.to_vec(),
+                            any_of_chars: None,
+                            languages: Vec::new(),
+                            requested_weight: weight,
+                            requested_slant: slant,
+                            requested_width: width,
+                            direction: TextDirection::LeftToRight,
+                        };
+                        self.backend.list_candidates(&query)
+                    });
+                    let matching: Vec<FontCandidate> = candidates
+                        .iter()
+                        .filter(|candidate| {
+                            foundry.is_none_or(|foundry| {
+                                candidate
+                                    .matched
+                                    .metadata
+                                    .foundry
+                                    .as_ref()
+                                    .is_some_and(|actual| actual.eq_ignore_ascii_case(foundry))
+                            })
                         })
-                    })
-                    .cloned()
-                    .collect();
-                let request = SelectionRequest {
-                    weight,
-                    slant,
-                    width: Some(width),
-                    spacing: None,
-                    prefer_monospace,
-                    queried_family,
-                    size,
-                    backend: self.backend.kind(),
-                    rescale: self.face_font_rescale_rules(),
-                };
-                if let Some(matched) = select_best_candidate(
-                    self.classify_unknown_candidate_sizes(matching),
-                    &request,
-                    EqualScoreTie::Discovery,
-                    &[],
-                )
-                .and_then(|selected| self.backend.finalize_match(selected))
-                {
-                    return Some(self.with_native_metrics(matched));
+                        .cloned()
+                        .collect();
+                    if matching.is_empty() {
+                        continue;
+                    }
+                    let request = SelectionRequest {
+                        weight,
+                        slant,
+                        width: Some(width),
+                        spacing: None,
+                        prefer_monospace,
+                        queried_family,
+                        size,
+                        backend: self.backend.kind(),
+                        rescale: self.face_font_rescale_rules(),
+                    };
+                    if let Some(matched) = select_best_candidate(
+                        self.classify_unknown_candidate_sizes(matching),
+                        &request,
+                        EqualScoreTie::Discovery,
+                        &[],
+                    )
+                    .and_then(|selected| self.backend.finalize_match(selected))
+                    {
+                        return Some(self.with_native_metrics(matched));
+                    }
                 }
             }
         }
@@ -1322,6 +1345,34 @@ impl FontResolver {
         size: FontSelectionSize,
         fontset: crate::font::fallback_order::FaceFontsetId,
     ) -> CharacterResolution {
+        self.resolve_character_with_charset(
+            family,
+            foundry,
+            fontset_name,
+            ch,
+            requested_weight,
+            requested_slant,
+            requested_width,
+            size,
+            fontset,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_character_with_charset(
+        &self,
+        family: &str,
+        foundry: Option<&str>,
+        fontset_name: Option<&str>,
+        ch: char,
+        requested_weight: u16,
+        requested_slant: FontSlant,
+        requested_width: FontWidth,
+        size: FontSelectionSize,
+        fontset: crate::font::fallback_order::FaceFontsetId,
+        preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
+    ) -> CharacterResolution {
         if ch.is_ascii() {
             return CharacterResolution::none();
         }
@@ -1330,6 +1381,7 @@ impl FontResolver {
         let key = CharCacheKey {
             fontset,
             fontset_name: fontset_name.map(str::to_owned),
+            preferred_charset,
             family: family.to_string(),
             foundry: foundry.map(str::to_owned),
             ch,
@@ -1382,14 +1434,27 @@ impl FontResolver {
                 size,
             );
             if let Some(ascii) = ascii_font.as_ref() {
-                rendering_groups_for_fontset_char_matching(fontset_name, ch, &|spec| {
-                    self.ascii_font_matches_stored_spec(ascii, size, spec)
-                })
+                rendering_groups_for_fontset_char_matching_charset(
+                    fontset_name,
+                    ch,
+                    preferred_charset,
+                    &|spec| self.ascii_font_matches_stored_spec(ascii, size, spec),
+                )
             } else {
-                rendering_groups_for_fontset_char(fontset_name, ch)
+                rendering_groups_for_fontset_char_matching_charset(
+                    fontset_name,
+                    ch,
+                    preferred_charset,
+                    &|_| false,
+                )
             }
         } else {
-            rendering_groups_for_fontset_char(fontset_name, ch)
+            rendering_groups_for_fontset_char_matching_charset(
+                fontset_name,
+                ch,
+                preferred_charset,
+                &|_| false,
+            )
         };
         let inherited_families = FontFamilySource::Face(family).capture();
         let realized_key = crate::font::realized_fontset::RealizedFontsetKey {
@@ -1403,7 +1468,10 @@ impl FontResolver {
             size,
             fontset_generation: generation,
         };
-        let stages = crate::font::realized_fontset::FontsetStagePlan::from_stored_groups(groups);
+        let stages = crate::font::realized_fontset::FontsetStagePlan::from_stored_groups(
+            groups,
+            preferred_charset,
+        );
         let resolution = self.resolve_realized_fontset_stages(
             &realized_key,
             &base_order_key,
@@ -2226,6 +2294,7 @@ fn zero_point_open_pixel(points: f64, dpi: f64) -> Option<i64> {
 struct CharCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
     fontset_name: Option<String>,
+    preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
     family: String,
     foundry: Option<String>,
     ch: char,

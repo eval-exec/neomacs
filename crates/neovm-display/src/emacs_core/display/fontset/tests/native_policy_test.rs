@@ -1033,4 +1033,82 @@ fn repertory_without_charset_text_property_does_not_override_ascii_matched_unico
         vec![Some("iso10646-1".to_owned()), Some("iso8859-1".to_owned())],
         "without a `charset` text property, repertory must not yank ahead of ASCII-matched iso10646-1"
     );
+
+    // With an explicit `charset` text property (`iso-8859-1`), GNU
+    // `fontset_find_font` (`src/fontset.c:573-592, 984-1003`) DOES promote the
+    // matching repertory entry ahead of the ASCII-matched iso10646-1 entry.
+    let (promoted_specific, _, _) = data.rendering_groups_for_char_matching_charset(
+        'é' as u32,
+        Some(intern("iso-8859-1")),
+        &|spec| stored_spec_matches_ascii_font(spec, &probe),
+    );
+    let promoted_registries: Vec<Option<String>> = promoted_specific
+        .iter()
+        .map(|entry| match entry {
+            FontSpecEntry::Font(spec) => spec.registry.map(|r| native_font_name(r).into_owned()),
+            FontSpecEntry::ExplicitNone => None,
+        })
+        .collect();
+    assert_eq!(
+        promoted_registries,
+        vec![Some("iso8859-1".to_owned()), Some("iso10646-1".to_owned())],
+        "explicit `charset` property must promote the matching repertory entry first"
+    );
+}
+
+#[test]
+fn preferred_charset_from_property_validates_charset_and_remaps_via_alist() {
+    use super::super::preferred_charset_from_property;
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_value::tagged::value::TaggedValue as Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // Bind `font-encoding-charset-alist` with a synthetic mapping from a
+    // known built-in charset (`ascii`) to `iso-8859-1`, mirroring GNU's
+    // `(cyrillic-iso8859-5 . iso-8859-5)` entry in `fontset.el`.
+    let alist = Value::list(vec![Value::cons(
+        Value::symbol("ascii"),
+        Value::symbol("iso-8859-1"),
+    )]);
+    eval.set_variable("font-encoding-charset-alist", alist);
+
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("iso-8859-1")),
+        Some(intern("iso-8859-1")),
+        "unmapped valid charset passes through unchanged"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("ascii")),
+        Some(intern("iso-8859-1")),
+        "charset listed in font-encoding-charset-alist must remap to its target charset"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("not-a-real-charset")),
+        None,
+        "non-charset symbol must be ignored"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::NIL),
+        None,
+        "nil property must yield None"
+    );
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::fixnum(42)),
+        None,
+        "non-symbol property must yield None"
+    );
+
+    // GNU `assq_no_quit` stops at the first matching key: if that first
+    // entry's cdr is not a valid charset, the original charset is kept even
+    // when a later duplicate key maps to a valid charset.
+    let dup_alist = Value::list(vec![
+        Value::cons(Value::symbol("ascii"), Value::NIL),
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+    ]);
+    eval.set_variable("font-encoding-charset-alist", dup_alist);
+    assert_eq!(
+        preferred_charset_from_property(&eval, Value::symbol("ascii")),
+        Some(intern("ascii")),
+        "duplicate alist key after an invalid first match must not be used"
+    );
 }

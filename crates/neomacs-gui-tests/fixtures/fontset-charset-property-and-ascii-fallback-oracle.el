@@ -1,0 +1,128 @@
+;;; fontset-charset-property-and-ascii-fallback-oracle.el --- GUI oracle fixture -*- lexical-binding: t; -*-
+
+(setq inhibit-startup-screen t)
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(scroll-bar-mode -1)
+
+(defun followups--font-desc (f)
+  (let* ((info (and f (font-info f)))
+         (file (and info (> (length info) 12) (aref info 12))))
+    (format "family=%S file=%S"
+            (and f (font-get f :family))
+            (and (stringp file) (file-name-nondirectory file)))))
+
+(defun followups-probe ()
+  (condition-case err
+      (let ((lines nil)
+            (out (getenv "NEOMACS_COMMIT_RESULT_FILE")))
+    (with-current-buffer (get-buffer-create "*fontset-followups*")
+      (switch-to-buffer (current-buffer))
+      (delete-other-windows)
+
+      ;; Part 1: Explicit `charset` text/overlay property forwarding and
+      ;; `font-encoding-charset-alist` remapping (GNU src/fontset.c:984-1003,
+      ;; 1050-1065).
+      (set-language-environment "UTF-8")
+      (set-face-attribute 'default nil :family "DejaVu Sans Mono" :weight 'regular :height 120)
+      (set-fontset-font t ?Д (font-spec :registry "iso10646-1"))
+      (set-fontset-font t ?Д
+                        (font-spec :family "DejaVu Sans" :registry "iso8859-5")
+                        nil 'append)
+
+      (erase-buffer)
+      (insert "Д")                                                      ; pos 1: plain
+      (insert (propertize "Д" 'charset 'iso-8859-5))                    ; pos 2: direct charset
+      (insert (propertize "Д" 'charset 'cyrillic-iso8859-5))            ; pos 3: alist-mapped
+      (insert "Д")                                                      ; pos 4: overlay
+      (let ((ov-low (make-overlay 4 5))
+            (ov-high (make-overlay 4 5)))
+        (overlay-put ov-low 'charset 'utf-8)
+        (overlay-put ov-low 'priority 1)
+        (overlay-put ov-high 'charset 'iso-8859-5)
+        (overlay-put ov-high 'priority 10))
+      (insert (propertize "Д" 'charset 'not-a-valid-charset))           ; pos 5: invalid charset
+      (insert "Д")                                                      ; pos 6: cons-priority overlay
+      (let ((ov-int (make-overlay 6 7))
+            (ov-cons (make-overlay 6 7)))
+        (overlay-put ov-int 'charset 'utf-8)
+        (overlay-put ov-int 'priority 10)
+        (overlay-put ov-cons 'charset 'iso-8859-5)
+        (overlay-put ov-cons 'priority '(20 . 0)))
+      (put 'followups-iso5-cat 'charset 'iso-8859-5)
+      (insert (propertize "Д" 'category 'followups-iso5-cat))           ; pos 7: category text prop
+      (insert "Д")                                                      ; pos 8: category overlay
+      (let ((ov-cat (make-overlay 8 9)))
+        (overlay-put ov-cat 'category 'followups-iso5-cat))
+      (goto-char (point-min))
+      (redisplay t)
+
+      (dolist (case '((1 . "BUF-PLAIN")
+                      (2 . "BUF-ISO8859-5")
+                      (3 . "BUF-ALIST-MAP")
+                      (4 . "BUF-OVERLAY")
+                      (5 . "BUF-INVALID")
+                      (6 . "BUF-CONS-PRIO-OVERLAY")
+                      (7 . "BUF-CAT-TEXTPROP")
+                      (8 . "BUF-CAT-OVERLAY")))
+        (let ((pos (car case))
+              (label (cdr case)))
+          (push (format "CHARSET %s font-at=[%s] internal=[%s]"
+                        label
+                        (followups--font-desc (font-at pos))
+                        (followups--font-desc (car-safe (internal-char-font pos ?Д))))
+                lines)))
+
+      (let ((s-plain "Д")
+            (s-iso (propertize "Д" 'charset 'iso-8859-5))
+            (s-alist (propertize "Д" 'charset 'cyrillic-iso8859-5))
+            (s-cat (propertize "Д" 'category 'followups-iso5-cat))
+            (s-invalid (propertize "Д" 'charset 'not-a-valid-charset)))
+        (push (format "CHARSET STR-PLAIN font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-plain)))
+              lines)
+        (push (format "CHARSET STR-ISO8859-5 font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-iso)))
+              lines)
+        (push (format "CHARSET STR-ALIST-MAP font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-alist)))
+              lines)
+        (push (format "CHARSET STR-CAT font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-cat)))
+              lines)
+        (push (format "CHARSET STR-INVALID font-at=[%s]"
+                      (followups--font-desc (font-at 0 nil s-invalid)))
+              lines))
+
+      ;; Part 2: Unavailable-family ASCII face realization prefers
+      ;; `DEFAULT_ENCODING` (iso8859-1) before unconstrained `ascii-0` within
+      ;; each `(family, foundry)` pair (GNU src/font.c:3230-3236, 3347-3376),
+      ;; skipping non-Latin1 fonts such as Noto Sans Arabic under shared
+      ;; foundry `GOOG`.
+      (defface followups-goog-fallback
+        '((t :family "NoSuchFamily" :foundry "GOOG" :weight regular :height 120))
+        "Face requesting a missing family under foundry GOOG.")
+      (dolist (lang '("UTF-8" "Russian"))
+        (set-language-environment lang)
+        (erase-buffer)
+        (insert (propertize "D Д\n" 'face 'followups-goog-fallback))
+        (goto-char (point-min))
+        (redisplay t)
+        (push (format "ASCII-FALLBACK LANG=%s face-font=%S lat=[%s] cyr=[%s]"
+                      lang
+                      (face-font 'followups-goog-fallback)
+                      (followups--font-desc (font-at 1))
+                      (followups--font-desc (font-at 3)))
+              lines)))
+
+    (when (and out (not (string-empty-p out)))
+      (with-temp-file out
+        (dolist (line (nreverse lines))
+          (insert line "\n"))
+        (insert "FOLLOWUPS-PASS\n"))))
+    (error
+     (princ (format "FOLLOWUPS-ERROR: %S\n" err) #'external-debugging-output)
+     (kill-emacs 1)))
+  (kill-emacs 0))
+
+(run-at-time 0 nil #'followups-probe)
