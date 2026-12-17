@@ -644,7 +644,7 @@ fn native_fallback_enforces_charset_ranges_and_any_of_chars() {
             scope: FontCandidateScope::NativeFallback {
                 base_family: base_family.clone(),
             },
-            required: RequiredFontCoverage::Char('A'),
+            required: RequiredFontCoverage::Character('A'),
             charset_ranges,
             any_of_chars,
             languages: Vec::new(),
