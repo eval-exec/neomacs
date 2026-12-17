@@ -825,6 +825,45 @@ fn child_preserves_inheritable_fds_and_closes_cloexec_fds() {
     drop((inh_read, inh_write, clo_read, clo_write));
 }
 
+#[test]
+fn concurrent_spawns_and_cloexec_pipes_never_leak_or_deadlock() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut pipe_threads = Vec::new();
+    for _ in 0..2 {
+        let stop = Arc::clone(&stop);
+        pipe_threads.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let pair = crate::emacs_core::cloexec_pipe::os_pipe().expect("os_pipe");
+                drop(pair);
+            }
+        }));
+    }
+
+    let mut spawn_threads = Vec::new();
+    for _ in 0..2 {
+        spawn_threads.push(std::thread::spawn(move || {
+            for _ in 0..16 {
+                let output = sh("printf ok").output().expect("concurrent spawn");
+                assert!(output.status.success());
+                assert_eq!(output.stdout, b"ok");
+            }
+        }));
+    }
+
+    for handle in spawn_threads {
+        handle.join().expect("spawn thread panicked");
+    }
+    stop.store(true, Ordering::Relaxed);
+    for handle in pipe_threads {
+        handle.join().expect("pipe thread panicked");
+    }
+}
+
 struct SigActionGuard {
     saved: Vec<(libc::c_int, libc::sigaction)>,
 }

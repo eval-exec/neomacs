@@ -948,7 +948,7 @@ impl PreparedPty {
             .map_err(|_| SpawnError::InvalidInput { field: "PTY path" })?;
         let stderr = pty
             .stderr
-            .map(|file| ensure_fd_above_stdio(OwnedFd::from(file)))
+            .map(|file| crate::emacs_core::cloexec_pipe::ensure_fd_above_stdio(OwnedFd::from(file)))
             .transpose()
             .map_err(SpawnError::from)?;
         Ok(Self {
@@ -958,28 +958,6 @@ impl PreparedPty {
             stderr,
         })
     }
-}
-
-#[cfg(unix)]
-fn ensure_fd_above_stdio(fd: std::os::fd::OwnedFd) -> io::Result<std::os::fd::OwnedFd> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-
-    if fd.as_raw_fd() > libc::STDERR_FILENO {
-        return Ok(fd);
-    }
-    // Move child-bound descriptors out of the stdio range (0..=2) so later
-    // dup2 actions can never clobber another slot or leave FD_CLOEXEC set when
-    // source == target.
-    // SAFETY: `fd` is a valid open descriptor; F_DUPFD_CLOEXEC atomically
-    // allocates a fresh close-on-exec descriptor >= 3.
-    let duplicated = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
-    if duplicated == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `duplicated` is a fresh descriptor returned by fcntl.
-    let duplicated = unsafe { OwnedFd::from_raw_fd(duplicated) };
-    drop(fd);
-    Ok(duplicated)
 }
 
 #[cfg(unix)]
@@ -997,7 +975,8 @@ fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
             parent_end: None,
         },
         ChildStdio::File(file) => {
-            let child_end = ensure_fd_above_stdio(OwnedFd::from(file))?;
+            let child_end =
+                crate::emacs_core::cloexec_pipe::ensure_fd_above_stdio(OwnedFd::from(file))?;
             let action = SlotAction::Dup(child_end.as_raw_fd());
             Slot {
                 action,
@@ -1006,7 +985,8 @@ fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
             }
         }
         ChildStdio::Piped => {
-            let (read_end, write_end) = cloexec_pipe_above_stdio()?;
+            let (read_end, write_end) =
+                crate::emacs_core::cloexec_pipe::cloexec_pipe_above_stdio()?;
             let (child_end, parent_end) = if child_reads {
                 (read_end, write_end)
             } else {
@@ -1019,56 +999,6 @@ fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
             }
         }
     })
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-static CLOEXEC_PIPE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-#[cfg(unix)]
-fn cloexec_pipe_above_stdio() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-
-    let mut fds: [libc::c_int; 2] = [-1, -1];
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        // SAFETY: `fds` is a valid two-element out array.
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        // Darwin has no `pipe2`; hold `CLOEXEC_PIPE_LOCK` exclusively across
-        // `pipe()` + `fcntl(F_SETFD, FD_CLOEXEC)` while spawners hold the read
-        // lock around `posix_spawn`/`fork`. That prevents internal launch pipes
-        // from leaking into concurrent children without setting
-        // `POSIX_SPAWN_CLOEXEC_DEFAULT` (which would close launcher-provided
-        // inheritable descriptors that GNU Emacs preserves).
-        let _pipe_guard = CLOEXEC_PIPE_LOCK
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // SAFETY: `fds` is a valid two-element out array.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        for fd in fds {
-            // SAFETY: plain fcntl on the freshly opened descriptors.
-            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
-                let error = io::Error::last_os_error();
-                // SAFETY: both descriptors are owned here and must be closed
-                // on the error path.
-                unsafe {
-                    libc::close(fds[0]);
-                    libc::close(fds[1]);
-                }
-                return Err(error);
-            }
-        }
-    }
-    // SAFETY: the pipe call succeeded, so both descriptors are open and owned
-    // by nothing else.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    Ok((ensure_fd_above_stdio(read)?, ensure_fd_above_stdio(write)?))
 }
 
 #[cfg(unix)]
@@ -2076,12 +2006,9 @@ mod fork {
     use std::os::fd::AsRawFd;
 
     pub(super) fn spawn(launch: UnixLaunch) -> Result<SpawnedChild, SpawnError> {
-        let (read_fd, write_fd) = cloexec_pipe_above_stdio()?;
+        let (read_fd, write_fd) = crate::emacs_core::cloexec_pipe::cloexec_pipe_above_stdio()?;
         let setup = RawChildSetup::new(&launch, write_fd.as_raw_fd());
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let spawn_guard = CLOEXEC_PIPE_LOCK
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let spawn_guard = crate::emacs_core::cloexec_pipe::spawn_guard();
         // SAFETY: plain fork; no allocator or lock is used in the child before
         // exec/_exit.
         let pid = unsafe { libc::fork() };
@@ -2091,8 +2018,7 @@ mod fork {
             // `_exit`, so no Rust destructors run).
             unsafe { child_entry(&setup as *const RawChildSetup as *mut RawChildSetup) }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        drop(spawn_guard);
+        spawn_guard.release();
         if pid < 0 {
             return Err(io::Error::last_os_error().into());
         }
@@ -2120,16 +2046,54 @@ mod posix {
 
     #[cfg(target_os = "macos")]
     mod darwin_ffi {
+        use std::sync::OnceLock;
+
         // From macOS SDK `<sys/spawn.h>` (available since macOS 10.15); not
         // yet exposed by Rust's `libc` crate on Apple targets.
         pub(super) const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
 
+        type AddChdirFn = unsafe extern "C" fn(
+            *mut libc::posix_spawn_file_actions_t,
+            *const libc::c_char,
+        ) -> libc::c_int;
+
         unsafe extern "C" {
-            // `<spawn.h>` (macOS 10.15+)
-            pub(super) fn posix_spawn_file_actions_addchdir_np(
+            // `<spawn.h>` (macOS 10.15+, deprecated in macOS 26.0 in favor of
+            // standardized `posix_spawn_file_actions_addchdir`).
+            fn posix_spawn_file_actions_addchdir_np(
                 file_actions: *mut libc::posix_spawn_file_actions_t,
                 path: *const libc::c_char,
             ) -> libc::c_int;
+        }
+
+        static ADDCHDIR: OnceLock<AddChdirFn> = OnceLock::new();
+
+        pub(super) unsafe fn addchdir(
+            file_actions: *mut libc::posix_spawn_file_actions_t,
+            path: *const libc::c_char,
+        ) -> libc::c_int {
+            let func = *ADDCHDIR.get_or_init(|| {
+                // Prefer the POSIX.1-2024 `posix_spawn_file_actions_addchdir`
+                // symbol when present (macOS 26+), falling back to `_np` on
+                // macOS 10.15–25.
+                // SAFETY: `dlsym` on `RTLD_DEFAULT` with a NUL-terminated name.
+                let symbol = unsafe {
+                    libc::dlsym(
+                        libc::RTLD_DEFAULT,
+                        c"posix_spawn_file_actions_addchdir".as_ptr(),
+                    )
+                };
+                if !symbol.is_null() {
+                    // SAFETY: macOS 26+ `<spawn.h>` declares the same signature
+                    // as `AddChdirFn`.
+                    unsafe { std::mem::transmute::<*mut libc::c_void, AddChdirFn>(symbol) }
+                } else {
+                    posix_spawn_file_actions_addchdir_np
+                }
+            });
+            // SAFETY: caller guarantees `file_actions` is initialized and
+            // `path` is a valid NUL-terminated C string.
+            unsafe { func(file_actions, path) }
         }
     }
 
@@ -2183,9 +2147,7 @@ mod posix {
             // the spawn.
             #[cfg(target_os = "macos")]
             {
-                check(unsafe {
-                    darwin_ffi::posix_spawn_file_actions_addchdir_np(&mut self.0, dir.as_ptr())
-                })
+                check(unsafe { darwin_ffi::addchdir(&mut self.0, dir.as_ptr()) })
             }
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             {
@@ -2292,10 +2254,7 @@ mod posix {
         let attributes = Attributes::from_policy(&policy).map_err(SpawnError::from)?;
 
         let mut pid: libc::pid_t = 0;
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let spawn_guard = CLOEXEC_PIPE_LOCK
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let spawn_guard = crate::emacs_core::cloexec_pipe::spawn_guard();
         // SAFETY: every pointer refers to NUL-terminated strings or
         // NULL-terminated arrays that outlive the call; actions and attributes
         // are initialized; `exec.program` is an absolute resolved path.
@@ -2309,8 +2268,7 @@ mod posix {
                 exec.envp.as_ptr(),
             )
         };
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        drop(spawn_guard);
+        spawn_guard.release();
         check(code).map_err(SpawnError::from)?;
         drop(attributes);
         drop(actions);
