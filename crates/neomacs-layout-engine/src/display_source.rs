@@ -174,6 +174,18 @@ impl<'a> DisplaySourceContext<'a> {
             .unwrap_or(base)
     }
 
+    pub(crate) fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        match self.face_resolver.as_deref() {
+            Some(resolver) => resolver.resolve_string_text_property(props, char_pos, property),
+            None => props.and_then(|table| table.get_property_at_char_pos(char_pos, property)),
+        }
+    }
+
     pub(crate) fn resolve_lisp_face_ref(
         &mut self,
         base: RenderFaceRef,
@@ -527,6 +539,33 @@ pub(crate) trait DisplayItemFaceResolver {
         _charset_prop: Option<Value>,
     ) -> RenderFaceRef {
         base
+    }
+
+    /// Resolve a Lisp text property at `char_pos` in a string's property view
+    /// using GNU `Fget_text_property` / `lookup_char_property` precedence
+    /// (`src/intervals.c:1712-1744`): direct property (including explicit
+    /// `nil`), `category` symbol plist, `char-property-alias-alist`, and
+    /// `default-text-properties`.
+    ///
+    /// Default implementation is used only by standalone mock test resolvers
+    /// without an evaluator/buffer scope; production `DisplaySourcePropertyResolver`
+    /// overrides this with full GNU lookup.
+    fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        let direct = props.and_then(|table| table.get_property_at_char_pos(char_pos, property));
+        if direct.is_some() {
+            return direct;
+        }
+        if property.bits() == Value::symbol(&FACE_PROPERTY).bits() {
+            return props.and_then(|table| {
+                table.get_property_at_char_pos(char_pos, Value::symbol(&FONT_LOCK_FACE_PROPERTY))
+            });
+        }
+        None
     }
 
     /// Whether the fully resolved face participates in GNU's box-run
@@ -3857,7 +3896,7 @@ impl LispStringSourceFrame {
         let span = self.span(start, property_end);
 
         let mut item_layout = DisplayItemLayout::default();
-        if let Some(display_prop) = self.display_prop_at(start) {
+        if let Some(display_prop) = self.display_prop_at(start, context) {
             // The two policies differ only here, and only the `Handle` arm may
             // return: the `ModifiersOnly` arm falls through to
             // `resolved_action`, whose type has no `PushReplacement`, so the
@@ -3880,7 +3919,7 @@ impl LispStringSourceFrame {
                     self.display_when_lookup(start),
                 );
                 let display_end = if display_property.replacement().is_some() {
-                    self.display_value_extent(display_prop, property_end)
+                    self.display_value_extent(display_prop, property_end, context)
                 } else {
                     property_end
                 };
@@ -3941,7 +3980,7 @@ impl LispStringSourceFrame {
         // invisible before composition. Once hidden, the string iterator
         // advances across invisible property changes until it reaches visible
         // text (xdisp.c:1012, 5206, 5363).
-        if let Some((end, ellipsis)) = self.hidden_run(start, invisibility.spec) {
+        if let Some((end, ellipsis)) = self.hidden_run(start, invisibility.spec, context) {
             self.char_index = end;
             if !ellipsis {
                 return LispStringAction::Skip;
@@ -3979,28 +4018,33 @@ impl LispStringSourceFrame {
         action.into()
     }
 
-    fn hidden_run(&self, start: usize, spec: Value) -> Option<(usize, bool)> {
+    fn hidden_run(
+        &self,
+        start: usize,
+        spec: Value,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<(usize, bool)> {
         if spec.is_nil() {
             return None;
         }
-        let props = self.props.as_ref()?;
         let property = Value::symbol(&INVISIBLE_PROPERTY);
         let mut position = CharPos0::new(start);
         let limit = CharPos0::new(self.char_count());
         let mut ellipsis = false;
         while position < limit {
-            let value = props
-                .get_property_at_char_pos(position, property)
+            let value = context
+                .resolve_string_text_property(self.props.as_ref(), position, property)
                 .unwrap_or(Value::NIL);
             match text_prop_means_invisible(value, spec) {
                 Invisibility::Visible => break,
                 Invisibility::HiddenWithEllipsis => ellipsis = true,
                 Invisibility::Hidden => {}
             }
-            position = props
-                .next_single_property_change_after_char_pos(position, property)
-                .unwrap_or(limit)
-                .min(limit);
+            let next = self
+                .next_property_change(position.get())
+                .max(position.get() + 1)
+                .min(limit.get());
+            position = CharPos0::new(next);
         }
         (position.get() > start).then_some((position.get(), ellipsis))
     }
@@ -4054,7 +4098,7 @@ impl LispStringSourceFrame {
         if let Some(end) = self.automatic_composition_end(
             CharPos0::new(start),
             CharPos0::new(property_end),
-            context.display_target(),
+            context,
         ) {
             let end = end.get();
             self.char_index = end;
@@ -4080,9 +4124,13 @@ impl LispStringSourceFrame {
         ) {
             if let DisplayItemKind::RowBreak(row_break) = &mut kind {
                 let property = |name: &WellKnown| {
-                    self.props.as_ref().and_then(|props| {
-                        props.get_property_at_char_pos(CharPos0::new(start), Value::symbol(name))
-                    })
+                    context
+                        .resolve_string_text_property(
+                            self.props.as_ref(),
+                            CharPos0::new(start),
+                            Value::symbol(name),
+                        )
+                        .filter(|value| !value.is_nil())
                 };
                 *row_break = row_break
                     .with_line_height(DisplayLineHeightPolicy::from_property(property(
@@ -4184,7 +4232,7 @@ impl LispStringSourceFrame {
         &self,
         start: CharPos0,
         property_end: CharPos0,
-        target: crate::display_property::DisplayPropertyTarget,
+        context: &DisplaySourceContext<'_>,
     ) -> Option<CharPos0> {
         let end = CharPos0::new(self.automatic_composition_at(start.get())?);
         if end <= property_end {
@@ -4193,11 +4241,11 @@ impl LispStringSourceFrame {
         // A terminal cluster belongs to its base cell's face. A face-only
         // boundary cannot split its zero-width extenders. GUI font boundaries
         // and every non-face property retain the existing conservative stop.
-        match target {
+        match context.display_target() {
             crate::display_property::DisplayPropertyTarget::Graphical => return None,
             crate::display_property::DisplayPropertyTarget::Terminal => {}
         }
-        if self.composition_prop_at(start.get()).is_some() {
+        if self.composition_prop_at(start.get(), context).is_some() {
             return None;
         }
         let props = self.props.as_ref()?;
@@ -4358,23 +4406,43 @@ impl LispStringSourceFrame {
         }
     }
 
-    fn display_prop_at(&self, char_index: usize) -> Option<Value> {
-        self.props
-            .as_ref()?
-            .get_property_at_char_pos(CharPos0::new(char_index), Value::symbol(&DISPLAY_PROPERTY))
+    fn display_prop_at(
+        &self,
+        char_index: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<Value> {
+        context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                CharPos0::new(char_index),
+                Value::symbol(&DISPLAY_PROPERTY),
+            )
+            .filter(|value| !value.is_nil())
     }
 
-    fn composition_prop_at(&self, char_index: usize) -> Option<Value> {
-        self.props.as_ref()?.get_property_at_char_pos(
-            CharPos0::new(char_index),
-            Value::symbol(&COMPOSITION_PROPERTY),
-        )
+    fn composition_prop_at(
+        &self,
+        char_index: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> Option<Value> {
+        context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                CharPos0::new(char_index),
+                Value::symbol(&COMPOSITION_PROPERTY),
+            )
+            .filter(|value| !value.is_nil())
     }
 
-    fn display_value_extent(&self, value: Value, mut extent: usize) -> usize {
+    fn display_value_extent(
+        &self,
+        value: Value,
+        mut extent: usize,
+        context: &DisplaySourceContext<'_>,
+    ) -> usize {
         let char_count = self.char_count();
         while extent < char_count {
-            match self.display_prop_at(extent) {
+            match self.display_prop_at(extent, context) {
                 Some(next) if next.bits() == value.bits() => {
                     extent = self
                         .next_property_change(extent)
@@ -4388,20 +4456,24 @@ impl LispStringSourceFrame {
     }
 
     fn face_at(&self, char_index: usize, context: &mut DisplaySourceContext<'_>) -> RenderFaceRef {
-        let Some(props) = self.props.as_ref() else {
-            return context.resolve_preferred_charset_ref(self.base_face, None);
-        };
         let char_pos = CharPos0::new(char_index);
-        let face = props
-            .get_property_at_char_pos(char_pos, Value::symbol(&FACE_PROPERTY))
-            .or_else(|| {
-                props.get_property_at_char_pos(char_pos, Value::symbol(&FONT_LOCK_FACE_PROPERTY))
-            });
+        let face = context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                char_pos,
+                Value::symbol(&FACE_PROPERTY),
+            )
+            .filter(|value| !value.is_nil());
         let face_ref = face
             .map(|value| context.resolve_face_ref(self.base_face, value))
             .unwrap_or(self.base_face);
-        let charset_prop =
-            props.get_property_at_char_pos(char_pos, Value::symbol(CHARSET_PROPERTY));
+        let charset_prop = context
+            .resolve_string_text_property(
+                self.props.as_ref(),
+                char_pos,
+                Value::symbol(CHARSET_PROPERTY),
+            )
+            .filter(|value| !value.is_nil());
         context.resolve_charset_property_ref(face_ref, charset_prop)
     }
 
@@ -4456,28 +4528,50 @@ impl LispStringSourceFrame {
     fn pointer_appearance_at(
         &self,
         char_index: usize,
-        _property_end: usize,
+        property_end: usize,
         face: RenderFaceRef,
         context: &mut DisplaySourceContext<'_>,
     ) -> Option<DisplayPointerAppearance> {
-        let props = self.props.as_ref()?;
         let property = Value::symbol(&MOUSE_FACE_PROPERTY);
         let char_pos = CharPos0::new(char_index);
-        let value = props.get_property_at_char_pos(char_pos, property)?;
-        if value.is_nil() {
-            return None;
-        }
+        let value = context
+            .resolve_string_text_property(self.props.as_ref(), char_pos, property)
+            .filter(|value| !value.is_nil())?;
         let pointer_face = context.resolve_pointer_face_ref(face, value)?;
-        let range_start = props
-            .previous_single_property_change_before_char_pos(char_pos, property)
-            .unwrap_or(CharPos0::ZERO);
-        let range_end = props
-            .next_single_property_change_after_char_pos(char_pos, property)
-            .unwrap_or_else(|| CharPos0::new(self.char_count()));
+        let char_count = self.char_count();
+        let (range_start, range_end) = match self.props.as_ref() {
+            None => (0, char_count),
+            Some(props) => {
+                let mut start = char_index;
+                while start > 0 {
+                    let prev_pos = CharPos0::new(start - 1);
+                    let matches = context
+                        .resolve_string_text_property(Some(props), prev_pos, property)
+                        .is_some_and(|prev| prev.bits() == value.bits());
+                    if !matches {
+                        break;
+                    }
+                    start = props
+                        .previous_property_boundary_before_char_pos(CharPos0::new(start))
+                        .map_or(0, CharPos0::get);
+                }
+                let mut end = property_end.min(char_count);
+                while end < char_count {
+                    let matches = context
+                        .resolve_string_text_property(Some(props), CharPos0::new(end), property)
+                        .is_some_and(|next| next.bits() == value.bits());
+                    if !matches {
+                        break;
+                    }
+                    end = self.next_property_change(end).max(end + 1).min(char_count);
+                }
+                (start, end)
+            }
+        };
         let source = DisplayPointerSourceRange::effective(
             DisplaySourcePosition::lisp_string(self.source_id, 0, 0),
-            range_start.get(),
-            range_end.get(),
+            range_start,
+            range_end,
             None,
         )
         .in_occurrence(self.pointer_occurrence);

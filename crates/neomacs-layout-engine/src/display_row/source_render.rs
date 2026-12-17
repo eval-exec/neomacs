@@ -616,12 +616,23 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let string_roots = crate::string_property_snapshot::StringSourceRootScope::Rooted(
             self.evaluator.owned_root_retainer(),
         );
-        let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
-            (None, Some(&mut *self.evaluator))
-        } else {
-            (self.evaluator.local_display_host_ref(), None)
-        };
+        let (display_host, obarray, evaluator) =
+            if self.face_resolver.resolver().has_tty_realization() {
+                (None, None, Some(&mut *self.evaluator))
+            } else {
+                (
+                    self.evaluator.local_display_host_ref(),
+                    Some(self.evaluator.obarray()),
+                    None,
+                )
+            };
         let evaluator = std::cell::RefCell::new(evaluator);
+        let tty_category_lookup = crate::display_source_resolver::RefCellCategoryLookup(&evaluator);
+        let category_lookup: &dyn crate::display_source_resolver::CategorySymbolPropertyLookup =
+            match obarray {
+                Some(obarray) => obarray,
+                None => &tty_category_lookup,
+            };
         let realize = |face: &mut ResolvedFace| {
             if let Some(evaluator) = evaluator.borrow_mut().as_deref_mut() {
                 self.face_resolver.realize_for_display(face, evaluator);
@@ -649,6 +660,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
                 string_roots,
             )
             .with_face_realizer(realizer)
+            .with_category_lookup(Some(category_lookup))
             .with_automatic_composition(self.automatic_composition)
             .with_pending_sync_images(self.pending_sync_images.as_ref()),
             render_policy,
@@ -679,12 +691,23 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let string_roots = crate::string_property_snapshot::StringSourceRootScope::Rooted(
             self.evaluator.owned_root_retainer(),
         );
-        let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
-            (None, Some(&mut *self.evaluator))
-        } else {
-            (self.evaluator.local_display_host_ref(), None)
-        };
+        let (display_host, obarray, evaluator) =
+            if self.face_resolver.resolver().has_tty_realization() {
+                (None, None, Some(&mut *self.evaluator))
+            } else {
+                (
+                    self.evaluator.local_display_host_ref(),
+                    Some(self.evaluator.obarray()),
+                    None,
+                )
+            };
         let evaluator = std::cell::RefCell::new(evaluator);
+        let tty_category_lookup = crate::display_source_resolver::RefCellCategoryLookup(&evaluator);
+        let category_lookup: &dyn crate::display_source_resolver::CategorySymbolPropertyLookup =
+            match obarray {
+                Some(obarray) => obarray,
+                None => &tty_category_lookup,
+            };
         let realize = |face: &mut ResolvedFace| {
             if let Some(evaluator) = evaluator.borrow_mut().as_deref_mut() {
                 let _ = self
@@ -715,6 +738,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
                 string_roots,
             )
             .with_face_realizer(realizer)
+            .with_category_lookup(Some(category_lookup))
             .with_automatic_composition(self.automatic_composition)
             .with_pending_sync_images(self.pending_sync_images.as_ref()),
             render_policy,
@@ -767,12 +791,23 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let string_roots = crate::string_property_snapshot::StringSourceRootScope::Rooted(
             self.evaluator.owned_root_retainer(),
         );
-        let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
-            (None, Some(&mut *self.evaluator))
-        } else {
-            (self.evaluator.local_display_host_ref(), None)
-        };
+        let (display_host, obarray, evaluator) =
+            if self.face_resolver.resolver().has_tty_realization() {
+                (None, None, Some(&mut *self.evaluator))
+            } else {
+                (
+                    self.evaluator.local_display_host_ref(),
+                    Some(self.evaluator.obarray()),
+                    None,
+                )
+            };
         let evaluator = std::cell::RefCell::new(evaluator);
+        let tty_category_lookup = crate::display_source_resolver::RefCellCategoryLookup(&evaluator);
+        let category_lookup: &dyn crate::display_source_resolver::CategorySymbolPropertyLookup =
+            match obarray {
+                Some(obarray) => obarray,
+                None => &tty_category_lookup,
+            };
         let realize = |face: &mut ResolvedFace| {
             if let Some(evaluator) = evaluator.borrow_mut().as_deref_mut() {
                 self.face_resolver.realize_for_display(face, evaluator);
@@ -793,6 +828,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
             string_roots,
         )
         .with_face_realizer(realizer)
+        .with_category_lookup(Some(category_lookup))
         .with_automatic_composition(self.automatic_composition)
         .with_pending_sync_images(self.pending_sync_images.as_ref());
         let result = self.row_output.apply_current_row_mutation(
@@ -2492,7 +2528,11 @@ impl<'a> TextRowSourceMeasureState<'a> {
         self.row_output.current_row_vertical_metrics()?;
         let mut row = GlyphRow::new(neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text);
         let mut source = DisplayItemSegmentSource::new(item);
-        let mut source_state = DisplayRowSourceState::frame_local();
+        let mut source_state = DisplayRowSourceState::with_face_scope(
+            crate::display_source_resolver::DisplaySourceFaceScope::frame_local_with_vars(
+                self.evaluator.variables(),
+            ),
+        );
         let mut policy = crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
         let mutation = DisplayRowCurrentSourceStepMutation {
             row_request,
@@ -2511,6 +2551,7 @@ impl<'a> TextRowSourceMeasureState<'a> {
                     self.evaluator.owned_root_retainer(),
                 ),
             )
+            .with_category_lookup(Some(self.evaluator.obarray()))
             .with_automatic_composition(self.automatic_composition)
             .with_pending_sync_images(self.pending_sync_images.as_ref()),
             render_policy: &mut policy,

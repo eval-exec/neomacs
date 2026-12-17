@@ -335,6 +335,7 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
             display_host,
             self.image_scale_environment,
         )
+        .with_category_lookup(Some(self.buffer()))
         .with_automatic_composition(self.buffer().layout_string_composition_rules())
     }
 
@@ -353,6 +354,7 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
             None,
             self.image_scale_environment,
         )
+        .with_category_lookup(Some(self.buffer()))
         .with_automatic_composition(self.buffer().layout_string_composition_rules())
     }
 

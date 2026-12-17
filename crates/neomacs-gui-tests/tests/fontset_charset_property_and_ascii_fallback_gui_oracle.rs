@@ -244,13 +244,24 @@ fn fontset_charset_property_and_ascii_fallback_match_gnu_31_1() {
         "REDISPLAY-CHARSET MIXED-CATEGORY ",
         "REDISPLAY-CHARSET BEFORE-STRING-CHARSET ",
         "REDISPLAY-CHARSET CHARSET-DISPLAY-ON-PLAIN-ANCHOR ",
+        "REDISPLAY-STR-INDIRECT BEFORE-STR-CAT-CHARSET ",
+        "REDISPLAY-STR-INDIRECT DISPLAY-STR-CAT-CHARSET ",
+        "REDISPLAY-STR-INDIRECT DISPLAY-STR-ALIAS-CHARSET ",
+        "REDISPLAY-STR-INDIRECT DISPLAY-STR-DEFAULT-ON-PLAIN ",
+        "REDISPLAY-STR-INDIRECT DISPLAY-STR-CAT-FACE ",
+        "REDISPLAY-STR-INDIRECT DISPLAY-STR-ALIAS-FACE ",
     ] {
         let (w, h) = parse_size(tall);
         assert!(
             h > plain_h + 6 && w > plain_w,
-            "expected GNU `{tall}` to expand live redisplay metrics via 28px iso8859-5 font (plain=({plain_w}, {plain_h}), got=({w}, {h}))"
+            "expected GNU `{tall}` to expand live redisplay metrics (plain=({plain_w}, {plain_h}), got=({w}, {h}))"
         );
     }
+    assert_eq!(
+        parse_size("REDISPLAY-STR-INDIRECT DISPLAY-STR-NIL-OVERRIDES-DEFAULT "),
+        (plain_w, plain_h),
+        "GNU explicit direct nil charset on display string must shadow default-text-properties: {gnu:#?}"
+    );
 
     assert_eq!(
         actual, gnu,

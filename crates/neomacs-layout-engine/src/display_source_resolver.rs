@@ -39,8 +39,11 @@ use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::emacs_char::EmacsChar;
-use neovm_core::emacs_core::eval::{DisplayHost, SurfaceChannelKind};
+use neovm_core::emacs_core::eval::{DisplayHost, SurfaceChannelKind, VariableView};
 use neovm_core::emacs_core::image_catalog::ImageScaleEnvironment;
+use neovm_core::emacs_core::plist::plist_get;
+use neovm_core::emacs_core::symbol::Obarray;
+use neovm_core::emacs_core::textprop::{DirectCharProperties, resolve_effective_char_property};
 use neovm_core::emacs_core::value::list_to_vec;
 use neovm_core::emacs_core::video::parse_video_display_reference;
 // Internal per-glyph face-resolution caches keyed by FaceId / cache keys
@@ -48,6 +51,90 @@ use neovm_core::emacs_core::video::parse_video_display_reference;
 // were the largest residual SipHash callers in a Doom scroll profile after the
 // atlas/font caches were swapped.
 use rustc_hash::FxHashMap as HashMap;
+
+/// Object-safe symbol-plist lookup for `category` text-property indirection
+/// (`Fget_text_property` / `lookup_char_property`, GNU `src/intervals.c:1712-1728`).
+pub(crate) trait CategorySymbolPropertyLookup {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value>;
+}
+
+impl CategorySymbolPropertyLookup for Obarray {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        let id = category.as_bare_symbol_id()?;
+        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(id);
+        plist_get(self.symbol_plist_id(id), &property)
+    }
+}
+
+impl<B: LayoutBufferView + ?Sized> CategorySymbolPropertyLookup for B {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        self.layout_category_symbol_property(category, property)
+    }
+}
+
+/// Borrow-compatible category lookup for TTY chrome renders that hold
+/// `&mut Context` inside a `RefCell` for face realization.
+pub(crate) struct RefCellCategoryLookup<'a>(
+    pub(crate) &'a std::cell::RefCell<Option<&'a mut neovm_core::emacs_core::eval::Context>>,
+);
+
+impl CategorySymbolPropertyLookup for RefCellCategoryLookup<'_> {
+    fn category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
+        let guard = self.0.borrow();
+        let evaluator = guard.as_deref()?;
+        evaluator
+            .obarray()
+            .category_symbol_property(category, property)
+    }
+}
+
+/// Collect alias property names for `property` from `char-property-alias-alist`,
+/// guarding both the outer alist and the inner alias list against circular cons
+/// chains via Floyd's tortoise-and-hare algorithm.
+fn char_property_aliases_for(alist: Option<Value>, property: Value) -> Vec<Value> {
+    let mut aliases = Vec::new();
+    let Some(mut cursor) = alist else {
+        return aliases;
+    };
+    let mut slow = cursor;
+    let mut advance_slow = false;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        cursor = cursor.cons_cdr();
+        if entry.is_cons() && entry.cons_car().bits() == property.bits() {
+            let mut tail = entry.cons_cdr();
+            let mut inner_slow = tail;
+            let mut advance_inner_slow = false;
+            while tail.is_cons() {
+                let alias = tail.cons_car();
+                tail = tail.cons_cdr();
+                if alias.bits() != property.bits()
+                    && !aliases
+                        .iter()
+                        .any(|existing: &Value| existing.bits() == alias.bits())
+                {
+                    aliases.push(alias);
+                }
+                if advance_inner_slow {
+                    inner_slow = inner_slow.cons_cdr();
+                    if tail.bits() == inner_slow.bits() {
+                        break;
+                    }
+                }
+                advance_inner_slow = !advance_inner_slow;
+            }
+            break;
+        }
+        if advance_slow {
+            slow = slow.cons_cdr();
+            if cursor.bits() == slow.bits() {
+                break;
+            }
+        }
+        advance_slow = !advance_slow;
+    }
+    aliases
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct DisplaySourceFaceBasis<'a> {
@@ -125,6 +212,7 @@ pub(crate) struct DisplaySourceResolveParams<'a> {
         Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     face_basis: DisplaySourceFaceBasis<'a>,
     display_host: Option<&'a dyn DisplayHost>,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     image_scale_environment: ImageScaleEnvironment,
     pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
 }
@@ -135,6 +223,14 @@ impl<'a> DisplaySourceResolveParams<'a> {
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.automatic_composition = rules;
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.category_lookup = lookup;
         self
     }
 
@@ -155,6 +251,7 @@ impl<'a> DisplaySourceResolveParams<'a> {
             automatic_composition: None,
             face_basis,
             display_host,
+            category_lookup: None,
             image_scale_environment,
             pending_sync_images: None,
         }
@@ -782,29 +879,100 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DisplaySourceFaceScope {
     FrameLocal,
+    FrameLocalWithVars {
+        char_property_alias_alist: Option<Value>,
+        default_text_properties: Option<Value>,
+    },
     BufferLocal {
         remapping: BufferFaceRemapping,
         font_encoding_charset_alist: Option<Value>,
+        char_property_alias_alist: Option<Value>,
+        default_text_properties: Option<Value>,
     },
 }
 
 impl DisplaySourceFaceScope {
+    pub(crate) fn frame_local_with_vars(vars: VariableView<'_>) -> Self {
+        Self::FrameLocalWithVars {
+            char_property_alias_alist: vars
+                .value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id()),
+            default_text_properties: vars
+                .value(crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id()),
+        }
+    }
+
     pub(crate) fn for_buffer(buffer: &impl LayoutBufferView) -> Self {
         Self::BufferLocal {
             remapping: BufferFaceRemapping::capture(buffer),
             font_encoding_charset_alist: buffer.layout_buffer_local_value(
                 crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist,
             ),
+            char_property_alias_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist),
+            default_text_properties: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::DefaultTextProperties),
         }
     }
 
-    fn font_encoding_charset_alist(self) -> Option<Value> {
+    pub(crate) fn for_buffer_with_vars(
+        buffer: &impl LayoutBufferView,
+        vars: VariableView<'_>,
+    ) -> Self {
+        Self::BufferLocal {
+            remapping: BufferFaceRemapping::capture(buffer),
+            font_encoding_charset_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist)
+                .or_else(|| {
+                    vars.value(crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist.sym_id())
+                }),
+            char_property_alias_alist: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist)
+                .or_else(|| {
+                    vars.value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id())
+                }),
+            default_text_properties: buffer
+                .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::DefaultTextProperties)
+                .or_else(|| {
+                    vars.value(crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id())
+                }),
+        }
+    }
+
+    pub(crate) fn font_encoding_charset_alist(self) -> Option<Value> {
         match self {
-            Self::FrameLocal => None,
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => None,
             Self::BufferLocal {
                 font_encoding_charset_alist,
                 ..
             } => font_encoding_charset_alist,
+        }
+    }
+
+    pub(crate) fn char_property_alias_alist(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal => None,
+            Self::FrameLocalWithVars {
+                char_property_alias_alist,
+                ..
+            }
+            | Self::BufferLocal {
+                char_property_alias_alist,
+                ..
+            } => char_property_alias_alist,
+        }
+    }
+
+    pub(crate) fn default_text_properties(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal => None,
+            Self::FrameLocalWithVars {
+                default_text_properties,
+                ..
+            }
+            | Self::BufferLocal {
+                default_text_properties,
+                ..
+            } => default_text_properties,
         }
     }
 
@@ -815,7 +983,9 @@ impl DisplaySourceFaceScope {
         face_value: &Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_face_value_over(base, face_value),
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_face_value_over(base, face_value)
+            }
             Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_value)
             }
@@ -828,7 +998,9 @@ impl DisplaySourceFaceScope {
         value: Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_named_face_producer(value),
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_named_face_producer(value)
+            }
             Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_named_face_producer(remapping, value)
             }
@@ -843,7 +1015,9 @@ impl DisplaySourceFaceScope {
         face_ref: &Value,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_lisp_face_over(base, lisp_face_id),
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_lisp_face_over(base, lisp_face_id)
+            }
             Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_ref)
             }
@@ -857,7 +1031,9 @@ impl DisplaySourceFaceScope {
         sources: &OrderedFaceSources,
     ) -> Option<ResolvedFace> {
         match self {
-            Self::FrameLocal => resolver.resolve_face_sources_over(base, sources),
+            Self::FrameLocal | Self::FrameLocalWithVars { .. } => {
+                resolver.resolve_face_sources_over(base, sources)
+            }
             Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_sources_over(remapping, base, sources)
             }
@@ -868,6 +1044,7 @@ impl DisplaySourceFaceScope {
 pub(crate) struct DisplaySourcePropertyResolver<'a> {
     font_metrics: Option<&'a mut FontMetricsService>,
     face_scope: DisplaySourceFaceScope,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     params: DisplaySourceResolveParams<'a>,
     state: &'a mut DisplaySourceResolveState,
     face_ids: &'a mut FrameFaceAttempt,
@@ -892,12 +1069,17 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
     }
 
     pub(crate) fn buffer_local(
-        buffer: &impl LayoutBufferView,
+        buffer: &'a impl LayoutBufferView,
         params: DisplaySourceResolveParams<'a>,
         state: &'a mut DisplaySourceResolveState,
         face_ids: &'a mut FrameFaceAttempt,
         pending_faces: &'a mut Vec<PendingDisplaySourceFace>,
     ) -> Self {
+        let params = if params.category_lookup.is_some() {
+            params
+        } else {
+            params.with_category_lookup(Some(buffer))
+        };
         Self::with_scope(
             DisplaySourceFaceScope::for_buffer(buffer),
             params,
@@ -915,10 +1097,12 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         pending_faces: &'a mut Vec<PendingDisplaySourceFace>,
     ) -> Self {
         let face_basis = params.face_basis();
+        let category_lookup = params.category_lookup;
         state.remember_face(face_basis.base_face_id(), face_basis.base_face());
         Self {
             font_metrics: None,
             face_scope,
+            category_lookup,
             params,
             state,
             face_ids,
@@ -1250,6 +1434,36 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
                 .resolve_preferred_charset_prop(self.face_scope.font_encoding_charset_alist(), prop)
         });
         self.resolve_preferred_charset_ref(base, preferred_charset)
+    }
+
+    fn resolve_string_text_property(
+        &self,
+        props: Option<&neovm_core::buffer::text_props::TextPropertyReadView>,
+        char_pos: CharPos0,
+        property: Value,
+    ) -> Option<Value> {
+        let direct = DirectCharProperties::from_getter(
+            |name| props.and_then(|table| table.get_property_at_char_pos(char_pos, name)),
+            property,
+        );
+        let aliases =
+            char_property_aliases_for(self.face_scope.char_property_alias_alist(), property);
+        let default = self
+            .face_scope
+            .default_text_properties()
+            .filter(|value| value.is_cons())
+            .and_then(|defaults| plist_get(defaults, &property));
+        resolve_effective_char_property(
+            direct,
+            |category, prop| {
+                self.category_lookup
+                    .and_then(|lookup| lookup.category_symbol_property(category, prop))
+            },
+            property,
+            aliases,
+            |alias| props.and_then(|table| table.get_property_at_char_pos(char_pos, alias)),
+            default,
+        )
     }
 
     fn resolve_display_media_replacement(

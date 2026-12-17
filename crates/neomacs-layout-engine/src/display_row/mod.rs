@@ -35,7 +35,8 @@ pub(crate) use crate::display_row::render_state::{
 pub(crate) use crate::display_row::source_state::DisplayRowSourceState;
 use crate::display_source::{DisplayItemSource, LispStringSourceCursor, LispStringSourceOrigin};
 use crate::display_source_resolver::{
-    DisplaySourceFaceBasis, DisplaySourceFaceScope, DisplaySourceResolveParams,
+    CategorySymbolPropertyLookup, DisplaySourceFaceBasis, DisplaySourceFaceScope,
+    DisplaySourceResolveParams,
 };
 use crate::font::metrics::FontMetricsService;
 use crate::frame_face_arena::FrameFaceAttempt;
@@ -927,6 +928,7 @@ pub(crate) struct DisplayRowRenderContext<'a, 'ids> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     face_resolver: &'a FaceResolver,
     display_host: Option<&'a dyn DisplayHost>,
+    category_lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
     face_ids: &'ids mut FrameFaceAttempt,
     face_realizer: Option<&'a dyn Fn(&mut ResolvedFace)>,
     root_scope: StringSourceRootScope,
@@ -939,6 +941,14 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.automatic_composition = rules;
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'a dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.category_lookup = lookup;
         self
     }
 
@@ -960,6 +970,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             automatic_composition: None,
             face_resolver,
             display_host,
+            category_lookup: None,
             face_ids,
             face_realizer: None,
             root_scope,
@@ -991,6 +1002,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             self.display_host.map(|host| host as &'b dyn DisplayHost),
             image_scale_environment,
         )
+        .with_category_lookup(self.category_lookup)
         .with_automatic_composition(self.automatic_composition)
         .with_pending_sync_images(self.pending_sync_images)
     }
@@ -1026,6 +1038,14 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.context = self.context.with_automatic_composition(rules);
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'context dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.context = self.context.with_category_lookup(lookup);
         self
     }
 

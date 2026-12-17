@@ -12105,12 +12105,27 @@ impl LayoutEngine {
             evaluator.owned_root_retainer(),
         );
         let rendered_tab_bar = {
-            let (display_host, evaluator) = if face_resolver.has_tty_realization() {
-                (None, Some(&mut *evaluator))
+            let tab_bar_face_scope =
+                crate::display_source_resolver::DisplaySourceFaceScope::frame_local_with_vars(
+                    evaluator.variables(),
+                );
+            let (display_host, obarray, evaluator) = if face_resolver.has_tty_realization() {
+                (None, None, Some(&mut *evaluator))
             } else {
-                (evaluator.local_display_host_ref(), None)
+                (
+                    evaluator.local_display_host_ref(),
+                    Some(evaluator.obarray()),
+                    None,
+                )
             };
             let evaluator = std::cell::RefCell::new(evaluator);
+            let tty_category_lookup =
+                crate::display_source_resolver::RefCellCategoryLookup(&evaluator);
+            let category_lookup: &dyn crate::display_source_resolver::CategorySymbolPropertyLookup =
+                match obarray {
+                    Some(obarray) => obarray,
+                    None => &tty_category_lookup,
+                };
             let realize = |face: &mut super::neovm_bridge::ResolvedFace| {
                 if let Some(evaluator) = evaluator.borrow_mut().as_deref_mut() {
                     face_resolver.realize_for_display(face, evaluator);
@@ -12128,6 +12143,7 @@ impl LayoutEngine {
                     metrics,
                     base_face: &tab_bar_face,
                     text: tab_bar.text,
+                    face_scope: tab_bar_face_scope,
                     image_scale_environment: frame_params.image_scale_environment,
                 },
                 ChromeRowRenderServices::new(
@@ -12139,6 +12155,7 @@ impl LayoutEngine {
                 )
                 .with_pending_sync_images(pending_sync_images)
                 .with_face_realizer(realizer)
+                .with_category_lookup(Some(category_lookup))
                 .with_automatic_composition(automatic_composition),
                 display_host,
             )

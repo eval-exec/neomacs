@@ -165,6 +165,7 @@ pub(crate) struct ChromeRowInputs {
     pub(crate) automatic_composition: ChromeCompositionRules,
     pub(crate) face_change_count: u64,
     pub(crate) char_table_revision: neovm_core::window::CharTableLayoutRevision,
+    pub(crate) symbol_property_revision: neovm_core::emacs_core::symbol::SymbolPropertyRevision,
     pub(crate) media_generation: u64,
     /// `header-line-indent-width` and any other symbol value the render
     /// reads, encoded.
