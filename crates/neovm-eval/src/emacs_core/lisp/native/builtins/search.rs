@@ -102,6 +102,52 @@ pub fn current_word_boundary_lookup(
     neovm_text::emacs_core::regex_emacs::current_word_boundary_lookup(eval)
 }
 
+/// Read `char-script-table` and `word-{combining,separating}-categories` only
+/// when `compiled` actually contains word-boundary assertions (`\b`/`\B`/`\<`/`\>`)
+/// AND `buf` can contain a character `>= 0x100`.
+///
+/// In a multibyte buffer, every character `>= 0x80` encodes to `>= 2` bytes, so
+/// `total_char_len == total_emacs_byte_len` proves in O(1) that every character
+/// is ASCII (`< 0x80 < 0x100`), where GNU `WORD_BOUNDARY_P` never consults the
+/// script or category tables (`category.h:116-118`).
+#[inline]
+fn word_boundary_lookup_for_buffer(
+    eval: &super::eval::Context,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
+) -> neovm_text::emacs_core::regex_emacs::WordBoundaryLookup {
+    let needs_word_boundary = compiled.is_none_or(|c| c.uses_word_boundary);
+    if !needs_word_boundary
+        || buf.is_some_and(|b| {
+            b.get_multibyte() && b.total_char_len().get() == b.total_emacs_byte_len().get()
+        })
+    {
+        return neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
+            .with_symbol_mode(eval.symbol_mode());
+    }
+    current_word_boundary_lookup(eval)
+}
+
+/// String counterpart of [`word_boundary_lookup_for_buffer`]: a computed-count
+/// multibyte string with `schars == sbytes` contains only ASCII `< 0x80`.
+#[inline]
+fn word_boundary_lookup_for_string(
+    eval: &super::eval::Context,
+    string: &neovm_value::heap_types::LispString,
+    compiled: &neovm_text::emacs_core::regex_emacs::CompiledPattern,
+) -> neovm_text::emacs_core::regex_emacs::WordBoundaryLookup {
+    if !compiled.uses_word_boundary
+        || (string.is_multibyte()
+            && string.character_count_kind()
+                == neovm_value::heap_types::StringCharacterCountKind::Computed
+            && string.schars() == string.sbytes())
+    {
+        return neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
+            .with_symbol_mode(eval.symbol_mode());
+    }
+    current_word_boundary_lookup(eval)
+}
+
 /// Snapshot the match-time state, borrowing only the obarray so the caller can
 /// still take `&mut eval.buffers` for the search itself.
 fn current_buffer_regexp_match_context<'a>(
@@ -183,6 +229,33 @@ impl FastStringMatchError {
 /// `RE_SETUP_SYNTAX_TABLE_FOR_OBJECT` for a string object (src/syntax.c:277),
 /// with the current buffer's syntax table as the base and the STRING's own
 /// intervals supplying each character's positional `syntax-table` property.
+#[inline]
+fn with_string_regexp_syntax_lookup_for_pattern<'a, R>(
+    syntax_table: Option<&neovm_text::emacs_core::syntax::SyntaxTable>,
+    category_table: Option<Value>,
+    word_boundary: neovm_text::emacs_core::regex_emacs::WordBoundaryLookup,
+    source: neovm_text::emacs_core::syntax::StringSyntaxPositionSource<'a>,
+    syntax_properties: neovm_text::emacs_core::syntax::SyntaxProperties<'a>,
+    uses_syntax: bool,
+    with_lookup: impl for<'scan> FnOnce(
+        &'scan dyn neovm_text::emacs_core::regex_emacs::SyntaxLookup,
+    ) -> R,
+) -> Result<R, neovm_text::emacs_core::syntax::StringSyntaxPositionError> {
+    super::regex::with_string_syntax_lookup_for_pattern(
+        syntax_table.map(
+            |syntax_table| neovm_text::emacs_core::regex_emacs::BufferSyntaxLookup {
+                syntax_table: *syntax_table,
+                category_table,
+                word_boundary,
+            },
+        ),
+        source,
+        syntax_properties,
+        uses_syntax,
+        with_lookup,
+    )
+}
+
 #[inline]
 fn with_string_regexp_syntax_lookup<'a, R>(
     syntax_table: Option<&neovm_text::emacs_core::syntax::SyntaxTable>,
@@ -1811,15 +1884,11 @@ fn builtin_re_search_forward_4_once(
             )
         }
     };
-    let word_boundary = if compiled
-        .as_ref()
-        .is_some_and(|compiled| compiled.uses_syntax)
-    {
-        current_word_boundary_lookup(eval)
-    } else {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
-    };
+    let word_boundary = word_boundary_lookup_for_buffer(
+        eval,
+        eval.edit.buffers.current_buffer(),
+        compiled.as_deref(),
+    );
     let match_context = current_buffer_regexp_match_context(
         VariableView::new(&eval.obarray, &eval.owner),
         &eval.edit.buffers,
@@ -2107,12 +2176,11 @@ fn buffer_regexp_search_fast(
             return None;
         }
     }
-    let word_boundary = if compiled.uses_syntax {
-        current_word_boundary_lookup(eval)
-    } else {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
-    };
+    let word_boundary = word_boundary_lookup_for_buffer(
+        eval,
+        eval.edit.buffers.get(context.buffer),
+        Some(&compiled),
+    );
     let syntax_properties = if honor {
         BufferRegexpSyntaxProperties::Honor
     } else {
@@ -2173,16 +2241,11 @@ fn builtin_re_search_backward_once(
     let ready = resolve_regexp_search_prep(eval, args, case_fold, false, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
-    let word_boundary = if ready
-        .compiled
-        .as_ref()
-        .is_some_and(|compiled| !compiled.uses_syntax)
-    {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
-    } else {
-        current_word_boundary_lookup(eval)
-    };
+    let word_boundary = word_boundary_lookup_for_buffer(
+        eval,
+        eval.edit.buffers.current_buffer(),
+        ready.compiled.as_deref(),
+    );
     let match_context = current_buffer_regexp_match_context(
         VariableView::new(&eval.obarray, &eval.owner),
         &eval.edit.buffers,
@@ -2273,16 +2336,11 @@ fn builtin_posix_search_forward_once(
     let ready = resolve_regexp_search_prep(eval, args, case_fold, true, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
-    let word_boundary = if ready
-        .compiled
-        .as_ref()
-        .is_some_and(|compiled| !compiled.uses_syntax)
-    {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
-    } else {
-        current_word_boundary_lookup(eval)
-    };
+    let word_boundary = word_boundary_lookup_for_buffer(
+        eval,
+        eval.edit.buffers.current_buffer(),
+        ready.compiled.as_deref(),
+    );
     let match_context = current_buffer_regexp_match_context(
         VariableView::new(&eval.obarray, &eval.owner),
         &eval.edit.buffers,
@@ -2337,16 +2395,11 @@ fn builtin_posix_search_backward_once(
     let ready = resolve_regexp_search_prep(eval, args, case_fold, true, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
-    let word_boundary = if ready
-        .compiled
-        .as_ref()
-        .is_some_and(|compiled| !compiled.uses_syntax)
-    {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
-    } else {
-        current_word_boundary_lookup(eval)
-    };
+    let word_boundary = word_boundary_lookup_for_buffer(
+        eval,
+        eval.edit.buffers.current_buffer(),
+        ready.compiled.as_deref(),
+    );
     let match_context = current_buffer_regexp_match_context(
         VariableView::new(&eval.obarray, &eval.owner),
         &eval.edit.buffers,
@@ -2403,6 +2456,9 @@ fn builtin_looking_at_2_once(
     if let Some(result) = looking_at_fast(eval, &args, case_fold, inhibit_changing, quit_ctrl) {
         return result;
     }
+    if crate::emacs_core::eval::builtin_frontend_on() {
+        note_frontend_general_fallback();
+    }
     let mut lazy = AnchoredPropertize::new(&eval.edit.buffers);
     loop {
         let (syntax_properties, lazy_relevant, compiled) =
@@ -2421,12 +2477,11 @@ fn builtin_looking_at_2_once(
         // by the matcher only at syntax-dependent ops (GNU reads
         // `Vchar_script_table` inside `wordbound`); a pattern without any
         // needs no lookup -- three variable reads per call otherwise.
-        let word_boundary = if compiled.uses_syntax {
-            current_word_boundary_lookup(eval)
-        } else {
-            neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-                .with_symbol_mode(eval.symbol_mode())
-        };
+        let word_boundary = word_boundary_lookup_for_buffer(
+            eval,
+            eval.edit.buffers.current_buffer(),
+            Some(&compiled),
+        );
         let mut match_context = current_buffer_regexp_match_context(
             VariableView::new(&eval.obarray, &eval.owner),
             &eval.edit.buffers,
@@ -2458,12 +2513,15 @@ fn builtin_looking_at_2_once(
 }
 
 /// U2.8 front end of `looking-at`: when the pattern cannot make
-/// `syntax-propertize` run -- it reads no buffer syntax, or
-/// `parse-sexp-lookup-properties` is nil -- there is no propertize frontier
-/// to arm and nothing to retry, so one cache probe and one match answer,
-/// without the `syntax-table` property resolver the matcher would never
-/// consult. `None`, having changed nothing observable, leaves the call to
-/// the general loop; a compile error signals here exactly as there.
+/// `syntax-propertize` run -- it reads no buffer syntax,
+/// `parse-sexp-lookup-properties` is nil, `syntax-propertize--done` already
+/// covers the accessible region, or `internal--syntax-propertize` is unbound
+/// -- there is no propertize frontier to arm and nothing to retry, so one
+/// cache probe and one match answer. When properties are ignored (or the
+/// buffer has no text properties), the matcher skips the `syntax-table`
+/// property resolver altogether. `None`, having changed nothing observable,
+/// leaves the call to the general loop; a compile error signals here exactly
+/// as there.
 fn looking_at_fast(
     eval: &mut super::eval::Context,
     args: &[Value],
@@ -2488,22 +2546,27 @@ fn looking_at_fast(
             Err(msg) => return Some(Err(regex_error_signal(msg))),
         }
     };
-    if compiled.uses_syntax
-        && neovm_text::emacs_core::syntax::parse_sexp_lookup_properties_enabled(eval)
-    {
-        return None;
+    let honor = compiled.uses_syntax
+        && neovm_text::emacs_core::syntax::parse_sexp_lookup_properties_enabled(eval);
+    if honor {
+        let buf = eval.edit.buffers.current_buffer()?;
+        let accessible_target = buf.accessible_char_region().end().get() + 1;
+        if neovm_text::emacs_core::syntax::syntax_propertize_would_run(eval, accessible_target) {
+            return None;
+        }
     }
-    let word_boundary = if compiled.uses_syntax {
-        current_word_boundary_lookup(eval)
+    let word_boundary =
+        word_boundary_lookup_for_buffer(eval, eval.edit.buffers.current_buffer(), Some(&compiled));
+    let syntax_properties = if honor {
+        BufferRegexpSyntaxProperties::Honor
     } else {
-        neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
-            .with_symbol_mode(eval.symbol_mode())
+        BufferRegexpSyntaxProperties::Ignore
     };
     let match_context = current_buffer_regexp_match_context(
         VariableView::new(&eval.obarray, &eval.owner),
         &eval.edit.buffers,
         word_boundary,
-        BufferRegexpSyntaxProperties::Ignore,
+        syntax_properties,
     );
     note_frontend_fast_call();
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
@@ -3027,14 +3090,15 @@ fn string_match_fast(
     let compiled = {
         // The cache key and a `[[:word:]]` fastmap depend on the base syntax
         // table alone, so the key lookup needs neither the word-boundary
-        // tables nor the property resolver.
-        match with_string_regexp_syntax_lookup(
+        // tables nor the property resolver (nor a flat ASCII cache fetch).
+        match with_string_regexp_syntax_lookup_for_pattern(
             syntax_table.as_ref(),
             category_table,
             neovm_text::emacs_core::regex_emacs::WordBoundaryLookup::default()
                 .with_symbol_mode(eval.symbol_mode()),
             source,
             neovm_text::emacs_core::syntax::SyntaxProperties::Ignore,
+            false,
             |syntax| {
                 super::regex::compile_string_search_pattern(
                     pattern,
@@ -3052,14 +3116,24 @@ fn string_match_fast(
         }
     };
     let (word_boundary, syntax_properties) = if compiled.uses_syntax {
+        let syntax_properties =
+            if string.intervals().is_empty() && !supplied_nonidentity_syntax_positions(string) {
+                if eval.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned {
+                    neovm_text::emacs_core::syntax::SyntaxProperties::PositionedIgnore
+                } else {
+                    neovm_text::emacs_core::syntax::SyntaxProperties::Ignore
+                }
+            } else {
+                current_string_match_syntax_properties(
+                    eval,
+                    eval.variables(),
+                    &eval.edit.buffers,
+                    args.get(1),
+                )
+            };
         (
-            current_word_boundary_lookup(eval),
-            current_string_match_syntax_properties(
-                eval,
-                eval.variables(),
-                &eval.edit.buffers,
-                args.get(1),
-            ),
+            word_boundary_lookup_for_string(eval, string, &compiled),
+            syntax_properties,
         )
     } else {
         (
@@ -3071,12 +3145,13 @@ fn string_match_fast(
     // The register carrier stays in place; it must not replace the removed
     // lookup aggregate with another large by-value return.
     let mut regs = super::regex::SearchRegisters::default();
-    let found = match with_string_regexp_syntax_lookup(
+    let found = match with_string_regexp_syntax_lookup_for_pattern(
         syntax_table.as_ref(),
         category_table,
         word_boundary,
         source,
         syntax_properties,
+        compiled.uses_syntax,
         |syntax| {
             let found = super::regex::string_search_compiled_into_with_quit(
                 &compiled, string, start, syntax, &mut regs, quit_ctrl,
@@ -4723,12 +4798,21 @@ thread_local! {
     /// instrumentation (a counter read by tests only); re-gated so the
     /// re-homed core test can observe it.  OBSERVE-ONLY.
     pub(crate) static FRONTEND_FAST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test hook: calls that fell through a U2.8 front-end fast path to the
+    /// general path while the front-end knob was enabled.  OBSERVE-ONLY.
+    pub(crate) static FRONTEND_GENERAL_FALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[inline(always)]
 fn note_frontend_fast_call() {
     #[cfg(any(test, feature = "test-support"))]
     FRONTEND_FAST_CALLS.with(|calls| calls.set(calls.get() + 1));
+}
+
+#[inline(always)]
+fn note_frontend_general_fallback() {
+    #[cfg(any(test, feature = "test-support"))]
+    FRONTEND_GENERAL_FALLBACKS.with(|calls| calls.set(calls.get() + 1));
 }
 
 /// Copied fast-path call count for the re-homed search front-end oracle.
@@ -4738,4 +4822,12 @@ fn note_frontend_fast_call() {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn frontend_fast_calls_for_test() -> usize {
     FRONTEND_FAST_CALLS.with(std::cell::Cell::get)
+}
+
+/// Copied general-path fallback count for the re-homed search front-end
+/// oracle.  OBSERVE-ONLY.
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn frontend_general_fallbacks_for_test() -> usize {
+    FRONTEND_GENERAL_FALLBACKS.with(std::cell::Cell::get)
 }

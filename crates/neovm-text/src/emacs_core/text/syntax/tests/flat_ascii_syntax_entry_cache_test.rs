@@ -177,3 +177,68 @@ fn more_tables_than_cache_slots_never_cross_contaminate() {
         }
     }
 }
+
+#[test]
+fn syntax_prop_caches_are_compact_and_share_flat_ascii_for_strings_and_positioned_mode() {
+    crate::test_utils::init_test_tracing();
+    // Issue #1041: per-search syntax caches must hold a compact handle to the
+    // shared persistent 128-entry ASCII table instead of zero-initializing an
+    // inline 1 KB `[Cell<Option<SyntaxEntry>>; 128]` array per call.
+    assert!(
+        std::mem::size_of::<SyntaxPropByteRun>() <= 128,
+        "SyntaxPropByteRun grew to {} bytes",
+        std::mem::size_of::<SyntaxPropByteRun>()
+    );
+    assert!(
+        std::mem::size_of::<SyntaxPropRange>() <= 256,
+        "SyntaxPropRange grew to {} bytes",
+        std::mem::size_of::<SyntaxPropRange>()
+    );
+    assert!(
+        std::mem::size_of::<StringSyntaxPropByteRun>() <= 256,
+        "StringSyntaxPropByteRun grew to {} bytes",
+        std::mem::size_of::<StringSyntaxPropByteRun>()
+    );
+
+    let table = SyntaxTable::new_standard().copy_syntax_table();
+    let string_val = Value::string("alpha_123 beta-456 (defun x)");
+    let text = string_val.as_lisp_string().expect("lisp string");
+    let expected: Vec<SyntaxClass> = text
+        .as_bytes()
+        .iter()
+        .map(|&b| syntax_entry_from_table(&table, b as char).class)
+        .collect();
+    let _ = flat_ascii_syntax_table(&table);
+    reset_syntax_table_decodes_for_test();
+
+    // Repeated per-call StringSyntaxPropByteRun lookups under both Bare and
+    // Positioned symbol modes must reuse the warm persistent flat ASCII table
+    // with zero extra char-table decodes.
+    for (mode, props) in [
+        (
+            neovm_value::tagged::SymbolMode::Bare,
+            SyntaxProperties::Ignore,
+        ),
+        (
+            neovm_value::tagged::SymbolMode::Positioned,
+            SyntaxProperties::PositionedIgnore,
+        ),
+    ] {
+        for _ in 0..50 {
+            let run = StringSyntaxPropByteRun::new(props, text, None);
+            for (pos, (&b, &expected_class)) in
+                text.as_bytes().iter().zip(expected.iter()).enumerate()
+            {
+                let class = regexp_syntax_class_at_string_byte_with_symbols(
+                    &table, b as char, pos, &run, mode,
+                );
+                assert_eq!(class, expected_class);
+            }
+        }
+    }
+    assert_eq!(
+        syntax_table_decodes_for_test(),
+        0,
+        "StringSyntaxPropByteRun and Positioned mode must reuse the warm flat ASCII table"
+    );
+}
