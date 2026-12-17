@@ -12109,6 +12109,17 @@ impl LayoutEngine {
                 crate::display_source_resolver::DisplaySourceFaceScope::frame_local_with_vars(
                     evaluator.variables(),
                 );
+            let _tab_bar_scope_roots = ScratchGcRootScope::new();
+            for value in [
+                tab_bar_face_scope.char_property_alias_alist(),
+                tab_bar_face_scope.default_text_properties(),
+                tab_bar_face_scope.font_encoding_charset_alist(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                neovm_core::emacs_core::eval::push_scratch_gc_root(value);
+            }
             let (display_host, obarray, evaluator) = if face_resolver.has_tty_realization() {
                 (None, None, Some(&mut *evaluator))
             } else {

@@ -600,11 +600,17 @@ const MAX_STRING_CATEGORY_CAPTURE_NODES: usize = 2048;
 struct CategoryCaptureWalkState<'a> {
     obarray: &'a Obarray,
     plists: FxHashMap<SymId, Value>,
+    /// Shallowest `depth` at which a category's nested string-bearing plist
+    /// entries were already expanded (with non-zero budget). Recording this
+    /// separately from `plists` ensures a category first stored at the depth
+    /// limit or after budget exhaustion is still expanded if reached later on
+    /// a shallower path or in a fresh root walk.
+    expanded_category_depth: FxHashMap<SymId, usize>,
     display_props: Vec<Value>,
     budget: usize,
-    /// Maps each visited cons/vector `Value::bits()` to the shallowest `depth`
-    /// at which it was already expanded, preventing exponential DAG blowups
-    /// while still allowing a shallower path to explore deeper children.
+    /// Maps each visited string/cons/vector `Value::bits()` to the shallowest
+    /// `depth` at which it was already expanded, preventing exponential DAG
+    /// blowups while still allowing a shallower path to explore deeper children.
     visited_containers: FxHashMap<usize, usize>,
 }
 
@@ -613,6 +619,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
         Self {
             obarray,
             plists: FxHashMap::default(),
+            expanded_category_depth: FxHashMap::default(),
             display_props,
             budget: MAX_STRING_CATEGORY_CAPTURE_NODES,
             visited_containers: FxHashMap::default(),
@@ -629,14 +636,21 @@ impl<'a> CategoryCaptureWalkState<'a> {
             return;
         };
         neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(category_id);
-        if self.plists.contains_key(&category_id) {
+        let plist = *self
+            .plists
+            .entry(category_id)
+            .or_insert_with(|| self.obarray.symbol_plist_id(category_id));
+        if depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || self.budget == 0 || !plist.is_cons() {
             return;
         }
-        let plist = self.obarray.symbol_plist_id(category_id);
-        self.plists.insert(category_id, plist);
-        if depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || !plist.is_cons() {
+        if self
+            .expanded_category_depth
+            .get(&category_id)
+            .is_some_and(|&prev_depth| prev_depth <= depth)
+        {
             return;
         }
+        self.expanded_category_depth.insert(category_id, depth);
         for prop in [
             Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
             Value::symbol(&crate::fixed_symbols::AFTER_STRING),
@@ -644,6 +658,9 @@ impl<'a> CategoryCaptureWalkState<'a> {
             Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
             Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
         ] {
+            if self.budget == 0 {
+                break;
+            }
             if let Some(value) = plist_get(plist, &prop) {
                 self.remember_categories_in_value(value, depth + 1);
             }
@@ -661,6 +678,15 @@ impl<'a> CategoryCaptureWalkState<'a> {
         }
         self.budget -= 1;
         if value.is_string() {
+            let bits = value.bits();
+            if self
+                .visited_containers
+                .get(&bits)
+                .is_some_and(|&prev_depth| prev_depth <= depth)
+            {
+                return;
+            }
+            self.visited_containers.insert(bits, depth);
             let Some(table) =
                 neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value(value)
             else {
@@ -674,8 +700,12 @@ impl<'a> CategoryCaptureWalkState<'a> {
             if table.property_name_presence(category_property)
                 != PropertyNamePresence::DefinitelyAbsent
             {
+                // Always record every `category` symbol's own plist (O(1) read)
+                // even if an earlier category's nested expansion exhausted the
+                // per-root traversal budget; nested expansion inside
+                // `remember_category_symbol` remains budget-gated.
                 let mut pos = CharPos0::ZERO;
-                while pos < end && self.budget > 0 {
+                while pos < end {
                     if let Some(category) = table.get_property_at_char_pos(pos, category_property) {
                         self.remember_category_symbol(category, depth + 1);
                     }
@@ -1462,6 +1492,52 @@ mod category_capture_tests {
             prop.and_then(|v| v.as_bare_symbol_name()),
             Some("bold"),
             "category plist inside an aliased display string must be captured by LayoutBufferSnapshot"
+        );
+    }
+
+    #[test]
+    fn category_capture_reexpands_category_at_shallower_depth_and_keeps_sibling_categories_after_budget_exhaustion()
+     {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn
+              ;; 1. Reach `outer-cat` at depth 8 first (stored, not expanded),
+              ;; then reach it at depth 0 on an overlay so `inner-cat` MUST be captured.
+              (put 'inner-cat 'face 'bold)
+              (put 'outer-cat 'before-string (propertize "X" 'category 'inner-cat))
+              (let ((deep (propertize "u" 'category 'outer-cat))
+                    (d 0))
+                (while (< d 7)
+                  (setq deep (vector deep))
+                  (setq d (1+ d)))
+                (insert "ab")
+                (put-text-property 1 2 'display deep))
+              (overlay-put (make-overlay 2 3) 'category 'outer-cat)
+
+              ;; 2. Spend the per-root budget inside `heavy-cat`'s nested vector,
+              ;; then verify sibling `tail-cat` in the same string is still recorded.
+              (let ((heavy (make-vector 36 0))
+                    (i 0))
+                (while (< i 36)
+                  (aset heavy i (make-vector 64 0))
+                  (setq i (1+ i)))
+                (put 'heavy-cat 'before-string heavy))
+              (put 'tail-cat 'face 'italic)
+              (overlay-put (make-overlay 1 2) 'before-string
+                           (concat (propertize "a" 'category 'heavy-cat)
+                                   (propertize "b" 'category 'tail-cat))))"#,
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let captured = capture_layout_category_symbol_plists(buffer, eval.obarray());
+        assert!(
+            captured.contains_key(&Value::symbol("inner-cat").as_bare_symbol_id().unwrap()),
+            "category first seen at depth 8 must still be expanded when reached again at depth 0"
+        );
+        assert!(
+            captured.contains_key(&Value::symbol("tail-cat").as_bare_symbol_id().unwrap()),
+            "sibling category run in the same string must still be recorded after an earlier category exhausts the expansion budget"
         );
     }
 }
