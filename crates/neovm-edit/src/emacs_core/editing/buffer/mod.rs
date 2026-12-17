@@ -3529,7 +3529,7 @@ fn insert_repeated_char_run_with_change_hooks<H: EditHost>(
     if repeat_count == 0 {
         return Ok(Value::NIL);
     }
-    let (opoint, insert_pos) = {
+    let insert_pos = {
         let (edit, _) = host.edit_and_vars();
         let current_id = edit
             .buffers
@@ -3537,8 +3537,8 @@ fn insert_repeated_char_run_with_change_hooks<H: EditHost>(
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
         edit.buffers
             .get(current_id)
-            .map(|buf| (buf.point_char_pos(), buf.point_emacs_byte_pos()))
-            .unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO))
+            .map(Buffer::point_emacs_byte_pos)
+            .unwrap_or(EmacsBytePos::ZERO)
     };
     let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
     let live_multibyte = {
@@ -3586,20 +3586,22 @@ fn insert_repeated_char_run_with_change_hooks<H: EditHost>(
             mode,
         )?;
     }
-    let lenins = {
+    // Match GNU `insert` / `insert_and_inherit` (`src/insdel.c:687-705`):
+    // report the live insertion start (`PT - len`) and committed char count
+    // even if a `before-change-functions` hook moved point.
+    let after_pt = {
         let (edit, _) = host.edit_and_vars();
-        let pt = edit
-            .buffers
+        edit.buffers
             .get(permit.buffer_id())
             .map(Buffer::point_char_pos)
-            .unwrap_or(opoint);
-        pt.get() as i64 - opoint.get() as i64
+            .unwrap_or(CharPos0::new(repeat_count))
     };
+    let after_start = CharPos0::new(after_pt.get().saturating_sub(repeat_count));
     super::editfns::signal_after_change_chars(
         host,
-        opoint,
+        after_start,
         CharLen::ZERO,
-        CharLen::new(lenins.max(0) as usize),
+        CharLen::new(repeat_count),
     )?;
     Ok(Value::NIL)
 }
@@ -3674,9 +3676,18 @@ fn insert_repeated_char_chunks<H: EditHost>(
 
     let mut remaining = count;
     while remaining > 0 {
-        // Re-check buffer multibyteness if a previous chunk's change hook could
-        // have switched buffers or toggled multibyteness.
-        if remaining < count {
+        // Match GNU `Finsert_char` (`src/editfns.c:1505-1518`): poll
+        // `maybe_quit` before each full chunk when another chunk follows, then
+        // insert the final chunk without polling.
+        let polled_quit = if remaining > filled_chars {
+            host.maybe_quit()?;
+            true
+        } else {
+            false
+        };
+        // Re-check buffer multibyteness if a previous chunk's change hook or a
+        // quit poll could have switched buffers or toggled multibyteness.
+        if polled_quit || remaining < count {
             let live_multibyte = {
                 let (edit, _) = host.edit_and_vars();
                 current_buffer_multibyte(&edit.buffers)?
@@ -3769,6 +3780,14 @@ pub fn insert_repeated_char_and_inherit<H: EditHost>(
                 InsertPiecePropertyMode::InheritAdjoining,
             );
         }
+    }
+    // Reject an already read-only buffer before reserving/filling a large
+    // heap repeat buffer (honoring `inhibit-read-only`); the post-preparation
+    // check inside `signal_before_insertion_at_emacs_byte_pos` still catches
+    // read-only changes made by hooks.
+    {
+        let (edit, vars) = host.edit_and_vars();
+        super::editfns::ensure_current_buffer_writable_in_state(vars, &[], &edit.buffers)?;
     }
     let total = total_bytes.ok_or_else(neovm_value::alloc::memory_exhausted)?;
     let mut owned = Vec::new();
@@ -3896,11 +3915,11 @@ pub fn builtin_insert_byte_3<H: EditHost>(
             .map_or(0, |buffer| buffer.total_emacs_byte_len().get());
         (multibyte, existing)
     };
-    let code = if multibyte {
-        neovm_value::emacs_char::unibyte_to_char(byte as u8)
-    } else {
-        byte as u32
-    };
+    // Preserve raw-byte identity (`0x3FFF80..=0x3FFFFF` for 128..=255) so a
+    // before-change hook switching from unibyte to multibyte still inserts the
+    // raw-byte character rather than Unicode U+0080..U+00FF, while an unchanged
+    // unibyte buffer encodes `(code & 0xFF) as u8`.
+    let code = neovm_value::emacs_char::unibyte_to_char(byte as u8);
     let encoded = EncodedBufferChar::encode(code, multibyte)
         .expect("insert-byte must produce a valid buffer encoding");
     let _length = neovm_value::alloc::BufferByteLen::repeated(

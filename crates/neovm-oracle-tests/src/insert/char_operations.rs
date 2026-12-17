@@ -326,3 +326,62 @@ fn oracle_prop_self_insert_command_fast_path_parity() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_insert_char_hook_point_move_chunk_quit_and_readonly_self_insert() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(list
+ ;; 1. before-change-functions moves point: after-change-functions reports live
+ ;;    insertion start and committed char count (GNU insdel.c:687-705).
+ (with-temp-buffer
+   (insert "abc")
+   (goto-char 1)
+   (let* ((log (list nil))
+          (before-change-functions (list (lambda (_b _e) (goto-char 4))))
+          (after-change-functions
+           (list (lambda (b e l) (setcar log (cons (list b e l) (car log)))))))
+     (insert-char ?x 2)
+     (list (buffer-string) (point) (nreverse (car log)))))
+ ;; 2. self-insert-command rejects an already read-only buffer before
+ ;;    reserving a huge repeat buffer, while honoring inhibit-read-only.
+ (with-temp-buffer
+   (setq buffer-read-only t)
+   (list
+    (condition-case err (self-insert-command 67108864 ?x) (error (car err)))
+    (buffer-size)
+    (let ((inhibit-read-only t))
+      (self-insert-command 5000 ?x)
+      (buffer-size))))
+ ;; 3. insert-char polls maybe_quit before each full chunk when another chunk
+ ;;    follows (12000 stops at 4000) and inserts the final chunk without
+ ;;    polling (8000 finishes inserting all 8000 before outer quit).
+ (with-temp-buffer
+   (let* ((chunks 0)
+          (after-change-functions
+           (list (lambda (_b _e _l)
+                   (setq chunks (1+ chunks))
+                   (when (= chunks 1)
+                     (setq quit-flag t))))))
+     (let ((res (condition-case _err
+                    (progn (insert-char ?a 12000) 'ok)
+                  (quit (list 'quit (buffer-size))))))
+       (setq quit-flag nil)
+       (list res (buffer-size)))))
+ (with-temp-buffer
+   (let* ((chunks 0)
+          (after-change-functions
+           (list (lambda (_b _e _l)
+                   (setq chunks (1+ chunks))
+                   (when (= chunks 1)
+                     (setq quit-flag t))))))
+     (let ((res (condition-case _err
+                    (progn (insert-char ?a 8000) 'ok)
+                  (quit (list 'quit (buffer-size))))))
+       (setq quit-flag nil)
+       (list res (buffer-size))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((\"abcxx\" 6 ((4 6 0))) (buffer-read-only 0 5000) ((quit 4000) 4000) ((quit 8000) 8000))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

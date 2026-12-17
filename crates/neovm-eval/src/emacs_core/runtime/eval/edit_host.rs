@@ -180,6 +180,10 @@ impl EditHost for Context {
         Context::with_gc_inhibited(self, f)
     }
 
+    fn maybe_quit(&mut self) -> Result<(), Flow> {
+        Context::maybe_quit(self)
+    }
+
     fn treesit_has_editable_tree(&self, buffer: BufferId) -> bool {
         self.treesit.has_editable_tree(buffer)
     }

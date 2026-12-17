@@ -7430,3 +7430,44 @@ fn shared_state_interactive_reads_honour_inhibit_interaction() {
         "(97 (mouse-1))"
     );
 }
+
+#[test]
+fn insert_byte_preserves_raw_byte_identity_across_unibyte_to_multibyte_hook_switch() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let res = ev
+        .eval_str(
+            r#"(let ((mb (get-buffer-create " *mb-insert-byte*"))
+                     (ub (get-buffer-create " *ub-insert-byte*")))
+                 (unwind-protect
+                     (list
+                      ;; Unchanged unibyte buffer receives single byte 0xE9.
+                      (progn
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (erase-buffer)
+                        (insert-byte 233 1)
+                        (list enable-multibyte-characters (buffer-size) (char-after 1)))
+                      ;; Hook switching unibyte -> multibyte preserves raw-byte identity.
+                      (progn
+                        (set-buffer mb)
+                        (erase-buffer)
+                        (set-buffer ub)
+                        (set-buffer-multibyte nil)
+                        (let ((before-change-functions (list (lambda (_b _e) (set-buffer mb)))))
+                          (insert-byte 233 1)))
+                      (progn
+                        (set-buffer mb)
+                        (list enable-multibyte-characters
+                              (buffer-size)
+                              (char-after 1)
+                              (= (char-after 1) (unibyte-char-to-multibyte 233)))))
+                   (kill-buffer mb)
+                   (kill-buffer ub)))"#,
+        )
+        .expect("insert-byte hook switch should evaluate");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res),
+        "((nil 1 233) nil (t 1 4194281 t))"
+    );
+}
