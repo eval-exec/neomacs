@@ -1130,6 +1130,13 @@ pub struct TaggedHeap {
     /// Immutable per-heap ITU cons-write sink bound once in
     /// `WorldStorageBuilder::build`. Trailing, so no pinned offset moves.
     cons_write_sink: std::sync::OnceLock<super::cons_cell::sink::BoundConsWriteSink>,
+    /// Per-heap monotonic counter incremented inline by JIT `setcar`/`setcdr`
+    /// stores (`heap_inline.rs`) that bypass `store_cons_slot`. Combined with
+    /// `SYNTAX_CONS_WRITE_TICK` in `syntax_cons_write_tick()` so flat ASCII
+    /// syntax caches invalidate on JIT in-place mutations of syntax-entry cons
+    /// cells without adding an atomic RMW or external relocation to JIT code.
+    /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    jit_cons_write_tick: Cell<u64>,
     /// Authoritative per-heap ITU cons-write engagement flag (0 = off, 1 = engaged).
     /// Mirrored as a fast-path hint into `StoreWindows::itu_engaged` (C1).
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
@@ -1347,6 +1354,7 @@ impl TaggedHeap {
             era_pool_shared: None,
             symbol_reclaim: symbol_reclaim::SymbolReclaim::default(),
             cons_write_sink: std::sync::OnceLock::new(),
+            jit_cons_write_tick: Cell::new(0),
             itu_engaged: Cell::new(0),
             sweep_cons_live_cells: 0,
             sweep_noncons_pending: std::ptr::null_mut(),
@@ -2761,6 +2769,11 @@ pub use jit_state::{
     FLOAT_SLOT_BYTES, HEAP_JIT_BARRIER_LEN, HEAP_JIT_BARRIER_LO, HEAP_JIT_CONS_CUR,
     HEAP_JIT_CONS_LIM, HEAP_JIT_FLOAT_CUR, HEAP_JIT_FLOAT_LIM, JitHeapState,
 };
+/// Byte offset of `TaggedHeap::jit_cons_write_tick` from `*const TaggedHeap`.
+/// Bumped inline by JIT `setcar`/`setcdr` stores so syntax-entry caches
+/// invalidate when JIT code mutates a syntax cons cell in place.
+#[doc(hidden)]
+pub const HEAP_JIT_CONS_WRITE_TICK: usize = std::mem::offset_of!(TaggedHeap, jit_cons_write_tick);
 #[doc(hidden)]
 pub use owner_alloc_region::{ClosedBook, ConsTailRefund, OwnerAllocRegion, OwnerRegionRefund};
 /// Allocation regions: sources, give-back, exact counters, black across

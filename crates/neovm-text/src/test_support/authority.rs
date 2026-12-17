@@ -346,24 +346,24 @@ pub fn compiled_pattern_anchored_exists_for_test(
     }
 }
 
-/// FENCE (peer #816 write-arm): write one `SyntaxPropByteRun::ascii` cell;
-/// the array is interior-mutable and stays a read surface for consumers.
+/// FENCE (peer #816 write-arm): seed `SyntaxPropByteRun`'s ASCII table cache
+/// for a test fixture; the backing table stays read-only for consumers.
 pub fn set_syntax_prop_byte_run_ascii_for_test(
     run: &crate::emacs_core::syntax::SyntaxPropByteRun<'_>,
     byte: usize,
     entry: Option<crate::emacs_core::syntax::SyntaxEntry>,
 ) {
-    run.ascii[byte].set(entry);
+    run.seed_ascii_for_test(byte, entry);
 }
 
-/// FENCE (peer #816 write-arm): write one `SyntaxPropRange::ascii` cell;
-/// the array is interior-mutable and stays a read surface for consumers.
+/// FENCE (peer #816 write-arm): seed `SyntaxPropRange`'s ASCII table cache
+/// for a test fixture; the backing table stays read-only for consumers.
 pub fn set_syntax_prop_range_ascii_for_test(
     range: &crate::emacs_core::syntax::SyntaxPropRange<'_>,
     byte: usize,
     entry: Option<crate::emacs_core::syntax::SyntaxEntry>,
 ) {
-    range.ascii[byte].set(entry);
+    range.seed_ascii_for_test(byte, entry);
 }
 
 /// FENCE (VIS read-arm series, lead #1052): set one `CharsetInfo` field in

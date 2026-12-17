@@ -275,6 +275,11 @@ pub(crate) fn regexp_syntax_class_at_emacs_byte_with_symbols(
     {
         return entry.class;
     }
+    // GNU `CHAR_TABLE_REF_ASCII` (lisp.h:2133-2146) never inspects purpose, so
+    // `SymbolMode::Positioned` shares the flat ASCII table lookup with `Bare`.
+    if let Some(entry) = prop_cache.ascii_entry(table, ch) {
+        return entry.class;
+    }
     syntax_entry_at_char_code_with_symbols(&table.chartable(), ch as u32, mode)
         .map_or_else(|| table.char_syntax(ch), |entry| entry.class)
 }
@@ -292,6 +297,10 @@ pub(crate) fn regexp_syntax_class_at_string_byte_with_symbols(
     if let Some(prop) = prop_cache.syntax_table_prop_at_string_byte(byte_pos)
         && let Some(entry) = syntax_entry_from_syntax_property_with_symbols(prop, ch, mode)
     {
+        return entry.class;
+    }
+    // GNU `CHAR_TABLE_REF_ASCII` (lisp.h:2133-2146) never inspects purpose.
+    if let Some(entry) = prop_cache.ascii_entry(table, ch) {
         return entry.class;
     }
     syntax_entry_at_char_code_with_symbols(&table.chartable(), ch as u32, mode)

@@ -76,6 +76,13 @@ impl Drop for TaggedHeap {
         if self.itu_engaged.replace(0) != 0 {
             super::super::cons_cell::sink::ENGAGED_ITU_HEAPS.fetch_sub(1, Ordering::AcqRel);
         }
+        // Preserve monotonicity of `syntax_cons_write_tick()` across heap
+        // teardown/recreation by folding this heap's inline JIT cons-write
+        // count into the global tick before the heap is dropped.
+        let jit_cons_ticks = self.jit_cons_write_tick.replace(0);
+        if jit_cons_ticks != 0 {
+            crate::value::advance_syntax_cons_write_tick(jit_cons_ticks);
+        }
         // Retire the current (possibly moved) inline scalar home before any
         // abandonment or field destruction can change its backing lifetime.
         self.detach_store_protocol();

@@ -298,6 +298,12 @@ pub struct CompiledPattern {
     /// (`\w`, `\sC`) set `can_be_null` via `analyze_first` instead.
     pub uses_syntax: bool,
 
+    /// True if the pattern contains word-boundary assertions (`\b`, `\B`,
+    /// `\<`, `\>`) that can consult `char-script-table` /
+    /// `word-{combining,separating}-categories` on characters `>= 0x100`.
+    /// Patterns with only `\_<`/`\_>`/`\sw` never consult those variables.
+    pub uses_word_boundary: bool,
+
     /// True if the compiled artifacts hardcode syntax-table CONTENT, so
     /// the pattern is only valid for the syntax table it was compiled
     /// against and the compile cache must key such entries by table.
@@ -475,6 +481,12 @@ pub struct CompiledPattern {
     /// !bufp->can_be_null)`), and syntax-dependent *leading* atoms
     /// (`\w`, `\sC`) set `can_be_null` via `analyze_first` instead.
     pub uses_syntax: bool,
+
+    /// True if the pattern contains word-boundary assertions (`\b`, `\B`,
+    /// `\<`, `\>`) that can consult `char-script-table` /
+    /// `word-{combining,separating}-categories` on characters `>= 0x100`.
+    /// Patterns with only `\_<`/`\_>`/`\sw` never consult those variables.
+    pub uses_word_boundary: bool,
 
     /// True if the compiled artifacts hardcode syntax-table CONTENT, so
     /// the pattern is only valid for the syntax table it was compiled
@@ -1134,6 +1146,7 @@ impl CompiledPattern {
             target_multibyte: true,
             can_be_null: false,
             uses_syntax: false,
+            uses_word_boundary: false,
             used_syntax: false,
             translate: None,
             multibyte_charsets: FxHashMap::default(),
@@ -2681,6 +2694,7 @@ pub(crate) fn regex_compile_lisp_with_translation(
                         laststart = Some(bpos!());
                         pending_exact = None;
                         buf.uses_syntax = true;
+                        buf.uses_word_boundary = true;
                         emit_op!(RegexOp::WordBound);
                     }
 
@@ -2689,6 +2703,7 @@ pub(crate) fn regex_compile_lisp_with_translation(
                         laststart = Some(bpos!());
                         pending_exact = None;
                         buf.uses_syntax = true;
+                        buf.uses_word_boundary = true;
                         emit_op!(RegexOp::NotWordBound);
                     }
 
@@ -2697,6 +2712,7 @@ pub(crate) fn regex_compile_lisp_with_translation(
                         laststart = Some(bpos!());
                         pending_exact = None;
                         buf.uses_syntax = true;
+                        buf.uses_word_boundary = true;
                         emit_op!(RegexOp::WordBeg);
                     }
 
@@ -2705,6 +2721,7 @@ pub(crate) fn regex_compile_lisp_with_translation(
                         laststart = Some(bpos!());
                         pending_exact = None;
                         buf.uses_syntax = true;
+                        buf.uses_word_boundary = true;
                         emit_op!(RegexOp::WordEnd);
                     }
 
@@ -5439,16 +5456,17 @@ impl SyntaxLookup for BufferSyntaxLookup {
     }
 
     fn emacs_char_syntax(&self, c: emacs_char::EmacsChar) -> SyntaxClass {
-        if self.symbol_mode() == SymbolMode::Bare {
-            return self.syntax_table.char_syntax_code(c.code());
+        let code = c.code();
+        if self.symbol_mode() == SymbolMode::Bare || code < 128 {
+            return self.syntax_table.char_syntax_code(code);
         }
         crate::emacs_core::syntax::syntax_entry_at_char_code_with_symbols(
             &self.syntax_table.chartable(),
-            c.code(),
+            code,
             self.symbol_mode(),
         )
         .map_or_else(
-            || self.syntax_table.char_syntax_code(c.code()),
+            || self.syntax_table.char_syntax_code(code),
             |entry| entry.class,
         )
     }
@@ -5471,12 +5489,13 @@ impl SyntaxLookup for BufferSyntaxLookup {
     }
 
     fn char_syntax(&self, c: char) -> SyntaxClass {
-        if self.symbol_mode() == SymbolMode::Bare {
-            return self.syntax_table.char_syntax(c);
+        let code = c as u32;
+        if self.symbol_mode() == SymbolMode::Bare || code < 128 {
+            return self.syntax_table.char_syntax_code(code);
         }
         crate::emacs_core::syntax::syntax_entry_at_char_code_with_symbols(
             &self.syntax_table.chartable(),
-            c as u32,
+            code,
             self.symbol_mode(),
         )
         .map_or_else(|| self.syntax_table.char_syntax(c), |entry| entry.class)
