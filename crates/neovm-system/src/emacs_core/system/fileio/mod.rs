@@ -2059,11 +2059,38 @@ pub(crate) fn builtin_make_temp_name(
     Ok(Value::heap_string(path))
 }
 
-/// (next-read-file-uses-dialog-p) -> nil
+/// (next-read-file-uses-dialog-p) -> t or nil
+///
+/// Mirrors GNU `Fnext_read_file_uses_dialog_p` (`src/fileio.c:6556-6572`).
 #[doc(hidden)]
-pub(crate) fn builtin_next_read_file_uses_dialog_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_next_read_file_uses_dialog_p(
+    eval: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args("next-read-file-uses-dialog-p", &args, 0)?;
-    Ok(Value::NIL)
+    let last_nonmenu_event = eval
+        .builtin_var_value_by_name("last-nonmenu-event")
+        .unwrap_or(Value::NIL);
+    if !(last_nonmenu_event.is_nil() || last_nonmenu_event.is_cons()) {
+        return Ok(Value::NIL);
+    }
+    let use_dialog_box = eval
+        .builtin_var_value_by_name("use-dialog-box")
+        .is_some_and(|v| v.is_truthy());
+    if !use_dialog_box {
+        return Ok(Value::NIL);
+    }
+    let use_file_dialog = eval
+        .builtin_var_value_by_name("use-file-dialog")
+        .is_some_and(|v| v.is_truthy());
+    if !use_file_dialog {
+        return Ok(Value::NIL);
+    }
+    let has_window_system = eval
+        .frame_manager()
+        .selected_frame()
+        .is_some_and(|frame| frame.effective_window_system().is_some());
+    Ok(Value::bool_val(has_window_system))
 }
 
 /// (unhandled-file-name-directory FILENAME) -> directory string

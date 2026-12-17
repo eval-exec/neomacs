@@ -87,8 +87,8 @@ neovm_eval::emacs_core::subr::define_subrs! {
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "next-read-file-uses-dialog-p",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::fileio::builtin_next_read_file_uses_dialog_p(args)
+            NativeFn::ContextVec(|ctx, args| {
+                crate::emacs_core::fileio::builtin_next_read_file_uses_dialog_p(ctx, args)
             }),
             SubrArity::new(0, Some(0)),
         )),

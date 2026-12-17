@@ -7339,6 +7339,151 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
     responder.join().expect("responder thread");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_x_file_dialog_and_next_read_file_uses_dialog_p_dispatch_to_ns_panel() {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest};
+
+    struct RecordingFilePanelHost {
+        file_requests: std::sync::Arc<std::sync::Mutex<Vec<NsFilePanelRequest>>>,
+        file_replies: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Option<String>>>>,
+    }
+
+    impl DisplayHost for RecordingFilePanelHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ns_read_file_name(
+            &mut self,
+            request: &NsFilePanelRequest,
+        ) -> Result<Option<String>, String> {
+            self.file_requests.lock().unwrap().push(request.clone());
+            Ok(self.file_replies.lock().unwrap().pop_front().flatten())
+        }
+    }
+
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    // 1. Non-GUI frame: `next-read-file-uses-dialog-p` must be nil.
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    let non_gui = eval
+        .eval_str("(let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog t)) (next-read-file-uses-dialog-p))")
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(non_gui, "nil");
+
+    // 2. Active GUI frame: `next-read-file-uses-dialog-p` follows GNU `fileio.c:6556-6572`,
+    //    and `x-file-dialog` delegates to `ns-read-file-name` (swapping default-filename / mustmatch).
+    let file_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let file_replies =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Some("/tmp/opened.el".to_owned()),
+            Some("/var/saved.txt".to_owned()),
+            Some("/tmp/chosen-dir".to_owned()),
+            None,
+            Some("/tmp/from-read-file-name.el".to_owned()),
+        ])));
+    eval.set_display_host(Box::new(RecordingFilePanelHost {
+        file_requests: std::sync::Arc::clone(&file_requests),
+        file_replies: std::sync::Arc::clone(&file_replies),
+    }));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let scratch = eval
+        .buffer_manager_view_mut()
+        .create_buffer("*x-file-dialog-test*");
+    let gui_frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 960, 640, scratch);
+    eval.frame_manager_mut()
+        .get_mut(gui_frame_id)
+        .expect("GUI frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    let _ = eval.frame_manager_mut().select_frame(gui_frame_id);
+
+    let predicate_matrix = eval
+        .eval_str(
+            r#"
+        (list
+         (let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event '(mouse-1 ())) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event ?f) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event nil) (use-dialog-box nil) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog nil))
+           (next-read-file-uses-dialog-p)))
+        "#,
+        )
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(predicate_matrix, "(t t nil nil nil)");
+
+    let dialog_results = eval
+        .eval_str(
+            r#"
+        (let ((last-nonmenu-event '(mouse-1 ()))
+              (use-dialog-box t)
+              (use-file-dialog t))
+          (list
+           (x-file-dialog "Open" "/tmp" "init.el" t nil)
+           (x-file-dialog "Save As" "/var" "saved.txt" nil nil)
+           (x-file-dialog "Dir" "/tmp" nil nil t)
+           (x-file-dialog "Cancel" "/tmp" nil t nil)
+           (read-file-name "Find file: " "/tmp/" nil t)))
+        "#,
+        )
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(
+        dialog_results,
+        "(\"/tmp/opened.el\" \"/var/saved.txt\" \"/tmp/chosen-dir\" nil \"/tmp/from-read-file-name.el\")",
+    );
+    assert_eq!(
+        *file_requests.lock().unwrap(),
+        vec![
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Open".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: Some("init.el".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::Save,
+                prompt: Some("Save As".to_owned()),
+                directory: Some("/var".to_owned()),
+                initial_name: Some("saved.txt".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenDirectory,
+                prompt: Some("Dir".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: None,
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Cancel".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: None,
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Find file: ".to_owned()),
+                directory: Some("/tmp/".to_owned()),
+                initial_name: None,
+            },
+        ]
+    );
+}
+
 #[test]
 fn darwin_ns_print_buffer_prompts_and_honors_confirmation() {
     // Issue #903 follow-up / GNU 31.1 lisp/term/ns-win.el:625-640:

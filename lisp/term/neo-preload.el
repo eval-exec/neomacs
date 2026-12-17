@@ -336,18 +336,21 @@ GNU selects its file-dialog backend at build time, so rebinding
 
 (defun x-file-dialog (prompt dir &optional default-filename
                              mustmatch only-dir-p)
-  "Read a file name; the Neomacs backend has no native file panel.
+  "Read a file name using a toolkit dialog when available.
 PROMPT, DIR, DEFAULT-FILENAME, MUSTMATCH and ONLY-DIR-P have the same
-meaning as in GNU's `x-file-dialog'; minibuffer completion stands in for
-the toolkit dialog, with `use-file-dialog' bound to nil around it so the
-call cannot re-enter this function.  The return contract follows the
-dialog backend GNU builds for this surface: the GTK arm treats MUSTMATCH
-as cosmetic and turns an empty or cancelled choice into a `quit' signal,
+meaning as in GNU's `x-file-dialog'.  On macOS (`ns' surface) with an
+active graphical window system, this delegates to `ns-read-file-name'
+(matching GNU `lisp/term/ns-win.el').  On surfaces without a native
+file panel, minibuffer completion stands in for the toolkit dialog,
+with `use-file-dialog' bound to nil around it so the call cannot
+re-enter this function.  The return contract follows the dialog
+backend GNU builds for this surface: the GTK arm treats MUSTMATCH as
+cosmetic and turns an empty or cancelled choice into a `quit' signal,
 the NS arm returns nil when the panel is cancelled, and the W32 arm
-enforces MUSTMATCH and quits on cancel.  A successful name is absolute,
-as every GNU backend's dialog returns it: the chosen name is expanded
-against DIR.  On a non-graphical frame (batch or -nw) this signals the
-same error GNU's backend for this surface signals."
+enforces MUSTMATCH and quits on cancel.  A successful name is
+absolute, as every GNU backend's dialog returns it: the chosen name is
+expanded against DIR.  On a non-graphical frame (batch or -nw) this
+signals the same error GNU's backend for this surface signals."
   (unless (display-graphic-p)
     ;; GNU's C bodies check the window system before any argument work, but
     ;; the message is backend-specific: the X DEFUN checks the selected frame
@@ -362,14 +365,26 @@ same error GNU's backend for this surface signals."
   (let ((use-file-dialog nil))
     (cond
      ((eq neomacs--x-file-dialog-surface 'ns)
-      ;; ns-read-file-name returns nil for a cancelled panel, and the
-      ;; minibuffer stand-in's cancel (C-g) is a `quit' signal; map it.
-      (let ((file (condition-case nil
-                      (read-file-name prompt dir default-filename mustmatch nil
-                                      (and only-dir-p #'file-directory-p))
-                    (quit nil))))
-        ;; [panel URL] -> [url path] is absolute (nsfns.m:177-186).
-        (and file (expand-file-name file dir))))
+      (if (and (fboundp 'ns-read-file-name)
+               (or (bound-and-true-p window-system)
+                   (bound-and-true-p initial-window-system)
+                   (frame-parameter nil 'window-system)))
+          ;; Match GNU `lisp/term/ns-win.el:464-467': note that
+          ;; `x-file-dialog' takes (PROMPT DIR DEFAULT-FILENAME MUSTMATCH
+          ;; ONLY-DIR-P) while `ns-read-file-name' takes (PROMPT DIR
+          ;; MUSTMATCH INIT DIR-ONLY-P).
+          (ns-read-file-name prompt dir mustmatch default-filename only-dir-p)
+        ;; Fallback stand-in when `ns-read-file-name' is unavailable (e.g.
+        ;; non-macOS host exercising the `'ns' contract or tests that mock
+        ;; `display-graphic-p' without an initialized window system).
+        ;; ns-read-file-name returns nil for a cancelled panel, and the
+        ;; minibuffer stand-in's cancel (C-g) is a `quit' signal; map it.
+        (let ((file (condition-case nil
+                        (read-file-name prompt dir default-filename mustmatch nil
+                                        (and only-dir-p #'file-directory-p))
+                      (quit nil))))
+          ;; [panel URL] -> [url path] is absolute (nsfns.m:177-186).
+          (and file (expand-file-name file dir)))))
      ((eq neomacs--x-file-dialog-surface 'w32)
       ;; The GetOpenFileName buffer is fully qualified (w32fns.c:8495-8507).
       (expand-file-name
