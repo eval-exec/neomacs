@@ -32,7 +32,7 @@ fn many_deferred_pipe_children_share_one_native_reaper_and_join() {
         pids.push(child.id());
         let mut owner =
             neovm_eval::emacs_core::eval::data::process_state::ChildOwnership::of_pipe_child(
-                crate::emacs_core::callproc::SpawnedChild::from_std(child),
+                crate::emacs_core::callproc::SpawnedChild::from_std(child).unwrap(),
             );
         owner.defer_reaping();
         assert!(matches!(
