@@ -433,8 +433,7 @@ impl CoverageFilter {
         }
         if let Some(any_of) = any_of.as_deref() {
             if !any_of.iter().any(|&cp| {
-                char::from_u32(cp)
-                    .is_some_and(|_| unsafe { available.long_character_is_member(cp) })
+                char::from_u32(cp).is_some_and(|_| available.is_long_character_member(cp))
             }) {
                 return false;
             }
