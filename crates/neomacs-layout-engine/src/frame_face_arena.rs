@@ -94,6 +94,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         font_fontset,
         font_slant,
         font_width,
+        preferred_charset,
     } = left;
     let left_slant = font_slant
         .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
@@ -139,6 +140,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         && font_family == &right.font_family
         && font_foundry == &right.font_foundry
         && font_fontset == &right.font_fontset
+        && preferred_charset == &right.preferred_charset
         && left_slant == right_slant
         && left_width == right_width
         && font_size == &right.font_size
@@ -175,6 +177,9 @@ fn face_identity_hash(identity: &Face) -> u64 {
     hasher.write(identity.font_family.as_bytes());
     if let Some(fontset) = &identity.font_fontset {
         hasher.write(fontset.as_bytes());
+    }
+    if let Some(charset) = &identity.preferred_charset {
+        hasher.write(charset.as_bytes());
     }
     hasher.write_u16(identity.font_weight);
     hasher.write_u32(identity.font_size.to_bits());
@@ -214,6 +219,9 @@ fn resolved_face_route_hash(face: &crate::neovm_bridge::ResolvedFace) -> u64 {
     hasher.write_u8(face.underline_style);
     if let Some(name) = &face.lisp_name {
         hasher.write(name.as_bytes());
+    }
+    if let Some(charset) = face.preferred_charset {
+        std::hash::Hash::hash(&charset, &mut hasher);
     }
     hasher.finish()
 }

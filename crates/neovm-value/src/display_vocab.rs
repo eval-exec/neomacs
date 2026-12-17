@@ -1188,6 +1188,7 @@ pub enum WindowLayoutVariable {
     DisplayLineNumbersWidth,
     FaceRemappingAlist,
     FillColumn,
+    FontEncodingCharsetAlist,
     FringeCursorAlist,
     FringeIndicatorAlist,
     FringesOutsideMargins,
@@ -1325,6 +1326,7 @@ impl WindowLayoutVariable {
             | Self::DisplayLineNumbersWidth
             | Self::FaceRemappingAlist
             | Self::FillColumn
+            | Self::FontEncodingCharsetAlist
             | Self::FringeCursorAlist
             | Self::FringeIndicatorAlist
             | Self::FringesOutsideMargins
@@ -1472,6 +1474,7 @@ impl WindowLayoutVariable {
             | Self::DisplayLineNumbersWidth
             | Self::FaceRemappingAlist
             | Self::FillColumn
+            | Self::FontEncodingCharsetAlist
             | Self::FringeCursorAlist
             | Self::FringeIndicatorAlist
             | Self::FringesOutsideMargins

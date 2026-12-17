@@ -3292,6 +3292,7 @@ impl LayoutEngine {
             bootstrap.face_near_same_color_threshold,
         );
         resolver.attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, arena_epoch));
+        resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         if resolver.is_window_system()
             && let Some(opened) =
                 crate::font::frame_metrics::GraphicFontSizePx::new(bootstrap.font_pixel_size)
@@ -3489,6 +3490,7 @@ impl LayoutEngine {
             );
         face_resolver
             .attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, face_epoch));
+        face_resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         self.bind_face_composed_sources(&mut face_resolver);
         self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
         let default_resolved = face_resolver.default_face();
@@ -3943,6 +3945,7 @@ impl LayoutEngine {
                             self.font_sizing,
                             bootstrap.face_near_same_color_threshold,
                         );
+                    face_resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
                     self.bind_face_composed_sources(&mut face_resolver);
                     self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
                     resolver_face_change_count = after_sync;

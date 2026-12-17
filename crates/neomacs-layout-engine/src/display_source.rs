@@ -49,10 +49,10 @@ use neovm_core::face::LispFaceId;
 // Each key is a fixed DEFSYM id resolved at its original query boundary. Cells
 // contain only immutable native identities and are shared across mutators.
 use crate::fixed_symbols::{
-    COMPOSITION as COMPOSITION_PROPERTY, DISPLAY as DISPLAY_PROPERTY, FACE as FACE_PROPERTY,
-    FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY, INVISIBLE as INVISIBLE_PROPERTY,
-    LINE_HEIGHT as LINE_HEIGHT_PROPERTY, LINE_SPACING as LINE_SPACING_PROPERTY,
-    MOUSE_FACE as MOUSE_FACE_PROPERTY,
+    CHARSET as CHARSET_PROPERTY, COMPOSITION as COMPOSITION_PROPERTY, DISPLAY as DISPLAY_PROPERTY,
+    FACE as FACE_PROPERTY, FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY,
+    INVISIBLE as INVISIBLE_PROPERTY, LINE_HEIGHT as LINE_HEIGHT_PROPERTY,
+    LINE_SPACING as LINE_SPACING_PROPERTY, MOUSE_FACE as MOUSE_FACE_PROPERTY,
 };
 
 pub(crate) struct DisplaySourceContext<'a> {
@@ -149,6 +149,28 @@ impl<'a> DisplaySourceContext<'a> {
         self.face_resolver
             .as_mut()
             .map(|resolver| resolver.resolve_face_sources(base, sources))
+            .unwrap_or(base)
+    }
+
+    pub(crate) fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
+        self.face_resolver
+            .as_mut()
+            .map(|resolver| resolver.resolve_preferred_charset_ref(base, preferred_charset))
+            .unwrap_or(base)
+    }
+
+    pub(crate) fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        self.face_resolver
+            .as_mut()
+            .map(|resolver| resolver.resolve_charset_property_ref(base, charset_prop))
             .unwrap_or(base)
     }
 
@@ -485,6 +507,27 @@ pub(crate) trait DisplayItemFaceResolver {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef;
+
+    /// Stamp or clear GNU's resolved `preferred_charset` (`src/fontset.c:984-1003`)
+    /// on `base`, returning a derived content-addressed face ref when the
+    /// resolved `preferred_charset` differs from `base`'s.
+    fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        _preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
+        base
+    }
+
+    /// Resolve a raw Lisp `charset` char-property value through the active
+    /// `font-encoding-charset-alist` and stamp it onto `base`.
+    fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        _charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        base
+    }
 
     /// Whether the fully resolved face participates in GNU's box-run
     /// topology.  This is required rather than defaulting to `false`: source
@@ -4346,7 +4389,7 @@ impl LispStringSourceFrame {
 
     fn face_at(&self, char_index: usize, context: &mut DisplaySourceContext<'_>) -> RenderFaceRef {
         let Some(props) = self.props.as_ref() else {
-            return self.base_face;
+            return context.resolve_preferred_charset_ref(self.base_face, None);
         };
         let char_pos = CharPos0::new(char_index);
         let face = props
@@ -4354,8 +4397,12 @@ impl LispStringSourceFrame {
             .or_else(|| {
                 props.get_property_at_char_pos(char_pos, Value::symbol(&FONT_LOCK_FACE_PROPERTY))
             });
-        face.map(|value| context.resolve_face_ref(self.base_face, value))
-            .unwrap_or(self.base_face)
+        let face_ref = face
+            .map(|value| context.resolve_face_ref(self.base_face, value))
+            .unwrap_or(self.base_face);
+        let charset_prop =
+            props.get_property_at_char_pos(char_pos, Value::symbol(CHARSET_PROPERTY));
+        context.resolve_charset_property_ref(face_ref, charset_prop)
     }
 
     fn box_vertical_edges_for_range(

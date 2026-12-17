@@ -102,3 +102,213 @@ fn circle_fonts_use_inline_family_when_fontset_family_is_unspecified() {
     .unwrap();
     assert_circle_fonts(&mut eval, frame_id, &mut engine, "JetBrainsMono Nerd Font");
 }
+
+fn install_test_charset(name: &'static str) {
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol(name);
+    args[1] = Value::fixnum(1);
+    args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
+    args[11] = Value::fixnum(0);
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+        .expect("define test charset");
+}
+
+#[test]
+fn mixed_charset_property_on_same_face_splits_rendered_char_fonts() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    install_loadup_unicode_bmp();
+    install_test_charset("iso-8859-5");
+    install_test_charset("koi8-r");
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("charset-split-font", 640, 240, buffer_id);
+    realize_test_gui_frame(&mut eval, frame_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    // Use Cyrillic 'Д' (#x0414), which is covered by both fixture fonts
+    // (`JetBrainsMono Nerd Font` and `Noto Sans CJK SC`) and belongs to
+    // `iso-8859-5`, `koi8-r`, and `unicode-bmp`.
+    // Two fontset entries on the default fontset for ?Д:
+    //   1. iso10646-1 -> JetBrainsMono Nerd Font (wins when no `charset` prop)
+    //   2. iso8859-5  -> Noto Sans CJK SC (promoted when `charset` resolves to iso-8859-5)
+    eval.eval_str(
+        r#"(progn
+          (internal-set-lisp-face-attribute 'default :family
+                                            "DejaVu Sans Mono" (selected-frame))
+          (setq use-default-font-for-symbols nil)
+          (setq font-encoding-alist
+                '(("iso10646-1$" . unicode-bmp)
+                  ("iso8859-5$" . iso-8859-5)))
+          (setq font-encoding-charset-alist '((koi8-r . iso-8859-5)))
+          (set-fontset-font t ?Д '("DejaVu Sans Mono" . "iso10646-1"))
+          (set-fontset-font t ?Д '("DejaVu Sans" . "iso8859-5") nil 'append)
+          (put 'my-cyr-cat 'charset 'iso-8859-5)
+          ;; 1: plain buffer char -> DejaVu Sans Mono
+          (insert "Д")
+          ;; 2: text property 'charset 'iso-8859-5 -> DejaVu Sans
+          (insert (propertize "Д" 'charset 'iso-8859-5))
+          ;; 3: overlay 'charset 'iso-8859-5 -> DejaVu Sans
+          (let ((p (point)))
+            (insert "Д")
+            (overlay-put (make-overlay p (point)) 'charset 'iso-8859-5))
+          ;; 4: text property 'category -> 'charset 'iso-8859-5 -> DejaVu Sans
+          (insert (propertize "Д" 'category 'my-cyr-cat))
+          ;; 5: font-encoding-charset-alist remap koi8-r -> iso-8859-5 -> DejaVu Sans
+          (insert (propertize "Д" 'charset 'koi8-r))
+          ;; 6 & 7: overlay before-string with 'charset on plain anchor -> DejaVu Sans,
+          ;;        followed by plain anchor -> DejaVu Sans Mono
+          (let ((p (point)))
+            (insert "Д")
+            (overlay-put (make-overlay p (point)) 'before-string
+                         (propertize "Д" 'charset 'iso-8859-5)))
+          ;; 8 & 9: plain overlay before-string on 'charset-annotated anchor must NOT inherit
+          ;;        anchor's charset -> DejaVu Sans Mono, then anchor -> DejaVu Sans
+          (let ((p (point)))
+            (insert (propertize "Д" 'charset 'iso-8859-5))
+            (overlay-put (make-overlay p (point)) 'before-string "Д"))
+          ;; 10: display replacement plain string on 'charset-annotated anchor must NOT inherit
+          ;;     anchor's charset -> DejaVu Sans Mono
+          (insert (propertize "x" 'charset 'iso-8859-5 'display "Д"))
+          ;; 11: display replacement string with 'charset on plain anchor -> DejaVu Sans
+          (insert (propertize "y" 'display (propertize "Д" 'charset 'iso-8859-5)))
+          (insert "\n"))"#,
+    )
+    .expect("setup mixed-charset redisplay buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    let results: Vec<(Option<String>, String)> = state
+        .window_matrices
+        .iter()
+        .flat_map(|window| &window.matrix.rows)
+        .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+        .filter(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: 'Д' }))
+        .map(|glyph| {
+            let preferred = state.faces[&glyph.face_id]
+                .preferred_charset
+                .as_deref()
+                .map(str::to_string);
+            let binding = &state.char_fonts[&glyph.face_id][&'Д'];
+            let family = state.fonts[&binding.resolved_font_id].family.clone();
+            (preferred, family)
+        })
+        .collect();
+
+    let mono = (None, "DejaVu Sans Mono".to_string());
+    let alt = (Some("iso-8859-5".to_string()), "DejaVu Sans".to_string());
+    assert_eq!(
+        results,
+        vec![
+            mono.clone(), // 1: plain buffer
+            alt.clone(),  // 2: text-prop charset
+            alt.clone(),  // 3: overlay charset
+            alt.clone(),  // 4: category charset
+            alt.clone(),  // 5: font-encoding-charset-alist remap
+            alt.clone(),  // 6: overlay before-string with charset
+            mono.clone(), // 7: plain anchor after before-string
+            mono.clone(), // 8: plain overlay before-string on charset anchor
+            alt.clone(),  // 9: charset anchor after plain before-string
+            mono,         // 10: plain display replacement string on charset anchor
+            alt,          // 11: charset display replacement string on plain anchor
+        ],
+        "each 'Д' must render with the font selected by its own charset property (GNU src/xdisp.c:8714-8733, src/fontset.c:984-1030)"
+    );
+}
+
+#[test]
+fn routed_row_and_live_font_encoding_charset_alist_mutation_split_charset_fonts() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    install_loadup_unicode_bmp();
+    install_test_charset("iso-8859-5");
+    install_test_charset("koi8-r");
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("charset-routed-and-alist", 640, 240, buffer_id);
+    realize_test_gui_frame(&mut eval, frame_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    // Pure routed row: no display/before-string hazards, only plain text,
+    // text-property `'charset`, overlay `'charset`, and a mode-line string with
+    // `'charset` remapped via `font-encoding-charset-alist`.
+    eval.eval_str(
+        r#"(progn
+          (internal-set-lisp-face-attribute 'default :family
+                                            "DejaVu Sans Mono" (selected-frame))
+          (setq use-default-font-for-symbols nil)
+          (setq font-encoding-alist
+                '(("iso10646-1$" . unicode-bmp)
+                  ("iso8859-5$" . iso-8859-5)))
+          (setq font-encoding-charset-alist '((koi8-r . iso-8859-5)))
+          (set-fontset-font t ?Д '("DejaVu Sans Mono" . "iso10646-1"))
+          (set-fontset-font t ?Д '("DejaVu Sans" . "iso8859-5") nil 'append)
+          (insert "Д")
+          (insert (propertize "Д" 'charset 'koi8-r))
+          (let ((p (point)))
+            (insert "Д")
+            (overlay-put (make-overlay p (point)) 'charset 'iso-8859-5))
+          (insert "\n")
+          (setq mode-line-format (list "Д" (propertize "Д" 'charset 'koi8-r))))"#,
+    )
+    .expect("setup routed-row charset buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let collect_row_families =
+        |state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+         role: neomacs_display_protocol::frame_glyphs::GlyphRowRole| {
+            state
+                .window_matrices
+                .iter()
+                .flat_map(|window| &window.matrix.rows)
+                .filter(|row| row.role == role)
+                .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+                .filter(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: 'Д' }))
+                .map(|glyph| {
+                    let binding = &state.char_fonts[&glyph.face_id][&'Д'];
+                    state.fonts[&binding.resolved_font_id].family.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans", "DejaVu Sans"],
+        "routed buffer row must split plain, text-prop, and overlay charset spans"
+    );
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans"],
+        "mode-line display string must honor charset property and font-encoding-charset-alist"
+    );
+
+    // Clearing `font-encoding-charset-alist` must invalidate retained rows and
+    // drop the `koi8-r -> iso-8859-5` promotion on the next layout pass.
+    eval.eval_str("(setq font-encoding-charset-alist nil)")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans Mono", "DejaVu Sans"],
+        "clearing font-encoding-charset-alist must invalidate retained rows"
+    );
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans Mono"],
+        "clearing font-encoding-charset-alist must update mode-line charset promotion"
+    );
+}

@@ -1111,4 +1111,117 @@ fn preferred_charset_from_property_validates_charset_and_remaps_via_alist() {
         Some(intern("ascii")),
         "duplicate alist key after an invalid first match must not be used"
     );
+
+    // Pre-parsed GC-free pairs must preserve the exact same `assq_no_quit`
+    // first-entry-wins semantics (including invalid first cdr).
+    let parsed_pairs = super::super::parse_font_encoding_charset_alist(alist);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_pairs,
+        ),
+        Some(intern("iso-8859-1"))
+    );
+    let parsed_dup = super::super::parse_font_encoding_charset_alist(dup_alist);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_dup,
+        ),
+        Some(intern("ascii")),
+        "pre-parsed pairs must stop at the first matching key even when its cdr is invalid"
+    );
+
+    // Circular outer `font-encoding-charset-alist` must terminate cleanly
+    // without freezing redisplay while still resolving entries before the cycle.
+    let cycle_head = Value::cons(
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+        Value::NIL,
+    );
+    cycle_head.set_cdr(cycle_head);
+    let parsed_cycle = super::super::parse_font_encoding_charset_alist(cycle_head);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_cycle,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist must terminate and preserve entries reachable before the cycle"
+    );
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_alist(
+            Value::symbol("iso-8859-1"),
+            cycle_head,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist miss must terminate and keep the original charset"
+    );
+}
+
+#[test]
+fn captured_chain_rendering_stage_groups_for_charset_matches_canonical() {
+    let mut data = FontsetData::default();
+    let unicode_entry = FontSpecEntry::Font(StoredFontSpec {
+        family: Some(intern("UnicodeMono")),
+        registry: Some(intern("iso10646-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("unicode-bmp"),
+            repertory: Some(FontRepertory::Charset(intern("unicode-bmp"))),
+        }),
+        ascii_match: StoredFontMatchProps::default(),
+    });
+    let iso_entry = FontSpecEntry::Font(StoredFontSpec {
+        family: Some(intern("IsoSans")),
+        registry: Some(intern("iso8859-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        size: None,
+        definition: Some(FontDefinitionMetadata {
+            encoding: intern("iso-8859-1"),
+            repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
+        }),
+        ascii_match: StoredFontMatchProps::default(),
+    });
+    for entry in [unicode_entry, iso_entry] {
+        data.update_target(
+            FontsetTarget::Range('é' as u32, 'é' as u32),
+            entry,
+            FontsetAddMode::Append,
+        );
+    }
+    publish_charset_preference(vec![]);
+    let chain = CapturedFontsetChain::from_data(revision(), &data, 'é');
+
+    let plain_families: Vec<_> = chain
+        .rendering_stage_groups_for_charset(None)
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(plain_families, vec!["UnicodeMono", "IsoSans"]);
+
+    let promoted_families: Vec<_> = chain
+        .rendering_stage_groups_for_charset(Some(intern("iso-8859-1")))
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(promoted_families, vec!["IsoSans", "UnicodeMono"]);
+
+    let promoted_matching_families: Vec<_> = chain
+        .rendering_stage_groups_matching_for_charset(Some(intern("iso-8859-1")), &|_| false)
+        .base_specific
+        .iter()
+        .filter_map(|(_, entry)| family(entry).map(str::to_owned))
+        .collect();
+    assert_eq!(promoted_matching_families, vec!["IsoSans", "UnicodeMono"]);
 }

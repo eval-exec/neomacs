@@ -1389,6 +1389,7 @@ impl LayoutEngine {
         resolver.attach_gui_distant_cache(
             self.committed_gui_distant_cache(frame, crate::frame_face_arena::FaceEpoch::new(epoch)),
         );
+        resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         if let Some(opened) =
             crate::font::frame_metrics::GraphicFontSizePx::new(key.font_pixel_size)
         {

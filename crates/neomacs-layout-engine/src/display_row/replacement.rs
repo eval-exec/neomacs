@@ -54,12 +54,20 @@ impl DisplayRowRenderPolicy for DisplayReplacementStringItemMeasurer {
     fn measurement_for(
         &mut self,
         item: &DisplayItem,
-        _face_id: FaceId,
+        face_id: FaceId,
         font_metrics: &mut Option<FontMetricsService>,
     ) -> DisplayRowItemMeasurement {
         let DisplayItemKind::SourceMappedText(text) = &item.kind else {
             return DisplayRowItemMeasurement::Default;
         };
+        // Only reuse the covered anchor's `active_face_state` measurement when
+        // the replacement string item actually resolved to that exact face id;
+        // otherwise let `DisplayRowGlyphMeasurer` measure using `row_faces[face_id]`
+        // (e.g. string `face` / `charset` properties, or anchor `charset` not
+        // inherited by the replacement string per GNU `src/xdisp.c:8714-8733`).
+        if face_id != self.active_face_state.face_id() {
+            return DisplayRowItemMeasurement::Default;
+        }
         DisplayRowItemMeasurement::TextRun(
             self.active_face_state
                 .text_run_measurement(font_metrics, text.text.as_ref()),

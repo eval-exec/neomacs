@@ -305,6 +305,7 @@ impl FontMeasurementSnapshot {
                         face.font_family.as_ref(),
                         face.font_foundry.as_deref(),
                         face.font_fontset.as_deref(),
+                        face.preferred_charset,
                         ch,
                         face.font_weight,
                         slant,
@@ -327,7 +328,19 @@ impl FontMeasurementSnapshot {
         // attempt is later discarded. Worker-local caches must not publish
         // that mutable connection input from a background measurement.
         let (frame, face_epoch) = fonts.realized_fontset_context();
-        for &(family, foundry, fontset_name, ch, weight, slant, width, size, face) in &requests {
+        for &(
+            family,
+            foundry,
+            fontset_name,
+            preferred_charset,
+            ch,
+            weight,
+            slant,
+            width,
+            size,
+            face,
+        ) in &requests
+        {
             let selection = crate::font::metrics::RealizedFaceFontSelection::new(
                 family,
                 weight,
@@ -336,6 +349,7 @@ impl FontMeasurementSnapshot {
             )
             .with_foundry(foundry)
             .with_fontset_name(fontset_name)
+            .with_preferred_charset(preferred_charset)
             .with_slant(slant)
             .with_width(width)
             .with_fontset(frame, face, face_epoch);
@@ -426,6 +440,7 @@ struct WorkerFaceCacheKey {
     family: neomacs_display_protocol::face::FaceString,
     foundry: Option<neomacs_display_protocol::face::FaceString>,
     fontset: Option<neomacs_display_protocol::face::FaceString>,
+    preferred_charset: Option<neovm_core::emacs_core::SymId>,
     weight: u16,
     slant: neovm_core::face::FontSlant,
     width: neovm_core::face::FontWidth,
@@ -438,6 +453,7 @@ impl WorkerFaceCacheKey {
             family: face.font_family.clone(),
             foundry: face.font_foundry.clone(),
             fontset: face.font_fontset.clone(),
+            preferred_charset: face.preferred_charset,
             weight: face.font_weight,
             slant: face.font_slant,
             width: face.font_width,

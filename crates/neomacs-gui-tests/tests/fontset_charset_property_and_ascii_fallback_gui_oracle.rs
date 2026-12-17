@@ -217,6 +217,40 @@ fn fontset_charset_property_and_ascii_fallback_match_gnu_31_1() {
             "expected GNU missing-family GOOG fallback to skip Noto Sans Arabic and pick Noto Sans Mono: {line}"
         );
     }
+    let parse_size = |prefix: &str| -> (i32, i32) {
+        let line = find_line(prefix);
+        let pair = line
+            .split("size=(")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("malformed size in `{line}`"));
+        let (w, h) = pair
+            .split_once(" . ")
+            .unwrap_or_else(|| panic!("malformed cons in `{line}`"));
+        (w.parse().unwrap(), h.parse().unwrap())
+    };
+    let (plain_w, plain_h) = parse_size("REDISPLAY-CHARSET PLAIN ");
+    let (plain_disp_w, plain_disp_h) =
+        parse_size("REDISPLAY-CHARSET PLAIN-DISPLAY-ON-CHARSET-ANCHOR ");
+    assert_eq!(
+        (plain_disp_w, plain_disp_h),
+        (plain_w, plain_h),
+        "GNU plain display replacement string must not inherit anchor charset: {gnu:#?}"
+    );
+    for tall in [
+        "REDISPLAY-CHARSET MIXED-TEXTPROP ",
+        "REDISPLAY-CHARSET MIXED-ALIST ",
+        "REDISPLAY-CHARSET MIXED-OVERLAY ",
+        "REDISPLAY-CHARSET MIXED-CATEGORY ",
+        "REDISPLAY-CHARSET BEFORE-STRING-CHARSET ",
+        "REDISPLAY-CHARSET CHARSET-DISPLAY-ON-PLAIN-ANCHOR ",
+    ] {
+        let (w, h) = parse_size(tall);
+        assert!(
+            h > plain_h + 6 && w > plain_w,
+            "expected GNU `{tall}` to expand live redisplay metrics via 28px iso8859-5 font (plain=({plain_w}, {plain_h}), got=({w}, {h}))"
+        );
+    }
 
     assert_eq!(
         actual, gnu,

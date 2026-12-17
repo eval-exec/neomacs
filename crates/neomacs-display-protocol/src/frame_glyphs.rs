@@ -1754,6 +1754,7 @@ impl FrameGlyphBuffer {
             font_fontset: None,
             font_slant: None,
             font_width: None,
+            preferred_charset: None,
         }
     }
 

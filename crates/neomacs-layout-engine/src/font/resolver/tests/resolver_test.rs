@@ -3199,6 +3199,7 @@ fn per_face_fontset_follows_gnu_four_stage_priority_and_isolates_cache() {
         family: "Primary",
         foundry: None,
         fontset_name,
+        preferred_charset: None,
         ch,
         weight: 400,
         slant: FontSlant::Normal,
@@ -3446,6 +3447,7 @@ fn realized_fontset_phase1_charless_lookup_keeps_ascii_and_non_ascii_on_same_fon
         family: "JetBrains Mono",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: 'Д',
         weight: 400,
         slant: FontSlant::Normal,
@@ -3635,6 +3637,7 @@ fn realized_fontset_script_representative_chars_filter_candidates_in_live_and_wo
         family: "CyrFace",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: 'Д',
         weight: 400,
         slant: FontSlant::Normal,
@@ -3833,6 +3836,7 @@ fn realized_fontset_separates_distinct_registries_and_forwards_vector_script_any
         family: "RegFace",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: '∀',
         weight: 400,
         slant: FontSlant::Normal,
@@ -4546,6 +4550,166 @@ fn resolve_character_with_preferred_charset_promotes_matching_repertory_and_cach
         .font
         .expect("plain font again");
     assert_eq!(plain_again.family(), "FaceMono");
+
+    // Detached worker policy (`FrozenCharacterPolicies`) must preserve the exact
+    // same `preferred_charset` separation without touching Lisp.
+    let make_req = |preferred_charset| WorkerFontsetPolicyRequest {
+        family: "FaceMono",
+        foundry: None,
+        fontset_name: None,
+        preferred_charset,
+        ch: 'é',
+        weight: 400,
+        slant: FontSlant::Normal,
+        width: FontWidth::Normal,
+        size: selection_size(),
+        fontset: face_id,
+    };
+    let policy = FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
+        &["FaceMono"],
+        &[make_req(None), make_req(Some(intern("iso-8859-1")))],
+        1024 * 1024,
+    )
+    .expect("capture worker policy with distinct preferred_charset queries");
+    let mut worker = FontResolver::new(Box::new(CharsetPropBackend));
+    worker.install_worker_policy(std::sync::Arc::new(policy));
+    let worker_plain = worker
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("worker plain font");
+    let worker_promoted = worker
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("worker promoted font");
+    assert_eq!(worker_plain.family(), "FaceMono");
+    assert_eq!(worker_promoted.family(), "IsoSans");
+
+    // Detached OS worker thread with its own private thread-local
+    // `CHARSET_REGISTRY` must still match an owner-defined charset alias
+    // (`review-latin` -> `iso-8859-1`) captured on the evaluator thread,
+    // even when the fontset repertory uses the canonical name `iso-8859-1`
+    // and the query uses the alias `review-latin` (so raw SymId equality is false).
+    drop(_eval);
+    let _eval_alias = hold_fontset(
+        r#"(progn
+             (if (null (charsetp 'review-latin))
+                 (define-charset-alias 'review-latin 'iso-8859-1))
+             (let ((font-encoding-alist
+                    '(("iso8859-1" . iso-8859-1)
+                      ("iso10646-1" . unicode-bmp))))
+               (set-fontset-font t ?é (font-spec :registry "iso10646-1"))
+               (set-fontset-font t ?é
+                                 (font-spec :family "IsoSans" :registry "iso8859-1")
+                                 nil 'append)))"#,
+    );
+    let alias_sym = intern("review-latin");
+    let alias_policy = FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
+        &["FaceMono"],
+        &[
+            WorkerFontsetPolicyRequest {
+                family: "FaceMono",
+                foundry: None,
+                fontset_name: None,
+                preferred_charset: Some(alias_sym),
+                ch: 'é',
+                weight: 400,
+                slant: FontSlant::Normal,
+                width: FontWidth::Normal,
+                size: selection_size(),
+                fontset: face_id,
+            },
+            WorkerFontsetPolicyRequest {
+                family: "FaceMono",
+                foundry: None,
+                fontset_name: None,
+                preferred_charset: None,
+                ch: 'é',
+                weight: 400,
+                slant: FontSlant::Normal,
+                width: FontWidth::Normal,
+                size: selection_size(),
+                fontset: face_id,
+            },
+        ],
+        1024 * 1024,
+    )
+    .expect("capture alias worker policy on evaluator thread");
+    let alias_policy = std::sync::Arc::new(alias_policy);
+    let (detached_plain, detached_alias) = std::thread::spawn(move || {
+        // Confirm this detached thread's private CHARSET_REGISTRY does NOT know
+        // the owner-defined alias `review-latin`.
+        assert_eq!(
+            neovm_core::emacs_core::charset::charset_canonical_name(alias_sym),
+            alias_sym,
+            "detached thread must not share the owner's thread-local charset alias"
+        );
+        let mut detached_worker = FontResolver::new(Box::new(CharsetPropBackend));
+        detached_worker.install_worker_policy(alias_policy);
+        let plain = detached_worker
+            .resolve_character_with_charset(
+                "FaceMono",
+                None,
+                None,
+                'é',
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                face_id,
+                None,
+            )
+            .font
+            .expect("detached plain")
+            .family()
+            .to_owned();
+        let aliased = detached_worker
+            .resolve_character_with_charset(
+                "FaceMono",
+                None,
+                None,
+                'é',
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                face_id,
+                Some(alias_sym),
+            )
+            .font
+            .expect("detached aliased")
+            .family()
+            .to_owned();
+        (plain, aliased)
+    })
+    .join()
+    .expect("detached worker thread");
+    assert_eq!(detached_plain, "FaceMono");
+    assert_eq!(
+        detached_alias, "IsoSans",
+        "detached worker thread must preserve owner-thread charset alias equivalence"
+    );
 }
 
 #[test]
