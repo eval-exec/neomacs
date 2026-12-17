@@ -38,18 +38,63 @@ fn native_reference_candidates(
     selection: ReferenceSelection,
 ) -> Vec<ListedFont> {
     config.with_reference_config(|borrow| {
-        let projection = match selection {
-            ReferenceSelection::FirstEightMetadata => GnuEntityProjection::Metadata,
-            ReferenceSelection::Covering(_) => GnuEntityProjection::MetadataAndCharset,
+        // GNU `ftfont_list` (`src/ftfont.c:919-938`) keeps `Metadata`-only
+        // `FcObjectSet` for character/registry queries (pushing required chars
+        // into `FcPattern`'s `FC_CHARSET` instead of projecting `FC_CHARSET`
+        // into `FcObjectSet`, which would scramble `FcListPatternHash` order).
+        let objects = build_candidate_object_set(GnuEntityProjection::Metadata)
+            .expect("native reference object set");
+        let query_pattern = match selection {
+            ReferenceSelection::FirstEightMetadata => {
+                FcPatternGuard(unsafe { fontconfig_sys::FcPatternDuplicate(pattern.0) })
+            }
+            ReferenceSelection::Covering(ch) => {
+                let dup = FcPatternGuard(unsafe { fontconfig_sys::FcPatternDuplicate(pattern.0) });
+                assert!(!dup.0.is_null());
+                let mut existing: *mut fontconfig_sys::FcCharSet = std::ptr::null_mut();
+                let charset = if unsafe {
+                    fontconfig_sys::FcPatternGetCharSet(
+                        dup.0,
+                        fontconfig::FC_CHARSET.as_ptr(),
+                        0,
+                        &mut existing,
+                    )
+                } == fontconfig_sys::FcResultMatch
+                    && !existing.is_null()
+                {
+                    FcCharSetGuard(unsafe { fontconfig_sys::FcCharSetCopy(existing) })
+                } else {
+                    FcCharSetGuard(unsafe { fontconfig_sys::FcCharSetCreate() })
+                };
+                assert!(!charset.0.is_null());
+                assert_ne!(
+                    unsafe { fontconfig_sys::FcCharSetAddChar(charset.0, ch as u32) },
+                    0
+                );
+                unsafe {
+                    fontconfig_sys::FcPatternDel(dup.0, fontconfig::FC_CHARSET.as_ptr());
+                }
+                assert_ne!(
+                    unsafe {
+                        fontconfig_sys::FcPatternAddCharSet(
+                            dup.0,
+                            fontconfig::FC_CHARSET.as_ptr(),
+                            charset.0,
+                        )
+                    },
+                    0
+                );
+                dup
+            }
         };
-        let objects = build_candidate_object_set(projection).expect("native reference object set");
+        assert!(!query_pattern.0.is_null());
         // SAFETY: the borrowed owner holds its native mutex for this entire
         // query; pattern and object-set guards remain live until its font set
         // has been converted to owned Rust metadata.
         let fonts = FcFontSetGuard(unsafe {
             fontconfig_sys::FcFontList(
                 borrow.native_ptr().expect("validated native fixture"),
-                pattern.0,
+                query_pattern.0,
                 objects.0,
             )
         });
@@ -60,9 +105,8 @@ fn native_reference_candidates(
                 .take(8)
                 .filter_map(listed_font_from_raw_pattern)
                 .collect(),
-            ReferenceSelection::Covering(ch) => fonts
+            ReferenceSelection::Covering(_) => fonts
                 .patterns()
-                .filter(|&pattern| super::raw_pattern_supports_any_char(pattern, &[ch as u32]))
                 .filter_map(listed_font_from_raw_pattern)
                 .collect(),
         }

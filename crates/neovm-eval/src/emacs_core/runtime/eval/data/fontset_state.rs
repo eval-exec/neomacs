@@ -15,7 +15,7 @@ use neovm_value::intern::SymId;
 /// GNU `font_pixel_size` (`src/font.c`) returns a fixnum unchanged (pixels,
 /// including zero) and keeps a float as points. The point value is the
 /// `f64` bit pattern so this record stays `Eq` without a NaN hole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum StoredFontSize {
     Pixels(i64),
     Points {
@@ -70,14 +70,14 @@ pub struct StoredFontMatchProps {
 
 /// A `:script` symbol and the characters an ASCII font must cover for the
 /// spec to match it (`src/font.c:2485-2518`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StoredFontScript {
     pub name: SymId,
     pub representative: ScriptRepresentativeChars,
 }
 
 /// `(assq SCRIPT script-representative-chars)`, as `font_match_p` reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ScriptRepresentativeChars {
     /// No entry, or an entry whose cdr is neither a list nor a vector: no
     /// constraint.

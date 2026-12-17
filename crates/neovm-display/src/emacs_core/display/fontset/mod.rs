@@ -438,10 +438,12 @@ impl FontsetData {
     }
 
     /// The entries rendering tries for `code`, in GNU's charset-priority order
-    /// plus `fontset_find_font`'s repertory-first step.
+    /// (with optional `charset` text-property repertory preference when
+    /// `preferred_charset` is `Some`, matching GNU `fontset_find_font`
+    /// `src/fontset.c:573-592`, `:984-1003`).
     fn specific_in_charset_order(&self, code: u32) -> SharedFontsetEntries {
         self.find_range(code)
-            .map(|range| range.entries.in_charset_order().with_repertory_first(code))
+            .map(|range| range.entries.in_charset_order())
             .unwrap_or_default()
     }
 
@@ -458,13 +460,22 @@ impl FontsetData {
         code: u32,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+        self.rendering_groups_for_char_matching_charset(code, None, matches)
+    }
+
+    fn rendering_groups_for_char_matching_charset(
+        &self,
+        code: u32,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
         let specific = self
             .find_range(code)
             .map(|range| {
                 range
                     .entries
                     .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
+                    .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
         let fallback = self
@@ -473,7 +484,7 @@ impl FontsetData {
             .map(|entries| {
                 entries
                     .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
+                    .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
         (
@@ -817,7 +828,13 @@ impl StoredFontSpecExt for StoredFontSpec {
             otf: self.otf.clone(),
             size: self.size,
             definition: None,
-            ascii_match: Default::default(),
+            // Preserve `:script` representative-char constraints for native
+            // candidate discovery (GNU `ftfont_spec_pattern` `src/ftfont.c:785-799`).
+            ascii_match: StoredFontMatchProps {
+                foundry: None,
+                adstyle: None,
+                script: self.ascii_match.script.clone(),
+            },
         }
     }
 

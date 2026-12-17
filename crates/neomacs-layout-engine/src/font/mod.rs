@@ -11,6 +11,7 @@ mod instance;
 pub mod metrics;
 pub mod policy;
 pub mod probe;
+pub(crate) mod realized_fontset;
 pub(crate) mod rescale;
 pub mod resolver;
 pub(crate) mod selection;

@@ -223,35 +223,33 @@ impl FontconfigBackend {
         {
             return cached;
         }
-        let candidates: Vec<FontCandidate> =
-            crate::font::fontconfig::fc_list_candidates_with_charset_projection(
-                #[cfg(test)]
-                match &self.source {
-                    TestFontconfigSource::System => {
-                        crate::font::fontconfig::test_config::QueryOwner::System
-                    }
-                    TestFontconfigSource::Fixture(authority) => {
-                        crate::font::fontconfig::test_config::QueryOwner::Fixture(
-                            authority.config(),
-                        )
-                    }
-                },
-                Some(family),
-                &[],
-                languages,
-            )
-            .into_iter()
-            .filter_map(|candidate| {
-                Some(FontCandidate {
-                    matched: PlatformFontCandidate::from_fontconfig(
-                        candidate.matched,
-                        candidate.foundry,
-                        candidate.width,
-                        candidate.spacing,
-                    )?,
-                })
+        let candidates: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates(
+            #[cfg(test)]
+            match &self.source {
+                TestFontconfigSource::System => {
+                    crate::font::fontconfig::test_config::QueryOwner::System
+                }
+                TestFontconfigSource::Fixture(authority) => {
+                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
+                }
+            },
+            Some(family),
+            &[],
+            None,
+            languages,
+        )
+        .into_iter()
+        .filter_map(|candidate| {
+            Some(FontCandidate {
+                matched: PlatformFontCandidate::from_fontconfig(
+                    candidate.matched,
+                    candidate.foundry,
+                    candidate.width,
+                    candidate.spacing,
+                )?,
             })
-            .collect();
+        })
+        .collect();
         self.family_candidates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -358,6 +356,7 @@ impl FontBackend for FontconfigBackend {
         }
         if let FontCandidateScope::Family(family) = &query.scope
             && query.charset_ranges.is_empty()
+            && query.any_of_chars.is_none()
             && let Some(ch) = query.required.single_char()
         {
             return self
@@ -383,7 +382,7 @@ impl FontBackend for FontconfigBackend {
                     .map(|ch| (u32::from(ch), u32::from(ch))),
             );
         }
-        let results: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates(
+        let results: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates_with_any_of(
             #[cfg(test)]
             match &self.source {
                 TestFontconfigSource::System => {
@@ -395,6 +394,7 @@ impl FontBackend for FontconfigBackend {
             },
             family,
             &charset_ranges,
+            query.any_of_chars.as_deref(),
             query.required.single_char().map(u32::from),
             &query.languages,
         )
@@ -444,6 +444,10 @@ impl FontBackend for FontconfigBackend {
                     .map(|index| u32::try_from(index).unwrap_or(u32::MAX))
             })
             .collect()
+    }
+
+    fn charless_discovery(&self) -> super::CharlessDiscovery {
+        super::CharlessDiscovery::Full
     }
 
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {

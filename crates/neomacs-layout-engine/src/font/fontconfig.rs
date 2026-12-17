@@ -1372,27 +1372,31 @@ pub(crate) fn fc_list_candidates(
     required_char: Option<u32>,
     langs: &[String],
 ) -> Vec<ListedFont> {
-    fc_query_candidates(
+    fc_list_candidates_with_any_of(
         #[cfg(test)]
         owner,
         family,
         query_charset_ranges,
+        None,
         required_char,
         langs,
-        FcQueryKind::List,
     )
 }
 
-/// Enumerate candidates using GNU's `MetadataAndCharset` `FcObjectSet`
-/// projection (including `FC_CHARSET`, matching `src/ftfont.c:937-938` when a
-/// character is requested) without filtering on a specific codepoint, so
-/// callers that filter cached family candidates by `FC_CHARSET` preserve the
-/// exact Fontconfig list order of a `Family + Character` query.
+/// Enumerate candidates matching `family`, all codepoints in
+/// `query_charset_ranges` plus `required_char` (pushed into `FcPattern`'s
+/// `FC_CHARSET`, keeping GNU's `Metadata` `FcObjectSet` projection so
+/// Fontconfig's list order stays identical to ASCII face discovery), and
+/// optionally at least one codepoint in `any_of_chars` (GNU vector
+/// `script-representative-chars`, `src/ftfont.c:889-899`, `:937-938`,
+/// `:1043-1056`, the only case that adds `FC_CHARSET` to `FcObjectSet`).
 #[cfg(unix)]
-pub(crate) fn fc_list_candidates_with_charset_projection(
+pub(crate) fn fc_list_candidates_with_any_of(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
     query_charset_ranges: &[(u32, u32)],
+    any_of_chars: Option<&[u32]>,
+    required_char: Option<u32>,
     langs: &[String],
 ) -> Vec<ListedFont> {
     fc_query_candidates(
@@ -1400,9 +1404,10 @@ pub(crate) fn fc_list_candidates_with_charset_projection(
         owner,
         family,
         query_charset_ranges,
-        None,
+        any_of_chars,
+        required_char,
         langs,
-        FcQueryKind::ListWithCharset,
+        FcQueryKind::List,
     )
 }
 
@@ -1419,6 +1424,7 @@ pub(crate) fn fc_match_candidate(
         family,
         query_charset_ranges,
         None,
+        None,
         langs,
         FcQueryKind::Match,
     )
@@ -1433,7 +1439,6 @@ pub(crate) fn fc_match_candidate(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FcQueryKind {
     List,
-    ListWithCharset,
     Match,
 }
 
@@ -1448,20 +1453,27 @@ fn fc_query_candidates(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
     query_charset_ranges: &[(u32, u32)],
+    any_of_chars: Option<&[u32]>,
     required_char: Option<u32>,
     langs: &[String],
     kind: FcQueryKind,
 ) -> Vec<ListedFont> {
     #[cfg(test)]
     let access = owner.acquire();
-    let Some(query) =
-        candidate_cache::Query::new(family, query_charset_ranges, required_char, langs, kind)
-    else {
+    let Some(query) = candidate_cache::Query::new(
+        family,
+        query_charset_ranges,
+        any_of_chars,
+        required_char,
+        langs,
+        kind,
+    ) else {
         return fc_query_candidates_uncached(
             #[cfg(test)]
             access.borrow(),
             family,
             query_charset_ranges,
+            any_of_chars,
             required_char,
             langs,
             kind,
@@ -1492,6 +1504,7 @@ fn fc_query_candidates(
         access.borrow(),
         family,
         query_charset_ranges,
+        any_of_chars,
         required_char,
         langs,
         kind,
@@ -1519,6 +1532,7 @@ fn fc_query_candidates_uncached(
     #[cfg(test)] config: test_config::ConfigBorrow<'_>,
     family: Option<&str>,
     query_charset_ranges: &[(u32, u32)],
+    any_of_chars: Option<&[u32]>,
     required_char: Option<u32>,
     langs: &[String],
     kind: FcQueryKind,
@@ -1564,13 +1578,20 @@ fn fc_query_candidates_uncached(
                 continue;
             }
         }
-        // Character lookup without a registry already filters these answers
-        // below. Push that same predicate into native enumeration so unrelated
-        // patterns and their large charsets are never copied into the result.
-        // Keep the projection (and therefore candidate order) unchanged; GNU
-        // registry queries and FcFontMatch retain their existing semantics.
+        // Always push `required_char` into `FcPattern`'s `FC_CHARSET` (alongside
+        // any registry/script ranges) so Fontconfig filters in C without adding
+        // `FC_CHARSET` to `FcObjectSet`. Adding `FC_CHARSET` to `FcObjectSet`
+        // changes Fontconfig's `FcListPatternHash` bucket layout and scrambles
+        // tie-break order across equal-scoring files in the same family
+        // (GH #1036). Only vector `script-representative-chars` (`any_of_chars`)
+        // projects `FC_CHARSET` into `FcObjectSet`, matching GNU `ftfont.c:937-938`.
+        if let Some(any_of) = any_of_chars
+            && any_of.is_empty()
+        {
+            return Vec::new();
+        }
         let required_range = required_char
-            .filter(|_| query_charset_ranges.is_empty() && matches!(kind, FcQueryKind::List))
+            .filter(|_| matches!(kind, FcQueryKind::List))
             .map(|ch| (ch, ch));
         let query_charset = if query_charset_ranges.is_empty() && required_range.is_none() {
             None
@@ -1677,12 +1698,10 @@ fn fc_query_candidates_uncached(
             }
             continue;
         }
-        // The postfilter below needs coverage even when a registry/repertory
-        // already constrained native discovery. Omitting FC_CHARSET makes
-        // every returned pattern appear unsupported and forces fallback.
-        // Registry-only enumeration keeps GNU's metadata-only projection.
-        let projection = if required_char.is_some() || matches!(kind, FcQueryKind::ListWithCharset)
-        {
+        // GNU `src/ftfont.c:919-938`: keep the `Metadata`-only `FcObjectSet`
+        // unless vector `script-representative-chars` (`any_of_chars`) needs
+        // per-pattern `FC_CHARSET` inspection.
+        let projection = if any_of_chars.is_some() {
             GnuEntityProjection::MetadataAndCharset
         } else {
             GnuEntityProjection::Metadata
@@ -1717,8 +1736,8 @@ fn fc_query_candidates_uncached(
         let before = candidates.len();
 
         for candidate_pattern in fontset.patterns() {
-            if let Some(required_char) = required_char
-                && !raw_pattern_supports_any_char(candidate_pattern, &[required_char])
+            if let Some(any_of) = any_of_chars
+                && !raw_pattern_supports_any_char(candidate_pattern, any_of)
             {
                 #[cfg(test)]
                 NATIVE_UNSUPPORTED_PATTERNS.with(|count| count.set(count.get() + 1));

@@ -384,37 +384,62 @@ fn fonts_from_descriptors(
 
 enum CoverageFilter {
     Any,
-    Required(CFRetained<CFCharacterSet>),
+    Required {
+        all_of: Option<CFRetained<CFCharacterSet>>,
+        any_of: Option<Vec<u32>>,
+    },
 }
 
 impl CoverageFilter {
     fn new(query: &CandidateQueryKey) -> Option<Self> {
-        if matches!(&query.required, CandidateRequiredKey::Any) && query.charset_ranges.is_empty() {
+        let needs_all = !matches!(&query.required, CandidateRequiredKey::Any)
+            || !query.charset_ranges.is_empty();
+        if !needs_all && query.any_of_chars.is_none() {
             return Some(Self::Any);
         }
-        // SAFETY: `None` requests CoreFoundation's default allocator.
-        let required = unsafe { CFMutableCharacterSet::new(None) }?;
-        for &(first, second) in &query.charset_ranges {
-            add_scalar_range(&required, first, second)?;
-        }
-        for ch in query.required.chars() {
-            add_scalar_range(&required, u32::from(ch), u32::from(ch))?;
-        }
-        // SAFETY: copying a valid retained mutable set produces an immutable
-        // set with independent Create ownership.
-        let required = unsafe { CFCharacterSet::new_copy(None, Some(&required)) }?;
-        Some(Self::Required(required))
+        let all_of = if needs_all {
+            // SAFETY: `None` requests CoreFoundation's default allocator.
+            let required = unsafe { CFMutableCharacterSet::new(None) }?;
+            for &(first, second) in &query.charset_ranges {
+                add_scalar_range(&required, first, second)?;
+            }
+            for ch in query.required.chars() {
+                add_scalar_range(&required, u32::from(ch), u32::from(ch))?;
+            }
+            // SAFETY: copying a valid retained mutable set produces an immutable
+            // set with independent Create ownership.
+            Some(unsafe { CFCharacterSet::new_copy(None, Some(&required)) }?)
+        } else {
+            None
+        };
+        Some(Self::Required {
+            all_of,
+            any_of: query.any_of_chars.clone(),
+        })
     }
 
     fn accepts(&self, font: &CTFont) -> bool {
-        let Self::Required(required) = self else {
+        let Self::Required { all_of, any_of } = self else {
             return true;
         };
         // SAFETY: `font` is a live retained CoreText object. The generated
         // Copy wrapper returns an independently retained character set.
         let available = unsafe { font.character_set() };
-        // SAFETY: `Some` proves the argument is non-null and of the exact type.
-        unsafe { available.is_superset_of_set(Some(required)) }
+        if let Some(required) = all_of.as_deref() {
+            // SAFETY: `Some` proves the argument is non-null and of the exact type.
+            if !unsafe { available.is_superset_of_set(Some(required)) } {
+                return false;
+            }
+        }
+        if let Some(any_of) = any_of.as_deref() {
+            if !any_of.iter().any(|&cp| {
+                char::from_u32(cp)
+                    .is_some_and(|_| unsafe { available.long_character_is_member(cp) })
+            }) {
+                return false;
+            }
+        }
+        true
     }
 }
 

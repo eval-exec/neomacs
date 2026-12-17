@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 pub(super) struct Query {
     family: Option<String>,
     ranges: Vec<(u32, u32)>,
+    any_of_chars: Option<Vec<u32>>,
     required_char: Option<u32>,
     langs: Vec<String>,
     kind: FcQueryKind,
@@ -16,6 +17,7 @@ impl Query {
     pub(super) fn new(
         family: Option<&str>,
         ranges: &[(u32, u32)],
+        any_of_chars: Option<&[u32]>,
         required_char: Option<u32>,
         langs: &[String],
         kind: FcQueryKind,
@@ -23,6 +25,7 @@ impl Query {
         // Oversized requests remain valid native queries, but cannot enlarge
         // the reusable cache or allocate an unbounded duplicate key.
         if ranges.len() > 1024
+            || any_of_chars.is_some_and(|chars| chars.len() > 1024)
             || langs.len() > 64
             || family.map_or(0, str::len) + langs.iter().map(String::len).sum::<usize>() > 65536
         {
@@ -31,6 +34,7 @@ impl Query {
         Some(Self {
             family: family.map(str::to_owned),
             ranges: ranges.to_vec(),
+            any_of_chars: any_of_chars.map(|chars| chars.to_vec()),
             required_char,
             langs: langs.to_vec(),
             kind,
@@ -40,6 +44,10 @@ impl Query {
         std::mem::size_of::<Self>()
             + self.family.as_ref().map_or(0, String::len)
             + self.ranges.len() * std::mem::size_of::<(u32, u32)>()
+            + self
+                .any_of_chars
+                .as_ref()
+                .map_or(0, |chars| chars.len() * std::mem::size_of::<u32>())
             + self
                 .langs
                 .iter()

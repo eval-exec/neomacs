@@ -103,6 +103,9 @@ mod cursor_geometry_telemetry;
 mod ctl_char_posn_gui_oracle;
 #[path = "cursor_row_walk_gui_oracle.rs"]
 mod cursor_row_walk_gui_oracle;
+#[cfg(target_os = "linux")]
+#[path = "issue_1036_cyrillic_realized_fontset_gui_oracle.rs"]
+mod issue_1036_cyrillic_realized_fontset_gui_oracle;
 #[path = "issue_913_invisible_ellipsis_cursor_gui_oracle.rs"]
 mod issue_913_invisible_ellipsis_cursor_gui_oracle;
 #[path = "issue_941_folded_display_string_cursor_gui_oracle.rs"]
