@@ -670,13 +670,16 @@ pub enum PrepareInitialGuiFrameReply {
 /// measuring a bounded `x-wait-for-event-timeout` configure wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitialWindowReadyOutcome {
-    /// Renderer is ready (or no primary window startup wait was needed);
-    /// callers may proceed to their bounded configure wait.
+    /// Renderer is ready (or exited, or no primary window startup wait was
+    /// needed); callers may proceed to their bounded configure wait.
     Ready,
     /// The primary window did not map within `map_timeout` (e.g. a compositor
     /// that waits for Lisp placement first); callers should return without
     /// starting a second blocking configure wait.
     MapTimedOut,
+    /// The primary window mapped, but GPU startup exceeded its readiness
+    /// budget; callers retain their bounded configure wait.
+    ReadinessTimedOut,
 }
 
 /// The host's answer: done, or the host's error message, which the caller

@@ -2659,14 +2659,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .image_catalog
             .render_state()
             .wait_until_renderer_ready_once_mapped(map_timeout, std::time::Duration::from_secs(5));
-        if !phase.is_ready_or_exited() {
-            tracing::info!(
-                ?phase,
-                "renderer not ready (window unmapped or GPU still starting); frame-size request stays queued"
-            );
-            return neovm_core::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut;
+        match phase {
+            neomacs_display_runtime::render_thread::RendererPhase::Ready
+            | neomacs_display_runtime::render_thread::RendererPhase::Exited => {
+                neovm_core::emacs_core::eval::InitialWindowReadyOutcome::Ready
+            }
+            neomacs_display_runtime::render_thread::RendererPhase::NotStarted => {
+                tracing::info!(
+                    "primary window unmapped within map timeout; frame-size request stays queued"
+                );
+                neovm_core::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut
+            }
+            neomacs_display_runtime::render_thread::RendererPhase::PrimaryWindowMapped => {
+                tracing::info!(
+                    "primary window mapped but GPU startup exceeded readiness budget; continuing with bounded configure wait"
+                );
+                neovm_core::emacs_core::eval::InitialWindowReadyOutcome::ReadinessTimedOut
+            }
         }
-        neovm_core::emacs_core::eval::InitialWindowReadyOutcome::Ready
     }
 
     fn native_x11_window_ids(&self, frame_id: neovm_core::window::FrameId) -> Option<(u64, u64)> {
@@ -5755,6 +5765,10 @@ struct ActiveLateGuiConnection {
     cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
     render_waker: GuiEventLoopWaker,
     render_state: SharedImageRenderState,
+    /// Signals only once the `gui-connection` thread has finished ALL native
+    /// and GPU teardown (via drop of its `Sender` at thread exit), never
+    /// before teardown like `RendererPhase::Exited`.
+    thread_done_rx: crossbeam_channel::Receiver<()>,
     render_thread: std::thread::JoinHandle<()>,
 }
 
@@ -5766,13 +5780,16 @@ impl ActiveLateGuiConnection {
             .cmd_tx
             .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
         self.render_waker.wake();
-        if self.render_state.wait_until_renderer_exited(timeout) {
-            let _ = self.render_thread.join();
-        } else {
-            tracing::warn!(
-                ?timeout,
-                "late graphical render loop did not exit within bound; continuing shutdown"
-            );
+        match self.thread_done_rx.recv_timeout(timeout) {
+            Ok(()) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                let _ = self.render_thread.join();
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                tracing::warn!(
+                    ?timeout,
+                    "late graphical render thread did not finish teardown within bound; continuing shutdown"
+                );
+            }
         }
     }
 }
@@ -5909,9 +5926,13 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         > = Arc::default();
         let render_font_observer_owner = Arc::clone(&font_observer_owner);
         let (handoff_tx, handoff_rx) = crossbeam_channel::bounded(1);
+        // Kept alive as the outermost binding of the worker closure so its
+        // drop signals only after all native/GPU teardown has completed.
+        let (thread_done_tx, thread_done_rx) = crossbeam_channel::bounded::<()>(0);
         let render_thread = std::thread::Builder::new()
             .name("gui-connection".to_owned())
             .spawn(move || {
+                let _thread_done_guard = thread_done_tx;
                 let (handoff, render_side) = match open_late_gui_connection(
                     &system_name,
                     interactivity,
@@ -5953,17 +5974,42 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
 
         // A daemon whose compositor has not come up must keep the ordinary
         // refusal rather than report a launch failure, which is what the
-        // startup path does when a daemon finds no display either.
-        let handoff = match handoff_rx.recv() {
+        // startup path does when a daemon finds no display either. Bound the
+        // wait so a compositor that stalls mid-constructor cannot hang the
+        // evaluator indefinitely.
+        const LATE_HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
+        let handoff = match handoff_rx.recv_timeout(LATE_HANDOFF_TIMEOUT) {
             Ok(Ok(handoff)) => handoff,
             Ok(Err(error)) => {
-                let _ = render_thread.join();
+                if !matches!(
+                    thread_done_rx.recv_timeout(Duration::from_secs(2)),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                ) {
+                    let _ = render_thread.join();
+                }
                 tracing::warn!(%error, "daemon continuing without graphical hosting");
                 return Ok(None);
             }
-            Err(_) => {
-                let _ = render_thread.join();
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                if !matches!(
+                    thread_done_rx.recv_timeout(Duration::from_secs(2)),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                ) {
+                    let _ = render_thread.join();
+                }
                 tracing::warn!("the GUI connection thread exited before reporting");
+                return Ok(None);
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                // Dropping `handoff_rx` causes any late send from the stalled
+                // constructor to fail without installing; winit's one-shot
+                // event loop stays consumed so recovery requires restarting
+                // the daemon.
+                drop(handoff_rx);
+                tracing::warn!(
+                    timeout = ?LATE_HANDOFF_TIMEOUT,
+                    "timed out waiting for late graphical connection constructor; daemon continuing without graphical hosting (restart daemon to recover)"
+                );
                 return Ok(None);
             }
         };
@@ -6021,6 +6067,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                         cmd_tx: emacs_comms.cmd_tx,
                         render_waker,
                         render_state: gui_image_metadata,
+                        thread_done_rx,
                         render_thread,
                     };
                     eval.with_reclaim_suspended_for_os_wait(
@@ -6062,6 +6109,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     cmd_tx: emacs_comms.cmd_tx,
                     render_waker,
                     render_state: gui_image_metadata,
+                    thread_done_rx,
                     render_thread,
                 });
                 Ok(())
