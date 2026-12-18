@@ -17,6 +17,7 @@ use crate::{
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CursorBlinkConfig {
     pub enabled: bool,
     pub interval: Duration,
@@ -32,6 +33,7 @@ impl Default for CursorBlinkConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CursorMotionConfig {
     pub enabled: bool,
     pub speed: f32,
@@ -55,6 +57,7 @@ impl Default for CursorMotionConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CursorSizeTransitionConfig {
     pub enabled: bool,
     pub duration: Duration,
@@ -71,6 +74,7 @@ impl Default for CursorSizeTransitionConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BufferTransitionConfig {
     pub enabled: bool,
     pub duration: Duration,
@@ -101,6 +105,7 @@ impl Default for BufferTransitionConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ScrollTransitionConfig {
     pub enabled: bool,
     pub duration: Duration,
@@ -130,6 +135,7 @@ impl Default for ScrollTransitionConfig {
 /// and keeps this snapshot so the same options apply again when it is turned
 /// back on. Cursor blink is GNU behavior and is not part of this switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct VisualEffectsConfig {
     pub enabled: bool,
 }

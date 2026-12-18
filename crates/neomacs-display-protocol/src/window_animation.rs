@@ -73,6 +73,7 @@ fn default_stiffness() -> u32 {
 /// critically damped, settling in about a third of a second. Setting `enabled`
 /// to false makes the layout instant and drops the offscreen texture ring.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WindowAnimationsConfig {
     /// Master switch. When false, [`Self::motion`] is `MotionSpec::Instant`.
     #[serde(default = "default_enabled")]

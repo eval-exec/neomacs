@@ -176,11 +176,12 @@ impl ChildFrameAnimation {
 /// Global controls over every child-frame slot, matching
 /// [`crate::window_animation::WindowAnimationsConfig`].
 ///
-/// Like the window-animation master, this ships **disabled**: popups appear
+/// Unlike the window-animation master, this ships **disabled**: popups appear
 /// and vanish instantly until the user sets `enabled` (or
 /// `neomacs-child-frame-animations-enabled` from Lisp). The four child-frame
 /// slots then use their own defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ChildFrameAnimationsConfig {
     /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
     pub enabled: bool,

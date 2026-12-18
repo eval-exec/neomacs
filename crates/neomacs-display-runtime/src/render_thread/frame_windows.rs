@@ -2169,6 +2169,7 @@ impl GuiFrameRenderState {
         let before = self.active_pointer_damage();
         let visual_changed = self.pointer_appearance.cancel();
         self.pointer_inside = false;
+        self.scroll_input.reset();
         self.pinch_input.reset();
         self.chrome.interaction.clear_menu_bar();
         self.clear_presented_capture();
@@ -3862,7 +3863,7 @@ impl GuiFrameWindowManager {
                     let winit_id = window.id();
                     // Publish this frame's X11 window ids (if any) before the
                     // window moves into the lifecycle state.
-                    crate::thread_comm::record_native_window_ids(
+                    crate::native_window_id::record_native_window_ids(
                         &comms.native_window_ids,
                         req.emacs_frame_id,
                         window.as_ref(),

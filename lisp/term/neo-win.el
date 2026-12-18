@@ -301,31 +301,11 @@ is lost."
   ;; the render thread and suppress the Emacs-side blink timer.
   (neomacs--setup-cursor-blink)
 
-  ;; Republish in case a defcustom's :set ran before the renderer could
-  ;; accept it.  These match the renderer's stock snapshot, and a value set
-  ;; from the init file replaces that snapshot once the display can take it.
-  (when (and (boundp 'neomacs-visual-effects-mode)
-             (fboundp 'neomacs-effects--set))
-    (neomacs-effects--set 'visual-effects :enabled
-                          (default-value 'neomacs-visual-effects-mode)))
-  (when (and (boundp 'neomacs-window-animations-enabled)
-             (fboundp 'neomacs-effects--set))
-    (neomacs-effects--set 'window-animations :enabled
-                          (default-value 'neomacs-window-animations-enabled)))
-  ;; Same reason as `enabled': a `:set' that ran before the renderer existed
-  ;; was dropped, and the mode's `:init-value' does not run the body.
-  (when (and (boundp 'neomacs-window-animations-damping-ratio)
-             (fboundp 'neomacs-effects--set))
-    (neomacs-effects--set 'window-animations :damping-ratio
-                          (default-value 'neomacs-window-animations-damping-ratio)))
-  (when (and (boundp 'neomacs-window-animations-stiffness)
-             (fboundp 'neomacs-effects--set))
-    (neomacs-effects--set 'window-animations :stiffness
-                          (default-value 'neomacs-window-animations-stiffness)))
-  (when (and (boundp 'neomacs-buffer-transition-enabled)
-             (fboundp 'neomacs-effects--set))
-    (neomacs-effects--set 'buffer-transition :enabled
-                          (default-value 'neomacs-buffer-transition-enabled)))
+  ;; Republish any effect options customized before the renderer existed
+  ;; (only deltas from the renderer's stock snapshot are pushed).
+  ;; `window-animations' stiffness and damping travel with that sync.
+  (when (fboundp 'neomacs-effects-sync)
+    (neomacs-effects-sync))
 
   ;; Enable pixel-precise scrolling for smooth touchpad support while
   ;; preserving `make-cursor-line-fully-visible' (GNU default t) so

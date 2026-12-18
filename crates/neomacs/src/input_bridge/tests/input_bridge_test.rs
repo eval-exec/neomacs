@@ -657,6 +657,27 @@ fn positioned_pinch_maps_to_core_pinch_event() {
 }
 
 #[test]
+fn positioned_touch_end_maps_to_core_touch_end_event() {
+    let events: Vec<_> = super::convert_display_event(&unpresented_pointer(
+        16.0,
+        48.0,
+        55,
+        PointerAction::TouchEnd,
+    ))
+    .into_iter()
+    .collect();
+
+    assert!(matches!(
+        events.as_slice(),
+        [KbInputEvent::TouchEnd {
+            x: 16.0,
+            y: 48.0,
+            target_frame_id: 55,
+        }]
+    ));
+}
+
+#[test]
 fn tracked_pointer_receipt_wraps_the_action_after_its_position_observation() {
     let stream = neomacs_display_protocol::input_progress::InputStream::default();
     let receipt = stream.issue().unwrap();

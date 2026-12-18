@@ -426,6 +426,11 @@ fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorI
             modifiers: keyboard::render_modifiers_to_modifiers(modifiers),
             target_frame_id: position.target_frame_id,
         },
+        PointerAction::TouchEnd => KbInputEvent::TouchEnd {
+            x: position.x,
+            y: position.y,
+            target_frame_id: position.target_frame_id,
+        },
     };
     EvaluatorInputBatch::positioned(observation, action)
 }

@@ -198,27 +198,17 @@ fn describe_int_key(code: i64) -> Result<Vec<u8>, Flow> {
 
     let ctrl = (mods & KEY_CHAR_CTRL) != 0;
     let meta = (mods & KEY_CHAR_META) != 0;
-    let shift = (mods & KEY_CHAR_SHIFT) != 0;
-    let super_ = (mods & KEY_CHAR_SUPER) != 0;
 
     let push_prefixes = |out: &mut Vec<u8>, with_ctrl: bool| {
-        if (mods & KEY_CHAR_ALT) != 0 {
-            out.extend_from_slice(b"A-");
-        }
-        if with_ctrl {
-            out.extend_from_slice(b"C-");
-        }
-        if (mods & KEY_CHAR_HYPER) != 0 {
-            out.extend_from_slice(b"H-");
-        }
-        if meta {
-            out.extend_from_slice(b"M-");
-        }
-        if shift {
-            out.extend_from_slice(b"S-");
-        }
-        if super_ {
-            out.extend_from_slice(b"s-");
+        let effective = if with_ctrl {
+            mods | KEY_CHAR_CTRL
+        } else {
+            mods & !KEY_CHAR_CTRL
+        };
+        for &(bit, prefix) in &KEY_MODIFIER_PREFIXES {
+            if (effective & bit) != 0 {
+                out.extend_from_slice(prefix.as_bytes());
+            }
         }
     };
 
@@ -805,42 +795,48 @@ pub fn convert_lucid_event_list(items: &[Value], mode: SymbolMode) -> Option<Val
     }
 }
 
+/// Canonical GNU Emacs keyboard modifier prefixes matching
+/// `apply_modifiers_uncached` (`src/keyboard.c:7495-7500`) and
+/// `Fsingle_key_description` (`src/keymap.c:2240-2260`): `A-C-H-M-S-s-`.
+const KEY_MODIFIER_PREFIXES: [(i64, &str); 6] = [
+    (KEY_CHAR_ALT, "A-"),
+    (KEY_CHAR_CTRL, "C-"),
+    (KEY_CHAR_HYPER, "H-"),
+    (KEY_CHAR_META, "M-"),
+    (KEY_CHAR_SHIFT, "S-"),
+    (KEY_CHAR_SUPER, "s-"),
+];
+
+/// Canonical GNU Emacs mouse/pointer modifier prefixes matching
+/// `apply_modifiers_uncached` (`src/keyboard.c:7501-7505`):
+/// `double-triple-up-down-drag-`.
+/// The `click` modifier is denoted by the absence of down/drag/etc.
+const MOUSE_MODIFIER_PREFIXES: [(i64, &str); 5] = [
+    (EVENT_MOD_DOUBLE, "double-"),
+    (EVENT_MOD_TRIPLE, "triple-"),
+    (EVENT_MOD_UP, "up-"),
+    (EVENT_MOD_DOWN, "down-"),
+    (EVENT_MOD_DRAG, "drag-"),
+];
+
+/// Append GNU Emacs's canonical event modifier prefixes for `bits` onto `out`
+/// (`apply_modifiers_uncached`, `src/keyboard.c:7495-7505`).
+pub fn push_event_modifier_prefix(bits: i64, out: &mut String) {
+    for &(bit, prefix) in &KEY_MODIFIER_PREFIXES {
+        if (bits & bit) != 0 {
+            out.push_str(prefix);
+        }
+    }
+    for &(bit, prefix) in &MOUSE_MODIFIER_PREFIXES {
+        if (bits & bit) != 0 {
+            out.push_str(prefix);
+        }
+    }
+}
+
 pub fn event_modifier_prefix(bits: i64) -> String {
     let mut out = String::new();
-    if (bits & KEY_CHAR_ALT) != 0 {
-        out.push_str("A-");
-    }
-    if (bits & KEY_CHAR_CTRL) != 0 {
-        out.push_str("C-");
-    }
-    if (bits & KEY_CHAR_HYPER) != 0 {
-        out.push_str("H-");
-    }
-    if (bits & KEY_CHAR_META) != 0 {
-        out.push_str("M-");
-    }
-    if (bits & KEY_CHAR_SHIFT) != 0 {
-        out.push_str("S-");
-    }
-    if (bits & KEY_CHAR_SUPER) != 0 {
-        out.push_str("s-");
-    }
-    if (bits & EVENT_MOD_DOUBLE) != 0 {
-        out.push_str("double-");
-    }
-    if (bits & EVENT_MOD_TRIPLE) != 0 {
-        out.push_str("triple-");
-    }
-    if (bits & EVENT_MOD_UP) != 0 {
-        out.push_str("up-");
-    }
-    if (bits & EVENT_MOD_DOWN) != 0 {
-        out.push_str("down-");
-    }
-    if (bits & EVENT_MOD_DRAG) != 0 {
-        out.push_str("drag-");
-    }
-    // The `click' modifier is denoted by the absence of down/drag/etc.
+    push_event_modifier_prefix(bits, &mut out);
     out
 }
 

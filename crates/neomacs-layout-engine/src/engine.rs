@@ -6920,28 +6920,7 @@ impl LayoutEngine {
             );
         };
 
-        // xterm.c reads Vx_scroll_event_delta_factor from the C global in
-        // the event path (xterm.c:22802); a live `let` is visible.
-        frame_display_state.scroll_input_policy.x11_delta_factor =
-            crate::neovm_bridge::visible_value(
-                evaluator,
-                crate::fixed_symbols::X_SCROLL_EVENT_DELTA_FACTOR.id(),
-            )
-            .and_then(|value| value.as_number_f64())
-            .filter(|factor| factor.is_finite())
-            .unwrap_or(1.0);
-        // nsterm.m reads Vns_scroll_event_delta_factor (nsterm.m:7911-7915)
-        // and ns_use_mwheel_momentum (nsterm.m:7803-7821) in the event path.
-        frame_display_state.scroll_input_policy.ns_delta_factor =
-            crate::neovm_bridge::visible_value_by_name(evaluator, "ns-scroll-event-delta-factor")
-                .and_then(|value| value.as_number_f64())
-                .filter(|factor| factor.is_finite())
-                .unwrap_or(1.0);
-        frame_display_state
-            .scroll_input_policy
-            .ns_use_mwheel_momentum =
-            crate::neovm_bridge::visible_value_by_name(evaluator, "ns-use-mwheel-momentum")
-                .is_none_or(|value| value.is_truthy());
+        frame_display_state.scroll_input_policy = evaluator.scroll_input_policy();
         let sealed_face_arena = match face_seal.seal(&frame_display_state.faces, frame_face_epoch) {
             Ok(arena) => arena,
             Err(error) => {

@@ -362,7 +362,7 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
 }
 
 #[test]
-fn ns_scroll_policy_scales_pixel_deltas_and_filters_momentum_events() {
+fn ns_scroll_policy_scales_pixel_deltas_and_emits_touch_end_for_suppressed_momentum() {
     let (mut app, emacs) = make_test_app_with_input(200, 128, 2.0);
     let window_id = winit::window::WindowId::from_raw(1);
     app.frame_windows.primary_winit_id = Some(window_id);
@@ -370,11 +370,10 @@ fn ns_scroll_policy_scales_pixel_deltas_and_filters_momentum_events() {
     window.render.set_emacs_frame_id(0x42);
     window.render.set_mouse_pos((20.0, 20.0));
 
-    let make_frame = |ns_delta_factor: f64, ns_use_mwheel_momentum: bool| {
+    let make_frame = |policy: neomacs_display_protocol::ScrollInputPolicy| {
         let mut frame = FrameGlyphBuffer::with_size(200.0, 128.0);
         frame.presentation_id = PresentationId::new(91);
-        frame.scroll_input_policy.ns_delta_factor = ns_delta_factor;
-        frame.scroll_input_policy.ns_use_mwheel_momentum = ns_use_mwheel_momentum;
+        frame.scroll_input_policy = policy;
         frame
             .install_presented_hit_index(
                 PresentedHitIndex::from_parts(
@@ -393,7 +392,7 @@ fn ns_scroll_policy_scales_pixel_deltas_and_filters_momentum_events() {
         frame
     };
 
-    let recv_scroll = |rx: &crossbeam_channel::Receiver<crate::thread_comm::InputEvent>| {
+    let recv_action = |rx: &crossbeam_channel::Receiver<crate::thread_comm::InputEvent>| {
         rx.try_recv().ok().map(|event| {
             let event = match event {
                 crate::thread_comm::InputEvent::Tracked { event, .. } => *event,
@@ -405,96 +404,135 @@ fn ns_scroll_policy_scales_pixel_deltas_and_filters_momentum_events() {
             };
             match event {
                 crate::thread_comm::InputEvent::PositionedPointer(
-                    crate::thread_comm::PositionedPointerInput {
-                        action: crate::thread_comm::PointerAction::Scroll { delta, .. },
-                        ..
-                    },
-                ) => delta,
-                other => panic!("expected scroll event, got {other:?}"),
+                    crate::thread_comm::PositionedPointerInput { action, .. },
+                ) => action,
+                other => panic!("expected positioned pointer event, got {other:?}"),
             }
         })
     };
 
-    // Momentum disabled + ns_delta_factor = 0.5:
+    // Route through `dispatch_pointer_window_event(WindowEvent::MouseWheel)` so
+    // `source` forwarding in `window_events.rs` is exercised end-to-end.
+    let send_wheel = |app: &mut RenderApp,
+                      delta: winit::event::MouseScrollDelta,
+                      phase: winit::event::TouchPhase,
+                      source: winit::event::ScrollSource| {
+        app.dispatch_pointer_window_event(
+            window_id,
+            winit::event::WindowEvent::MouseWheel {
+                device_id: None,
+                delta,
+                phase,
+                source,
+                timestamp: None,
+            },
+        )
+        .expect("MouseWheel is handled");
+    };
+
+    // NS policy with momentum disabled + ns_delta_factor = 0.5:
     app.frame_windows
         .primary_window_mut()
         .unwrap()
         .render
         .set_current_frame(
-            Some(make_frame(0.5, false)),
+            Some(make_frame(neomacs_display_protocol::ScrollInputPolicy::ns(
+                0.5, false,
+            ))),
             None,
             Default::default(),
             Default::default(),
         );
 
-    // Momentum events are suppressed.
-    app.handle_mouse_wheel(
-        window_id,
-        None,
+    // First momentum event emits a single TouchEnd (GNU nsterm.m:7803-7813).
+    send_wheel(
+        &mut app,
         winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
         winit::event::TouchPhase::Moved,
         winit::event::ScrollSource::Momentum,
     );
-    assert_eq!(recv_scroll(&emacs.input_rx), None);
+    assert_eq!(
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::TouchEnd)
+    );
+
+    // Subsequent momentum events in the same coast are suppressed.
+    send_wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(recv_action(&emacs.input_rx), None);
 
     // Finger events are forwarded and scaled: (-8.0 / scale 2.0) * 0.5 = -2.0.
-    app.handle_mouse_wheel(
-        window_id,
-        None,
+    send_wheel(
+        &mut app,
         winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4.0, -8.0)),
         winit::event::TouchPhase::Moved,
         winit::event::ScrollSource::Finger,
     );
     assert_eq!(
-        recv_scroll(&emacs.input_rx),
-        Some(crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 })
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 },
+            modifiers: 0,
+        })
     );
 
     // Wheel and Unknown sources are still forwarded when momentum is disabled.
-    app.handle_mouse_wheel(
-        window_id,
-        None,
+    send_wheel(
+        &mut app,
         winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
         winit::event::TouchPhase::Moved,
         winit::event::ScrollSource::Wheel,
     );
     assert_eq!(
-        recv_scroll(&emacs.input_rx),
-        Some(crate::thread_comm::ScrollDelta::Lines { x: 0.0, y: -1.0 })
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            modifiers: 0,
+        })
     );
-    app.handle_mouse_wheel(
-        window_id,
-        None,
+    send_wheel(
+        &mut app,
         winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
         winit::event::TouchPhase::Moved,
         winit::event::ScrollSource::Unknown,
     );
     assert_eq!(
-        recv_scroll(&emacs.input_rx),
-        Some(crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -2.0 })
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -2.0 },
+            modifiers: 0,
+        })
     );
 
-    // Momentum enabled + ns_delta_factor = 2.0:
+    // NS policy with momentum enabled + ns_delta_factor = 2.0:
     app.frame_windows
         .primary_window_mut()
         .unwrap()
         .render
         .set_current_frame(
-            Some(make_frame(2.0, true)),
+            Some(make_frame(neomacs_display_protocol::ScrollInputPolicy::ns(
+                2.0, true,
+            ))),
             None,
             Default::default(),
             Default::default(),
         );
-    app.handle_mouse_wheel(
-        window_id,
-        None,
+    send_wheel(
+        &mut app,
         winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(2.0, -4.0)),
         winit::event::TouchPhase::Moved,
         winit::event::ScrollSource::Momentum,
     );
     assert_eq!(
-        recv_scroll(&emacs.input_rx),
-        Some(crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 })
+        recv_action(&emacs.input_rx),
+        Some(crate::thread_comm::PointerAction::Scroll {
+            delta: crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 },
+            modifiers: 0,
+        })
     );
 }
 

@@ -112,6 +112,10 @@ pub enum PointerAction {
         angle: f64,
         modifiers: u32,
     },
+    /// End of a touch/trackpad scroll gesture (GNU `TOUCH_END_EVENT`), used on
+    /// macOS when `ns-use-mwheel-momentum` is `nil` so `pixel-scroll-precision-mode`
+    /// can start Lisp kinetic momentum.
+    TouchEnd,
 }
 
 /// Atomic display-to-evaluator pointer input.
@@ -1305,29 +1309,6 @@ pub struct NativeWindowIds {
 /// window until it learns its Emacs frame id.
 pub type SharedNativeWindowIds = Arc<Mutex<HashMap<u64, NativeWindowIds>>>;
 
-/// Store the X11 window ids of a freshly realized winit window under FRAME_ID.
-///
-/// A backend with no X11 handle records nothing, which keeps `window-id` nil
-/// there.
-pub fn record_native_window_ids(
-    ids: &SharedNativeWindowIds,
-    frame_id: u64,
-    window: &dyn winit::window::Window,
-) {
-    let Some((window_id, outer_window_id)) = crate::native_window_id::x11_window_ids(window) else {
-        return;
-    };
-    if let Ok(mut map) = ids.lock() {
-        map.insert(
-            frame_id,
-            NativeWindowIds {
-                window_id,
-                outer_window_id,
-            },
-        );
-    }
-}
-
 /// Move the ids recorded under the pending primary id (0) to the real frame id.
 pub fn rekey_native_window_ids(ids: &SharedNativeWindowIds, from: u64, to: u64) {
     if let Ok(mut map) = ids.lock()
@@ -1596,6 +1577,7 @@ impl RenderComms {
                 PointerAction::Move { .. } => "positioned-pointer-move",
                 PointerAction::Scroll { .. } => "positioned-pointer-scroll",
                 PointerAction::Pinch { .. } => "positioned-pointer-pinch",
+                PointerAction::TouchEnd => "positioned-pointer-touch-end",
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
