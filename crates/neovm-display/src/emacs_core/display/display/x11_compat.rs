@@ -118,18 +118,40 @@ mod imp {
         }
     }
 
+    fn drain_pending_events(display: &str, conn: &Arc<RustConnection>) {
+        // This connection never selects events, but unsolicited server events
+        // (such as MappingNotify) or async errors must still be drained so
+        // x11rb's internal queue cannot grow over the process lifetime.
+        loop {
+            match conn.poll_for_event() {
+                Ok(Some(_)) => continue,
+                Ok(None) => break,
+                Err(_) => {
+                    evict_connection_if_same(display, conn);
+                    break;
+                }
+            }
+        }
+    }
+
     fn with_connection<T>(
         display: &str,
         op: impl FnOnce(&RustConnection, usize) -> Result<T, RequestError>,
     ) -> Result<T, X11Error> {
         let (conn, screen) = connection(display)?;
         match op(&conn, screen) {
-            Ok(value) => Ok(value),
+            Ok(value) => {
+                drain_pending_events(display, &conn);
+                Ok(value)
+            }
             Err(RequestError::Transport(error)) => {
                 evict_connection_if_same(display, &conn);
                 Err(error)
             }
-            Err(RequestError::Server(error)) => Err(error),
+            Err(RequestError::Server(error)) => {
+                drain_pending_events(display, &conn);
+                Err(error)
+            }
         }
     }
 
@@ -187,7 +209,8 @@ mod imp {
                 window,
                 // X's CurrentTime (`XCB_CURRENT_TIME`).
                 0u32,
-            )?;
+            )?
+            .ignore_error();
             conn.flush()?;
             Ok(())
         })
