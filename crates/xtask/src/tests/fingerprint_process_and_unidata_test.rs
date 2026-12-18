@@ -575,10 +575,18 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
         "up-to-date tree must skip loaddefs-generate--emacs-batch"
     );
 
-    // Editing any non-generated .el file newer than loaddefs.el triggers a scan.
-    write_file_newer_than(&lisp.join("leaf.el"), "(defun leaf-a () 2)\n", &loaddefs_el);
+    // Editing any non-generated .el file after the previous stamp triggers a scan.
+    write_file_newer_than(&lisp.join("leaf.el"), "(defun leaf-a () 2)\n", &stamp_path);
     assert!(
         loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        "edited .el newer than loaddefs.el must trigger loaddefs scan"
+        "edited .el newer than previous stamp must trigger loaddefs scan"
+    );
+
+    // Once a subsequent build finishes and writes a newer stamp (even if
+    // loaddefs.el itself was unchanged), the next incremental run settles.
+    write_file_newer_than(&stamp_path, "stamp-v2\n", &lisp.join("leaf.el"));
+    assert!(
+        !loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        "source already scanned before the latest stamp must settle"
     );
 }

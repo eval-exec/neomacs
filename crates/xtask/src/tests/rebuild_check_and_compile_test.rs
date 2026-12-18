@@ -1810,6 +1810,65 @@ fn the_mtime_capture_covers_every_el_under_the_tree_and_no_elc() {
     );
 }
 
+/// Regression: generated `.el` files with NO `.elc` sibling (such as
+/// `uni-*.el` and `charprop.el`) must NOT have their mtimes rolled backwards
+/// below a newer intermediate input (e.g. `admin/unidata/unidata.txt`), which
+/// otherwise causes every subsequent incremental build to regenerate all 18
+/// Unicode files forever (~5-6s per build).
+#[test]
+fn unchanged_mtime_restore_does_not_roll_back_no_bytecode_generated_el_into_rebuild_loop() {
+    let root = test_temp_dir();
+    let admin = root.join("admin/unidata");
+    let intl = root.join("lisp/international");
+    fs::create_dir_all(&admin).unwrap();
+    fs::create_dir_all(&intl).unwrap();
+
+    let unidata_txt = admin.join("unidata.txt");
+    let uni_name = intl.join("uni-name.el");
+    fs::write(&uni_name, ";; uni-name bytes\n").unwrap();
+    // Simulate a tree where unidata.txt is newer than uni-name.el (and
+    // uni-name.el has NO .elc sibling, matching GNU Emacs).
+    write_file_newer_than(&unidata_txt, "(#x0041 \"A\")\n", &uni_name);
+    assert!(
+        generated_file_needs_rebuild(&uni_name, std::slice::from_ref(&unidata_txt)),
+        "precondition: uni-name.el starts older than unidata.txt"
+    );
+
+    let captured = UnchangedSourceMtimes::capture(&root.join("lisp")).unwrap();
+    // Generator rewrites uni-name.el with identical bytes and a fresh mtime
+    // newer than unidata.txt.
+    write_file_newer_than(&uni_name, ";; uni-name bytes\n", &unidata_txt);
+    let restored = captured.restore_unchanged().unwrap();
+    assert_eq!(
+        restored, 0,
+        "generated .el with no .elc sibling must not have its mtime rolled back"
+    );
+    assert!(
+        !generated_file_needs_rebuild(&uni_name, std::slice::from_ref(&unidata_txt)),
+        "uni-name.el must stay newer than unidata.txt so the next incremental build settles"
+    );
+
+    // Also verify run_sed_unicode_data_to_output preserves mtime when bytes are
+    // identical (write-if-changed).
+    let unicode_data = admin.join("UnicodeData.txt");
+    fs::write(&unicode_data, "0041;LATIN CAPITAL LETTER A\n").unwrap();
+    let options = FreshBuildOptions::parse_with_env(
+        root.path().to_path_buf(),
+        ["--profile", "dev"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    run_sed_unicode_data_to_output(&options, &unicode_data, &unidata_txt).unwrap();
+    let first_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    run_sed_unicode_data_to_output(&options, &unicode_data, &unidata_txt).unwrap();
+    let second_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    assert_eq!(
+        first_mtime, second_mtime,
+        "identical sed output must not rewrite admin/unidata/unidata.txt or bump its mtime"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Ledger 207: a `.elc` may only be deleted by a run that will put it back.
 // ---------------------------------------------------------------------------

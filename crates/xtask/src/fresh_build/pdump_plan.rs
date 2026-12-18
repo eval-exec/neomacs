@@ -209,18 +209,24 @@ pub(crate) fn loaddefs_needs_scan(
     if !loaddefs_files_with_missing_sources(paths)?.is_empty() {
         return Ok(true);
     }
-    if path_newer_than(loaddefs_gen, loaddefs_mtime) {
-        return Ok(true);
-    }
 
-    // Compare directory mtimes against the previous fresh-build stamp (written
-    // after compile-main finishes), so `.elc` outputs written by the prior
-    // build do not look like directory edits while any post-build file add,
-    // delete, or rename immediately triggers a rescan.
+    // Compare directory, generator, and source mtimes against the previous
+    // fresh-build stamp (written after loaddefs and compile-main finished):
+    // - `.elc` outputs written during the prior build's compile-main do not
+    //   look like post-build directory edits,
+    // - a `.el` (or `loaddefs-gen.elc`) rebuilt before the previous stamp whose
+    //   output was unchanged (leaving `loaddefs.el` untouched) is not
+    //   re-scanned forever, and
+    // - any post-build file add, edit, delete, or rename immediately triggers
+    //   a rescan.
     let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
     let Ok(stamp_mtime) = fs::metadata(&stamp).and_then(|m| m.modified()) else {
         return Ok(true);
     };
+    let source_reference_mtime = loaddefs_mtime.max(stamp_mtime);
+    if path_newer_than(loaddefs_gen, source_reference_mtime) {
+        return Ok(true);
+    }
 
     for dir in loaddefs_dirs {
         if path_newer_than(dir, stamp_mtime) {
@@ -242,7 +248,7 @@ pub(crate) fn loaddefs_needs_scan(
             if is_generated_loaddefs_skip_name(name) {
                 continue;
             }
-            if path_newer_than(&path, loaddefs_mtime) {
+            if path_newer_than(&path, source_reference_mtime) {
                 return Ok(true);
             }
         }

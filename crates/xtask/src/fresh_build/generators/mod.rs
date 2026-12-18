@@ -253,16 +253,27 @@ impl UnchangedSourceMtimes {
     }
 
     /// Put the recorded mtime back on every captured file whose bytes are
-    /// still the ones that were recorded.
+    /// still the ones that were recorded AND that has a sibling `.elc` file
+    /// whose freshness would otherwise be invalidated.
+    ///
+    /// Generated `.el` files with no `.elc` sibling (such as `uni-*.el`,
+    /// `charprop.el`, `cus-load.el`, and `finder-inf.el`) must keep their
+    /// fresh post-generation mtime: rolling them back below a newer input
+    /// (e.g. `admin/unidata/unidata.txt`) has no bytecode benefit and creates
+    /// an infinite regeneration loop on every subsequent incremental build.
     ///
     /// Returns the number of files restored -- which is the number of
-    /// pointless rewrites this build performed, and worth printing.
-
+    /// pointless rewrites against compiled bytecode this build undid.
     pub(crate) fn restore_unchanged(&self) -> Result<usize> {
         let restored = self
             .entries
             .par_iter()
             .filter(|(path, (digest, mtime))| {
+                // Only roll back mtimes when a compiled `.elc` sibling exists
+                // to protect from false source-newer-than-bytecode staleness.
+                if !path.with_extension("elc").is_file() {
+                    return false;
+                }
                 let Ok(metadata) = fs::metadata(path) else {
                     return false;
                 };
