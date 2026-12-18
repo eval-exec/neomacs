@@ -16,6 +16,21 @@ pub(super) struct VariationAxis {
     pub(super) max_value: f32,
 }
 
+impl VariationAxis {
+    /// Clamp `value` to this axis's range, rejecting non-finite inputs/bounds
+    /// and normalizing reversed bounds (`min_value > max_value`) so malformed
+    /// `fvar` tables never panic in `f32::clamp`.
+    #[inline]
+    fn clamp_value(self, value: f32) -> Option<f32> {
+        if !value.is_finite() || !self.min_value.is_finite() || !self.max_value.is_finite() {
+            return None;
+        }
+        let lo = self.min_value.min(self.max_value);
+        let hi = self.min_value.max(self.max_value);
+        Some(value.clamp(lo, hi))
+    }
+}
+
 /// Canonical, hashable resolved axis coordinate `(be_tag, f32::to_bits())`.
 ///
 /// Signed zero (`-0.0`) is normalized to `+0.0` so equivalent floating-point
@@ -96,14 +111,12 @@ pub(super) fn resolve_variation_coords(
     let mut resolved: Vec<ResolvedAxisCoord> = Vec::new();
     if !explicit_coords.is_empty() {
         for coord in explicit_coords {
-            let value = coord.value();
-            if !value.is_finite() {
-                continue;
-            }
             let Some(axis) = font_axes.iter().find(|axis| axis.tag == coord.tag()) else {
                 continue;
             };
-            let clamped = value.clamp(axis.min_value, axis.max_value);
+            let Some(clamped) = axis.clamp_value(coord.value()) else {
+                continue;
+            };
             let entry = ResolvedAxisCoord::new(axis.tag, clamped);
             if let Some(existing) = resolved.iter_mut().find(|item| item.tag == axis.tag) {
                 *existing = entry;
@@ -113,8 +126,9 @@ pub(super) fn resolve_variation_coords(
         }
     } else if let WeightFallback::Allow(font_weight) = weight_fallback {
         let wght_tag = u32::from_be_bytes(*b"wght");
-        if let Some(axis) = font_axes.iter().find(|axis| axis.tag == wght_tag) {
-            let clamped = f32::from(font_weight).clamp(axis.min_value, axis.max_value);
+        if let Some(axis) = font_axes.iter().find(|axis| axis.tag == wght_tag)
+            && let Some(clamped) = axis.clamp_value(f32::from(font_weight))
+        {
             resolved.push(ResolvedAxisCoord::new(wght_tag, clamped));
         }
     }
@@ -189,6 +203,28 @@ mod tests {
             resolved[0].value_bits(),
             0.0f32.to_bits(),
             "-0.0 must canonicalize to +0.0 bits"
+        );
+
+        // Malformed reversed or non-finite axis bounds must not panic.
+        let malformed = [
+            VariationAxis {
+                tag: wght,
+                min_value: 700.0,
+                max_value: 200.0,
+            },
+            VariationAxis {
+                tag: wdth,
+                min_value: f32::NAN,
+                max_value: 125.0,
+            },
+        ];
+        assert_eq!(
+            resolve_variation_coords(&malformed, &[], WeightFallback::Allow(900)),
+            vec![ResolvedAxisCoord::new(wght, 700.0)]
+        );
+        assert_eq!(
+            resolve_variation_coords(&malformed, &explicit, WeightFallback::Allow(400)),
+            vec![ResolvedAxisCoord::new(wght, 650.0)]
         );
     }
 }
