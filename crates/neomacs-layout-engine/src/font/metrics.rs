@@ -2579,11 +2579,6 @@ impl FontMetricsService {
             .list_entities(query, constraints, prefer, maximum)
     }
 
-    /// The actual platform owner of this service's native catalog.
-    pub fn font_backend_kind(&self) -> FontBackendKind {
-        self.font_resolver.backend_kind()
-    }
-
     #[allow(clippy::type_complexity)]
     pub fn try_visit_font_entities<E>(
         &self,

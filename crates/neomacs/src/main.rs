@@ -3440,13 +3440,6 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(service) = self.font_metrics.as_ref() else {
             return Ok(Vec::new());
         };
-        // Other native adapters retain their preexisting empty listing path.
-        // This change verifies Linux Fontconfig enumeration only.
-        if service.font_backend_kind()
-            != neomacs_display_protocol::font::FontBackendKind::Fontconfig
-        {
-            return Ok(Vec::new());
-        }
         core_visit_listed_font_entities(
             service,
             &mut self.font_entities,
