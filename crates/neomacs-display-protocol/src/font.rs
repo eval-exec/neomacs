@@ -15,7 +15,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 pub use neovm_display_identity::font::{
-    BackendFontSelector, FontBackendKind, FontVariationCoord, FontVariationSet,
+    BackendFontSelector, FontBackendKind, FontSynthesis, FontVariationCoord, FontVariationSet,
     ResolvedFontIdentity,
 };
 

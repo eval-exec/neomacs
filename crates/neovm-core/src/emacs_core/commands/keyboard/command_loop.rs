@@ -84,9 +84,9 @@ pub(crate) trait CommandLoopHost {
     fn dispatch_command_in_loop(&mut self, command: Value) -> EvalResult;
     fn execute_kbd_macro_iteration_via_command_loop(&mut self) -> EvalResult;
     fn update_active_region_selection_after_command(&mut self) -> EvalResult;
-    fn this_command_name_for_log(&self) -> String;
-    fn command_value_for_log(value: Value) -> String;
-    fn command_keys_for_log(keys: &[Value]) -> String;
+    fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText;
+    fn command_value_for_log(value: Value) -> crate::emacs_core::print::DiagnosticText;
+    fn command_keys_for_log(keys: &[Value]) -> crate::emacs_core::print::DiagnosticText;
     fn recursive_edit_inner(&mut self) -> EvalResult;
     fn minibuffer_command_loop_inner(&mut self) -> EvalResult;
     fn interrupt_for_input_event_if_requested(
@@ -398,11 +398,11 @@ impl CommandLoopHost for Context {
                 if cfg!(test) {
                     let last_phase = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_PHASE.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::format_value_for_diagnostic(&value))
                         .unwrap_or_else(|| "nil".to_string());
                     let last_call = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_CALL.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::format_value_for_diagnostic(&value))
                         .unwrap_or_else(|| "nil".to_string());
                     eprintln!(
                         "top-level startup signal: {} last-phase={} last-call={}",
@@ -574,14 +574,26 @@ impl CommandLoopHost for Context {
     /// rendered values in one owned record makes that ordering explicit and
     /// prevents later Lisp state changes from altering the event in flight.
     fn capture_command_loop_diagnostic(&mut self, sig: &SignalData) -> CommandLoopDiagnostic {
+        use crate::emacs_core::print::{DiagnosticBudget, DiagnosticText};
+
         CommandLoopDiagnostic::new(
             self.command_error_severity(sig),
-            format_symbol_name_for_diagnostic(sig.symbol),
-            self.command_error_message(sig),
-            crate::emacs_core::print::format_signal_data_with_eval(self, sig),
-            self.last_uncaught_signal_backtrace
-                .take()
-                .unwrap_or_default(),
+            DiagnosticText::from_symbol(sig.symbol, DiagnosticBudget::COMPACT),
+            DiagnosticText::from_str_bounded(
+                &self.command_error_message(sig),
+                DiagnosticBudget::SIGNAL.max_bytes,
+            ),
+            DiagnosticText::from_str_bounded(
+                &crate::emacs_core::print::format_signal_data_with_eval(self, sig),
+                DiagnosticBudget::SIGNAL.max_bytes,
+            ),
+            DiagnosticText::from_str_bounded(
+                self.last_uncaught_signal_backtrace
+                    .take()
+                    .as_deref()
+                    .unwrap_or(""),
+                4096,
+            ),
         )
     }
 
@@ -1288,32 +1300,36 @@ impl CommandLoopHost for Context {
         Ok(Value::NIL)
     }
 
-    fn this_command_name_for_log(&self) -> String {
+    fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText {
+        use crate::emacs_core::print::DiagnosticText;
+
         self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .map(|value| format!("{}", value))
-            .unwrap_or_else(|_| "<unbound>".to_string())
+            .map(|value| DiagnosticText::from_value(&value))
+            .unwrap_or_else(|_| DiagnosticText::from_static("<unbound>"))
     }
 
-    fn command_value_for_log(value: Value) -> String {
-        value
-            .as_bare_symbol_name()
-            .map(str::to_owned)
-            .unwrap_or_else(|| crate::emacs_core::print::print_value(&value))
+    fn command_value_for_log(value: Value) -> crate::emacs_core::print::DiagnosticText {
+        crate::emacs_core::print::DiagnosticText::from_value(&value)
     }
 
-    fn command_keys_for_log(keys: &[Value]) -> String {
-        keys.iter()
-            .map(|key| {
-                crate::emacs_core::keyboard::pure::describe_single_key_value(
-                    key,
-                    false,
-                    crate::tagged::SymbolMode::Bare,
-                )
-                .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
-                .unwrap_or_else(|_| crate::emacs_core::print::print_value(key))
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+    fn command_keys_for_log(keys: &[Value]) -> crate::emacs_core::print::DiagnosticText {
+        use crate::emacs_core::print::{DiagnosticBudget, DiagnosticText};
+
+        let mut parts = Vec::with_capacity(keys.len().min(DiagnosticBudget::COMPACT.max_length));
+        for key in keys.iter().take(DiagnosticBudget::COMPACT.max_length) {
+            let rendered = crate::emacs_core::keyboard::pure::describe_single_key_value(
+                key,
+                false,
+                crate::tagged::SymbolMode::Bare,
+            )
+            .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
+            .unwrap_or_else(|_| crate::emacs_core::print::format_value_for_diagnostic(key));
+            parts.push(rendered);
+        }
+        if keys.len() > DiagnosticBudget::COMPACT.max_length {
+            parts.push("...".to_string());
+        }
+        DiagnosticText::from_str_bounded(&parts.join(" "), DiagnosticBudget::COMPACT.max_bytes)
     }
 
     #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.has_host_input()))]

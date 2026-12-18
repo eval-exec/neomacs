@@ -347,6 +347,31 @@ impl RenderApp {
                     });
                 }
             }
+            WindowCommand::SetFrameAppearance { frame, appearance } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self
+                    .frame_windows
+                    .set_appearance(emacs_frame_id, appearance, &self.comms)
+                {
+                    tracing::warn!(
+                        "SetFrameAppearance requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
+            WindowCommand::SetFrameTransparentTitlebar { frame, transparent } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self.frame_windows.set_transparent_titlebar(
+                    emacs_frame_id,
+                    transparent,
+                    &self.comms,
+                ) {
+                    tracing::warn!(
+                        "SetFrameTransparentTitlebar requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self
                     .frame_windows
@@ -376,15 +401,17 @@ impl RenderApp {
                 height,
                 title,
                 geometry_hints,
+                override_redirect,
                 visibility,
             } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!(
-                    "CreateWindow request: frame_id=0x{:x} {}x{} \"{}\"",
+                    "CreateWindow request: frame_id=0x{:x} {}x{} \"{}\" override_redirect={}",
                     emacs_frame_id,
                     width,
                     height,
-                    title
+                    title,
+                    override_redirect
                 );
                 self.frame_windows.request_create(
                     emacs_frame_id,
@@ -392,6 +419,7 @@ impl RenderApp {
                     height,
                     title,
                     geometry_hints,
+                    override_redirect,
                     visibility,
                 );
             }
@@ -401,6 +429,10 @@ impl RenderApp {
                 self.window_icon.forget_frame(emacs_frame_id);
                 #[cfg(target_os = "macos")]
                 self.frame_windows.remove_macos_tool_bar(emacs_frame_id);
+                crate::thread_comm::remove_native_window_ids(
+                    &self.comms.native_window_ids,
+                    emacs_frame_id,
+                );
                 let mut retirements = Vec::new();
                 if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
                     // Destruction cancels capture first, flushing any older
@@ -435,6 +467,11 @@ impl RenderApp {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("AdoptPrimaryFrame request: frame_id=0x{:x}", emacs_frame_id);
                 self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
+                crate::thread_comm::rekey_native_window_ids(
+                    &self.comms.native_window_ids,
+                    0,
+                    emacs_frame_id,
+                );
                 if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
                     state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id);
                 }

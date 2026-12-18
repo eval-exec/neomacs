@@ -434,29 +434,18 @@ fn log_streaming_load_form_error(
         // Bounds that keep the logged backtrace readable.
         const MAX_BACKTRACE_FRAMES: usize = 20; // frames before the rest is summarized
         const MAX_ARGS_PER_FRAME: usize = 4; // args shown per frame
-        const MAX_ARG_CHARS: usize = 40; // chars per arg before truncation
-        const ELLIPSIS: &str = "...";
         tracing::error!("  Lisp backtrace:");
         for (j, (function, frame_args)) in bt_frames.iter().enumerate() {
-            let func_name = super::print::print_value(function);
+            let func_name = super::print::diagnostic_value(function);
             let args = eval.backtrace_args_values(frame_args);
             let args_str = args
                 .iter()
                 .take(MAX_ARGS_PER_FRAME)
                 .map(|a| {
-                    // A longer arg is shown as its first (MAX_ARG_CHARS - ELLIPSIS) chars
-                    // plus ELLIPSIS, so the displayed width never exceeds MAX_ARG_CHARS.
-                    // Count and truncate by CHARACTERS, never bytes: a printed arg can
-                    // contain multi-byte UTF-8 (e.g. a bytecode/raw-byte string prints
-                    // with `�`), so a byte slice would panic ("not a char boundary")
-                    // when the cut lands inside a multi-byte char.
-                    let s = super::print::print_value(a);
-                    if s.chars().count() > MAX_ARG_CHARS {
-                        let kept: String = s.chars().take(MAX_ARG_CHARS - ELLIPSIS.len()).collect();
-                        format!("{kept}{ELLIPSIS}")
-                    } else {
-                        s
-                    }
+                    super::print::format_value_for_diagnostic_with_budget(
+                        a,
+                        super::print::DiagnosticBudget::BACKTRACE_ARG,
+                    )
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -1926,9 +1915,13 @@ pub(crate) fn eager_expand_toplevel_forms(
         }
         Err(e) => {
             // Building an image: use the one-level-expanded form.
-            let form_str = super::print::print_value(&val);
-            let form_preview: String = form_str.chars().take(200).collect();
-            tracing::debug!("eager_expand step3 failed: {e:?} form={form_preview}");
+            tracing::debug!(
+                "eager_expand step3 failed: {e:?} form={}",
+                super::print::diagnostic_value_with_budget(
+                    &val,
+                    super::print::DiagnosticBudget::PREVIEW,
+                )
+            );
             val
         }
     };
@@ -1942,10 +1935,12 @@ pub(crate) fn eager_expand_toplevel_forms(
         } else {
             "<atom>"
         };
-        let form_str = super::print::print_value(&val);
-        let form_preview: String = form_str.chars().take(200).collect();
         tracing::warn!(
-            "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={form_preview}"
+            "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={}",
+            super::print::diagnostic_value_with_budget(
+                &val,
+                super::print::DiagnosticBudget::PREVIEW,
+            )
         );
     }
     let requires_eager_replay = eval.macro_expansion_mutation_epoch() != mutation_epoch_before

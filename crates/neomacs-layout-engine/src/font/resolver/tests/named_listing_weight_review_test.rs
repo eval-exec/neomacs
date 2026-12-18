@@ -33,13 +33,13 @@ fn named_listing_catalog_and_finalized_styles_match_the_gnu_semilight_category()
             }),
             &mut |entity| {
                 assert_eq!(
-                    entity.matched.identity.freetype_selector(),
+                    entity.face.identity().freetype_selector(),
                     Some(DEMILIGHT_SELECTOR)
                 );
                 assert!(
                     entity
-                        .matched
-                        .identity
+                        .face
+                        .identity()
                         .variation_coords
                         .iter()
                         .any(|coordinate| {
@@ -47,7 +47,13 @@ fn named_listing_catalog_and_finalized_styles_match_the_gnu_semilight_category()
                                 && coordinate.value() == 350.0
                         })
                 );
-                emitted.push(entity.matched.weight().map(FontWeight::from_css_weight));
+                emitted.push(
+                    entity
+                        .face
+                        .metadata()
+                        .weight
+                        .map(FontWeight::from_css_weight),
+                );
                 std::ops::ControlFlow::Continue(())
             },
         )
@@ -81,7 +87,13 @@ fn named_listing_ignored_semilight_cannot_be_published_or_consume_maximum() {
                     != Some(FontWeight::SemiLight))
             }),
             &mut |entity| {
-                emitted.push(entity.matched.weight().map(FontWeight::from_css_weight));
+                emitted.push(
+                    entity
+                        .face
+                        .metadata()
+                        .weight
+                        .map(FontWeight::from_css_weight),
+                );
                 std::ops::ControlFlow::Continue(())
             },
         )
@@ -144,7 +156,7 @@ fn named_listing_publication_preserves_catalog_metadata_when_finalization_enrich
                     != Some(FontWeight::SemiLight))
             }),
             &mut |entity| {
-                emitted.push(entity.matched.metadata);
+                emitted.push(entity.face.metadata().clone());
                 std::ops::ControlFlow::Continue(())
             },
         )

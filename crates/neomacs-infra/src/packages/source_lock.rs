@@ -26,6 +26,12 @@ pub const CLATTER_PIN: (&str, &str) = ("clatter", "20261007.1819");
 /// and its consumers cannot drift apart.
 pub const TELEGA_PIN: (&str, &str) = ("telega", "20261002.1709");
 
+/// The pinned EXWM window manager the EXWM GUI suite mounts.
+pub const EXWM_PIN: (&str, &str) = ("exwm", "0.35");
+
+/// The pinned XELB X protocol library EXWM builds on.
+pub const XELB_PIN: (&str, &str) = ("xelb", "0.23");
+
 const MELPA_RECIPE_REPOSITORY: &str = "https://github.com/melpa/melpa";
 const MELPA_RECIPE_REVISION: &str = "517749e477c16c0437cae029be71e672061a6c19";
 const PACKAGE_BUILD_REPOSITORY: &str = "https://github.com/melpa/package-build";

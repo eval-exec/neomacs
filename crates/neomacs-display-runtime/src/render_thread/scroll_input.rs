@@ -13,6 +13,7 @@ pub(super) struct ScrollTarget {
     pub height: f32,
     pub scale: f64,
     pub x11_factor: f64,
+    pub ns_factor: f64,
     pub modifiers: u32,
     pub device: Option<DeviceId>,
 }
@@ -60,7 +61,14 @@ impl ScrollInput {
             self.reset();
             return None;
         }
-        if units == Units::Continuous {
+        if units == Units::Pixels {
+            if !target.ns_factor.is_finite() {
+                self.reset();
+                return None;
+            }
+            x *= target.ns_factor;
+            y *= target.ns_factor;
+        } else if units == Units::Continuous {
             if !target.height.is_finite() || target.height <= 0.0 || !target.x11_factor.is_finite()
             {
                 self.reset();

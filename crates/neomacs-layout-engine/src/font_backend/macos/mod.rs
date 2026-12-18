@@ -19,14 +19,17 @@ mod test_registration;
 #[cfg(test)]
 pub(crate) use test_registration::ProcessFontRegistration;
 
+use super::FontSlant;
+use super::candidate_cache::{
+    CandidateCache, CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey,
+};
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{
     CoreTextCoverageBitmap, FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope,
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
     PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage,
 };
-use crate::lru_cache::BoundedLruCache;
-use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{FontBackendKind, FontSynthesis, ResolvedFontIdentity};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -35,160 +38,6 @@ use std::sync::{Arc, Mutex};
 /// the exact file/face/PostScript identity and does not depend on variation
 /// coordinates.
 type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
-
-const MAX_ANY_CANDIDATE_CACHE_ENTRIES: usize = 256;
-const MAX_CANDIDATE_CACHE_ENTRIES: usize = 2048;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum CandidateScopeKey {
-    Family(String),
-    All,
-    NativeFallback { base_family: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum CandidateRequiredKey {
-    Any,
-    Character(char),
-    Text(String),
-}
-
-impl CandidateRequiredKey {
-    pub(super) fn chars(&self) -> impl Iterator<Item = char> + '_ {
-        enum RequiredKeyChars<'a> {
-            Character(Option<char>),
-            Text(std::str::Chars<'a>),
-        }
-        impl Iterator for RequiredKeyChars<'_> {
-            type Item = char;
-            fn next(&mut self) -> Option<Self::Item> {
-                match self {
-                    Self::Character(ch) => ch.take(),
-                    Self::Text(chars) => chars.next(),
-                }
-            }
-        }
-        let chars = match self {
-            Self::Any => None,
-            Self::Character(ch) => Some(RequiredKeyChars::Character(Some(*ch))),
-            Self::Text(text) => Some(RequiredKeyChars::Text(text.chars())),
-        };
-        chars.into_iter().flatten()
-    }
-}
-
-/// Owned key for the built-candidate cache and CoreText enumeration leaf.
-/// `FontCandidateQuery` carries layout/scoring fields (`requested_weight`,
-/// `requested_slant`, `requested_width`, `direction`) that CoreText enumeration
-/// never reads; passing this narrower key directly into `core_text_calls`
-/// guarantees by construction that enumeration cannot depend on unkeyed fields.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct CandidateQueryKey {
-    pub(super) scope: CandidateScopeKey,
-    pub(super) required: CandidateRequiredKey,
-    pub(super) charset_ranges: Vec<(u32, u32)>,
-    pub(super) any_of_chars: Option<Vec<u32>>,
-    pub(super) languages: Vec<String>,
-}
-
-impl CandidateQueryKey {
-    fn of(query: &FontCandidateQuery) -> Self {
-        // Destructure all fields so any future `FontCandidateQuery` field
-        // addition requires an explicit decision here.
-        let FontCandidateQuery {
-            scope,
-            required,
-            charset_ranges,
-            any_of_chars,
-            languages,
-            requested_weight: _,
-            requested_slant: _,
-            requested_width: _,
-            direction: _,
-        } = query;
-        let scope = match scope {
-            FontCandidateScope::Family(family) => {
-                CandidateScopeKey::Family(family.as_str().to_owned())
-            }
-            FontCandidateScope::All => CandidateScopeKey::All,
-            FontCandidateScope::NativeFallback { base_family } => {
-                CandidateScopeKey::NativeFallback {
-                    base_family: base_family.as_str().to_owned(),
-                }
-            }
-        };
-        Self {
-            scope,
-            required: match required {
-                RequiredFontCoverage::Any => CandidateRequiredKey::Any,
-                RequiredFontCoverage::Character(ch) => CandidateRequiredKey::Character(*ch),
-                RequiredFontCoverage::Text(text) => {
-                    CandidateRequiredKey::Text(text.as_str().to_owned())
-                }
-            },
-            charset_ranges: charset_ranges.clone(),
-            any_of_chars: any_of_chars.clone(),
-            languages: languages.clone(),
-        }
-    }
-
-    pub(super) fn languages_are_satisfied_by(
-        &self,
-        mut supports: impl FnMut(&str) -> bool,
-    ) -> bool {
-        self.languages.is_empty() || self.languages.iter().any(|language| supports(language))
-    }
-}
-
-/// Generation-scoped cache for built CoreText candidate slices.
-///
-/// Whole-catalog / face-policy (`RequiredFontCoverage::Any`) entries are
-/// bounded independently (`MAX_ANY_CANDIDATE_CACHE_ENTRIES`) from high-churn
-/// per-character fallback queries (`MAX_CANDIDATE_CACHE_ENTRIES`), both using
-/// O(1) LRU eviction via [`BoundedLruCache`], so per-character churn cannot
-/// displace expensive `Any` entries while synthetic language lists remain
-/// bounded.
-#[derive(Debug)]
-struct CandidateCache {
-    any: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
-    specific: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
-}
-
-impl Default for CandidateCache {
-    fn default() -> Self {
-        Self {
-            any: BoundedLruCache::new(MAX_ANY_CANDIDATE_CACHE_ENTRIES),
-            specific: BoundedLruCache::new(MAX_CANDIDATE_CACHE_ENTRIES),
-        }
-    }
-}
-
-impl CandidateCache {
-    fn get(&mut self, key: &CandidateQueryKey) -> Option<&Arc<[FontCandidate]>> {
-        match key.required {
-            CandidateRequiredKey::Any => self.any.get(key),
-            CandidateRequiredKey::Character(_) | CandidateRequiredKey::Text(_) => {
-                self.specific.get(key)
-            }
-        }
-    }
-
-    fn insert(&mut self, key: CandidateQueryKey, value: Arc<[FontCandidate]>) {
-        match key.required {
-            CandidateRequiredKey::Any => {
-                self.any.insert(key, value);
-            }
-            CandidateRequiredKey::Character(_) | CandidateRequiredKey::Text(_) => {
-                self.specific.insert(key, value);
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        self.any.clear();
-        self.specific.clear();
-    }
-}
 
 /// Cached face-index table for a local font file read by `CoreTextBackend`.
 ///
@@ -200,6 +49,104 @@ impl CandidateCache {
 enum CachedFileFaces {
     SingleFace,
     Collection(HashMap<String, u32>),
+}
+
+/// A real face's italic and bold symbolic traits, as CoreText reports them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StyleTraits {
+    italic: bool,
+    bold: bool,
+}
+
+impl StyleTraits {
+    fn of(candidate: &core_text_calls::Candidate) -> Self {
+        Self {
+            italic: candidate.slant == FontSlant::Italic,
+            bold: candidate.bold_trait,
+        }
+    }
+
+    fn with(self, synthesis: FontSynthesis) -> Self {
+        Self {
+            italic: self.italic || synthesis.italic(),
+            bold: self.bold || synthesis.bold(),
+        }
+    }
+
+    /// GNU `macfont_traits_distance` (`src/macfont.m:2229-2246`): a bold
+    /// difference weighs 1 and an italic difference 2, so synthetic bold of
+    /// an italic face beats synthetic italic of a bold face.
+    fn distance(self, other: Self) -> u8 {
+        u8::from(self.bold != other.bold) | (u8::from(self.italic != other.italic) << 1)
+    }
+}
+
+/// Each family's real faces followed, per face, by the synthetic italic,
+/// bold, and bold-italic entities GNU's driver lists for it
+/// (`macfont_list`, `src/macfont.m:2512-2568`). `font_list_entities` blanks
+/// the spec's weight and slant before asking the driver (`src/font.c:2820`),
+/// so both are always on offer. A synthetic entity is listed only when no
+/// other face of the family is strictly closer to its target traits
+/// (`macfont_closest_traits_index_p`). Every candidate CoreText exposes is an
+/// outline face, so synthetic bold is never refused for a bitmap format.
+fn with_synthetic_styles(faces: Vec<(StyleTraits, FontCandidate)>) -> Vec<FontCandidate> {
+    let mut families: Vec<(String, Vec<(StyleTraits, FontCandidate)>)> = Vec::new();
+    for (traits, candidate) in faces {
+        let family = candidate.matched.metadata.family.clone();
+        match families.iter_mut().find(|(name, _)| *name == family) {
+            Some((_, members)) => members.push((traits, candidate)),
+            None => families.push((family, vec![(traits, candidate)])),
+        }
+    }
+    let mut listed = Vec::new();
+    for (_, members) in families {
+        for (traits, candidate) in &members {
+            // GNU steps each mask from the face's own trait to the synthetic
+            // one, so only a missing trait is ever synthesized.
+            let bolds: &[bool] = if traits.bold {
+                &[false]
+            } else {
+                &[false, true]
+            };
+            let italics: &[bool] = if traits.italic {
+                &[false]
+            } else {
+                &[false, true]
+            };
+            for &bold in bolds {
+                for &italic in italics {
+                    let synthesis = FontSynthesis::from_parts(italic, bold);
+                    if synthesis == FontSynthesis::None {
+                        listed.push(candidate.clone());
+                        continue;
+                    }
+                    let target = traits.with(synthesis);
+                    let distance = target.distance(*traits);
+                    let closest = members
+                        .iter()
+                        .all(|(other, _)| target.distance(*other) >= distance);
+                    if closest {
+                        listed.push(synthetic_candidate(candidate, synthesis));
+                    }
+                }
+            }
+        }
+    }
+    listed
+}
+
+/// The real face `candidate` with `synthesis` applied by the driver: a
+/// distinct identity with GNU's synthetic slant and weight.
+fn synthetic_candidate(candidate: &FontCandidate, synthesis: FontSynthesis) -> FontCandidate {
+    let mut matched = candidate.matched.clone();
+    matched.identity = matched.identity.with_synthesis(synthesis);
+    if synthesis.italic() {
+        matched.metadata.slant = FontSlant::Italic;
+    }
+    if synthesis.bold() {
+        matched.metadata.weight = Some(700);
+    }
+    FontCandidate { matched }
 }
 
 /// CoreText adapter for native macOS family matching and cascade fallback.
@@ -269,6 +216,18 @@ impl FontBackend for CoreTextBackend {
         super::CharlessDiscovery::NamedFamilies
     }
 
+    fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> super::DriverChosenOpen {
+        match core_text_calls::driver_chosen_point_size(&matched.identity, requested) {
+            Some(size) => super::DriverChosenOpen::NativeSize(size),
+            // `macfont_open` returns nil when CoreText opens nothing.
+            None => super::DriverChosenOpen::Unopenable,
+        }
+    }
+
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         if let FontCandidateScope::Family(family) = &query.scope
             && query.charset_ranges.is_empty()
@@ -317,19 +276,34 @@ impl FontBackend for CoreTextBackend {
         .any(|candidate| candidate.matched.identity == matched.identity)
     }
 
+    /// A file face finalizes from its locator. A face CoreText knows only by
+    /// PostScript name would copy every table into a standalone SFNT here,
+    /// which listing does not need, so it waits until the face is used.
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<super::ListedFace> {
+        match &matched.locator {
+            PlatformFontCandidateLocator::File(_) => {
+                matched.into_file_match().map(super::ListedFace::Finalized)
+            }
+            PlatformFontCandidateLocator::Native => {
+                matched.identity.postscript_name.as_ref()?;
+                Some(super::ListedFace::Deferred(matched))
+            }
+        }
+    }
+
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
         if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
             return matched.into_file_match();
         }
         let postscript_name = matched.identity.postscript_name.as_deref()?;
-        let asset = self
-            .native_assets
-            .get_or_materialize(&matched.identity, || {
-                core_text_calls::standalone_font_bytes(
-                    postscript_name,
-                    &matched.identity.variation_coords,
-                )
-            })?;
+        // A synthetic face draws from its real face's tables.
+        let real_face = matched.identity.clone().without_synthesis();
+        let asset = self.native_assets.get_or_materialize(&real_face, || {
+            core_text_calls::standalone_font_bytes(
+                postscript_name,
+                &matched.identity.variation_coords,
+            )
+        })?;
         matched.into_memory_match(asset)
     }
 
@@ -430,9 +404,10 @@ impl CoreTextBackend {
             any_of_chars: None,
             languages: languages.to_vec(),
         };
-        let mut candidates = Vec::new();
+        let mut faces = Vec::new();
         let mut coverage_entries = Vec::new();
         for (raw, bitmap) in core_text_calls::candidates_with_coverage(&base_query) {
+            let traits = StyleTraits::of(&raw);
             if let Some(built) = self.build_font_candidate(raw) {
                 let coverage_key: CoreTextCoverageKey = (
                     built.matched.identity.file_path.clone(),
@@ -440,9 +415,10 @@ impl CoreTextBackend {
                     built.matched.identity.postscript_name.clone(),
                 );
                 coverage_entries.push((coverage_key, bitmap.map(Arc::new)));
-                candidates.push(built);
+                faces.push((traits, built));
             }
         }
+        let candidates = with_synthetic_styles(faces);
         {
             let mut opened = self
                 .opened_charsets
@@ -522,14 +498,22 @@ impl CoreTextBackend {
         key: &CandidateQueryKey,
         identity: Option<&ResolvedFontIdentity>,
     ) -> Vec<FontCandidate> {
-        core_text_calls::candidates(key)
+        // A synthetic identity is drawn from its real face.
+        let base_identity = identity.map(|identity| identity.clone().without_synthesis());
+        let faces = core_text_calls::candidates(key)
             .into_iter()
             .filter(|candidate| {
-                identity
+                base_identity
+                    .as_ref()
                     .is_none_or(|identity| Self::candidate_may_match_identity(candidate, identity))
             })
-            .filter_map(|candidate| self.build_font_candidate(candidate))
-            .collect()
+            .filter_map(|candidate| {
+                let traits = StyleTraits::of(&candidate);
+                self.build_font_candidate(candidate)
+                    .map(|built| (traits, built))
+            })
+            .collect();
+        with_synthetic_styles(faces)
     }
 
     /// Enumerate candidates that can produce the requested stable key before

@@ -89,13 +89,14 @@ impl Context {
         identity: neomacs_display_protocol::GraphicalDisplayIdentity,
     ) {
         use crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID;
+        let window_system_symbol = identity
+            .backend()
+            .window_system_symbol()
+            .unwrap_or_else(crate::emacs_core::eval::lifecycle::gui_window_system_symbol);
         crate::emacs_core::eval::lifecycle::configure_window_system_runtime(identity);
         if let Some(forwarder) = self.window_system_keyboard_forwarder() {
             forwarder.forget_keyboard(TERMINAL_ID);
-            forwarder.select_keyboard(
-                TERMINAL_ID,
-                Value::symbol(crate::emacs_core::eval::lifecycle::gui_window_system_symbol()),
-            );
+            forwarder.select_keyboard(TERMINAL_ID, Value::symbol(window_system_symbol));
         }
         let fresh_input_decode_map = make_sparse_list_keymap();
         let fresh_local_function_key_map = self.fresh_local_function_key_map();

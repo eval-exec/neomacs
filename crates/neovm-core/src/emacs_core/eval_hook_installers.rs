@@ -122,9 +122,10 @@ fn wait_for_command_input_with_idle_policy(
     ctx: &mut crate::emacs_core::eval::Context,
     deadline: Option<std::time::Instant>,
     idle_policy: crate::emacs_core::eval::keyboard::IdleTransitionPolicy,
+    command_read_unbounded: bool,
 ) -> Result<crate::emacs_core::eval::input_hooks::CommandInputWaitOutcome, neovm_value::error::Flow>
 {
-    ctx.wait_for_command_input_with_idle_policy(deadline, idle_policy)
+    ctx.wait_for_command_input_with_idle_policy(deadline, idle_policy, command_read_unbounded)
 }
 
 fn wait_for_resize_ack_until(

@@ -10,17 +10,17 @@ fn focused_listing_explicit_zero_dpi_preserves_zero_point_conversion() {
         (
             Value::fixnum(0),
             None,
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::make_float(0.0),
             None,
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::make_float(50.0),
             Some(0),
-            Some(FontOpeningSize::SmallestUsable),
+            Some(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
         ),
         (
             Value::fixnum(50),
@@ -70,10 +70,15 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
         width: Some(FontWidth::Normal),
         spacing: Some(100),
         postscript_name: None,
+        size: None,
     };
     let entity = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
-        font: font.clone(),
-        pixel_size: Some(16),
+        font: ResolvedFontSpecMatch {
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Fixed(
+                std::num::NonZeroU32::new(16).unwrap(),
+            )),
+            ..font.clone()
+        },
         average_width: None,
     });
     assert!(
@@ -87,8 +92,10 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
             .is_nil()
     );
     let known = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
-        font,
-        pixel_size: Some(0),
+        font: ResolvedFontSpecMatch {
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
+            ..font
+        },
         average_width: Some(0),
     });
     assert_eq!(

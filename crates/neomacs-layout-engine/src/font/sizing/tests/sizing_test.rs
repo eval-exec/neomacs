@@ -1,11 +1,27 @@
 use super::{
-    FontSizing, FrameFontScalePolicy, FrameFontScaleSource, LogicalFontScale,
+    FontSizing, FrameFontScalePolicy, FrameFontScaleSource, LogicalFontScale, OpeningPx,
     font_pixel_size_from_points, points_to_layout_pixels, resolve_frame_font_scale,
 };
 use neomacs_display_protocol::{
     DisplayHeightGeometry, DisplayObservation, Dpi, X11DisplayObservation, XServerKind,
 };
-use neovm_core::emacs_core::display_host::{FontOpeningSize, FrameFontSize, PositiveFontScalar};
+use neovm_core::emacs_core::display_host::{
+    FontOpeningSize, FrameFontSize, NonPositivePixelSize, PositiveFontScalar,
+};
+
+/// The exact pixel size of an opening that must not be left to the driver.
+trait ExactPx {
+    fn get(self) -> u32;
+}
+
+impl ExactPx for OpeningPx {
+    fn get(self) -> u32 {
+        match self {
+            OpeningPx::Exact(pixels) => pixels.get(),
+            OpeningPx::DriverChosen(size) => panic!("expected an exact size, got {size:?}"),
+        }
+    }
+}
 
 #[test]
 fn font_info_point_size_uses_gnu_integer_dpi_but_unsized_names_do_not() {
@@ -14,7 +30,7 @@ fn font_info_point_size_uses_gnu_integer_dpi_but_unsized_names_do_not() {
     let sizing = FontSizing::for_layout_dpi(99.9);
     assert_eq!(
         sizing
-            .font_opening_size_px(FontOpeningSize::Points {
+            .font_opening_size(FontOpeningSize::Points {
                 size: PositiveFontScalar::new(12.0).unwrap(),
                 dpi: None,
             })
@@ -23,7 +39,7 @@ fn font_info_point_size_uses_gnu_integer_dpi_but_unsized_names_do_not() {
     );
     assert_eq!(
         sizing
-            .font_opening_size_px(FontOpeningSize::NamedDefault {
+            .font_opening_size(FontOpeningSize::NamedDefault {
                 frame_fontsize: None
             })
             .get(),
@@ -31,7 +47,7 @@ fn font_info_point_size_uses_gnu_integer_dpi_but_unsized_names_do_not() {
     );
     assert_eq!(
         FontSizing::for_layout_dpi(95.9)
-            .font_opening_size_px(FontOpeningSize::Points {
+            .font_opening_size(FontOpeningSize::Points {
                 size: PositiveFontScalar::new(20.0).unwrap(),
                 dpi: None,
             })
@@ -45,7 +61,7 @@ fn font_info_explicit_dpi_and_pixels_override_display_dpi() {
     for sizing in [FontSizing::gnu_cocoa(), FontSizing::for_layout_dpi(99.9)] {
         assert_eq!(
             sizing
-                .font_opening_size_px(FontOpeningSize::Points {
+                .font_opening_size(FontOpeningSize::Points {
                     size: PositiveFontScalar::new(7.0).unwrap(),
                     dpi: std::num::NonZeroU32::new(144),
                 })
@@ -54,17 +70,16 @@ fn font_info_explicit_dpi_and_pixels_override_display_dpi() {
         );
         assert_eq!(
             sizing
-                .font_opening_size_px(FontOpeningSize::Pixels(
+                .font_opening_size(FontOpeningSize::Pixels(
                     std::num::NonZeroU32::new(9).unwrap()
                 ))
                 .get(),
             9,
         );
+        let zero = FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO);
         assert_eq!(
-            sizing
-                .font_opening_size_px(FontOpeningSize::SmallestUsable)
-                .get(),
-            1
+            sizing.font_opening_size(zero),
+            OpeningPx::DriverChosen(NonPositivePixelSize::ZERO)
         );
     }
 }
@@ -74,27 +89,40 @@ fn font_info_unsized_name_uses_native_default_policy() {
     let request = FontOpeningSize::NamedDefault {
         frame_fontsize: PositiveFontScalar::new(14.0),
     };
+    assert_eq!(FontSizing::gnu_cocoa().font_opening_size(request).get(), 14);
     assert_eq!(
-        FontSizing::gnu_cocoa().font_opening_size_px(request).get(),
-        14
+        FontSizing::windows_dip().font_opening_size(request).get(),
+        16
     );
+    assert_eq!(FontSizing::wayland().font_opening_size(request).get(), 16);
+    // An NS frame's `fontsize` defaults to 0, so GNU hands the driver size
+    // 0 and CoreText, not this policy, picks the size (GH #981).
+    let unsized_name = FontOpeningSize::NamedDefault {
+        frame_fontsize: None,
+    };
+    assert_eq!(
+        FontSizing::gnu_cocoa().font_opening_size(unsized_name),
+        OpeningPx::DriverChosen(NonPositivePixelSize::ZERO),
+    );
+    // Other frontends open an unsized name at 12 points (`font_open_by_spec`).
     assert_eq!(
         FontSizing::windows_dip()
-            .font_opening_size_px(request)
+            .font_opening_size(unsized_name)
             .get(),
         16
     );
+}
+
+#[test]
+fn point_sizes_that_round_to_zero_reach_the_driver() {
+    // GNU POINT_TO_PIXEL rounds 0.1pt to 0, which the driver interprets.
+    let tiny = FontOpeningSize::Points {
+        size: PositiveFontScalar::new(0.1).unwrap(),
+        dpi: std::num::NonZeroU32::new(96),
+    };
     assert_eq!(
-        FontSizing::wayland().font_opening_size_px(request).get(),
-        16
-    );
-    assert_eq!(
-        FontSizing::gnu_cocoa()
-            .font_opening_size_px(FontOpeningSize::NamedDefault {
-                frame_fontsize: None
-            })
-            .get(),
-        1,
+        FontSizing::gnu_x11_fallback().font_opening_size(tiny),
+        OpeningPx::DriverChosen(NonPositivePixelSize::ZERO)
     );
 }
 
@@ -183,7 +211,7 @@ fn open_font_point_pixels_keeps_fractional_frame_res_like_gnu() {
     assert_eq!(fractional.open_font_point_pixels(20.0), Some(27));
     assert_eq!(
         fractional
-            .font_opening_size_px(FontOpeningSize::Points {
+            .font_opening_size(FontOpeningSize::Points {
                 size: PositiveFontScalar::new(20.0).unwrap(),
                 dpi: None,
             })
@@ -406,7 +434,7 @@ fn wayland_desktop_text_dpi_preserves_explicit_pixel_fonts() {
         );
         assert_eq!(
             sizing
-                .font_opening_size_px(FontOpeningSize::Pixels(
+                .font_opening_size(FontOpeningSize::Pixels(
                     std::num::NonZeroU32::new(16).unwrap()
                 ))
                 .get(),

@@ -23,8 +23,8 @@ pub use self::protocol::{
     OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
-    FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,
-    TerminalFloatPlacement, TerminalGridSize, TerminalId,
+    DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
+    TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
 use super::advice::VariableWatcherList;
 use super::autoload::AutoloadManager;
@@ -2840,6 +2840,11 @@ pub struct GuiFrameHostRequest {
     pub visibility: neovm_value::display_vocab::FrameVisibility,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreen>,
+    /// GNU's `x-no-window-manager`: create a new top-level window
+    /// override-redirect so a window manager never adopts Emacs's own frames
+    /// (notably EXWM, which otherwise tiles its floating frames as clients).
+    /// Ignored by resize requests.
+    pub override_redirect: bool,
 }
 
 impl GuiFrameHostRequest {
@@ -2860,6 +2865,10 @@ impl GuiFrameHostRequest {
             fullscreen: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Fullscreen)
                 .and_then(|value| FrameFullscreen::from_symbol_value(&value)),
+            // Override-redirect is a creation-time X property already applied
+            // when the window was created; finalizing a live frame does not
+            // recreate the native window.
+            override_redirect: false,
         }
     }
 }
@@ -2906,7 +2915,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }
 
@@ -3108,6 +3116,25 @@ impl ResolvedFrameFont {
     }
 }
 
+/// GNU `FONT_SIZE_INDEX` of a font entity a driver lists: 0 for a scalable
+/// face, the strike's pixel size for a fixed one (`src/ftfont.c:269-274`,
+/// `src/w32font.c:1268-1272`, `src/macfont.m:933-937`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityPixelSize {
+    Scalable,
+    Fixed(std::num::NonZeroU32),
+}
+
+impl EntityPixelSize {
+    /// The entity's Lisp-visible `:size`.
+    pub fn lisp_value(self) -> i64 {
+        match self {
+            Self::Scalable => 0,
+            Self::Fixed(pixels) => i64::from(pixels.get()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
@@ -3123,6 +3150,9 @@ pub struct ResolvedFontSpecMatch {
     pub width: Option<FontWidth>,
     pub spacing: Option<i32>,
     pub postscript_name: Option<neovm_value::heap_types::LispString>,
+    /// `None` while discovery has not classified the face as scalable or
+    /// fixed; the entity then carries no `:size`.
+    pub size: Option<EntityPixelSize>,
 }
 
 /// Metrics of a font file probed at an exact pixel size, following GNU
@@ -3163,7 +3193,10 @@ pub struct FontEntityMetricsRequest {
 /// Complete native answer for `font-info` on a font entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontEntityMetrics {
+    /// The strike the host opened and measured.
     pub metrics: FontPxProbeResult,
+    /// GNU `font->pixel_size`, which `font-info` reports and names.
+    pub driver_pixel_size: DriverPixelSize,
     pub file: Option<neovm_value::heap_types::LispString>,
     pub capability: Option<FontOtfCapability>,
 }
@@ -3190,6 +3223,9 @@ pub struct FontOpenEntityRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenedFontEntity {
     pub font: ResolvedOpenedFont,
+    /// GNU `font->pixel_size`, which `query-font` and the object's name
+    /// report; `font` holds the strike the host actually opened.
+    pub driver_pixel_size: DriverPixelSize,
     pub reported_size: i64,
     pub spacing: Option<i32>,
 }
@@ -8844,7 +8880,7 @@ impl Context {
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(super::print::format_value_for_diagnostic)
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 
@@ -9287,13 +9323,17 @@ pub enum CommandErrorSeverity {
 
 /// An owned snapshot of one uncaught command signal, captured before Lisp
 /// presentation code can alter the state used to classify or render it.
+///
+/// All text fields are sealed [`crate::emacs_core::print::DiagnosticText`]
+/// values so unbounded `print_value` output cannot enter command-loop
+/// diagnostics.
 #[doc(hidden)]
 pub struct CommandLoopDiagnostic {
     severity: CommandErrorSeverity,
-    condition: String,
-    message: String,
-    signal: String,
-    backtrace: String,
+    condition: crate::emacs_core::print::DiagnosticText,
+    message: crate::emacs_core::print::DiagnosticText,
+    signal: crate::emacs_core::print::DiagnosticText,
+    backtrace: crate::emacs_core::print::DiagnosticText,
 }
 
 impl CommandLoopDiagnostic {
@@ -9301,10 +9341,10 @@ impl CommandLoopDiagnostic {
     #[doc(hidden)]
     pub fn new(
         severity: CommandErrorSeverity,
-        condition: String,
-        message: String,
-        signal: String,
-        backtrace: String,
+        condition: crate::emacs_core::print::DiagnosticText,
+        message: crate::emacs_core::print::DiagnosticText,
+        signal: crate::emacs_core::print::DiagnosticText,
+        backtrace: crate::emacs_core::print::DiagnosticText,
     ) -> Self {
         Self {
             severity,

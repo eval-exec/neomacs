@@ -2579,11 +2579,6 @@ impl FontMetricsService {
             .list_entities(query, constraints, prefer, maximum)
     }
 
-    /// The actual platform owner of this service's native catalog.
-    pub fn font_backend_kind(&self) -> FontBackendKind {
-        self.font_resolver.backend_kind()
-    }
-
     #[allow(clippy::type_complexity)]
     pub fn try_visit_font_entities<E>(
         &self,
@@ -2597,12 +2592,18 @@ impl FontMetricsService {
         filter: Option<
             &mut dyn FnMut(&crate::font::resolver::ListedFontCandidate) -> Result<bool, E>,
         >,
-        visitor: &mut dyn FnMut(
-            crate::font::resolver::ResolvedFontEntity,
-        ) -> std::ops::ControlFlow<()>,
+        visitor: &mut dyn FnMut(crate::font::resolver::ListedEntity) -> std::ops::ControlFlow<()>,
     ) -> Result<(), E> {
         self.font_resolver
             .try_visit_entities(query, constraints, prefer, maximum, filter, visitor)
+    }
+
+    /// Materialize a listed face on its first use.
+    pub fn finalize_listed_face(
+        &self,
+        face: crate::font_backend::ListedFace,
+    ) -> Option<crate::font_backend::PlatformFontMatch> {
+        self.font_resolver.finalize_listed_face(face)
     }
 
     /// Inspect the exact selected face without fontset or family fallback.
@@ -2706,6 +2707,28 @@ impl FontMetricsService {
         let opened = self.font_resolver.open_entity(query, pixel_size)?;
         self.observe_opened_font_metrics(opened.metrics.ascent, opened.metrics.descent);
         Some(opened)
+    }
+
+    /// How a Lisp query opens `matched`, or `None` when its native driver
+    /// opens nothing for that size (GNU's open returns nil).
+    ///
+    /// An exact size opens as is. A size of zero or less goes to the native
+    /// driver, as GNU `font_open_entity` passes it to `open_font`.
+    pub fn query_opening(
+        &self,
+        matched: &crate::font_backend::PlatformFontMatch,
+        size: crate::font::sizing::OpeningPx,
+    ) -> Option<crate::font_backend::QueryOpening> {
+        match size {
+            crate::font::sizing::OpeningPx::Exact(pixels) => {
+                Some(crate::font_backend::QueryOpening::exact(pixels))
+            }
+            crate::font::sizing::OpeningPx::DriverChosen(requested) => {
+                crate::font_backend::QueryOpening::driver_chosen(
+                    self.font_resolver.open_driver_chosen(matched, requested),
+                )
+            }
+        }
     }
 
     pub fn open_platform_entity_metrics(

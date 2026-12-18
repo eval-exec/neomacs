@@ -548,14 +548,10 @@ fn terminal_host_winsize_cells(terminal_id: u64) -> Option<(u32, u32)> {
 fn window_system_kind_for_backend(
     backend: GraphicalBackend,
 ) -> neovm_value::display_vocab::WindowSystemKind {
-    use neovm_value::display_vocab::WindowSystemKind;
-    match backend {
-        GraphicalBackend::X11 => WindowSystemKind::X,
-        GraphicalBackend::Cocoa => WindowSystemKind::Ns,
-        GraphicalBackend::Windows => WindowSystemKind::W32,
-        GraphicalBackend::Android => WindowSystemKind::Android,
-        GraphicalBackend::Wayland | GraphicalBackend::Web => WindowSystemKind::Neo,
-    }
+    neovm_value::display_vocab::WindowSystemKind::from_symbol_name(
+        crate::emacs_core::display::window_system_symbol_for_backend(backend),
+    )
+    .expect("backend window-system symbol is a known WindowSystemKind")
 }
 
 fn terminal_configuration_parts(

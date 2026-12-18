@@ -384,7 +384,7 @@ impl RenderApp {
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
         if needs_native && self.gpu_startup.is_none() {
-            let (width, height, title, decorations_enabled, visibility) = {
+            let (width, height, title, decorations_enabled, transparent_titlebar, visibility) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
                 let chrome = primary.lifecycle.chrome();
@@ -393,6 +393,7 @@ impl RenderApp {
                     h,
                     chrome.title.clone(),
                     chrome.decorations_enabled,
+                    chrome.transparent_titlebar,
                     primary.visibility,
                 )
             };
@@ -402,12 +403,16 @@ impl RenderApp {
                 .with_surface_size(window_size_from_emacs_pixels(width, height))
                 .with_decorations(decorations_enabled)
                 .with_transparent(true);
-            let attrs =
-                crate::window_chrome::WindowChromeController::prepare(attrs, decorations_enabled);
+            let attrs = crate::window_chrome::WindowChromeController::prepare(
+                attrs,
+                decorations_enabled,
+                transparent_titlebar,
+            );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
                 event_loop,
                 self.frame_windows.window_identity(),
+                self.frame_windows.primary_override_redirect(),
             );
 
             tracing::info!(
@@ -429,6 +434,13 @@ impl RenderApp {
                     }
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
+                    // Publish the X11 window ids under the pending primary id
+                    // (0); AdoptPrimaryFrame rekeys them to the real frame id.
+                    crate::thread_comm::record_native_window_ids(
+                        &self.comms.native_window_ids,
+                        0,
+                        window.as_ref(),
+                    );
 
                     if self.clipboard.is_err() {
                         self.clipboard = crate::clipboard::ClipboardService::for_display(
@@ -467,6 +479,7 @@ impl RenderApp {
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             decorations_enabled,
+                            transparent_titlebar,
                             window_size_from_emacs_pixels(width, height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -732,6 +745,9 @@ impl RenderApp {
             );
         }
         let destroyed = self.frame_windows.process_destroys();
+        for frame_id in &destroyed {
+            crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, *frame_id);
+        }
         if self
             .tooltips
             .owner()
@@ -1450,13 +1466,15 @@ impl RenderApp {
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
         if let Some(pending) = &self.gpu_startup {
             let window = pending.window();
-            let decorated = self
-                .frame_windows
-                .primary_window()
-                .unwrap()
-                .chrome()
-                .decorations_enabled;
-            let insets = crate::window_chrome::WindowChromeController::insets(window, decorated);
+            let (decorated, transparent_titlebar) = {
+                let chrome = self.frame_windows.primary_window().unwrap().chrome();
+                (chrome.decorations_enabled, chrome.transparent_titlebar)
+            };
+            let insets = crate::window_chrome::WindowChromeController::insets(
+                window,
+                decorated,
+                transparent_titlebar,
+            );
             let content = insets.content_size(surface.width, surface.height);
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 content.0,

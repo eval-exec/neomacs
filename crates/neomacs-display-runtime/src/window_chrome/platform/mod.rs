@@ -1,4 +1,6 @@
-use neomacs_display_protocol::{Color, NativeChromeSupport, UnsupportedChrome, WindowChromePolicy};
+use neomacs_display_protocol::{
+    Color, NativeChromeSupport, NativeWindowAppearance, UnsupportedChrome, WindowChromePolicy,
+};
 use winit::window::{Window, WindowAttributes};
 
 #[cfg(target_os = "macos")]
@@ -23,7 +25,8 @@ pub(super) fn prepare(attrs: WindowAttributes, policy: WindowChromePolicy) -> Wi
 pub(super) fn apply(
     window: &dyn Window,
     policy: WindowChromePolicy,
-    color: Color,
+    appearance: NativeWindowAppearance,
+    color: Option<Color>,
 ) -> Result<(), ChromeError> {
     let support = std::cfg_select! {
         target_os = "macos" => { NativeChromeSupport::AppKit }
@@ -31,7 +34,7 @@ pub(super) fn apply(
     };
     policy.resolve(support).map_err(ChromeError::Unsupported)?;
     std::cfg_select! {
-        target_os = "macos" => { macos::apply(window, policy, color) }
-        _ => { let _ = (window, color); Ok(()) }
+        target_os = "macos" => { macos::apply(window, policy, appearance, color) }
+        _ => { let _ = (window, appearance, color); Ok(()) }
     }
 }

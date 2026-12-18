@@ -67,9 +67,14 @@ impl RenderApp {
                 device_id,
                 delta,
                 phase,
+                source,
                 ..
             } => {
-                self.handle_mouse_wheel(window_id, device_id, delta, phase);
+                self.handle_mouse_wheel(window_id, device_id, delta, phase, source);
+                Ok(())
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                self.handle_pinch_gesture(window_id, delta, phase);
                 Ok(())
             }
             other => Err(other),
@@ -206,7 +211,8 @@ impl RenderApp {
                 state: ElementState::Pressed,
                 ..
             }
-            | WindowEvent::MouseWheel { .. } => live_owner,
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. } => live_owner,
             WindowEvent::KeyboardInput { event, .. } => {
                 live_owner && event.state == ElementState::Pressed
             }
@@ -370,10 +376,25 @@ impl RenderApp {
                 // nothing; exposure issues exactly one recovery frame. On
                 // Wayland this event also stands in for hidden/minimized,
                 // where frame callbacks would otherwise stop delivering.
+                // On X11 a window manager can configure a not-yet-mapped
+                // client (EXWM resizes before MapWindow); its swapchain can
+                // become outdated while hidden, so exposure must refresh the
+                // surface before presenting again.
+                let mut reconfigured = false;
+                if !occluded
+                    && let Some(gpu) = self.gpu.as_ref()
+                    && let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id)
+                    && let super::frame_windows::FrameLifecycle::Active { native, .. } =
+                        &mut window_state.lifecycle
+                {
+                    native.surface_configure_or_rebuild(&gpu.device, &gpu.instance);
+                    window_state.render.mark_dirty();
+                    reconfigured = true;
+                }
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {
                     let id = super::frame_sched::NativeWindowId(sched_id);
                     let action = self.frame_coordinator.set_occluded(id, occluded);
-                    if action == super::frame_sched::PacingAction::RequestRedraw
+                    if (action == super::frame_sched::PacingAction::RequestRedraw || reconfigured)
                         && let Some(window_state) = self.frame_windows.get(sched_id)
                     {
                         window_state.request_redraw();
@@ -572,7 +593,8 @@ impl RenderApp {
             | WindowEvent::PointerEntered { .. }
             | WindowEvent::PointerMoved { .. }
             | WindowEvent::PointerLeft { .. }
-            | WindowEvent::MouseWheel { .. }) => {
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }) => {
                 let _ = self.dispatch_pointer_window_event(window_id, event);
             }
 

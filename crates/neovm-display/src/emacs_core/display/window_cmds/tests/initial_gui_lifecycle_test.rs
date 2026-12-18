@@ -104,11 +104,11 @@ fn window_system_variable_follows_initial_frame_selection_and_dynamic_binding() 
         observed,
         [
             "OK (nil nil nil)",
-            "OK (neo neo neo)",
-            "OK (w32 nil w32 w32 neo)",
-            "OK neo",
+            "OK (x x x)",
+            "OK (w32 nil w32 w32 x)",
+            "OK x",
             "OK (nil nil nil)",
-            "OK (neo neo neo)",
+            "OK (x x x)",
         ]
     );
 }
@@ -160,7 +160,7 @@ fn graphical_terminal_initialization_replaces_cached_tty_keyboard_lifetime() {
         format_eval_result(
             &eval.eval_str("(progn (select-frame issue417-graphical) window-system)")
         ),
-        "OK neo",
+        "OK x",
     );
 
     // A binding from the cached TTY lifetime must not restore through the
@@ -168,7 +168,7 @@ fn graphical_terminal_initialization_replaces_cached_tty_keyboard_lifetime() {
     eval.unbind_to(depth);
     assert_eq!(
         format_eval_result(&eval.eval_str("(list window-system (window-system))")),
-        "OK (neo neo)",
+        "OK (x x)",
     );
 }
 

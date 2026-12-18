@@ -166,7 +166,7 @@ struct NeomacsGuiFrameGeometry {
 /// Resolve FRAME and read its GUI geometry, or nil for a frame that GNU's X
 /// backend would not describe (no window system, or no selected frame).
 fn neomacs_gui_frame_geometry(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     frame: Option<&Value>,
 ) -> Result<Option<NeomacsGuiFrameGeometry>, Flow> {
     let frame_id = match frame {
@@ -192,12 +192,20 @@ fn neomacs_gui_frame_geometry(
     let Some(frame_id) = frame_id else {
         return Ok(None);
     };
+    if ctx
+        .frame_manager()
+        .get(frame_id)
+        .is_none_or(|frame| frame.effective_window_system().is_none())
+    {
+        return Ok(None);
+    }
+    let native_origin = match FRAME_GEOMETRY_ORIGIN.get() {
+        Some(origin) => origin(ctx, frame_id)?,
+        None => None,
+    };
     let Some(frame) = ctx.frame_manager().get(frame_id) else {
         return Ok(None);
     };
-    if frame.effective_window_system().is_none() {
-        return Ok(None);
-    }
     let tool_bar_position = frame
         .parameters
         .get(&Value::symbol("tool-bar-position"))
@@ -218,11 +226,12 @@ fn neomacs_gui_frame_geometry(
     } else {
         i64::from(frame.reserved_tool_bar_height())
     };
+    let (left, top) = native_origin.unwrap_or((frame.left_pos, frame.top_pos));
     Ok(Some(NeomacsGuiFrameGeometry {
         width: i64::from(frame.width),
         height: i64::from(frame.height),
-        left: frame.left_pos,
-        top: frame.top_pos,
+        left,
+        top,
         native_insets: frame.native_frame_insets,
         menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
@@ -260,7 +269,7 @@ pub fn builtin_neomacs_frame_geometry(
 /// window system has no rectangle to report and answers nil.
 #[doc(hidden)]
 pub fn neomacs_frame_geometry_value(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     frame: Option<&Value>,
 ) -> Result<Value, Flow> {
     let Some(geometry) = neomacs_gui_frame_geometry(ctx, frame)? else {
@@ -345,6 +354,22 @@ pub fn neomacs_frame_geometry_value(
 /// that install, a context with no GUI frame answers the constant `(0 . 0)`
 /// and a setter that returns nil.
 type MouseAbsolutePositionFn = fn(&mut crate::emacs_core::eval::Context, Vec<Value>) -> EvalResult;
+
+/// Display-owned live native root origin of a GUI frame, in device pixels.
+///
+/// Installed by the display layer so `frame-geometry` can report the X
+/// server's current position after an external window manager moves a frame.
+type FrameGeometryOriginFn =
+    fn(&mut crate::emacs_core::eval::Context, FrameId) -> Result<Option<(i64, i64)>, Flow>;
+
+static FRAME_GEOMETRY_ORIGIN: std::sync::OnceLock<FrameGeometryOriginFn> =
+    std::sync::OnceLock::new();
+
+/// Publish the display-owned native frame-origin query.
+#[doc(hidden)]
+pub fn install_frame_geometry_origin(origin: FrameGeometryOriginFn) {
+    let _ = FRAME_GEOMETRY_ORIGIN.set(origin);
+}
 
 struct MouseAbsolutePositionFns {
     read: MouseAbsolutePositionFn,

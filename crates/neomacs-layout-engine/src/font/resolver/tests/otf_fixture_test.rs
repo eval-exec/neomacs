@@ -7,7 +7,7 @@
 use super::*;
 use crate::font::metrics::test_catalog::TestFontCatalog;
 use neovm_core::emacs_core::fontset::{StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn fixture_files() -> (PathBuf, PathBuf, TestFontCatalog) {
     let dejavu = neomacs_test_fonts::desktop_fonts_cached()
@@ -143,9 +143,10 @@ fn otf_requirement_finds_the_satisfying_family() {
         resolved_file(&service, &capable).as_deref(),
         Some(noto.to_string_lossy().as_ref())
     );
+    // The fixture path is already in the catalog's canonical form.
     assert_eq!(
-        Path::new(noto.as_path()).canonicalize().unwrap(),
-        Path::new(noto.as_path())
+        crate::font::metrics::test_catalog::canonical_catalog_path(&noto).unwrap(),
+        noto
     );
 }
 

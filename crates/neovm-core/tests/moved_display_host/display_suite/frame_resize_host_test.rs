@@ -1117,6 +1117,7 @@ impl ChromeResizeFixture {
                     visibility,
                     decorated: true,
                     fullscreen: None,
+                    override_redirect: false,
                 })
             })
             .unwrap()

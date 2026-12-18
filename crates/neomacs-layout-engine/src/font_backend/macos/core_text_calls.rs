@@ -9,6 +9,7 @@
 use super::super::{CoreTextCoverageBitmap, FontSlant, FontWidth, PlatformFontDesignMetrics};
 use super::{CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey};
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use neovm_core::emacs_core::display_host::NonPositivePixelSize;
 use objc2_core_foundation::{
     CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
     CFString, CFURL, CFURLPathStyle, CGRect, CGSize,
@@ -20,6 +21,7 @@ use objc2_core_text::{
     kCTFontVariationAxisIdentifierKey, kCTFontWeightTrait, kCTFontWidthTrait,
 };
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
@@ -33,6 +35,9 @@ pub(super) struct Candidate {
     pub(super) width: FontWidth,
     pub(super) spacing: i32,
     pub(super) variation_coords: Vec<FontVariationCoord>,
+    /// CoreText's `kCTFontTraitBold` symbolic trait, which GNU's driver uses
+    /// (with `kCTFontTraitItalic`) to decide which styles to synthesize.
+    pub(super) bold_trait: bool,
 }
 
 pub(super) fn available_family_names() -> Vec<String> {
@@ -220,6 +225,23 @@ pub(super) fn design_metrics(
     let base = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
     let font = font_with_variations(base, coords)?;
     font_design_metrics(&font)
+}
+
+/// The size CoreText opens for a requested size of zero or less.
+///
+/// GNU `macfont_open` hands the request to `CTFontCreateWithName` unchanged
+/// and adopts the opened font's `pointSize`, truncated to `int`, as the font's
+/// pixel size (`src/macfont.m:2682-2690`). CoreText documents that a size of
+/// 0.0 selects its default size; the attested oracle also shows negative
+/// requests opening at that default. Ask CoreText rather than assume it.
+pub(super) fn driver_chosen_point_size(
+    identity: &ResolvedFontIdentity,
+    requested: NonPositivePixelSize,
+) -> Option<NonZeroU32> {
+    let font = open_exact_coretext_font(identity, requested.get() as f32).ok()?;
+    // SAFETY: `font` is a live retained CTFont.
+    let point_size = unsafe { font.size() };
+    NonZeroU32::new(point_size as u32)
 }
 
 /// Copy one selected native face into a standalone SFNT owned by safe Rust.
@@ -500,6 +522,7 @@ fn candidate_from_font(font: CFRetained<CTFont>) -> Option<Candidate> {
             0
         },
         variation_coords: realized_variations(&font),
+        bold_trait: symbolic.contains(CTFontSymbolicTraits::TraitBold),
     })
 }
 

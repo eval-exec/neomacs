@@ -1,0 +1,27 @@
+# MSYS2 packages for scripts/ci/build-gnu-oracle.sh's windows-w32 profile.
+# Install in an MSYS2 shell with:  pacman -S --needed --noconfirm $(grep -v '^#' packages.txt)
+# Build tools (MSYS side).
+autoconf
+automake
+make
+git
+texinfo
+# The Tree-sitter runtime is the pinned release the recipe builds, not an
+# MSYS2 package (GNU 31.1 loads only libtree-sitter-0.25/0.26.dll).
+# UCRT64 toolchain and the libraries configure links or GNU loads at run time
+# through dynamic-library-alist.
+mingw-w64-ucrt-x86_64-toolchain
+mingw-w64-ucrt-x86_64-pkgconf
+mingw-w64-ucrt-x86_64-gnutls
+mingw-w64-ucrt-x86_64-libxml2
+mingw-w64-ucrt-x86_64-gmp
+mingw-w64-ucrt-x86_64-harfbuzz
+mingw-w64-ucrt-x86_64-libpng
+mingw-w64-ucrt-x86_64-libjpeg-turbo
+mingw-w64-ucrt-x86_64-giflib
+mingw-w64-ucrt-x86_64-libtiff
+mingw-w64-ucrt-x86_64-libwebp
+mingw-w64-ucrt-x86_64-librsvg
+mingw-w64-ucrt-x86_64-lcms2
+mingw-w64-ucrt-x86_64-xpm-nox
+mingw-w64-ucrt-x86_64-zlib

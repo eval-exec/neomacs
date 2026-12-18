@@ -1506,6 +1506,17 @@ pub enum InputEvent {
         modifiers: Modifiers,
         target_frame_id: u64,
     },
+    /// Trackpad / touchscreen pinch gesture (GNU `PINCH_EVENT`).
+    Pinch {
+        dx: f64,
+        dy: f64,
+        scale: f64,
+        angle: f64,
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+        target_frame_id: u64,
+    },
     /// A display dependency changed and evaluator layout must be republished.
     LayoutInvalidated,
     /// Renderer image-cache lifecycle changed for a stable image identity.
@@ -2287,6 +2298,7 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -2408,6 +2420,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::PixelScroll {
+                target_frame_id, ..
+            }
+            | Self::Pinch {
                 target_frame_id, ..
             }
             | Self::FileDrop {
@@ -2532,6 +2547,7 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -5693,7 +5709,7 @@ impl crate::emacs_core::eval::Context {
 
                 tracing::debug!(
                     "read_key_sequence: event={} starting translation",
-                    crate::emacs_core::print::print_value(&emacs_event)
+                    crate::emacs_core::print::diagnostic_value(&emacs_event)
                 );
             }
 
@@ -5865,11 +5881,8 @@ impl crate::emacs_core::eval::Context {
                 Self::key_sequence_lookup_position(&translated_events, self.symbol_mode());
 
             tracing::debug!(
-                "read_key_sequence: looking up binding for {:?}",
-                translated_events
-                    .iter()
-                    .map(crate::emacs_core::print::print_value)
-                    .collect::<Vec<_>>()
+                "read_key_sequence: looking up binding for {}",
+                crate::emacs_core::print::diagnostic_values(&translated_events)
             );
             let mut resolved = match command_binding_resolution {
                 CommandBindingResolution::Current(resolved) => resolved,
@@ -5899,7 +5912,7 @@ impl crate::emacs_core::eval::Context {
             let mut sequence_is_undefined = lookup_is_undefined || binding_is_undefined;
             tracing::debug!(
                 "read_key_sequence: binding={}",
-                crate::emacs_core::print::print_value(&binding.executed())
+                crate::emacs_core::print::diagnostic_value(&binding.executed())
             );
 
             if sequence_is_undefined {
@@ -5919,11 +5932,8 @@ impl crate::emacs_core::eval::Context {
                             resolved: rewritten_resolution,
                         } => {
                             tracing::debug!(
-                                "read_key_sequence: simplifying undefined mouse event to {:?}",
-                                events
-                                    .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
+                                "read_key_sequence: simplifying undefined mouse event to {}",
+                                crate::emacs_core::print::diagnostic_values(&events)
                             );
                             self.command_loop
                                 .keyboard
@@ -5950,11 +5960,8 @@ impl crate::emacs_core::eval::Context {
                         }
                         UndefinedMouseSequenceFallback::Drop { retained_events } => {
                             tracing::debug!(
-                                "read_key_sequence: dropping undefined mouse event and retaining {:?}",
-                                retained_events
-                                    .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
+                                "read_key_sequence: dropping undefined mouse event and retaining {}",
+                                crate::emacs_core::print::diagnostic_values(&retained_events)
                             );
                             self.rewrite_key_sequence_events(retained_events);
                             shift_translation = None;
@@ -7151,6 +7158,56 @@ impl crate::emacs_core::eval::Context {
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
+            InputEvent::Pinch {
+                dx,
+                dy,
+                scale,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+            } => {
+                self.forget_last_mouse_glyph();
+                if !dx.is_finite()
+                    || !dy.is_finite()
+                    || !scale.is_finite()
+                    || !angle.is_finite()
+                    || scale <= 0.0
+                {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                let mut symbol =
+                    neovm_value::keyboard_pure::event_modifier_prefix(modifiers.to_bits() as i64);
+                symbol.push_str("pinch");
+                Self::mark_event_head_kind(self, "pinch", "pinch");
+                Self::mark_event_head_kind(self, &symbol, "pinch");
+                let base_id = intern("pinch");
+                let head_id = intern(&symbol);
+                let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                    self,
+                    vec![Value::from_sym_id(base_id)],
+                );
+                if head_id != base_id {
+                    let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                        self,
+                        vec![Value::from_sym_id(head_id)],
+                    );
+                }
+                let position = Self::make_mouse_position(x, y, target_frame_id, self);
+                // GNU keyboard.c make_lispy_event (PINCH_EVENT):
+                // (HEAD POSITION DX DY SCALE ANGLE).
+                let event = Value::list(vec![
+                    Value::from_sym_id(head_id),
+                    position,
+                    Value::make_float(dx),
+                    Value::make_float(dy),
+                    Value::make_float(scale),
+                    Value::make_float(angle),
+                ]);
+                self.command_loop.store_kbd_macro_event(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
             InputEvent::PresentedRegion { .. }
             | InputEvent::LayoutInvalidated
             | InputEvent::ImageStateChanged { .. } => {
@@ -7908,6 +7965,12 @@ impl crate::emacs_core::eval::Context {
                     self,
                     wait_deadline,
                     idle_policy,
+                    // The read's own end time, not `wait_deadline`: an unbounded
+                    // command read still arms auto-save/display maintenance
+                    // deadlines, and a process filter that requeues
+                    // `unread-command-events` must wake this wait so the top of
+                    // the loop can pop the event.
+                    deadline.is_none(),
                 );
 
             match wait_result? {

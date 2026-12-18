@@ -24,7 +24,7 @@ use crate::font::selection::{
 };
 use crate::font_backend::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontFamilyName,
-    FontSelectionSize, PlatformFontCandidate, PlatformFontMatch, PlatformFontSize,
+    FontSelectionSize, ListedFace, PlatformFontCandidate, PlatformFontMatch, PlatformFontSize,
     RequiredFontCoverage, TextDirection,
 };
 use crate::lru_cache::BoundedLruCache;
@@ -137,6 +137,15 @@ fn font_driver_symbol(kind: FontBackendKind) -> neovm_core::emacs_core::intern::
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontEntity {
     pub matched: PlatformFontMatch,
+    pub registry: Option<String>,
+    pub driver: Option<neovm_core::emacs_core::intern::SymId>,
+}
+
+/// One entity a font listing publishes, before or after its native asset
+/// is materialized (see [`ListedFace`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedEntity {
+    pub face: ListedFace,
     pub registry: Option<String>,
     pub driver: Option<neovm_core::emacs_core::intern::SymId>,
 }
@@ -461,6 +470,15 @@ impl FontResolver {
         self.backend.kind()
     }
 
+    /// The native driver's answer to a pixel size of zero or less.
+    pub(crate) fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> crate::font_backend::DriverChosenOpen {
+        self.backend.open_driver_chosen(matched, requested)
+    }
+
     pub(crate) fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
         self.backend.poll_catalog_change()
     }
@@ -572,7 +590,13 @@ impl FontResolver {
             maximum,
             None,
             &mut |entity| {
-                entities.push(entity);
+                if let Some(matched) = self.finalize_listed_face(entity.face) {
+                    entities.push(ResolvedFontEntity {
+                        matched,
+                        registry: entity.registry,
+                        driver: entity.driver,
+                    });
+                }
                 std::ops::ControlFlow::Continue(())
             },
         ) {
@@ -581,9 +605,25 @@ impl FontResolver {
         }
     }
 
+    /// The face a listed entity names, materialized on its first use.
+    /// Listing metadata, which already passed acceptance, is kept.
+    pub fn finalize_listed_face(&self, face: ListedFace) -> Option<PlatformFontMatch> {
+        match face {
+            ListedFace::Finalized(matched) => Some(matched),
+            ListedFace::Deferred(candidate) => {
+                let metadata = candidate.metadata.clone();
+                let mut matched = self.backend.finalize_match(candidate)?;
+                matched.metadata = metadata;
+                Some(matched)
+            }
+        }
+    }
+
     /// Apply the caller's metadata policy before GNU's numeric postfilters.
     /// Only accepted, selected entities are finalized. The limit counts
     /// successful finalizations; rejected and unavailable assets do not use it.
+    /// A backend may defer materializing a native asset to first use
+    /// ([`FontBackend::finalize_listed`](crate::font_backend::FontBackend::finalize_listed)).
     #[allow(clippy::type_complexity)]
     pub fn try_visit_entities<E>(
         &self,
@@ -592,7 +632,7 @@ impl FontResolver {
         prefer: Option<(&FontEntityQuery, &FontEntityListConstraints)>,
         maximum: Option<usize>,
         mut filter: Option<&mut dyn FnMut(&ListedFontCandidate) -> Result<bool, E>>,
-        visitor: &mut dyn FnMut(ResolvedFontEntity) -> std::ops::ControlFlow<()>,
+        visitor: &mut dyn FnMut(ListedEntity) -> std::ops::ControlFlow<()>,
     ) -> Result<(), E> {
         if maximum == Some(0) {
             return Ok(());
@@ -655,16 +695,16 @@ impl FontResolver {
         let mut count = 0;
         let mut emit = |listed: ListedFontCandidate| {
             let metadata = listed.candidate.metadata.clone();
-            let Some(mut matched) = self.backend.finalize_match(listed.candidate) else {
+            let Some(mut face) = self.backend.finalize_listed(listed.candidate) else {
                 return std::ops::ControlFlow::Continue(());
             };
             // Listing names and filters describe the native catalog entry.
             // Finalization may enrich the exact asset/variation identity, but
             // must not replace metadata that already passed acceptance/MAX.
-            matched.metadata = metadata;
+            face.set_metadata(metadata);
             count += 1;
-            let outcome = visitor(ResolvedFontEntity {
-                matched,
+            let outcome = visitor(ListedEntity {
+                face,
                 registry: listed.registry,
                 driver: listed.driver,
             });
