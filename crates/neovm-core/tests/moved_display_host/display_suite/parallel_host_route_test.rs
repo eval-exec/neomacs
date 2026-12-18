@@ -83,15 +83,13 @@ impl ImageCatalog for MiniImageCatalog {
             neomacs_display_protocol::ImageNativeExtent::new(self.width, self.height),
             request.rotation,
         );
-        let mut metadata = ResolvedImageMetadata::from_layout(
+        let metadata = ResolvedImageMetadata::from_layout(
             geometry.layout(),
-            request.realization,
             0x0011_2233,
             false,
             ImageMaskKind::None,
         )
         .with_embedded(ImageEmbeddedMetadata::default());
-        metadata.reported = geometry.reported();
         ImageLookup::Ready(ReadyImage {
             load: ImageLoadToken::new(ImageId::new(1), ImageLoadAttempt::new(1).unwrap()),
             metadata,

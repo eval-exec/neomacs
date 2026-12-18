@@ -13,8 +13,7 @@ use neomacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdent
 use neomacs_display_protocol::{
     FailedImageExtent, ImageAnimationPolicy, ImageColorContext, ImageColorSymbols,
     ImageEmbeddedMetadata, ImageFrameIndex, ImageId, ImageLayoutExtent, ImageLoadToken,
-    ImageMaskKind, ImageMaskPolicy, ImageReportedExtent, ImageRotation, ImageSizeLimit,
-    ImageSizeSpec, ImageStateEvent,
+    ImageMaskKind, ImageMaskPolicy, ImageRotation, ImageSizeLimit, ImageSizeSpec, ImageStateEvent,
 };
 use neovm_value::heap_types::{LispString, LispStringStorageKind};
 use neovm_value::image_identity::ImageSpecIdentity;
@@ -287,10 +286,10 @@ impl ImageInvalidationResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImageMetadata {
-    /// Logical layout size (redisplay / `frame-char-width` space).
+    /// Logical layout size (GNU `img->width` / `img->height`, shared by
+    /// redisplay, `window-text-pixel-size`, `image-size`, and
+    /// `image-display-size`).
     pub layout: ImageLayoutExtent,
-    /// GNU `Fimage_size` with PIXELS non-nil (`img->width` / `img->height` space).
-    pub reported: ImageReportedExtent,
     /// GNU's decoded four-corner background guess (0x00RRGGBB).
     pub background: u32,
     /// GNU's decoded four-corner mask classification.
@@ -302,7 +301,7 @@ pub struct ResolvedImageMetadata {
 }
 
 impl ResolvedImageMetadata {
-    /// Build metadata when layout already equals GNU image-pixel size.
+    /// Build metadata from resolved layout dimensions.
     #[must_use]
     pub const fn layout_is_image_pixels(
         width: u32,
@@ -313,7 +312,6 @@ impl ResolvedImageMetadata {
     ) -> Self {
         Self {
             layout: ImageLayoutExtent::new(width, height),
-            reported: ImageReportedExtent::new(width, height),
             background,
             background_transparent,
             mask,
@@ -321,20 +319,18 @@ impl ResolvedImageMetadata {
         }
     }
 
-    /// Build metadata from logical layout + realization report scale.
+    /// Build metadata from a resolved logical layout extent.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_layout(
         layout: ImageLayoutExtent,
-        realization: ResolvedImageRealization,
         background: u32,
         background_transparent: bool,
         mask: ImageMaskKind,
     ) -> Self {
         Self {
             layout,
-            reported: realization.report_extent(layout),
             background,
             background_transparent,
             mask,

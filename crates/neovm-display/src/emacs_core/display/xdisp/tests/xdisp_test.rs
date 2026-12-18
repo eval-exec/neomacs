@@ -2587,7 +2587,6 @@ impl ImageCatalog for DecodedImageHost {
             ),
             metadata: ResolvedImageMetadata::from_layout(
                 ImageLayoutExtent::new(width.max(1), height.max(1)),
-                request.realization,
                 0,
                 true,
                 ImageMaskKind::Clipping,

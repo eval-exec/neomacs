@@ -88,7 +88,6 @@ fn publish_image_cache_event(
         neomacs_renderer_wgpu::ImageCacheEvent::Ready { load, metadata } => {
             let metadata = neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
                 layout: metadata.layout,
-                reported: metadata.reported,
                 background: metadata.background,
                 background_transparent: metadata.background_transparent,
                 mask: metadata.mask,

@@ -21,17 +21,16 @@ fn fractional_svg_sizing_matches_gnu_before_rasterization() {
             svg,
             size,
             ImageRotation::None,
-            ImageRealization::with_device_scale(scale, 1.0),
+            ImageRealization::new(scale, 1.0),
             ImageColorContext::default(),
             &neomacs_display_protocol::ImageFontContext::Standalone,
             SvgResourceContext::Isolated,
         )
         .expect("fractional SVG should decode");
         assert_eq!(decoded.geometry.layout().dimensions(), expected);
-        assert_eq!(decoded.geometry.reported().dimensions(), expected);
         assert_eq!(decoded.geometry.raster().dimensions(), expected);
         assert_eq!(decoded.rgba.len(), (expected.0 * expected.1 * 4) as usize);
-        let pending = ImageRealization::with_device_scale(scale, 1.0).resolve_geometry(
+        let pending = ImageRealization::new(scale, 1.0).resolve_geometry(
             size,
             intrinsic,
             ImageRotation::None,
@@ -124,7 +123,7 @@ fn negative_viewbox_does_not_limit_the_output_background() {
             svg,
             ImageSizeSpec::default(),
             ImageRotation::None,
-            ImageRealization::with_device_scale(1.5, 1.5),
+            ImageRealization::new(1.5, 1.5),
             colors.with_background_policy(policy),
             &neomacs_display_protocol::ImageFontContext::Standalone,
             SvgResourceContext::Isolated,

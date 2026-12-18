@@ -1276,28 +1276,22 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
     let pixels = args.get(1).copied().unwrap_or(Value::NIL);
     match resolved {
         ImageSyncResolution::Ready(image) => {
-            // Dual-extent metadata: `width`/`height` are logical layout pixels
-            // (char units and redisplay); `pixel_width`/`pixel_height` are GNU
-            // Fimage_size PIXELS space, filled at decode from
-            // `ImageRealization::report_scale`. Margins/relief are added in each
-            // space separately so HiDPI `:scale default` does not re-scale
-            // absolute margin integers.
+            // GNU `Fimage_size` (`src/image.c:1676-1683`): both pixel and
+            // canonical-character units come from the single authoritative
+            // `img->width`/`img->height` extent (plus margins/relief), which
+            // is the exact extent redisplay and `window-text-pixel-size` use.
             let margins = ImageSpecMargins::from_image_spec(&args[0]);
+            let (width_px, height_px) = margins.add_to_pixel_size(
+                i64::from(image.metadata.layout.width()),
+                i64::from(image.metadata.layout.height()),
+            );
             if !pixels.is_nil() {
-                let (width_px, height_px) = margins.add_to_pixel_size(
-                    i64::from(image.metadata.reported.width()),
-                    i64::from(image.metadata.reported.height()),
-                );
                 return Ok(Value::cons(
                     Value::fixnum(width_px.max(1)),
                     Value::fixnum(height_px.max(1)),
                 ));
             }
 
-            let (layout_w, layout_h) = margins.add_to_pixel_size(
-                i64::from(image.metadata.layout.width()),
-                i64::from(image.metadata.layout.height()),
-            );
             let (column_width, line_height) = image_frame_char_cell_pixels(eval, args.get(2))
                 .ok_or_else(|| {
                     signal(
@@ -1306,8 +1300,8 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
                     )
                 })?;
             Ok(Value::cons(
-                Value::make_float(layout_w as f64 / column_width),
-                Value::make_float(layout_h as f64 / line_height),
+                Value::make_float(width_px as f64 / column_width),
+                Value::make_float(height_px as f64 / line_height),
             ))
         }
         ImageSyncResolution::LoadFailed(failed) => {
@@ -1983,17 +1977,15 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Val
         }
     };
 
-    // Surface dual extents: layout for redisplay, pixel-* for GNU Fimage_size
-    // PIXELS space (differs under `:scale default` on HiDPI).
     Ok(Value::list(vec![
         Value::keyword("width"),
         Value::fixnum(i64::from(image.metadata.layout.width())),
         Value::keyword("height"),
         Value::fixnum(i64::from(image.metadata.layout.height())),
         Value::keyword("pixel-width"),
-        Value::fixnum(i64::from(image.metadata.reported.width())),
+        Value::fixnum(i64::from(image.metadata.layout.width())),
         Value::keyword("pixel-height"),
-        Value::fixnum(i64::from(image.metadata.reported.height())),
+        Value::fixnum(i64::from(image.metadata.layout.height())),
         Value::keyword("background-transparent"),
         Value::bool_val(image.metadata.background_transparent),
         Value::keyword("mask-kind"),

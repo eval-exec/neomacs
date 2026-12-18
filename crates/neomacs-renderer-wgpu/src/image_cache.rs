@@ -19,8 +19,8 @@ use neomacs_display_protocol::{
     ImageAnimationPolicy, ImageCacheUsage, ImageColorContext, ImageEmbeddedMetadata,
     ImageFrameIndex, ImageHeuristicMask, ImageId, ImageIntrinsicExtent, ImageLayoutExtent,
     ImageLoadAttempt, ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent,
-    ImageRasterExtent, ImageRealization, ImageReportedExtent, ImageRotation, ImageSequenceId,
-    ImageSequenceRetirement, ImageSizeSpec, ResolvedImageGeometry, RetainedImageSet,
+    ImageRasterExtent, ImageRealization, ImageRotation, ImageSequenceId, ImageSequenceRetirement,
+    ImageSizeSpec, ResolvedImageGeometry, RetainedImageSet,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -730,7 +730,6 @@ impl ImageResidencyLifecycle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageMetadata {
     pub layout: ImageLayoutExtent,
-    pub reported: ImageReportedExtent,
     /// GNU's four-corner background guess, encoded as 0x00RRGGBB.
     pub background: u32,
     /// Whether GNU's four-corner mask heuristic classifies the background as transparent.
@@ -1766,7 +1765,7 @@ impl ImageCache {
             size,
             rotation,
             fg_bg,
-            ImageRealization::with_device_scale(layout_scale, device_scale),
+            ImageRealization::new(layout_scale, device_scale),
         )
     }
 
@@ -1858,7 +1857,6 @@ impl ImageCache {
         let mask = most_frequent(corners, |pixel| u32::from(pixel[3] == 0));
         ImageMetadata {
             layout: geometry.layout(),
-            reported: geometry.reported(),
             background: (u32::from(background[0]) << 16)
                 | (u32::from(background[1]) << 8)
                 | u32::from(background[2]),
@@ -2114,7 +2112,7 @@ impl ImageCache {
             path,
             size,
             rotation,
-            ImageRealization::with_device_scale(1.0, raster_scale),
+            ImageRealization::new(1.0, raster_scale),
             colors,
             // This renderer-owned asset API has no Lisp display face (including
             // private chrome icons). GNU editor images use the catalog's
@@ -2338,7 +2336,7 @@ impl ImageCache {
         let load = self.begin_generated_load(image);
         self.image_domains
             .insert(image, ImageAccountingDomain::EmacsCache);
-        let realization = ImageRealization::with_device_scale(1.0, raster_scale);
+        let realization = ImageRealization::new(1.0, raster_scale);
 
         // Query dimensions for the pending-image placeholder.
         if let Some(dims) = Self::query_data_intrinsic_extent(data, &ImageFontContext::Standalone) {

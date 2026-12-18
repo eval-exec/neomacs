@@ -138,8 +138,7 @@ fn decode_inner(
     let loaded = load(data, resources, SvgColorMode::Face(colors), font)?;
     // A vector document rasterizes straight to the requested size, so GNU's
     // `compute_image_size` is applied against its natural extent here rather
-    // than by resampling afterwards. Pixel extents use layout×report scale so
-    // `:scale default` on HiDPI recovers img->width without inverting ceil.
+    // than by resampling afterwards.
     let geometry = realization.resolve_geometry(size, loaded.intrinsic, ImageRotation::None);
     // Match GNU `scale_image_size`: ceil so fractional device scales never
     // discard a partial SVG pixel. Constrain once more to the GPU limit.

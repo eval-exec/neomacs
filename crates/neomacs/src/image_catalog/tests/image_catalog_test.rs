@@ -129,14 +129,14 @@ fn pending_slot_and_decode_command_share_one_resolved_realization() {
 
     let placement = lookup(&catalog, request).placement();
 
-    assert_eq!(placement.width(), 18);
-    assert_eq!(placement.height(), 18);
+    assert_eq!(placement.width(), 24);
+    assert_eq!(placement.height(), 24);
     assert!(matches!(
         cmd_rx.try_recv().expect("image load command"),
         RenderCommand::Asset(AssetCommand::ImageLoadFile {
             realization,
             ..
-        }) if (realization.layout_scale() - (1.3 / 1.75)).abs() < 0.0001
+        }) if (realization.layout_scale() - 1.0).abs() < 0.0001
             && (realization.device_scale() - 1.75).abs() < f32::EPSILON
     ));
 }
@@ -550,7 +550,7 @@ fn placeholder_extent_matches_the_probed_layout_for_a_scaled_spec() {
     let path = fixture.to_str().expect("utf8 fixture path");
     let mut request = file_request(path);
     request.size = ImageSizeSpec::new(AxisSize::Exact(24), AxisSize::Exact(24));
-    request.realization = ImageRealization::new(0.8, 1.0, 1.0);
+    request.realization = ImageRealization::new(0.8, 1.0);
 
     let probed = probe_image_layout(
         ImageProbeSource::File(path),
