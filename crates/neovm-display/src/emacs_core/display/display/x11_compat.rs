@@ -6,12 +6,13 @@
 //! need real X server facts — the screen count, vendor/version strings, and
 //! atom names — that the monitor-derived synthetic values cannot supply.
 //!
-//! This module owns one lazily-opened, thread-local X connection per display
-//! name.  Only the evaluator thread calls these subrs, so a thread-local cache
-//! is sufficient and avoids imposing `Send`/`Sync` on the connection.  The
-//! connection is used for synchronous request/reply traffic only; it never
-//! selects events, so it cannot steal the redirect or input masks that XELB and
-//! winit own on their own connections.
+//! This module owns one lazily-opened, process-wide X connection per display
+//! name.  `x11rb::rust_connection::RustConnection` is `Send + Sync`, so a
+//! shared `Arc` cache works across evaluator carrier migrations without
+//! leaking per-thread sockets or requiring carrier TLS.  The connection is
+//! used for synchronous request/reply traffic only; it never selects events,
+//! so it cannot steal the redirect or input masks that XELB and winit own on
+//! their own connections.
 
 /// A failure talking to an X server.
 #[derive(Clone, Debug)]
@@ -44,35 +45,38 @@ pub(crate) struct XServerInfo {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::{X11Error, XServerInfo};
-    use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex, OnceLock};
     use x11rb::connection::{Connection, RequestConnection};
     use x11rb::errors::ReplyError;
     use x11rb::protocol::xproto::{Atom, ConnectionExt};
     use x11rb::rust_connection::RustConnection;
 
-    thread_local! {
-        /// Display name -> open connection and default screen index.  `Rc`
-        /// because `RustConnection` is single-owner and this cache is
-        /// thread-confined.
-        static CONNECTIONS: RefCell<HashMap<String, (Rc<RustConnection>, usize)>> =
-            RefCell::new(HashMap::new());
-    }
+    /// Display name -> open connection and default screen index.
+    /// `RustConnection` is `Send + Sync`, so a process-wide cache avoids
+    /// duplicating sockets per carrier thread.
+    static CONNECTIONS: OnceLock<Mutex<HashMap<String, (Arc<RustConnection>, usize)>>> =
+        OnceLock::new();
 
-    fn connection(display: &str) -> Result<(Rc<RustConnection>, usize), X11Error> {
-        CONNECTIONS.with(|cache| {
-            if let Some((existing, screen)) = cache.borrow().get(display) {
-                return Ok((Rc::clone(existing), *screen));
-            }
-            let (conn, screen) = RustConnection::connect(Some(display))
-                .map_err(|error| X11Error::Connect(format!("{display}: {error}")))?;
-            let conn = Rc::new(conn);
-            cache
-                .borrow_mut()
-                .insert(display.to_owned(), (Rc::clone(&conn), screen));
-            Ok((conn, screen))
-        })
+    fn connection(display: &str) -> Result<(Arc<RustConnection>, usize), X11Error> {
+        let cache = CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some((existing, screen)) = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(display)
+        {
+            return Ok((Arc::clone(existing), *screen));
+        }
+        let (conn, screen) = RustConnection::connect(Some(display))
+            .map_err(|error| X11Error::Connect(format!("{display}: {error}")))?;
+        let conn = Arc::new(conn);
+        let mut guard = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = guard
+            .entry(display.to_owned())
+            .or_insert_with(|| (Arc::clone(&conn), screen));
+        Ok((Arc::clone(&entry.0), entry.1))
     }
 
     fn protocol_error(error: impl std::fmt::Display) -> X11Error {

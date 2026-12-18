@@ -7,7 +7,27 @@
 //! winit top level yet, the frame's own window and its outer container are the
 //! same XID.
 
+use crate::thread_comm::{NativeWindowIds, SharedNativeWindowIds};
 use winit::window::Window;
+
+/// Store the X11 window ids of a freshly realized winit window under `frame_id`.
+///
+/// A backend with no X11 handle records nothing, which keeps `window-id` nil
+/// there.
+pub fn record_native_window_ids(ids: &SharedNativeWindowIds, frame_id: u64, window: &dyn Window) {
+    let Some((window_id, outer_window_id)) = x11_window_ids(window) else {
+        return;
+    };
+    if let Ok(mut map) = ids.lock() {
+        map.insert(
+            frame_id,
+            NativeWindowIds {
+                window_id,
+                outer_window_id,
+            },
+        );
+    }
+}
 
 /// Return the raw `(window-id, outer-window-id)` pair for a window winit
 /// realized on X11.

@@ -439,7 +439,7 @@ impl RenderApp {
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
                     // Publish the X11 window ids under the pending primary id
                     // (0); AdoptPrimaryFrame rekeys them to the real frame id.
-                    crate::thread_comm::record_native_window_ids(
+                    crate::native_window_id::record_native_window_ids(
                         &self.comms.native_window_ids,
                         0,
                         window.as_ref(),
