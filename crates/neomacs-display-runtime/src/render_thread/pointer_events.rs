@@ -1591,6 +1591,7 @@ impl RenderApp {
         device: Option<DeviceId>,
         delta: MouseScrollDelta,
         phase: TouchPhase,
+        source: winit::event::ScrollSource,
     ) {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             let scale = window_state.scale_factor();
@@ -1634,6 +1635,13 @@ impl RenderApp {
                 _ => None,
             };
             let frame = window_state.render.frame_for_target(target_fid);
+            let policy = frame
+                .map(|frame| frame.scroll_input_policy)
+                .unwrap_or_default();
+            if source == winit::event::ScrollSource::Momentum && !policy.ns_use_mwheel_momentum {
+                window_state.render.scroll_input.reset();
+                return;
+            }
             let info = frame.and_then(|frame| {
                 frame
                     .window_infos
@@ -1649,9 +1657,8 @@ impl RenderApp {
                     .or_else(|| frame.map(|frame| frame.height))
                     .unwrap_or(1.0),
                 scale,
-                x11_factor: frame
-                    .map(|frame| frame.scroll_input_policy.x11_delta_factor)
-                    .unwrap_or(1.0),
+                x11_factor: policy.x11_delta_factor,
+                ns_factor: policy.ns_delta_factor,
                 modifiers: self.modifiers,
                 device,
             };

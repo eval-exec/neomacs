@@ -249,6 +249,7 @@ fn wheel_input_atomically_carries_its_presented_region() {
         None,
         winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
         winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
     );
 
     let crate::thread_comm::InputEvent::Tracked { receipt, event } =
@@ -341,6 +342,7 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
             None,
             winit::event::MouseScrollDelta::ContinuousLineDelta(0.0, -units),
             winit::event::TouchPhase::Moved,
+            winit::event::ScrollSource::Wheel,
         );
         let crate::thread_comm::InputEvent::Tracked { event, .. } = emacs
             .input_rx
@@ -357,6 +359,143 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
             matches!(event, crate::thread_comm::InputEvent::PositionedPointer(crate::thread_comm::PositionedPointerInput { action: crate::thread_comm::PointerAction::Scroll { delta: crate::thread_comm::ScrollDelta::Pixels {x:0.0, y}, .. }, .. }) if y == -pixels)
         );
     }
+}
+
+#[test]
+fn ns_scroll_policy_scales_pixel_deltas_and_filters_momentum_events() {
+    let (mut app, emacs) = make_test_app_with_input(200, 128, 2.0);
+    let window_id = winit::window::WindowId::from_raw(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    window.render.set_emacs_frame_id(0x42);
+    window.render.set_mouse_pos((20.0, 20.0));
+
+    let make_frame = |ns_delta_factor: f64, ns_use_mwheel_momentum: bool| {
+        let mut frame = FrameGlyphBuffer::with_size(200.0, 128.0);
+        frame.presentation_id = PresentationId::new(91);
+        frame.scroll_input_policy.ns_delta_factor = ns_delta_factor;
+        frame.scroll_input_policy.ns_use_mwheel_momentum = ns_use_mwheel_momentum;
+        frame
+            .install_presented_hit_index(
+                PresentedHitIndex::from_parts(
+                    frame.presentation_id,
+                    vec![PresentedHitRegion::new(
+                        Some(neomacs_display_protocol::DisplayWindowId::new(1)),
+                        PresentedRegionKind::TextBody,
+                        FrameRect::new(0.0, 0.0, 200.0, 64.0).unwrap(),
+                        0,
+                    )],
+                    vec![],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        frame
+    };
+
+    let recv_scroll = |rx: &crossbeam_channel::Receiver<crate::thread_comm::InputEvent>| {
+        rx.try_recv().ok().map(|event| {
+            let event = match event {
+                crate::thread_comm::InputEvent::Tracked { event, .. } => *event,
+                other => other,
+            };
+            let event = match event {
+                crate::thread_comm::InputEvent::Observed { event, .. } => *event,
+                other => other,
+            };
+            match event {
+                crate::thread_comm::InputEvent::PositionedPointer(
+                    crate::thread_comm::PositionedPointerInput {
+                        action: crate::thread_comm::PointerAction::Scroll { delta, .. },
+                        ..
+                    },
+                ) => delta,
+                other => panic!("expected scroll event, got {other:?}"),
+            }
+        })
+    };
+
+    // Momentum disabled + ns_delta_factor = 0.5:
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_current_frame(
+            Some(make_frame(0.5, false)),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+
+    // Momentum events are suppressed.
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(recv_scroll(&emacs.input_rx), None);
+
+    // Finger events are forwarded and scaled: (-8.0 / scale 2.0) * 0.5 = -2.0.
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Finger,
+    );
+    assert_eq!(
+        recv_scroll(&emacs.input_rx),
+        Some(crate::thread_comm::ScrollDelta::Pixels { x: 1.0, y: -2.0 })
+    );
+
+    // Wheel and Unknown sources are still forwarded when momentum is disabled.
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
+    );
+    assert_eq!(
+        recv_scroll(&emacs.input_rx),
+        Some(crate::thread_comm::ScrollDelta::Lines { x: 0.0, y: -1.0 })
+    );
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -8.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Unknown,
+    );
+    assert_eq!(
+        recv_scroll(&emacs.input_rx),
+        Some(crate::thread_comm::ScrollDelta::Pixels { x: 0.0, y: -2.0 })
+    );
+
+    // Momentum enabled + ns_delta_factor = 2.0:
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_current_frame(
+            Some(make_frame(2.0, true)),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(2.0, -4.0)),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Momentum,
+    );
+    assert_eq!(
+        recv_scroll(&emacs.input_rx),
+        Some(crate::thread_comm::ScrollDelta::Pixels { x: 2.0, y: -4.0 })
+    );
 }
 
 fn presented_pointer_integration_relief(pressed: bool) -> PointerImageRelief {
