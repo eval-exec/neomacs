@@ -165,9 +165,23 @@ impl GnuOracle {
         // it here: account, locale and EMACSLOADPATH cannot alter the probe.
         let environment = CanonicalEnvironment::new(CanonicalProfile::Tui, home, temporary, &root)
             .map_err(|error| refusal(format!("canonical oracle probe environment: {error}")))?;
+        // Run the embedded checker from a file, not `bash -c`: an MSYS `bash`
+        // rebuilds argv from the Windows command line and drops the double
+        // quotes inside script text passed as an argument.
+        let checker_file = directory.path().join("check-gnu-oracle.sh");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "scratch input in this probe's private temp directory, not a publication"
+        )]
+        std::fs::write(&checker_file, checker).map_err(|error| {
+            refusal(format!(
+                "write {CHECK_SCRIPT} to {}: {error}",
+                checker_file.display()
+            ))
+        })?;
         let check = environment
             .command("bash")
-            .args(["-c", checker, CHECK_SCRIPT])
+            .arg(BashPathArg::of(&checker_file).as_os_str())
             .arg(BashPathArg::of(&executable).as_os_str())
             .arg(&pin.emacs_version)
             .arg(BashPathArg::of(&installed_manifest).as_os_str())
