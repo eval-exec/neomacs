@@ -219,14 +219,16 @@ pub(crate) fn pdump_paths(
 
 const LOADDEFS_WATERMARK_VERSION: u32 = 2;
 
-/// Per-file metadata stamp recorded for each eligible `.el` source.
+/// Per-file stamp recorded for each eligible `.el` source.
 ///
-/// Captures `(len, mtime)` on all platforms plus `(ctime, ino)` on Unix.
-/// Because POSIX kernels unconditionally advance `ctime` on any write, rename,
-/// or timestamp change (including `cp -p` / `tar xf` preserving an older mtime
-/// and identical byte length), comparing `SourceFileStamp` detects both normal
-/// edits and preserved-older-mtime in-place overwrites without reading every
-/// `.el` file on steady-state builds.
+/// Captures `(len, mtime)` on all platforms, plus:
+/// - on Unix: `(ctime, ino)`, because POSIX kernels unconditionally advance
+///   `ctime` on any write, rename, or timestamp change (including `cp -p` /
+///   `tar xf` preserving an older mtime and identical byte length) with zero
+///   file reads;
+/// - on non-Unix (e.g. Windows): `content_sha256` (computed in parallel via
+///   `rayon`), so same-length overwrites preserving an older mtime are also
+///   detected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SourceFileStamp {
     pub(crate) len: u64,
@@ -238,10 +240,30 @@ pub(crate) struct SourceFileStamp {
     pub(crate) ctime_nanos: i64,
     #[cfg(unix)]
     pub(crate) ino: u64,
+    #[cfg(not(unix))]
+    pub(crate) content_sha256: [u8; 32],
+}
+
+#[cfg(any(not(unix), test))]
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher.finalize().into())
 }
 
 impl SourceFileStamp {
-    fn from_metadata(meta: &fs::Metadata) -> Option<Self> {
+    fn from_path_and_metadata(path: &Path, meta: &fs::Metadata) -> Option<Self> {
         let modified = meta.modified().ok()?;
         let elapsed = modified
             .duration_since(UNIX_EPOCH)
@@ -249,6 +271,7 @@ impl SourceFileStamp {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
+            let _ = path;
             Some(Self {
                 len: meta.len(),
                 mtime_secs: elapsed.as_secs(),
@@ -260,10 +283,12 @@ impl SourceFileStamp {
         }
         #[cfg(not(unix))]
         {
+            let content_sha256 = sha256_file(path).ok()?;
             Some(Self {
                 len: meta.len(),
                 mtime_secs: elapsed.as_secs(),
                 mtime_nanos: elapsed.subsec_nanos(),
+                content_sha256,
             })
         }
     }
@@ -352,7 +377,7 @@ pub(crate) fn collect_loaddefs_scan_inputs(
     lisp_root: &Path,
     loaddefs_dirs: &[PathBuf],
 ) -> Result<Option<BTreeMap<String, SourceFileStamp>>> {
-    let mut sources = BTreeMap::new();
+    let mut entries_to_stamp = Vec::new();
     for dir in loaddefs_dirs {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -373,14 +398,31 @@ pub(crate) fn collect_loaddefs_scan_inputs(
             let Ok(meta) = fs::metadata(&path) else {
                 return Ok(None);
             };
-            let Some(stamp) = SourceFileStamp::from_metadata(&meta) else {
-                return Ok(None);
-            };
-            let rel = path.strip_prefix(lisp_root).unwrap_or(&path);
-            sources.insert(source_key(rel), stamp);
+            let key = source_key(path.strip_prefix(lisp_root).unwrap_or(&path));
+            entries_to_stamp.push((key, path, meta));
         }
     }
-    Ok(Some(sources))
+
+    #[cfg(unix)]
+    let stamped: Option<BTreeMap<String, SourceFileStamp>> = entries_to_stamp
+        .into_iter()
+        .map(|(key, path, meta)| {
+            SourceFileStamp::from_path_and_metadata(&path, &meta).map(|stamp| (key, stamp))
+        })
+        .collect();
+
+    #[cfg(not(unix))]
+    let stamped: Option<BTreeMap<String, SourceFileStamp>> = {
+        use rayon::prelude::*;
+        entries_to_stamp
+            .into_par_iter()
+            .map(|(key, path, meta)| {
+                SourceFileStamp::from_path_and_metadata(&path, &meta).map(|stamp| (key, stamp))
+            })
+            .collect()
+    };
+
+    Ok(stamped)
 }
 
 /// Capture the pre-scan timestamp first, then snapshot all eligible `.el`

@@ -623,9 +623,10 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
         "source scanned before the latest scan watermark must settle"
     );
 
-    // Overwriting an existing .el file in-place with an OLDER preserved mtime
-    // (<= loaddefs.el) must trigger FullRegenerate so GNU's incremental mtime
-    // check cannot skip it.
+    // Overwriting an existing .el file in-place with the EXACT same byte length
+    // and an OLDER preserved mtime (<= loaddefs.el) must trigger FullRegenerate
+    // so GNU's incremental mtime check cannot skip it.
+    let hash_before = sha256_file(&lisp.join("leaf.el")).unwrap();
     let old_mtime = scan_started_at - std::time::Duration::from_secs(60);
     fs::write(lisp.join("leaf.el"), "(defun leaf-a () 3)\n").unwrap();
     fs::File::options()
@@ -634,6 +635,11 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
         .unwrap()
         .set_modified(old_mtime)
         .unwrap();
+    assert_ne!(
+        sha256_file(&lisp.join("leaf.el")).unwrap(),
+        hash_before,
+        "non-Unix content digest helper must detect same-length overwrites"
+    );
     assert_eq!(
         plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
         LoaddefsScanPlan::FullRegenerate,
