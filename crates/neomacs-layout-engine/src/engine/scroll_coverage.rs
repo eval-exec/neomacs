@@ -501,7 +501,12 @@ impl LayoutEngine {
             self.scroll_coverage.windows.remove(&window);
         }
         let frame = evaluator.frame_manager().selected_frame()?;
-        if self.retained_frame != Some(frame.id) || self.font_metrics.is_none() {
+        // Pixel scroll coverage measures rows with fonts: a window-system frame
+        // only, whatever else the process displays.
+        if self.retained_frame != Some(frame.id)
+            || self.font_metrics.is_none()
+            || super::FrameFontAccess::of_frame(frame) == super::FrameFontAccess::LogicalCells
+        {
             self.scroll_coverage.cancel();
             return None;
         }
