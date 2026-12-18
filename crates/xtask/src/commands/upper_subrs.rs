@@ -9,10 +9,10 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-#[path = "../../neovm-eval/build_support/upper_subrs_generated.rs"]
+#[path = "../../../neovm-eval/build_support/upper_subrs_generated.rs"]
 mod generator;
 
-pub(super) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> super::Result<()> {
+pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> crate::Result<()> {
     let mut check = false;
     for arg in args {
         match arg.to_str() {

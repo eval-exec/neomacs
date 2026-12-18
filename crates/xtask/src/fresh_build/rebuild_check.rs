@@ -39,16 +39,28 @@ use std::path::{Path, PathBuf};
 
 use strum::IntoEnumIterator;
 
-use crate::bootstrap_inputs::{self, BootstrapInputDrift};
-use crate::{
-    BootstrapCleanMode, FreshBuildOptions, LEIM_GENERATION_RULES, PipelinePaths, Result,
-    bytecode_needs_rebuild, bytecode_needs_rebuild_with_dependencies,
-    compile_main_dependency_bytecode_newer, compile_main_needs_rebuild, compile_main_sources,
-    custom_dependencies_generation_job, finder_data_generation_job, generated_file_needs_rebuild,
-    generated_outputs_need_rebuild, leim_generated_output_paths, lisp_dirs_for_subdirs_update,
-    parse_compile_first_sources, parse_compile_main_dependencies, parse_main_first_sources,
-    parse_preloaded_lisp_sources, pipeline_paths, preloaded_characters_dependency_sources,
-    semantic_grammar_targets, update_subdirs_contents, update_subdirs_expression,
+use crate::Result;
+use crate::fresh_build::bootstrap_inputs::{self, BootstrapInputDrift};
+use crate::fresh_build::compile::makefile_parse::{
+    bytecode_needs_rebuild, bytecode_needs_rebuild_with_dependencies, compile_main_needs_rebuild,
+    compile_main_sources, parse_compile_first_sources, parse_compile_main_dependencies,
+    parse_main_first_sources, parse_preloaded_lisp_sources,
+    preloaded_characters_dependency_sources,
+};
+use crate::fresh_build::compile::{
+    compile_main_dependency_bytecode_newer, lisp_dirs_for_subdirs_update, update_subdirs_contents,
+    update_subdirs_expression,
+};
+use crate::fresh_build::generators::custom_finder::{
+    custom_dependencies_generation_job, finder_data_generation_job,
+};
+use crate::fresh_build::generators::leim::{LEIM_GENERATION_RULES, leim_generated_output_paths};
+use crate::fresh_build::generators::semantic_grammars::semantic_grammar_targets;
+use crate::fresh_build::generators::{
+    generated_file_needs_rebuild, generated_outputs_need_rebuild,
+};
+use crate::fresh_build::options::{
+    BootstrapCleanMode, FreshBuildOptions, PipelinePaths, pipeline_paths,
 };
 
 /// How many paths one stage prints before folding the rest into a count.

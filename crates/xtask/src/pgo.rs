@@ -3,7 +3,16 @@
 //! Every invocation owns a fresh persistent run directory. Preparation counters
 //! never enter training, profile contents never hide behind a reused path, and
 //! normal fingerprint/dump production precedes execution of a new editor.
-use super::{BuildProfile, FreshBuildOptions, Result};
+use crate::Result;
+use crate::fresh_build::fingerprint::uppercase_hex;
+use crate::fresh_build::options::{
+    BuildProfile, FreshBuildOptions, default_bin_dir, executable_name,
+};
+use crate::fresh_build::{initial_cargo_build_args, run_fresh_build_pipeline};
+use crate::process::{
+    cargo_program, configure_fresh_build_environment, print_command, remove_outer_cargo_env,
+    tool_program,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,13 +50,13 @@ impl TrainingMode {
 
 /// The entry decision is made before any PGO tool query or filesystem change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FreshBuildOperation {
+pub(crate) enum FreshBuildOperation {
     ExistingProduct,
     BuildProduct,
     NativePgo,
 }
 impl FreshBuildOperation {
-    pub(super) fn for_options(options: &FreshBuildOptions) -> Self {
+    pub(crate) fn for_options(options: &FreshBuildOptions) -> Self {
         if options.skip_build {
             Self::ExistingProduct
         } else if options.profile.consumes_pgo() {
@@ -136,7 +145,7 @@ impl BuildStage {
     }
     fn version_command(&self, paths: &RunPaths) -> (PathBuf, [OsString; 1], ChildEnvironment) {
         (
-            self.options.bin_dir.join(super::executable_name("neomacs")),
+            self.options.bin_dir.join(executable_name("neomacs")),
             [OsString::from("--version")],
             ChildEnvironment::version(self.role, &self.options.runtime_root, paths),
         )
@@ -190,7 +199,7 @@ impl NativeToolchain {
     fn discover() -> Result<Self> {
         let rustc = env::var_os("RUSTC")
             .map(PathBuf::from)
-            .unwrap_or_else(|| super::tool_program("rustc"));
+            .unwrap_or_else(|| tool_program("rustc"));
         let host = checked_output(&rustc, &["--print", "host-tuple"])?;
         validate_native_host(&host, env::var_os("CARGO_BUILD_TARGET").as_deref())?;
         let sysroot = PathBuf::from(checked_output(&rustc, &["--print", "sysroot"])?);
@@ -315,7 +324,7 @@ impl ChildEnvironment {
         for key in &self.remove {
             command.env_remove(key);
         }
-        super::configure_fresh_build_environment(command, &self.pairs());
+        configure_fresh_build_environment(command, &self.pairs());
     }
     fn cargo(
         flags: String,
@@ -748,7 +757,7 @@ impl VerifiedMerge {
 
 fn target_root(options: &FreshBuildOptions) -> PathBuf {
     // Existing default_bin_dir already resolves absolute/relative target roots.
-    super::default_bin_dir(&options.repo_root, &BuildProfile::ReleasePgo)
+    default_bin_dir(&options.repo_root, &BuildProfile::ReleasePgo)
         .parent()
         .unwrap_or(&options.repo_root)
         .to_path_buf()
@@ -769,7 +778,7 @@ fn identity(path: &Path) -> Result<Value> {
         }
         hash.update(&chunk[..n]);
     }
-    let digest = super::uppercase_hex(&hash.finalize()).to_ascii_lowercase();
+    let digest = uppercase_hex(&hash.finalize()).to_ascii_lowercase();
     Ok(json!({"path":path,"bytes":file.metadata()?.len(),"sha256":digest}))
 }
 fn inventory(raw: &Path) -> Result<Vec<Value>> {
@@ -831,12 +840,12 @@ fn recorded(
     let mut row = json!({"program":program,"cwd":cwd,"args":args.iter().map(|s|s.to_string_lossy()).collect::<Vec<_>>(),"set_env":environment.set.iter().map(|(k,v)|(k.to_string_lossy(),v.to_string_lossy())).collect::<BTreeMap<_,_>>(),"remove_env":environment.remove.iter().map(|s|s.to_string_lossy()).collect::<Vec<_>>(),"started":clock(),"stdout":stdout,"stderr":stderr});
     let path = root.join(format!("{label}-command.json"));
     write_json(&path, &row)?;
-    super::print_command(program.as_os_str(), args);
+    print_command(program.as_os_str(), args);
     let mut command = Command::new(program);
     command.args(args).current_dir(cwd);
     environment.apply(&mut command);
     if program.file_name() == Some(OsStr::new("cargo")) {
-        super::remove_outer_cargo_env(&mut command);
+        remove_outer_cargo_env(&mut command);
     }
     let outcome = command
         .stdout(neomacs_atomic_publish::create_diagnostic_log(&stdout)?)
@@ -981,8 +990,8 @@ fn copy_products(native: &Path, stage: &Path, products: Products) -> Result<()> 
         Products::EditorAndClient => &["neomacs", "neomacsclient"],
     };
     for name in names {
-        let from = native.join(super::executable_name(name));
-        let to = stage.join(super::executable_name(name));
+        let from = native.join(executable_name(name));
+        let to = stage.join(executable_name(name));
         if from != to {
             #[expect(
                 clippy::disallowed_methods,
@@ -1157,12 +1166,12 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
     let owner = TargetOwnership::acquire(&target)?;
     let paths = RunPaths::new(&target)?;
     let path = paths.root.join("manifest.json");
-    let mut receipt = json!({"schema":"neomacs-native-pgo-v1","status":"running","started":clock(),"source":source(&options.repo_root),"selected_profile":options.profile.as_name(),"runtime_root":options.runtime_root,"initial_cargo_args":super::initial_cargo_build_args(options).iter().map(|s|s.to_string_lossy().into_owned()).collect::<Vec<_>>(),"toolchain":toolchain,"run_root":paths.root,"preparation_raw":paths.preparation_raw,"merged_path":paths.merged,"common_rustflags":flags.0,"commands":[],"training_passes":[]});
+    let mut receipt = json!({"schema":"neomacs-native-pgo-v1","status":"running","started":clock(),"source":source(&options.repo_root),"selected_profile":options.profile.as_name(),"runtime_root":options.runtime_root,"initial_cargo_args":initial_cargo_build_args(options).iter().map(|s|s.to_string_lossy().into_owned()).collect::<Vec<_>>(),"toolchain":toolchain,"run_root":paths.root,"preparation_raw":paths.preparation_raw,"merged_path":paths.merged,"common_rustflags":flags.0,"commands":[],"training_passes":[]});
     println!("+ PGO receipt: {}", path.display());
     write_json(&path, &receipt)?;
     let outcome = (|| -> Result<()> {
         owner.validate_generation(&paths, options)?;
-        let cargo = super::cargo_program();
+        let cargo = cargo_program();
         let generation = BuildRole::Generation.stage(options, &target, &paths);
         let mut verified_merge = None;
         for role in BuildRole::iter() {
@@ -1209,7 +1218,7 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             // linker-plugin-LTO library artifacts, then only the editor links.
             // The same ordered recipe is used for generation and consumption.
             for step in NativeBuildStep::iter() {
-                let mut args = super::initial_cargo_build_args(build);
+                let mut args = initial_cargo_build_args(build);
                 args.extend([OsString::from("--target"), toolchain.host.clone().into()]);
                 args.extend(step.selection().iter().map(|value| OsString::from(*value)));
                 let row = recorded(
@@ -1228,7 +1237,7 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             }
             let native = stage.native_bin_dir(&toolchain.host);
             if matches!(role, BuildRole::Consumer) {
-                let mut args = super::initial_cargo_build_args(build);
+                let mut args = initial_cargo_build_args(build);
                 args.extend([
                     OsString::from("--target"),
                     toolchain.host.clone().into(),
@@ -1273,7 +1282,7 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             }
             receipt[format!("{label}_standard_pipeline")] = json!({"invocation":"in-process run_fresh_build_pipeline","profile":pipeline.profile.as_name(),"bin_dir":pipeline.bin_dir,"runtime_root":pipeline.runtime_root,"skip_rust_build":true,"runtime_env":runtime_envs.iter().map(|(k,v)|(k.to_string_lossy(),v.to_string_lossy())).collect::<BTreeMap<_,_>>(),"started":clock(),"status":"running"});
             write_json(&path, &receipt)?;
-            super::run_fresh_build_pipeline(&pipeline, &[], &runtime_envs)?;
+            run_fresh_build_pipeline(&pipeline, &[], &runtime_envs)?;
             receipt[format!("{label}_standard_pipeline")]["status"] = json!("complete");
             receipt[format!("{label}_standard_pipeline")]["finished"] = json!(clock());
             record_stage_version(&stage, &paths, &phase, &toolchain.host, &mut receipt, &path)?;
