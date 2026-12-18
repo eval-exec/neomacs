@@ -321,6 +321,20 @@ pub enum AuxiliaryCoverageDelivery {
     Disconnected,
 }
 
+/// What committed state a layout-engine pass publishes upon completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EnginePublishOutcome {
+    /// Non-frame preparation (e.g. mini-geometry) that neither commits a new
+    /// query seed nor updates presentation attempt statistics.
+    None,
+    /// Aborted presentation attempt: record its attempt statistics without
+    /// overwriting a newer query seed committed by an intervening nested pass.
+    StatsOnly,
+    /// Completed presentation attempt: publish both the updated query seed and
+    /// the attempt statistics.
+    SeedAndStats,
+}
+
 impl RedisplayRuntime {
     fn note_busy_refusal(&self) {
         let here = std::thread::current().id();
@@ -513,35 +527,41 @@ impl RedisplayRuntime {
     }
 
     /// Run one attempt with the engine owned by the pass stack. The authority
-    /// keeps only committed state: the published query seed and the last
-    /// completed statistics. `publish` is false for the mini-geometry
-    /// preparation, which is not a completed frame display.
+    /// keeps only committed state: the published query seed (only on
+    /// [`EnginePublishOutcome::SeedAndStats`], so an aborted outer pass never
+    /// overwrites a newer seed committed by an intervening nested pass) and the
+    /// last completed presentation statistics.
     fn with_engine_inner<R>(
         &self,
-        publish: bool,
         reentry: neovm_core::emacs_core::eval::RedisplayPassReentry,
-        run: impl FnOnce(&mut LayoutEngine) -> R,
+        run: impl FnOnce(&mut LayoutEngine) -> (R, EnginePublishOutcome),
     ) -> Option<R> {
         let mut lease = self.take_engine_with_reentry(reentry)?;
         let engine = lease.engine_mut();
-        let result = run(engine);
-        if publish {
-            let seed = engine.window_layout_query_seed();
-            *self.query_seed.borrow_mut() = seed.clone();
-            // An owner parked in a callback of a reentrant query may hold the
-            // query engine across the Baton; never borrow over it.
-            match self.reentrant_query_engine.try_borrow_mut() {
-                Ok(mut query_engine) => {
-                    if let Some(query_engine) = query_engine.as_mut() {
-                        query_engine.synchronize(seed);
-                    }
-                    // The engine has the newest seed now; a deferred resync
-                    // from an earlier parked query is no longer owed.
-                    self.reentrant_query_seed_stale.set(false);
-                }
-                Err(_) => self.reentrant_query_seed_stale.set(true),
+        let (result, publish) = run(engine);
+        match publish {
+            EnginePublishOutcome::None => {}
+            EnginePublishOutcome::StatsOnly => {
+                *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
             }
-            *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
+            EnginePublishOutcome::SeedAndStats => {
+                let seed = engine.window_layout_query_seed();
+                *self.query_seed.borrow_mut() = seed.clone();
+                // An owner parked in a callback of a reentrant query may hold the
+                // query engine across the Baton; never borrow over it.
+                match self.reentrant_query_engine.try_borrow_mut() {
+                    Ok(mut query_engine) => {
+                        if let Some(query_engine) = query_engine.as_mut() {
+                            query_engine.synchronize(seed);
+                        }
+                        // The engine has the newest seed now; a deferred resync
+                        // from an earlier parked query is no longer owed.
+                        self.reentrant_query_seed_stale.set(false);
+                    }
+                    Err(_) => self.reentrant_query_seed_stale.set(true),
+                }
+                *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
+            }
         }
         drop(lease);
         Some(result)
@@ -550,18 +570,17 @@ impl RedisplayRuntime {
     #[cfg(test)]
     fn with_engine<R>(&self, run: impl FnOnce(&mut LayoutEngine) -> R) -> Option<R> {
         self.with_engine_inner(
-            true,
             neovm_core::emacs_core::eval::RedisplayPassReentry::PrimaryOnly,
-            run,
+            |engine| (run(engine), EnginePublishOutcome::SeedAndStats),
         )
     }
 
     fn with_engine_with_reentry<R>(
         &self,
         reentry: neovm_core::emacs_core::eval::RedisplayPassReentry,
-        run: impl FnOnce(&mut LayoutEngine) -> R,
+        run: impl FnOnce(&mut LayoutEngine) -> (R, EnginePublishOutcome),
     ) -> Option<R> {
-        self.with_engine_inner(true, reentry, run)
+        self.with_engine_inner(reentry, run)
     }
 
     pub fn resolved_scroll_preview(
@@ -825,17 +844,12 @@ impl RedisplayRuntime {
         }
     }
 
-    /// The presentation engine's layout statistics for its last finished
-    /// attempt, accepted or aborted (relaid and reused rows, fast-path
-    /// classes): the same value an idle engine reports. While a pass is
-    /// InPass, this is the snapshot published when the previous attempt
-    /// finished.
+    /// The layout statistics for the last finished presentation attempt
+    /// (primary or nested, accepted or aborted), or `LayoutStats::default()`
+    /// before the first attempt. Reading the published snapshot consistently
+    /// ensures a nested presentation finished during a synchronous query is
+    /// still reported after the query releases the primary engine.
     pub fn last_layout_stats(&self) -> neomacs_layout_engine::incremental_layout::LayoutStats {
-        if let Ok(slot) = self.engine.try_borrow() {
-            if let EngineSlot::Idle(engine) = &*slot {
-                return engine.last_layout_stats().clone();
-            }
-        }
         self.last_layout_stats.borrow().clone().unwrap_or_default()
     }
 
@@ -954,7 +968,11 @@ impl RedisplayRuntime {
                         .is_some_and(|frame| {
                             engine.last_pass_generated_chrome_for(frame.selected_window)
                         });
-                (attempt, selected_chrome)
+                let publish = match &attempt {
+                    FrameLayoutAttempt::Prepared(_) => EnginePublishOutcome::SeedAndStats,
+                    FrameLayoutAttempt::Aborted => EnginePublishOutcome::StatsOnly,
+                };
+                ((attempt, selected_chrome), publish)
             })?;
 
         match attempt {
@@ -1009,8 +1027,11 @@ impl RedisplayRuntime {
                 return Self::retain_committed_minibuffer_geometry();
             }
         }
-        match self.with_engine_inner(false, reentry, |engine| {
-            engine.prepare_minibuffer_geometry(evaluator, request)
+        match self.with_engine_inner(reentry, |engine| {
+            (
+                engine.prepare_minibuffer_geometry(evaluator, request),
+                EnginePublishOutcome::None,
+            )
         }) {
             Some(result) => result,
             None => Self::retain_committed_minibuffer_geometry(),

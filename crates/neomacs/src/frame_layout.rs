@@ -1154,6 +1154,20 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                 }
                 (resized, output.last_pty_size)
             };
+            // A physical PTY resize supersedes any logical `tty_device_size`
+            // override immediately, before layout/fontification can re-enter,
+            // so a nested pass in the same resize window paints at the new PTY
+            // grid rather than reverting to the stale override until the queued
+            // `WindowResize` event runs.
+            if pty_resized && let Some(selected) = current_layout_frame_id(eval) {
+                let root_id = eval
+                    .frame_manager()
+                    .root_frame_id(selected)
+                    .unwrap_or(selected);
+                if let Some(frame) = eval.frame_manager_mut().get_mut(root_id) {
+                    frame.tty_device_size = None;
+                }
+            }
             // `tty_output` borrow is dropped before layout/fontification runs,
             // so a nested `recursive_edit_1` / `call_debugger` redisplay inside
             // `fontification-functions` can borrow and paint the terminal.

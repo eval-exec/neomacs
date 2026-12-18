@@ -235,17 +235,52 @@ pub(crate) struct FrontendSeams {
     active_transaction_pass: Option<u64>,
     /// Re-entrancy state of the frontend `redisplay_fn` callback stack.
     callback_state: RedisplayCallbackState,
-    /// Depth of active nested `recursive_edit_1` / `call_debugger` release
-    /// scopes on `nested_engine_release_owner`. Authorizes same-thread nested
+    /// Active nested `recursive_edit_1` / `call_debugger` release scopes
+    /// tracked per owner (`context_instance_id`). Authorizes same-thread nested
     /// `LayoutEngine` leasing even when the outer holder is a synchronous
-    /// layout query (`window-end`) rather than an outer redisplay callback.
-    nested_engine_release: Option<ActiveSeamOwner>,
+    /// layout query (`window-end`) rather than an outer redisplay callback,
+    /// and stays accurate even when green owners exit out of entry order.
+    nested_engine_releases: Vec<ActiveSeamOwner>,
 }
 
 impl FrontendSeams {
     fn mint_loan(&mut self) -> LoanId {
         self.last_loan += 1;
         LoanId(self.last_loan)
+    }
+
+    fn enter_nested_engine_release(&mut self, owner: u64) {
+        if let Some(entry) = self
+            .nested_engine_releases
+            .iter_mut()
+            .find(|entry| entry.owner == owner)
+        {
+            entry.depth = entry.depth.saturating_add(1);
+        } else {
+            self.nested_engine_releases
+                .push(ActiveSeamOwner { owner, depth: 1 });
+        }
+    }
+
+    fn leave_nested_engine_release(&mut self, owner: u64) {
+        if let Some(index) = self
+            .nested_engine_releases
+            .iter()
+            .position(|entry| entry.owner == owner)
+        {
+            let depth = self.nested_engine_releases[index].depth.saturating_sub(1);
+            if depth == 0 {
+                self.nested_engine_releases.swap_remove(index);
+            } else {
+                self.nested_engine_releases[index].depth = depth;
+            }
+        }
+    }
+
+    fn has_nested_engine_release(&self, owner: u64) -> bool {
+        self.nested_engine_releases
+            .iter()
+            .any(|entry| entry.owner == owner && entry.depth > 0)
     }
 }
 
@@ -639,13 +674,7 @@ impl Context {
             } => holder == owner && depth > 1,
             RedisplayCallbackState::ReleasedForNested { owner: holder, .. } => holder == owner,
         };
-        let nested_release_scope = matches!(
-            seams.nested_engine_release,
-            Some(ActiveSeamOwner {
-                owner: holder,
-                depth,
-            }) if holder == owner && depth > 0
-        );
+        let nested_release_scope = seams.has_nested_engine_release(owner);
         if nested_callback || nested_release_scope {
             RedisplayPassReentry::AllowSameThreadNested
         } else {
@@ -737,7 +766,7 @@ impl Context {
         #[must_use]
         struct NestedReleaseGuard<'a> {
             context: &'a mut Context,
-            previous: Option<ActiveSeamOwner>,
+            owner: u64,
         }
 
         impl Drop for NestedReleaseGuard<'_> {
@@ -746,30 +775,19 @@ impl Context {
                     .world_lease()
                     .frontend_seams()
                     .borrow_mut()
-                    .nested_engine_release = self.previous;
+                    .leave_nested_engine_release(self.owner);
             }
         }
 
         self.release_world_redisplay_marker();
         let owner = self.context_instance_id();
-        let previous = {
-            let mut seams = self.world_lease().frontend_seams().borrow_mut();
-            let prev = seams.nested_engine_release;
-            seams.nested_engine_release = match prev {
-                Some(ActiveSeamOwner {
-                    owner: holder,
-                    depth,
-                }) if holder == owner => Some(ActiveSeamOwner {
-                    owner,
-                    depth: depth.saturating_add(1),
-                }),
-                _ => Some(ActiveSeamOwner { owner, depth: 1 }),
-            };
-            prev
-        };
+        self.world_lease()
+            .frontend_seams()
+            .borrow_mut()
+            .enter_nested_engine_release(owner);
         let guard = NestedReleaseGuard {
             context: self,
-            previous,
+            owner,
         };
         body(guard.context)
     }
