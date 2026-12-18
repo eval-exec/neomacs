@@ -6,8 +6,9 @@
 pub use neomacs_display_protocol::{GraphicalFaceAttribute, SelectionOwner};
 pub use neovm_eval::emacs_core::eval::frame_host::{FrameIconRequest, WindowsStandardIcon};
 pub use neovm_eval::emacs_core::eval::protocol::{
-    FontOpeningSize, FrameFontSize, PositiveFontScalar, TerminalCreateRequest,
-    TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,
+    DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, PositiveFontScalar,
+    TerminalCreateRequest, TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize,
+    TerminalId,
 };
 
 pub use neovm_eval::emacs_core::eval::protocol::{

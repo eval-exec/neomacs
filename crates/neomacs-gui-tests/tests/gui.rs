@@ -232,6 +232,9 @@ mod fontset_rescale_owner_gui_oracle;
 #[path = "color_resolution_gui_oracle.rs"]
 mod color_resolution_gui_oracle;
 
+#[path = "font_listing_gui_oracle.rs"]
+mod font_listing_gui_oracle;
+
 #[path = "font_otf_spec_selection.rs"]
 mod font_otf_spec_selection;
 

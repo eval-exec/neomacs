@@ -2975,7 +2975,7 @@ fn opened_font_cache_lookup(cache: Value, key: Value) -> Option<Value> {
 
 #[doc(hidden)]
 pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize};
+    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize, NonPositivePixelSize};
     use neovm_value::display_vocab::FontEntityHandle;
 
     expect_args_range("open-font", &args, 1, 3)?;
@@ -3029,9 +3029,9 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     // GNU `Fopen_font`: NIL size forwards the entity's own size operand
     // (0 for scalable entities); an explicit integer is a pixel operand, an
     // explicit float is a point size converted through the frame resolution.
-    // Operand 0 becomes 120; a negative operand reaches the driver, which
-    // opens its smallest usable strike unless the +15 probe window cannot
-    // reach a manageable size (then the open returns nil).  The object's
+    // Operand 0 becomes 120; a negative operand reaches the native driver
+    // unchanged, and what it opens (or whether it opens at all) is the
+    // driver's decision (`FontOpeningSize::DriverChosen`).  The object's
     // `:size` keeps the operand GNU stored, which can differ from the pixel
     // size the driver actually opened.
     #[derive(Clone, Copy)]
@@ -3059,20 +3059,18 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         }
     };
 
-    let resolve_operand = |operand: i64| -> Result<Option<(FontOpeningSize, i64)>, Flow> {
+    let resolve_operand = |operand: i64| -> (FontOpeningSize, i64) {
         let operand = if operand == 0 { 120 } else { operand };
-        if operand < -15 {
-            // font_open_entity probes psize .. psize+15; none is manageable.
-            return Ok(None);
-        }
-        let opening = if operand > 0 {
-            FontOpeningSize::Pixels(
-                std::num::NonZeroU32::new(operand as u32).expect("positive operand"),
-            )
-        } else {
-            FontOpeningSize::SmallestUsable
+        let opening = match NonPositivePixelSize::new(operand) {
+            Some(size) => FontOpeningSize::DriverChosen(size),
+            None => FontOpeningSize::Pixels(
+                u32::try_from(operand)
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                    .expect("positive operand within the checked int range"),
+            ),
         };
-        Ok(Some((opening, operand)))
+        (opening, operand)
     };
 
     let mut resolved = match request {
@@ -3081,20 +3079,20 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
                 .and_then(|value| value.as_fixnum())
                 .unwrap_or(0);
             // NIL size does not take the explicit-argument 0 -> 120 rule.
-            let opening = u32::try_from(entity_size)
-                .ok()
-                .filter(|size| *size > 0)
-                .and_then(std::num::NonZeroU32::new)
-                .map(FontOpeningSize::Pixels)
-                .unwrap_or(FontOpeningSize::SmallestUsable);
+            let opening = match NonPositivePixelSize::new(entity_size) {
+                Some(size) => FontOpeningSize::DriverChosen(size),
+                None => FontOpeningSize::Pixels(
+                    u32::try_from(entity_size)
+                        .ok()
+                        .and_then(std::num::NonZeroU32::new)
+                        .unwrap_or(std::num::NonZeroU32::MAX),
+                ),
+            };
             Some((opening, entity_size))
         }
-        SizeRequest::Integer(operand) => resolve_operand(operand)?,
+        SizeRequest::Integer(operand) => Some(resolve_operand(operand)),
         SizeRequest::Float(_) => None,
     };
-    if !matches!(request, SizeRequest::Float(_)) && resolved.is_none() {
-        return Ok(Value::NIL);
-    }
 
     // GNU reuses the opened font object cached on its entity for the same
     // pixel size, so `(eq (open-font e 20) (open-font e 20))` is t. Keep the
@@ -3125,10 +3123,7 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&operand) {
             return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, args[1]]));
         }
-        resolved = resolve_operand(operand)?;
-        if resolved.is_none() {
-            return Ok(Value::NIL);
-        }
+        resolved = Some(resolve_operand(operand));
     }
     let (opening_size, reported_size) = resolved.expect("open-font operand resolved");
     let opened = eval

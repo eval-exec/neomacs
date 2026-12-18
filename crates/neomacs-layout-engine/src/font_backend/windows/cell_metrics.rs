@@ -7,10 +7,10 @@
 //! `uniscribe_open` does not replace those fields.
 
 use super::super::{
-    GdiFinalizationDecision, GdiMetricDecision, GdiPitch, GdiPixelSize, GdiRefusalReason,
-    GdiTextMetric, HdcFaceProbe, LogfontOrigin, PlatformFontMatch, PlatformFontMetadata,
-    classify_gdi_finalization, classify_gdi_metric_read, gdi_italic_from_slant,
-    gdi_pitch_from_spacing, gdi_weight_from_gnu_numeric,
+    GdiFinalizationDecision, GdiLfHeight, GdiMetricDecision, GdiPitch, GdiPixelSize,
+    GdiRefusalReason, GdiTextMetric, HdcFaceProbe, LogfontOrigin, PlatformFontMatch,
+    PlatformFontMetadata, classify_gdi_finalization, classify_gdi_metric_read,
+    gdi_italic_from_slant, gdi_pitch_from_spacing, gdi_weight_from_gnu_numeric,
 };
 use dwrote::{Font, FontFace};
 use neovm_core::face::FontWeight;
@@ -190,7 +190,7 @@ pub(super) fn resolve_gdi_authority(
     let original = font.create_font_face();
     let (mut logfont, origin) = match logfont_from_directwrite_font(font) {
         Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
-        None => match logfont_for_metadata(metadata, probe_size) {
+        None => match logfont_for_metadata(metadata, GdiLfHeight::CharacterEm(probe_size)) {
             Some(logfont) => (logfont, LogfontOrigin::MatchMetadataFallback),
             None => {
                 return GdiFaceAuthority::Refused {
@@ -270,12 +270,26 @@ pub(crate) fn read_gdi_text_metric(
     matched: &PlatformFontMatch,
     pixel_size: f32,
 ) -> Option<GdiTextMetric> {
-    read_gdi_text_metric_at_size(matched, GdiPixelSize::from_pixel_size(pixel_size))
+    read_gdi_text_metric_at_size(
+        matched,
+        GdiLfHeight::CharacterEm(GdiPixelSize::from_pixel_size(pixel_size)),
+    )
+}
+
+/// The character em GDI realizes for `matched` when GNU hands w32font a
+/// pixel size of zero or less: `lfHeight = -size` lets the font mapper pick
+/// the default height for 0 and reads a negative size as a cell height
+/// (`src/w32font.c:1072-1075`).
+pub(crate) fn gdi_driver_chosen_em(
+    matched: &PlatformFontMatch,
+    requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+) -> Option<std::num::NonZeroU32> {
+    read_gdi_text_metric_at_size(matched, GdiLfHeight::for_driver_chosen(requested))?.character_em()
 }
 
 fn read_gdi_text_metric_at_size(
     matched: &PlatformFontMatch,
-    gdi_size: GdiPixelSize,
+    gdi_size: GdiLfHeight,
 ) -> Option<GdiTextMetric> {
     let (original, mut logfont, origin, localized_aliases) =
         if let Some(font) = super::find_font(matched.family(), &matched.identity) {
@@ -304,8 +318,8 @@ fn read_gdi_text_metric_at_size(
             )
         };
     // GNU sizes the LOGFONT from the entity. Conversion fills the face name
-    // and style; the em is the requested pixel size (`src/w32font.c:1075`).
-    logfont.lfHeight = gdi_size.negated_lf_height();
+    // and style; the height is `-size` (`src/w32font.c:1075`).
+    logfont.lfHeight = gdi_size.lf_height();
     let dc = ScreenDc::primary()?;
     let created = CreatedFont::from_logfont(&logfont)?;
     let _selected_guard = SelectedFont::select(dc.get(), &created)?;
@@ -376,7 +390,10 @@ pub(crate) fn gdi_cell_metrics(
     pixel_size: f32,
 ) -> Option<crate::font::probe::FontPxMetrics> {
     let gdi_size = GdiPixelSize::from_pixel_size(pixel_size);
-    Some(read_gdi_text_metric_at_size(matched, gdi_size)?.cell(gdi_size.as_u32()))
+    Some(
+        read_gdi_text_metric_at_size(matched, GdiLfHeight::CharacterEm(gdi_size))?
+            .cell(gdi_size.as_u32()),
+    )
 }
 
 /// Primary-monitor logical pixels per inch. Tests use this to require the
@@ -392,7 +409,7 @@ pub(crate) fn screen_log_pixels_y() -> i32 {
 
 fn logfont_for_metadata(
     metadata: &PlatformFontMetadata,
-    gdi_size: GdiPixelSize,
+    gdi_size: GdiLfHeight,
 ) -> Option<LOGFONTW> {
     let family = metadata.family.trim();
     if family.is_empty() {
@@ -401,8 +418,8 @@ fn logfont_for_metadata(
     // SAFETY: LOGFONTW is a plain C struct. Every field is written below
     // before the value is passed to GDI, and zero fills the face-name tail.
     let mut logfont: LOGFONTW = unsafe { std::mem::zeroed() };
-    // Negative height is the character em, matching `logfont.lfHeight = -size`.
-    logfont.lfHeight = gdi_size.negated_lf_height();
+    // `logfont.lfHeight = -size`: negative is the character em.
+    logfont.lfHeight = gdi_size.lf_height();
     let css_weight = metadata.weight.unwrap_or(400);
     logfont.lfWeight =
         gdi_weight_from_gnu_numeric(FontWeight::from_css_weight(css_weight).gnu_numeric());
@@ -670,6 +687,7 @@ fn from_text_metric(metric: &TEXTMETRICW) -> GdiTextMetric {
         ascent: metric.tmAscent,
         descent: metric.tmDescent,
         external_leading: metric.tmExternalLeading,
+        internal_leading: metric.tmInternalLeading,
         ave_char_width: metric.tmAveCharWidth,
         max_char_width: metric.tmMaxCharWidth,
     }

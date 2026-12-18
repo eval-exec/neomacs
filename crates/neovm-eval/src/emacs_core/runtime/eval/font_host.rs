@@ -15,7 +15,9 @@
 //! host refusal is the direct body's `(error MESSAGE)`.
 
 use super::Context;
-use super::protocol::{DisplayHost, FontOpeningSize, PositiveFontScalar, SystemFontRole};
+use super::protocol::{
+    DisplayHost, FontOpeningSize, NonPositivePixelSize, PositiveFontScalar, SystemFontRole,
+};
 pub use crate::host_effect::font_host::{
     FontCoverageRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
     GraphicalFaceAttributeRepr, OtfSideRepr,
@@ -308,7 +310,7 @@ fn graphical_face_attribute_from_repr(
 
 pub fn opening_size_repr(size: FontOpeningSize) -> FontOpeningSizeRepr {
     match size {
-        FontOpeningSize::SmallestUsable => FontOpeningSizeRepr::SmallestUsable,
+        FontOpeningSize::DriverChosen(size) => FontOpeningSizeRepr::DriverChosen(size.get()),
         FontOpeningSize::Pixels(pixels) => FontOpeningSizeRepr::Pixels(pixels.get()),
         FontOpeningSize::NamedDefault { frame_fontsize } => FontOpeningSizeRepr::NamedDefault {
             frame_fontsize_bits: frame_fontsize.map(|size| size.get().to_bits()),
@@ -322,7 +324,9 @@ pub fn opening_size_repr(size: FontOpeningSize) -> FontOpeningSizeRepr {
 
 fn opening_size_from_repr(size: FontOpeningSizeRepr) -> Option<FontOpeningSize> {
     Some(match size {
-        FontOpeningSizeRepr::SmallestUsable => FontOpeningSize::SmallestUsable,
+        FontOpeningSizeRepr::DriverChosen(pixels) => {
+            FontOpeningSize::DriverChosen(NonPositivePixelSize::new(i64::from(pixels))?)
+        }
         FontOpeningSizeRepr::Pixels(pixels) => FontOpeningSize::Pixels(NonZeroU32::new(pixels)?),
         FontOpeningSizeRepr::NamedDefault {
             frame_fontsize_bits,
@@ -498,6 +502,30 @@ pub struct FontSpecMatchWire {
     width: Option<u16>,
     spacing: Option<i32>,
     postscript_name: Option<WireText>,
+    size: Option<EntityPixelSizeWire>,
+}
+
+/// `EntityPixelSize` on the encoded wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum EntityPixelSizeWire {
+    Scalable,
+    Fixed(u32),
+}
+
+impl EntityPixelSizeWire {
+    fn from_size(size: super::EntityPixelSize) -> Self {
+        match size {
+            super::EntityPixelSize::Scalable => Self::Scalable,
+            super::EntityPixelSize::Fixed(pixels) => Self::Fixed(pixels.get()),
+        }
+    }
+
+    fn into_size(self) -> Option<super::EntityPixelSize> {
+        Some(match self {
+            Self::Scalable => super::EntityPixelSize::Scalable,
+            Self::Fixed(pixels) => super::EntityPixelSize::Fixed(NonZeroU32::new(pixels)?),
+        })
+    }
 }
 
 impl FontSpecMatchWire {
@@ -514,6 +542,7 @@ impl FontSpecMatchWire {
             width: matched.width.map(|width| width.gnu_numeric()),
             spacing: matched.spacing,
             postscript_name: wire_text(&matched.postscript_name),
+            size: matched.size.map(EntityPixelSizeWire::from_size),
         }
     }
 
@@ -546,6 +575,10 @@ impl FontSpecMatchWire {
             },
             spacing: self.spacing,
             postscript_name: self.postscript_name.map(WireText::into_lisp),
+            size: match self.size {
+                Some(size) => Some(size.into_size()?),
+                None => None,
+            },
         })
     }
 }
@@ -553,7 +586,7 @@ impl FontSpecMatchWire {
 /// `FontOpeningSize` on the encoded wire (scalars as `f64::to_bits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OpeningSizeWire {
-    SmallestUsable,
+    DriverChosen(i32),
     Pixels(u32),
     NamedDefault { frame_fontsize_bits: Option<u64> },
     Points { size_bits: u64, dpi: Option<u32> },
@@ -562,7 +595,7 @@ pub enum OpeningSizeWire {
 impl OpeningSizeWire {
     fn from_size(size: FontOpeningSize) -> Self {
         match opening_size_repr(size) {
-            FontOpeningSizeRepr::SmallestUsable => Self::SmallestUsable,
+            FontOpeningSizeRepr::DriverChosen(pixels) => Self::DriverChosen(pixels),
             FontOpeningSizeRepr::Pixels(pixels) => Self::Pixels(pixels),
             FontOpeningSizeRepr::NamedDefault {
                 frame_fontsize_bits,
@@ -575,7 +608,7 @@ impl OpeningSizeWire {
 
     fn into_size(self) -> Option<FontOpeningSize> {
         opening_size_from_repr(match self {
-            Self::SmallestUsable => FontOpeningSizeRepr::SmallestUsable,
+            Self::DriverChosen(pixels) => FontOpeningSizeRepr::DriverChosen(pixels),
             Self::Pixels(pixels) => FontOpeningSizeRepr::Pixels(pixels),
             Self::NamedDefault {
                 frame_fontsize_bits,
@@ -662,6 +695,7 @@ impl EntityMetricsRequestWire {
 /// `ResolvedFontEntityMetrics` on the encoded wire.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EntityMetricsWire {
+    driver_pixel_size: DriverPixelSizeWire,
     pixel_size: u32,
     height: i32,
     ascent: i32,
@@ -677,6 +711,7 @@ impl EntityMetricsWire {
     fn from_metrics(metrics: &super::ResolvedFontEntityMetrics) -> Self {
         let probe = &metrics.metrics;
         Self {
+            driver_pixel_size: DriverPixelSizeWire::from_size(metrics.driver_pixel_size),
             pixel_size: probe.pixel_size,
             height: probe.height,
             ascent: probe.ascent,
@@ -692,9 +727,9 @@ impl EntityMetricsWire {
         }
     }
 
-    /// The metrics on the requesting owner.
-    pub fn into_metrics(self) -> super::ResolvedFontEntityMetrics {
-        super::ResolvedFontEntityMetrics {
+    /// The metrics on the requesting owner; `None` for a damaged payload.
+    pub fn into_metrics(self) -> Option<super::ResolvedFontEntityMetrics> {
+        Some(super::ResolvedFontEntityMetrics {
             metrics: super::FontPxProbeResult {
                 pixel_size: self.pixel_size,
                 height: self.height,
@@ -708,7 +743,33 @@ impl EntityMetricsWire {
             capability: self
                 .capability
                 .map(|(gsub, gpos)| super::FontOtfCapability { gsub, gpos }),
+            driver_pixel_size: self.driver_pixel_size.into_size()?,
+        })
+    }
+}
+
+/// `DriverPixelSize` on the encoded wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum DriverPixelSizeWire {
+    Opened(u32),
+    AsRequested(i32),
+}
+
+impl DriverPixelSizeWire {
+    fn from_size(size: super::DriverPixelSize) -> Self {
+        match size {
+            super::DriverPixelSize::Opened(pixels) => Self::Opened(pixels.get()),
+            super::DriverPixelSize::AsRequested(requested) => Self::AsRequested(requested.get()),
         }
+    }
+
+    fn into_size(self) -> Option<super::DriverPixelSize> {
+        Some(match self {
+            Self::Opened(pixels) => super::DriverPixelSize::Opened(NonZeroU32::new(pixels)?),
+            Self::AsRequested(requested) => super::DriverPixelSize::AsRequested(
+                NonPositivePixelSize::new(i64::from(requested))?,
+            ),
+        })
     }
 }
 
@@ -1105,6 +1166,7 @@ impl FrameFontMatchWire {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OpenedEntityWire {
     font: OpenedFontWire,
+    driver_pixel_size: DriverPixelSizeWire,
     reported_size: i64,
     spacing: Option<i32>,
 }
@@ -1113,6 +1175,7 @@ impl OpenedEntityWire {
     fn from_opened(opened: &super::OpenedFontEntity) -> Self {
         Self {
             font: OpenedFontWire::from_opened(&opened.font),
+            driver_pixel_size: DriverPixelSizeWire::from_size(opened.driver_pixel_size),
             reported_size: opened.reported_size,
             spacing: opened.spacing,
         }
@@ -1122,6 +1185,7 @@ impl OpenedEntityWire {
     pub fn into_opened(self) -> Option<super::OpenedFontEntity> {
         Some(super::OpenedFontEntity {
             font: self.font.into_opened()?,
+            driver_pixel_size: self.driver_pixel_size.into_size()?,
             reported_size: self.reported_size,
             spacing: self.spacing,
         })
@@ -1270,7 +1334,6 @@ impl FontListRequestWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ListedFontWire {
     font: FontSpecMatchWire,
-    pixel_size: Option<u32>,
     average_width: Option<i32>,
 }
 
@@ -1278,7 +1341,6 @@ impl ListedFontWire {
     fn from_listed(listed: &super::ListedFontEntity) -> Self {
         Self {
             font: FontSpecMatchWire::from_match(&listed.font),
-            pixel_size: listed.pixel_size,
             average_width: listed.average_width,
         }
     }
@@ -1296,7 +1358,6 @@ impl ListedFontsWire {
             .map(|wire| {
                 Some(super::ListedFontEntity {
                     font: wire.font.into_match()?,
-                    pixel_size: wire.pixel_size,
                     average_width: wire.average_width,
                 })
             })

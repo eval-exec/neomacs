@@ -269,6 +269,18 @@ impl FontBackend for CoreTextBackend {
         super::CharlessDiscovery::NamedFamilies
     }
 
+    fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> super::DriverChosenOpen {
+        match core_text_calls::driver_chosen_point_size(&matched.identity, requested) {
+            Some(size) => super::DriverChosenOpen::NativeSize(size),
+            // `macfont_open` returns nil when CoreText opens nothing.
+            None => super::DriverChosenOpen::Unopenable,
+        }
+    }
+
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         if let FontCandidateScope::Family(family) = &query.scope
             && query.charset_ranges.is_empty()

@@ -100,6 +100,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         }
         Ok(Some(
             neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics {
+                driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(13),
                 metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
                     pixel_size: 13,
                     height: 16,
@@ -247,8 +248,8 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
                     width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
                     spacing: Some(100),
                     postscript_name: None,
+                    size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
                 },
-                pixel_size: Some(0),
                 average_width: Some(0),
             };
             if let Some(filter) = filter.as_mut()
@@ -285,6 +286,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         };
         Ok(Some(neovm_eval::emacs_core::eval::OpenedFontEntity {
             font: neo_mono_opened(pixels),
+            driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(pixels),
             reported_size: request.reported_size.unwrap_or(i64::from(pixels)),
             spacing: Some(100),
         }))
@@ -358,6 +360,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
             spacing: Some(100),
             postscript_name: Some(LispString::new("NeoMono-Bold".to_owned(), false)),
+            size: None,
         }))
     }
 }

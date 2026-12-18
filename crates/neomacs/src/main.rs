@@ -185,8 +185,9 @@ use neomacs_display_runtime::{
 };
 use neomacs_layout_engine::font::metrics::{FontMetricsService, SelectedFontInfo};
 use neomacs_layout_engine::font::sizing::{
-    FontSizing, FrameFontScalePolicy, ResolvedFrameFontScale, resolve_frame_font_scale,
+    FontSizing, FrameFontScalePolicy, OpeningPx, ResolvedFrameFontScale, resolve_frame_font_scale,
 };
+use neomacs_layout_engine::font_backend::{DriverChosenOpen, QueryOpening};
 use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
 #[cfg(feature = "video")]
 use neomacs_video_model::{InitialPlayback, LoopMode, VideoSource};
@@ -1380,19 +1381,10 @@ fn font_listing_pixel_size(
     sizing: FontSizing,
     size: neovm_core::emacs_core::eval::FontOpeningSize,
 ) -> u32 {
-    use neovm_core::emacs_core::eval::FontOpeningSize;
-    match size {
-        FontOpeningSize::SmallestUsable => 0,
-        FontOpeningSize::Points { size, dpi } => {
-            neomacs_layout_engine::font::sizing::points_to_layout_pixels(
-                size.get() as f32,
-                dpi.map(|dpi| dpi.get() as f32)
-                    .unwrap_or_else(|| sizing.layout_dpi().trunc()),
-            ) as u32
-        }
-        size @ FontOpeningSize::Pixels(_) | size @ FontOpeningSize::NamedDefault { .. } => {
-            sizing.font_opening_size_px(size).get()
-        }
+    match sizing.font_opening_size(size) {
+        OpeningPx::Exact(pixels) => pixels.get(),
+        // GNU `font_list_entities` treats pixel size 0 as no size constraint.
+        OpeningPx::DriverChosen(_) => 0,
     }
 }
 
@@ -1427,6 +1419,22 @@ fn core_font_entity_metadata_match(
             .postscript_name
             .as_deref()
             .map(LispString::from_utf8),
+        size: entity_pixel_size(metadata.size),
+    }
+}
+
+/// GNU `FONT_SIZE_INDEX` for a listed face, once discovery has classified it.
+fn entity_pixel_size(
+    size: neomacs_layout_engine::font_backend::PlatformFontSize,
+) -> Option<neovm_core::emacs_core::eval::EntityPixelSize> {
+    use neomacs_layout_engine::font_backend::PlatformFontSize;
+    use neovm_core::emacs_core::eval::EntityPixelSize;
+    match size {
+        PlatformFontSize::Scalable => Some(EntityPixelSize::Scalable),
+        PlatformFontSize::Fixed { device_ppem_26_6 } => {
+            std::num::NonZeroU32::new(device_ppem_26_6 >> 6).map(EntityPixelSize::Fixed)
+        }
+        PlatformFontSize::Unknown => None,
     }
 }
 
@@ -1456,11 +1464,6 @@ fn core_listed_font_entity_preview(
             entity.driver,
             None,
         ),
-        pixel_size: match size {
-            PlatformFontSize::Scalable => Some(0),
-            PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
-            PlatformFontSize::Unknown => None,
-        },
         average_width: (size == PlatformFontSize::Scalable).then_some(0),
     }
 }
@@ -1499,11 +1502,6 @@ fn core_visit_listed_font_entities(
             &mut |entity| {
                 let size = entity.matched.metadata.size;
                 result.push(neovm_core::emacs_core::eval::ListedFontEntity {
-                    pixel_size: match size {
-                        PlatformFontSize::Scalable => Some(0),
-                        PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
-                        PlatformFontSize::Unknown => None,
-                    },
                     average_width: (size == PlatformFontSize::Scalable).then_some(0),
                     font: core_font_entity_match(catalog, entity),
                 });
@@ -3442,13 +3440,6 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(service) = self.font_metrics.as_ref() else {
             return Ok(Vec::new());
         };
-        // Other native adapters retain their preexisting empty listing path.
-        // This change verifies Linux Fontconfig enumeration only.
-        if service.font_backend_kind()
-            != neomacs_display_protocol::font::FontBackendKind::Fontconfig
-        {
-            return Ok(Vec::new());
-        }
         core_visit_listed_font_entities(
             service,
             &mut self.font_entities,
@@ -3522,7 +3513,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         size: neovm_core::emacs_core::eval::FontOpeningSize,
     ) -> Result<Option<u32>, String> {
-        Ok(Some(self.font_sizing.font_opening_size_px(size).get()))
+        Ok(Some(match self.font_sizing.font_opening_size(size) {
+            OpeningPx::Exact(pixels) => pixels.get(),
+            // GNU `font_pixel_size` returns POINT_TO_PIXEL's 0 unchanged.
+            OpeningPx::DriverChosen(_) => 0,
+        }))
     }
 
     fn probe_font_px_metrics(
@@ -3552,7 +3547,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(matched) = self.font_entities.get(handle).cloned() else {
             return Ok(None);
         };
-        let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let opening = self.font_sizing.font_opening_size(request.size);
+        let Some(opening) = self
+            .synchronized_font_metrics()
+            .query_opening(&matched, opening)
+        else {
+            return Ok(None);
+        };
+        let pixel_size = opening.render.get();
         let reported_size = request.reported_size.unwrap_or(i64::from(pixel_size));
         let Some(selected) = self
             .synchronized_font_metrics()
@@ -3560,6 +3562,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         else {
             return Ok(None);
         };
+        let driver_pixel_size = opening.reported_for_strike(selected.metrics.pixel_size);
         let capability = selected
             .resolved
             .identity
@@ -3572,6 +3575,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             });
         Ok(Some(neovm_core::emacs_core::eval::OpenedFontEntity {
             font: core_opened_font_from_selection(selected, |_, _| capability.clone()),
+            driver_pixel_size,
             reported_size,
             spacing: matched.metadata.spacing,
         }))
@@ -3585,28 +3589,39 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         request: FontEntityMetricsRequest,
     ) -> Result<Option<ResolvedFontEntityMetrics>, String> {
-        let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let opening = self.font_sizing.font_opening_size(request.size);
         let fallback_weight = request.weight.map(|weight| weight.css_weight());
         if let Some(matched) = request
             .handle
             .and_then(|handle| self.font_entities.get(handle).cloned())
-            && let Some(metrics) = self
-                .synchronized_font_metrics()
-                .open_platform_entity_metrics(&matched, pixel_size, fallback_weight)
         {
-            let file = matched.file_path().map(LispString::from_utf8);
-            let capability = match &matched.asset {
-                neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
-                    .font_otf_capability(file.path(), file.face_index())
-                    .ok()
-                    .flatten(),
-                asset => font_otf_capability_for_asset(asset),
+            let Some(query_opening) = self
+                .synchronized_font_metrics()
+                .query_opening(&matched, opening)
+            else {
+                return Ok(None);
             };
-            return Ok(Some(ResolvedFontEntityMetrics {
-                metrics: core_font_px_metrics(metrics),
-                file,
-                capability,
-            }));
+            // A handle whose exact face cannot be opened falls back to the
+            // query below, as before.
+            if let Some(metrics) = self
+                .synchronized_font_metrics()
+                .open_platform_entity_metrics(&matched, query_opening.render.get(), fallback_weight)
+            {
+                let file = matched.file_path().map(LispString::from_utf8);
+                let capability = match &matched.asset {
+                    neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                        .font_otf_capability(file.path(), file.face_index())
+                        .ok()
+                        .flatten(),
+                    asset => font_otf_capability_for_asset(asset),
+                };
+                return Ok(Some(ResolvedFontEntityMetrics {
+                    driver_pixel_size: query_opening.reported_for_strike(metrics.pixel_size),
+                    metrics: core_font_px_metrics(metrics),
+                    file,
+                    capability,
+                }));
+            }
         }
 
         let family = request
@@ -3635,9 +3650,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             query = query.with_width(width);
         }
 
-        if let Some(opened) = self
+        let resolved_size = self
             .synchronized_font_metrics()
-            .open_font_entity(&query, pixel_size)
+            .resolve_font_entity(&query)
+            .map(|entity| {
+                self.synchronized_font_metrics()
+                    .query_opening(&entity.matched, opening)
+            });
+        if let Some(Some(query_opening)) = resolved_size
+            && let Some(opened) = self
+                .synchronized_font_metrics()
+                .open_font_entity(&query, query_opening.render.get())
         {
             let file = opened.entity.matched.file_path().map(LispString::from_utf8);
             let capability = match &opened.entity.matched.asset {
@@ -3648,6 +3671,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 asset => font_otf_capability_for_asset(asset),
             };
             return Ok(Some(ResolvedFontEntityMetrics {
+                driver_pixel_size: query_opening.reported_for_strike(opened.metrics.pixel_size),
                 metrics: core_font_px_metrics(opened.metrics),
                 file,
                 capability,
@@ -3660,15 +3684,27 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(file) = request.file.as_ref().and_then(LispString::as_utf8_str) else {
             return Ok(None);
         };
+        // A bare file has no native driver to choose a size, so GNU's generic
+        // `font_open_entity` retry rule decides.
+        let file_opening = match opening {
+            OpeningPx::Exact(pixels) => Some(QueryOpening::exact(pixels)),
+            OpeningPx::DriverChosen(requested) => {
+                QueryOpening::driver_chosen(DriverChosenOpen::retry_to_first_usable(requested))
+            }
+        };
+        let Some(file_opening) = file_opening else {
+            return Ok(None);
+        };
         let Some(metrics) = self.synchronized_font_metrics().probe_file_entity_metrics(
             file,
-            pixel_size,
+            file_opening.render.get(),
             fallback_weight,
         ) else {
             return Ok(None);
         };
         let capability = self.font_otf_capability(file, 0).ok().flatten();
         Ok(Some(ResolvedFontEntityMetrics {
+            driver_pixel_size: file_opening.reported_for_strike(metrics.pixel_size),
             metrics: core_font_px_metrics(metrics),
             file: request.file,
             capability,

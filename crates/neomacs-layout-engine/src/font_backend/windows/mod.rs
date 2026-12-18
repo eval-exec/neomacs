@@ -215,6 +215,20 @@ impl FontBackend for DirectWriteBackend {
         open_font_face_for_match(matched).and_then(|face| font_design_metrics(&face))
     }
 
+    /// GNU w32font opens `lfHeight = -size` and still reports the request as
+    /// `font->pixel_size` (`src/w32font.c:1072-1142`).
+    fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> super::DriverChosenOpen {
+        match cell_metrics::gdi_driver_chosen_em(matched, requested) {
+            Some(render) => super::DriverChosenOpen::ReportsRequest { render, requested },
+            // `w32font_open_internal` returns 0 when GDI creates no font.
+            None => super::DriverChosenOpen::Unopenable,
+        }
+    }
+
     fn cell_metrics(
         &self,
         matched: &PlatformFontMatch,

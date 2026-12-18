@@ -461,6 +461,15 @@ impl FontResolver {
         self.backend.kind()
     }
 
+    /// The native driver's answer to a pixel size of zero or less.
+    pub(crate) fn open_driver_chosen(
+        &self,
+        matched: &PlatformFontMatch,
+        requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+    ) -> crate::font_backend::DriverChosenOpen {
+        self.backend.open_driver_chosen(matched, requested)
+    }
+
     pub(crate) fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
         self.backend.poll_catalog_change()
     }

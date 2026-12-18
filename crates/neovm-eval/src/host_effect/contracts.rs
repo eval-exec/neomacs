@@ -992,10 +992,16 @@ pub enum FontHostRequest {
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontOpeningSizeRepr {
-    SmallestUsable,
+    /// A non-positive pixel size for the native driver to interpret.
+    DriverChosen(i32),
     Pixels(u32),
-    NamedDefault { frame_fontsize_bits: Option<u64> },
-    Points { size_bits: u64, dpi: Option<u32> },
+    NamedDefault {
+        frame_fontsize_bits: Option<u64>,
+    },
+    Points {
+        size_bits: u64,
+        dpi: Option<u32>,
+    },
 }
 
 /// The host's answer to a [`FontHostRequest`].
