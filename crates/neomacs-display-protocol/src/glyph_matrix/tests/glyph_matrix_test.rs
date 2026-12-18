@@ -3475,6 +3475,25 @@ fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
         crate::ScrollInputPolicy::ns(0.5, false)
     );
 
+    // If a legacy flat snapshot contains both non-default X11 and non-default
+    // NS fields, disambiguate by target host without adding a mixed variant to
+    // `PlatformScrollPolicy`.
+    let mut legacy_both = serde_json::to_value(&state).unwrap();
+    legacy_both["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 0.5,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_both: super::FrameDisplayState = serde_json::from_value(legacy_both).unwrap();
+    let expected_both = if cfg!(target_os = "macos") {
+        crate::ScrollInputPolicy::ns(0.5, true)
+    } else if cfg!(target_os = "windows") {
+        crate::ScrollInputPolicy::generic()
+    } else {
+        crate::ScrollInputPolicy::x11(0.25)
+    };
+    assert_eq!(restored_both.scroll_input_policy, expected_both);
+
     // Missing scroll_input_policy field defaults to Generic.
     let mut json = serde_json::to_value(&state).unwrap();
     json.as_object_mut().unwrap().remove("scroll_input_policy");
