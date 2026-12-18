@@ -26,7 +26,7 @@ pub(super) fn apply(
     window: &dyn Window,
     policy: WindowChromePolicy,
     appearance: NativeWindowAppearance,
-    color: Color,
+    color: Option<Color>,
 ) -> Result<(), ChromeError> {
     let support = std::cfg_select! {
         target_os = "macos" => { NativeChromeSupport::AppKit }

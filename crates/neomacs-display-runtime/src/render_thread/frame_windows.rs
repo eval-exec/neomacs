@@ -743,13 +743,22 @@ impl GuiFrameNativeWindowState {
         let right = to_logical(insets.right);
         let bottom = to_logical(insets.bottom);
         #[cfg(target_os = "macos")]
-        let tool_bar_height = {
-            let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
-                self.window.as_ref(),
-                self.chrome.decorations_enabled,
-                Some(top.saturating_sub(bottom)),
-            );
-            tb_h.min(top.saturating_sub(bottom))
+        let (top, tool_bar_height) = {
+            if top == 0 && self.chrome.decorations_enabled && self.window.fullscreen().is_none() {
+                let (title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    true,
+                    None,
+                );
+                (title_h.saturating_add(tb_h), tb_h)
+            } else {
+                let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    self.chrome.decorations_enabled,
+                    Some(top.saturating_sub(bottom)),
+                );
+                (top, tb_h.min(top.saturating_sub(bottom)))
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let tool_bar_height = 0;
@@ -2456,15 +2465,19 @@ impl GuiFrameWindowState {
             return None;
         };
         let previous_size = native.content_size();
-        if let Some(frame) = self.render.compositor.current_frame.as_ref() {
-            native.window_chrome.synchronize(
-                native.window.as_ref(),
-                native.chrome.decorations_enabled,
-                native.chrome.transparent_titlebar,
-                native.chrome.appearance,
-                frame.background,
-            );
-        }
+        let background = self
+            .render
+            .compositor
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.background);
+        native.window_chrome.synchronize(
+            native.window.as_ref(),
+            native.chrome.decorations_enabled,
+            native.chrome.transparent_titlebar,
+            native.chrome.appearance,
+            background,
+        );
         native.refresh_content_geometry();
         self.render.set_surface_state(native.surface_state());
         let size = native.content_size();
@@ -3562,6 +3575,14 @@ impl GuiFrameWindowManager {
             window.synchronize_window_chrome_and_publish(comms, target_fid);
             return true;
         }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().appearance = appearance;
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
         let mut found = false;
         for pending in self
             .pending_creates
@@ -3584,6 +3605,14 @@ impl GuiFrameWindowManager {
             window.chrome_mut().transparent_titlebar = Some(transparent);
             let target_fid = window.render.emacs_frame_id;
             window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
             return true;
         }
         let mut found = false;
@@ -3899,6 +3928,13 @@ impl GuiFrameWindowManager {
                                 &mut native.macos_tool_bar,
                             );
                         }
+                        native.window_chrome.synchronize(
+                            native.window.as_ref(),
+                            native.chrome.decorations_enabled,
+                            native.chrome.transparent_titlebar,
+                            native.chrome.appearance,
+                            None,
+                        );
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);

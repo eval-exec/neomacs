@@ -48,7 +48,7 @@ pub(super) fn apply(
     window: &dyn Window,
     policy: WindowChromePolicy,
     appearance: NativeWindowAppearance,
-    color: Color,
+    color: Option<Color>,
 ) -> Result<(), ChromeError> {
     let _main_thread = MainThreadMarker::new().ok_or(ChromeError::Unavailable)?;
     let handle = window
@@ -84,22 +84,24 @@ pub(super) fn apply(
             NativeTitlebarStyle::FrameBackground | NativeTitlebarStyle::Overlay
         )
     ));
-    // A full-size GPU surface paints its own background. An opaque native
-    // fill behind it would double-composite translucent editor backgrounds.
-    let native_color = match policy {
-        WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground) => {
-            let srgb = color.linear_to_srgb();
-            NSColor::colorWithSRGBRed_green_blue_alpha(
-                srgb.r as _,
-                srgb.g as _,
-                srgb.b as _,
-                srgb.a as _,
-            )
-        }
-        _ => NSColor::clearColor(),
-    };
-    native.setOpaque(color.a >= 1.0);
-    native.setBackgroundColor(Some(&native_color));
+    if let Some(color) = color {
+        // A full-size GPU surface paints its own background. An opaque native
+        // fill behind it would double-composite translucent editor backgrounds.
+        let native_color = match policy {
+            WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground) => {
+                let srgb = color.linear_to_srgb();
+                NSColor::colorWithSRGBRed_green_blue_alpha(
+                    srgb.r as _,
+                    srgb.g as _,
+                    srgb.b as _,
+                    srgb.a as _,
+                )
+            }
+            _ => NSColor::clearColor(),
+        };
+        native.setOpaque(color.a >= 1.0);
+        native.setBackgroundColor(Some(&native_color));
+    }
     Ok(())
 }
 

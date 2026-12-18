@@ -164,9 +164,11 @@ pub(crate) fn native_window_appearance_from_value(
     value: Value,
     symbol_mode: neovm_value::tagged::SymbolMode,
 ) -> neomacs_display_protocol::NativeWindowAppearance {
-    match value.as_symbol_name(symbol_mode) {
-        Some("dark") => neomacs_display_protocol::NativeWindowAppearance::Dark,
-        Some("light") => neomacs_display_protocol::NativeWindowAppearance::Light,
+    let dark = neovm_value::intern::intern("dark");
+    let light = neovm_value::intern::intern("light");
+    match value.as_symbol_id(symbol_mode) {
+        Some(id) if id == dark => neomacs_display_protocol::NativeWindowAppearance::Dark,
+        Some(id) if id == light => neomacs_display_protocol::NativeWindowAppearance::Light,
         _ => neomacs_display_protocol::NativeWindowAppearance::System,
     }
 }
@@ -180,17 +182,12 @@ pub(crate) fn sync_gui_frame_ns_chrome(
     frame: FrameId,
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    let (appearance, transparent) = match eval.frame_manager().get(frame) {
+    let appearance = match eval.frame_manager().get(frame) {
         Some(f)
             if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
         {
-            let appearance = f
-                .known_parameter(FrameParam::NsAppearance)
-                .map(|val| native_window_appearance_from_value(val, symbol_mode));
-            let transparent = f
-                .known_parameter(FrameParam::NsTransparentTitlebar)
-                .map(|val| val.is_truthy());
-            (appearance, transparent)
+            f.known_parameter(FrameParam::NsAppearance)
+                .map(|val| native_window_appearance_from_value(val, symbol_mode))
         }
         _ => return Ok(Value::NIL),
     };
@@ -202,6 +199,17 @@ pub(crate) fn sync_gui_frame_ns_chrome(
             },
         )?;
     }
+    // Re-read after the routed appearance host call in case another Lisp
+    // thread updated `ns-transparent-titlebar` or deleted/reparented the frame.
+    let transparent = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsTransparentTitlebar)
+                .map(|val| val.is_truthy())
+        }
+        _ => return Ok(Value::NIL),
+    };
     if let Some(transparent) = transparent {
         eval.frame_host(
             neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
@@ -4678,6 +4686,24 @@ mod ns_appearance_tests {
         );
         assert_eq!(
             native_window_appearance_from_value(Value::fixnum(1), mode),
+            NativeWindowAppearance::System
+        );
+        // Uninterned symbols must NOT match `dark` or `light` (GNU uses EQ).
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let eval_mode = eval.symbol_mode();
+        let uninterned_dark = eval
+            .eval_str(r#"(make-symbol "dark")"#)
+            .expect("make-symbol dark");
+        let uninterned_light = eval
+            .eval_str(r#"(make-symbol "light")"#)
+            .expect("make-symbol light");
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_dark, eval_mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_light, eval_mode),
             NativeWindowAppearance::System
         );
     }

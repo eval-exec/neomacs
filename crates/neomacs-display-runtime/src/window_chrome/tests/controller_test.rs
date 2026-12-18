@@ -9,9 +9,9 @@ fn native_background_is_restored_after_an_external_style_reset() {
     let desired = NativeAppearance {
         policy: WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground),
         appearance: NativeWindowAppearance::System,
-        background: Color::rgb(1.0, 0.0, 1.0),
+        background: Some(Color::rgb(1.0, 0.0, 1.0)),
     };
-    let mut native_background = Color::BLACK;
+    let mut native_background = Some(Color::BLACK);
     chrome
         .apply(desired, |appearance| {
             native_background = appearance.background;
@@ -20,7 +20,7 @@ fn native_background_is_restored_after_an_external_style_reset() {
         .unwrap();
     assert_eq!(native_background, desired.background);
     // Simulate AppKit/winit replacing the native background during a style change.
-    native_background = Color::BLACK;
+    native_background = Some(Color::BLACK);
     chrome.invalidate();
     chrome
         .apply(desired, |appearance| {
@@ -36,7 +36,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
     let desired = NativeAppearance {
         policy: WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
         appearance: NativeWindowAppearance::System,
-        background: Color::rgb(1.0, 0.0, 1.0),
+        background: Some(Color::rgb(1.0, 0.0, 1.0)),
     };
     let mut primary = WindowChromeController::default();
     let mut secondary = WindowChromeController::default();
@@ -44,7 +44,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
         primary.apply(desired, |_| Err("native unavailable")),
         Err("native unavailable")
     );
-    let mut primary_color = Color::BLACK;
+    let mut primary_color = Some(Color::BLACK);
     primary
         .apply(desired, |appearance| {
             primary_color = appearance.background;
@@ -57,7 +57,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
             panic!("unchanged native state must not be reapplied")
         })
         .unwrap_or_else(|_: ()| unreachable!());
-    let mut secondary_color = Color::BLACK;
+    let mut secondary_color = Some(Color::BLACK);
     secondary
         .apply(desired, |appearance| {
             secondary_color = appearance.background;
@@ -69,7 +69,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
         "another window must receive its own initial appearance"
     );
     let changed = NativeAppearance {
-        background: Color::WHITE,
+        background: Some(Color::WHITE),
         ..desired
     };
     primary
@@ -78,7 +78,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert_eq!(primary_color, Color::WHITE);
+    assert_eq!(primary_color, Some(Color::WHITE));
     assert_eq!(secondary_color, desired.background);
 }
 
@@ -86,10 +86,12 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
 fn appearance_and_titlebar_policy_changes_reapply_native_state() {
     let mut chrome = WindowChromeController::default();
     let mut applied = Vec::new();
+    let initial_policy = WindowChromeController::policy(true, None);
+    let opaque_policy = WindowChromeController::policy(true, Some(false));
     let initial = NativeAppearance {
-        policy: WindowChromeController::policy(true, None),
+        policy: initial_policy,
         appearance: NativeWindowAppearance::System,
-        background: Color::BLACK,
+        background: None,
     };
     chrome
         .apply(initial, |state| {
@@ -121,7 +123,7 @@ fn appearance_and_titlebar_policy_changes_reapply_native_state() {
         .unwrap();
 
     let opaque = NativeAppearance {
-        policy: WindowChromeController::policy(true, Some(false)),
+        policy: opaque_policy,
         ..light
     };
     chrome
@@ -131,28 +133,15 @@ fn appearance_and_titlebar_policy_changes_reapply_native_state() {
         })
         .unwrap();
 
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        applied,
-        vec![
-            (
-                WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
-                NativeWindowAppearance::System,
-            ),
-            (
-                WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
-                NativeWindowAppearance::Dark,
-            ),
-            (
-                WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
-                NativeWindowAppearance::Light,
-            ),
-            (
-                WindowChromePolicy::Native(NativeTitlebarStyle::System),
-                NativeWindowAppearance::Light,
-            ),
-        ]
-    );
+    let mut expected = vec![
+        (initial_policy, NativeWindowAppearance::System),
+        (initial_policy, NativeWindowAppearance::Dark),
+        (initial_policy, NativeWindowAppearance::Light),
+    ];
+    if opaque_policy != initial_policy {
+        expected.push((opaque_policy, NativeWindowAppearance::Light));
+    }
+    assert_eq!(applied, expected);
 }
 
 #[test]

@@ -14,7 +14,7 @@ pub(crate) struct WindowChromeController {
 pub(super) struct NativeAppearance {
     pub policy: WindowChromePolicy,
     pub appearance: NativeWindowAppearance,
-    pub background: Color,
+    pub background: Option<Color>,
 }
 
 impl WindowChromeController {
@@ -58,7 +58,7 @@ impl WindowChromeController {
         decorated: bool,
         transparent_titlebar: Option<bool>,
         appearance: NativeWindowAppearance,
-        background: Color,
+        background: Option<Color>,
     ) {
         let desired = NativeAppearance {
             policy: Self::policy(decorated, transparent_titlebar),
