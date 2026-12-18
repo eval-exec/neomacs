@@ -1,25 +1,161 @@
-//! Input-distance policy paired with the viewport that will consume it.
+//! Input-distance and momentum policy paired with the viewport that consumes it.
+//!
+//! GNU Emacs's backend scroll variables belong to distinct configure-time
+//! surfaces: `x-scroll-event-delta-factor` (`src/xterm.c:22802`) applies only
+//! to X11/XI2 continuous scroll increments, whereas
+//! `ns-scroll-event-delta-factor` (`src/nsterm.m:7911-7915`) and
+//! `ns-use-mwheel-momentum` (`src/nsterm.m:7803-7821`) apply only to the
+//! macOS/AppKit NS backend.
+//!
+//! Modeling the active backend policy as a tagged enum ([`PlatformScrollPolicy`])
+//! makes cross-platform leakage unrepresentable: an X11 or Generic viewport
+//! cannot carry or apply NS scroll scaling or momentum suppression even if a
+//! shared user init file sets `ns-*` variables.
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct ScrollInputPolicy {
-    /// GNU's `x-scroll-event-delta-factor`, applied only to normalized XI2
-    /// units. Native pixel input from other platforms is already a distance.
-    pub x11_delta_factor: f64,
-    /// GNU's `ns-scroll-event-delta-factor` (`src/nsterm.m:7911-7915`),
-    /// applied to native pixel scroll deltas.
-    pub ns_delta_factor: f64,
-    /// GNU's `ns-use-mwheel-momentum` (`src/nsterm.m:7803-7821`). When false,
-    /// momentum-phase scroll events (`ScrollSource::Momentum`) are suppressed.
-    pub ns_use_mwheel_momentum: bool,
+const fn default_delta_factor() -> f64 {
+    1.0
 }
 
-impl Default for ScrollInputPolicy {
-    fn default() -> Self {
+const fn default_use_mwheel_momentum() -> bool {
+    true
+}
+
+/// Backend-specific scroll scaling and momentum rules for one published frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "platform", rename_all = "snake_case")]
+pub enum PlatformScrollPolicy {
+    /// Non-X11, non-NS graphical backend (Wayland / Windows / headless): native
+    /// deltas pass through unscaled and unmodified.
+    #[default]
+    Generic,
+    /// X11/XI2 backend (`src/xterm.c:22802`): `x-scroll-event-delta-factor`
+    /// scales normalized XI2 continuous scroll increments.
+    X11 {
+        #[serde(default = "default_delta_factor")]
+        delta_factor: f64,
+    },
+    /// macOS/NS backend (`src/nsterm.m:7803-7821, 7911-7915`):
+    /// `ns-scroll-event-delta-factor` scales native pixel deltas, and
+    /// `ns-use-mwheel-momentum` controls whether OS momentum-phase events are
+    /// forwarded or replaced by a single `touch-end` event for Lisp momentum
+    /// (`pixel-scroll-precision-mode`).
+    Ns {
+        #[serde(default = "default_delta_factor")]
+        delta_factor: f64,
+        #[serde(default = "default_use_mwheel_momentum")]
+        use_mwheel_momentum: bool,
+    },
+}
+
+/// Scroll-input policy published with a frame snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct ScrollInputPolicy {
+    /// Active platform-specific scroll policy.
+    pub platform: PlatformScrollPolicy,
+}
+
+impl ScrollInputPolicy {
+    /// Construct a policy for a generic (Wayland/Windows/headless) backend.
+    #[must_use]
+    pub const fn generic() -> Self {
         Self {
-            x11_delta_factor: 1.0,
-            ns_delta_factor: 1.0,
-            ns_use_mwheel_momentum: true,
+            platform: PlatformScrollPolicy::Generic,
+        }
+    }
+
+    /// Construct an X11/XI2 scroll policy with `x-scroll-event-delta-factor`.
+    #[must_use]
+    pub const fn x11(delta_factor: f64) -> Self {
+        Self {
+            platform: PlatformScrollPolicy::X11 { delta_factor },
+        }
+    }
+
+    /// Construct a macOS/NS scroll policy with `ns-scroll-event-delta-factor`
+    /// and `ns-use-mwheel-momentum`.
+    #[must_use]
+    pub const fn ns(delta_factor: f64, use_mwheel_momentum: bool) -> Self {
+        Self {
+            platform: PlatformScrollPolicy::Ns {
+                delta_factor,
+                use_mwheel_momentum,
+            },
+        }
+    }
+
+    /// Scale factor for X11/XI2 continuous scroll deltas (`1.0` on non-X11).
+    #[must_use]
+    pub const fn x11_delta_factor(self) -> f64 {
+        match self.platform {
+            PlatformScrollPolicy::X11 { delta_factor } => delta_factor,
+            PlatformScrollPolicy::Generic | PlatformScrollPolicy::Ns { .. } => 1.0,
+        }
+    }
+
+    /// Scale factor for NS pixel scroll deltas (`1.0` on non-NS).
+    #[must_use]
+    pub const fn ns_pixel_delta_factor(self) -> f64 {
+        match self.platform {
+            PlatformScrollPolicy::Ns { delta_factor, .. } => delta_factor,
+            PlatformScrollPolicy::Generic | PlatformScrollPolicy::X11 { .. } => 1.0,
+        }
+    }
+
+    /// Whether OS momentum-phase wheel events should be suppressed and replaced
+    /// by a single `touch-end` event (GNU `nsterm.m:7803-7821`, NS-only).
+    #[must_use]
+    pub const fn suppresses_momentum_as_touch_end(self) -> bool {
+        matches!(
+            self.platform,
+            PlatformScrollPolicy::Ns {
+                use_mwheel_momentum: false,
+                ..
+            }
+        )
+    }
+}
+
+/// Wire compatibility helper allowing both the tagged `platform` form and
+/// pre-enum flat JSON snapshots (`{ x11_delta_factor, ... }`) to deserialize.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ScrollInputPolicyWire {
+    Tagged {
+        platform: PlatformScrollPolicy,
+    },
+    Legacy {
+        #[serde(default = "default_delta_factor")]
+        x11_delta_factor: f64,
+        #[serde(default)]
+        ns_delta_factor: Option<f64>,
+        #[serde(default)]
+        ns_use_mwheel_momentum: Option<bool>,
+    },
+}
+
+impl<'de> serde::Deserialize<'de> for ScrollInputPolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match ScrollInputPolicyWire::deserialize(deserializer)? {
+            ScrollInputPolicyWire::Tagged { platform } => Ok(Self { platform }),
+            ScrollInputPolicyWire::Legacy {
+                x11_delta_factor,
+                ns_delta_factor,
+                ns_use_mwheel_momentum,
+            } => {
+                if ns_delta_factor.is_some() || ns_use_mwheel_momentum.is_some() {
+                    Ok(Self::ns(
+                        ns_delta_factor.unwrap_or(1.0),
+                        ns_use_mwheel_momentum.unwrap_or(true),
+                    ))
+                } else if x11_delta_factor != 1.0 {
+                    Ok(Self::x11(x11_delta_factor))
+                } else {
+                    Ok(Self::generic())
+                }
+            }
         }
     }
 }

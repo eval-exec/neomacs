@@ -1517,6 +1517,12 @@ pub enum InputEvent {
         modifiers: Modifiers,
         target_frame_id: u64,
     },
+    /// End of a touch / trackpad scroll gesture (GNU `TOUCH_END_EVENT`).
+    TouchEnd {
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+    },
     /// A display dependency changed and evaluator layout must be republished.
     LayoutInvalidated,
     /// Renderer image-cache lifecycle changed for a stable image identity.
@@ -2299,6 +2305,7 @@ impl InputEvent {
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
             | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -2425,6 +2432,9 @@ impl InputEvent {
             | Self::Pinch {
                 target_frame_id, ..
             }
+            | Self::TouchEnd {
+                target_frame_id, ..
+            }
             | Self::FileDrop {
                 target_frame_id, ..
             } => {
@@ -2548,6 +2558,7 @@ impl InputEvent {
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
             | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -7205,6 +7216,19 @@ impl crate::emacs_core::eval::Context {
                     Value::make_float(scale),
                     Value::make_float(angle),
                 ]);
+                self.command_loop.store_kbd_macro_event(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::TouchEnd {
+                x,
+                y,
+                target_frame_id,
+            } => {
+                self.forget_last_mouse_glyph();
+                let position = Self::make_mouse_position(x, y, target_frame_id, self);
+                // GNU keyboard.c:6865-6879 (`case TOUCH_END_EVENT:`):
+                // `(touch-end POSITION)` with no modifiers and `event-kind` nil.
+                let event = Value::list(vec![Value::from_sym_id(intern("touch-end")), position]);
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }

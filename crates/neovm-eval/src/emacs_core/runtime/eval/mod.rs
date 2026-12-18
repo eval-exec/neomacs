@@ -8875,6 +8875,45 @@ impl Context {
             _ => Value::NIL,
         }
     }
+    /// Snapshot the active GNU platform scroll-input policy for the viewport.
+    ///
+    /// Reads only the variables that belong to the evaluator's reference
+    /// [`crate::platform_surface::PlatformSurface`] so NS-only variables
+    /// (`ns-scroll-event-delta-factor`, `ns-use-mwheel-momentum`) never leak
+    /// onto X11/Wayland/Windows and X11's `x-scroll-event-delta-factor` never
+    /// leaks onto NS/Windows.
+    pub fn scroll_input_policy(&self) -> neomacs_display_protocol::ScrollInputPolicy {
+        use crate::platform_surface::{PlatformSurface, platform_surface};
+        use neomacs_display_protocol::ScrollInputPolicy;
+        use neovm_value::intern::WellKnown;
+
+        match platform_surface() {
+            PlatformSurface::X11 => {
+                // xterm.c reads Vx_scroll_event_delta_factor from the C global
+                // in the event path (xterm.c:22802); a live `let` is visible.
+                let factor = self
+                    .builtin_var_value(WellKnown::XScrollEventDeltaFactor.id())
+                    .and_then(|value| value.as_number_f64())
+                    .filter(|factor| factor.is_finite())
+                    .unwrap_or(1.0);
+                ScrollInputPolicy::x11(factor)
+            }
+            PlatformSurface::Ns => {
+                // nsterm.m reads Vns_scroll_event_delta_factor (nsterm.m:7911-7915)
+                // and ns_use_mwheel_momentum (nsterm.m:7803-7821) in the event path.
+                let factor = self
+                    .builtin_var_value_by_name("ns-scroll-event-delta-factor")
+                    .and_then(|value| value.as_number_f64())
+                    .filter(|factor| factor.is_finite())
+                    .unwrap_or(1.0);
+                let use_mwheel_momentum = self
+                    .builtin_var_value_by_name("ns-use-mwheel-momentum")
+                    .is_none_or(|value| value.is_truthy());
+                ScrollInputPolicy::ns(factor, use_mwheel_momentum)
+            }
+            PlatformSurface::W32 => ScrollInputPolicy::generic(),
+        }
+    }
 }
 
 #[doc(hidden)]
