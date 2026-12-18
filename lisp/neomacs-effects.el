@@ -10,13 +10,15 @@
 ;; an option with `setopt' or through \\[customize] is the whole interface.
 ;; (`setq' stores the value but does not push it to the renderer.)
 ;;
-;; Animation defaults: window and child-frame animations are off, buffer,
-;; scroll and cursor-size transitions are off, and the decorative gallery is
-;; off.  Cursor motion and the cursor color cycle stay on, and cursor blink
-;; follows GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
+;; Animation defaults: window animations and buffer transitions are on.
+;; The window close slot stays off.  Child-frame animations, scroll and
+;; cursor-size transitions, and the decorative gallery are off.  Cursor
+;; motion and the cursor color cycle stay on, and cursor blink follows
+;; GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
 ;; global minor mode that allows every Neomacs-only animation and decorative
 ;; effect.  It ships on.  Turn it off and none of them are allowed.  Each
-;; slot master is a minor mode plus an `-enabled' option.  Both ship nil.
+;; slot master is a minor mode plus an `-enabled' option.  The window
+;; master ships t.  The child-frame master ships nil.
 ;;
 ;; The properties themselves are defined in Rust and published by
 ;; `neomacs-effect-schema', which reports each property's kind, its bounds and,
@@ -52,9 +54,8 @@ where their shared edge is, and a one-pixel gap on a moving seam is far more
 visible than the motion itself.
 
 `neomacs-window-animations-mode' and `neomacs-window-animations-enabled'
-ship nil, so a stock configuration gets instant layout changes.  Turn the
-mode on, or set the option to t, to use the four slots at their own
-defaults."
+ship t, so open, resize, and movement run.  The close slot stays off.
+Set the option to nil, or turn the mode off, for an instant layout."
   :group 'neomacs
   :prefix "neomacs-window-")
 
@@ -378,12 +379,12 @@ does it."
 
 ;;;; Global controls
 
-(defcustom neomacs-window-animations-enabled nil
+(defcustom neomacs-window-animations-enabled t
   "Whether window-layout animations run.
 
-When nil, the default, a layout change is instant and the offscreen texture
-ring is not kept.  When t, the four slots run at their own defaults: open,
-resize and movement on, close off.
+When t, the default, the four slots run at their own defaults: open,
+resize and movement on, close off.  When nil, a layout change is instant
+and the offscreen texture ring is not kept.
 
 `neomacs-window-animations-mode' toggles this.  `setq' stores the value but
 does not push it to the renderer.  Use the mode command, `setopt', or
@@ -410,12 +411,12 @@ slots still need the previous picture."
 (define-minor-mode neomacs-window-animations-mode
   "Animate window layout changes.
 
-When on, the four window slots run at their own defaults.  When off, the
-default, layout changes are instant.
+When on, the default, open, resize, and movement run.  The close slot
+stays off.  When off, layout changes are instant.
 
 The boolean is `neomacs-window-animations-enabled'."
   :global t
-  :init-value nil
+  :init-value t
   :lighter nil
   :variable neomacs-window-animations-enabled
   (neomacs-effects--set 'window-animations :enabled
@@ -647,8 +648,9 @@ between characters of different widths."
 
 ;;;; Content transitions
 
-(defcustom neomacs-buffer-transition-enabled nil
+(defcustom neomacs-buffer-transition-enabled t
   "Whether switching the buffer shown in a window is animated.
+When t, the default, the switch uses `neomacs-buffer-transition-effect'.
 When nil the new buffer is drawn on the next frame."
   :type 'boolean
   :group 'neomacs-transitions

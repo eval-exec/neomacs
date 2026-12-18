@@ -21,9 +21,10 @@ profile, and `behavior` lists cursor/window animation policy.  With no scope it
 returns the complete `VisualConfig` registry.  `neomacs-effect-get` and
 `neomacs-effect-schema` remain available for inspection.
 
-Animation behavior has one option per property.  The example below opts into
-the animations that are off by default; cursor motion and the cursor color
-cycle are already on and are tuned in place:
+Animation behavior has one option per property.  Window layout animation and
+buffer switches already default on.  The example tunes those and opts into
+the families that still ship off.  Cursor motion and the cursor color cycle
+are already on and are tuned in place:
 
 ```elisp
 (setopt neomacs-window-animations-enabled t
@@ -65,10 +66,10 @@ sampled values to 0.05–20.
 
 ## Defaults
 
-Only cursor motion, cursor blink and the cursor color cycle animate by
-default.  Window and child-frame animations, buffer and scroll transitions,
-cursor-size transitions and the decorative gallery all start off, so an
-ordinary configuration gets GNU's instant layout changes.  Cursor blink
+Cursor motion, cursor blink, the cursor color cycle, window layout
+animation, and buffer switches animate by default.  The window close slot
+stays off.  Child-frame animations, scroll transitions, cursor-size
+transitions, and the decorative gallery start off.  Cursor blink
 follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
 `neomacs-cursor-blink-enabled` directly overrides that mirror until
 `blink-cursor-mode` or `blink-cursor-interval` next changes.

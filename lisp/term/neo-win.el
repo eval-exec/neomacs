@@ -301,12 +301,21 @@ is lost."
   ;; the render thread and suppress the Emacs-side blink timer.
   (neomacs--setup-cursor-blink)
 
-  ;; Republish in case the defcustom's :set ran before the renderer could
-  ;; accept it.  t matches the renderer's default.
+  ;; Republish in case a defcustom's :set ran before the renderer could
+  ;; accept it.  These match the renderer's stock snapshot, and a value set
+  ;; from the init file replaces that snapshot once the display can take it.
   (when (and (boundp 'neomacs-visual-effects-mode)
              (fboundp 'neomacs-effects--set))
     (neomacs-effects--set 'visual-effects :enabled
                           (default-value 'neomacs-visual-effects-mode)))
+  (when (and (boundp 'neomacs-window-animations-enabled)
+             (fboundp 'neomacs-effects--set))
+    (neomacs-effects--set 'window-animations :enabled
+                          (default-value 'neomacs-window-animations-enabled)))
+  (when (and (boundp 'neomacs-buffer-transition-enabled)
+             (fboundp 'neomacs-effects--set))
+    (neomacs-effects--set 'buffer-transition :enabled
+                          (default-value 'neomacs-buffer-transition-enabled)))
 
   ;; Enable pixel-precise scrolling for smooth touchpad support while
   ;; preserving `make-cursor-line-fully-visible' (GNU default t) so

@@ -304,12 +304,15 @@ fn buffer_transition_is_the_canonical_transition_configuration() {
 }
 
 #[test]
-fn dormant_transition_defaults_match_lisp() {
-    // lisp/neomacs-effects.el: `neomacs-buffer-transition-effect' is
-    // `crossfade', and `neomacs-cursor-size-transition-duration' is 0.1s.
-    // Both ship disabled; the values apply once the user enables them.
+fn transition_defaults_match_lisp() {
+    // lisp/neomacs-effects.el: buffer switches ship on as `crossfade'.
+    // Scroll and cursor-size transitions stay off. The cursor-size duration
+    // is 0.1s and applies once that option is enabled.
     let config = VisualConfig::default();
+    assert!(config.buffer_transition.enabled);
     assert_eq!(config.buffer_transition.effect, TransitionEffect::Crossfade);
+    assert!(!config.scroll_transition.enabled);
+    assert!(!config.cursor_size_transition.enabled);
     assert_eq!(
         config.cursor_size_transition.duration,
         Duration::from_millis(100)
@@ -2808,14 +2811,15 @@ fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
 }
 
 #[test]
-fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
+fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
     use crate::motion_spec::MotionSpec;
 
     let config = VisualConfig::default();
 
-    // The exceptions: cursor motion, the cursor color cycle, and GNU's own
-    // cursor blink (which follows `blink-cursor-mode' rather than an effect
-    // default). Decorative and layout animations all ship off.
+    // Cursor motion, the cursor color cycle, and GNU's own cursor blink
+    // (which follows `blink-cursor-mode') stay on. Window layout animation
+    // and buffer switches ship on. Child frames, scroll, cursor-size, and
+    // the decorative gallery stay off.
     assert!(
         config.visual_effects.enabled,
         "neomacs-visual-effects-mode ships on"
@@ -2830,15 +2834,18 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
         "the cursor color cycle stays on"
     );
     assert!(
-        !config.window_animations.enabled,
-        "window animations ship disabled through the master switch"
+        config.window_animations.enabled,
+        "window animations ship on"
     );
     assert!(
         !config.child_frame_animations.enabled,
         "child-frame animations ship disabled through the master switch"
     );
     assert!(!config.cursor_size_transition.enabled);
-    assert!(!config.buffer_transition.enabled);
+    assert!(
+        config.buffer_transition.enabled,
+        "buffer transitions ship on"
+    );
     assert!(!config.scroll_transition.enabled);
     assert!(
         !config
@@ -2848,17 +2855,13 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
     );
 
     // The flags above are only the control plane; assert the motion the
-    // renderer actually receives. The four window and four child-frame slots
-    // must all resolve to Instant even though their per-slot defaults are
-    // preserved for the day the master is set.
+    // renderer actually receives. Open, resize, and movement run. Close
+    // stays off. The four child-frame slots stay instant because their
+    // master ships disabled.
     for (label, motion) in [
         (
             "window-open",
             config.window_open.motion(config.window_animations),
-        ),
-        (
-            "window-close",
-            config.window_close.motion(config.window_animations),
         ),
         (
             "window-resize",
@@ -2868,6 +2871,15 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
             "window-movement",
             config.window_movement.motion(config.window_animations),
         ),
+    ] {
+        assert_ne!(motion, MotionSpec::Instant, "{label} ships animated");
+    }
+    assert_eq!(
+        config.window_close.motion(config.window_animations),
+        MotionSpec::Instant,
+        "window-close stays off"
+    );
+    for (label, motion) in [
         (
             "child-frame-open",
             config

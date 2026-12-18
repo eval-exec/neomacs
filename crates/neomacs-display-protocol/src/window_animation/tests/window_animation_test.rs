@@ -2,9 +2,8 @@ use super::*;
 use crate::motion_spec::MotionSpec;
 
 fn globals() -> WindowAnimationsConfig {
-    // The curve tests are about a slot's own behaviour; the product master
-    // ships disabled, so opt it back in here rather than letting the default
-    // hide every tween and spring under `MotionSpec::Instant`.
+    // The curve tests are about a slot's own behaviour. Pin the master on so
+    // they do not depend on the product default.
     WindowAnimationsConfig {
         enabled: true,
         slowdown: 1.0,
@@ -12,20 +11,29 @@ fn globals() -> WindowAnimationsConfig {
 }
 
 #[test]
-fn the_window_animation_master_ships_off() {
+fn the_window_animation_master_ships_on() {
     let defaults = WindowAnimationsConfig::default();
-    assert!(!defaults.enabled, "window animations are opt-in");
-    for (label, motion) in [
-        ("window-open", default_window_open().motion(defaults)),
-        ("window-close", default_window_close().motion(defaults)),
-        ("window-resize", default_window_resize().motion(defaults)),
-        (
-            "window-movement",
-            default_window_movement().motion(defaults),
-        ),
-    ] {
-        assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
-    }
+    assert!(defaults.enabled, "window animations ship on");
+    assert_ne!(
+        default_window_open().motion(defaults),
+        MotionSpec::Instant,
+        "window-open runs"
+    );
+    assert_eq!(
+        default_window_close().motion(defaults),
+        MotionSpec::Instant,
+        "window-close stays off"
+    );
+    assert_ne!(
+        default_window_resize().motion(defaults),
+        MotionSpec::Instant,
+        "window-resize runs"
+    );
+    assert_ne!(
+        default_window_movement().motion(defaults),
+        MotionSpec::Instant,
+        "window-movement runs"
+    );
 }
 
 #[test]

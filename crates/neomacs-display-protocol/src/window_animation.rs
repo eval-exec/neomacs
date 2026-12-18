@@ -212,10 +212,10 @@ pub(crate) const MAX_SLOWDOWN: f32 = 20.0;
 
 /// Global controls over every slot, matching niri's `animations { }` block.
 ///
-/// The master ships **disabled**: pane motion is opt-in, so an ordinary
-/// configuration gets instant layout changes. Setting `enabled` (or
-/// `neomacs-window-animations-enabled` from Lisp) runs the four window
-/// slots at their own defaults.
+/// The master ships **enabled**, matching
+/// `neomacs-window-animations-enabled`. Open, resize, and movement run at
+/// their own defaults. Close stays off. Setting `enabled` to false makes
+/// every slot instant and drops the offscreen texture ring.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowAnimationsConfig {
     /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
@@ -227,7 +227,7 @@ pub struct WindowAnimationsConfig {
 impl Default for WindowAnimationsConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             slowdown: 1.0,
         }
     }
@@ -235,8 +235,8 @@ impl Default for WindowAnimationsConfig {
 
 /// Opening a window: niri's `window-open`, 150ms ease-out-expo.
 ///
-/// The master switch ships disabled, so this slot's settings are dormant
-/// until the user sets `WindowAnimationsConfig::enabled`.
+/// The master ships enabled, so this slot runs unless
+/// `WindowAnimationsConfig::enabled` is turned off.
 #[must_use]
 pub fn default_window_open() -> WindowAnimation {
     WindowAnimation::easing(150, TransitionEasing::EaseOutExpo)
