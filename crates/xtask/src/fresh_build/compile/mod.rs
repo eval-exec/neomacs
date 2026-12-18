@@ -345,6 +345,47 @@ pub(crate) fn compile_main_failure_summary(errors: &[String]) -> String {
     )
 }
 
+/// Whether `run_preloaded_lisp_byte_compile` has any preloaded `.el` (or
+/// `characters.el` Unicode dependency) that needs byte-compilation.
+pub(crate) fn preloaded_lisp_needs_compile(
+    options: &FreshBuildOptions,
+    paths: &PipelinePaths,
+    bytecode_plan: &BytecodePlan,
+) -> Result<bool> {
+    if options.no_byte_compile {
+        return Ok(false);
+    }
+    if options.dry_run
+        || bytecode_plan
+            .invalidates(crate::fresh_build::bootstrap_inputs::InvalidationDomain::Bytecode)
+        || bytecode_plan.has_forced_preloaded()
+    {
+        return Ok(true);
+    }
+    let all_sources =
+        parse_preloaded_lisp_sources(&paths.lisp_root.join("loadup.el"), &paths.lisp_root)?;
+    let characters_source = paths.lisp_root.join("international/characters.el");
+    let unicode_deps = preloaded_characters_dependency_sources(&paths.lisp_root);
+    if all_sources.contains(&characters_source)
+        && unicode_deps
+            .iter()
+            .any(|source| bytecode_needs_rebuild(source))
+    {
+        return Ok(true);
+    }
+    for source in &all_sources {
+        let needs = if source == &characters_source {
+            bytecode_needs_rebuild_with_dependencies(source, &unicode_deps)
+        } else {
+            bytecode_needs_rebuild(source)
+        };
+        if needs {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn run_preloaded_lisp_byte_compile(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,

@@ -385,3 +385,200 @@ fn fingerprint_patch_survives_a_plain_cargo_build_only_in_place() {
         "cargo re-links the unpatched artifact over a rename-replaced path"
     );
 }
+
+fn write_fake_fingerprint_binary(path: &Path, payload: &[u8]) {
+    let mut contents = payload.to_vec();
+    contents.extend_from_slice(FINGERPRINT_MAGIC_START);
+    contents.extend_from_slice(FINGERPRINT_PLACEHOLDER);
+    contents.extend_from_slice(FINGERPRINT_MAGIC_END);
+    contents.extend_from_slice(b"tail");
+    fs::write(path, contents).unwrap();
+}
+
+#[test]
+fn patch_primary_executable_and_role_sync_reuse_unchanged_binaries() {
+    let fixture = test_temp_dir();
+    let bin_dir = fixture.join("target/debug");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let options = FreshBuildOptions::parse_with_env(
+        fixture.path().to_path_buf(),
+        ["--profile", "dev", "--bin-dir", bin_dir.to_str().unwrap()]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let paths = pipeline_paths(&options);
+    write_fake_fingerprint_binary(&paths.final_bin, b"binary-v1");
+
+    // First run patches in place and copies both role executables.
+    let first = patch_primary_executable_fingerprint(&options, &paths).unwrap();
+    assert!(first.state.was_mutated());
+    let fp1 = first.state.fingerprint().unwrap();
+    let sync1 = copy_executable_role_images(&options, &paths, &first).unwrap();
+    assert_eq!(sync1.temacs, RoleImageSyncOutcome::Copied);
+    assert_eq!(sync1.bootstrap, RoleImageSyncOutcome::Copied);
+
+    let mtime_after_first = fs::metadata(&paths.final_bin).unwrap().modified().unwrap();
+
+    // Second run sees AlreadyCurrent (no write, mtime preserved) and reuses both role images.
+    let second = patch_primary_executable_fingerprint(&options, &paths).unwrap();
+    assert_eq!(
+        second.state,
+        FingerprintPatchState::AlreadyCurrent { fingerprint: fp1 }
+    );
+    assert!(!second.state.was_mutated());
+    assert_eq!(
+        fs::metadata(&paths.final_bin).unwrap().modified().unwrap(),
+        mtime_after_first,
+        "AlreadyCurrent must not touch final_bin mtime"
+    );
+    let sync2 = copy_executable_role_images(&options, &paths, &second).unwrap();
+    assert_eq!(sync2.temacs, RoleImageSyncOutcome::AlreadyCurrent);
+    assert_eq!(sync2.bootstrap, RoleImageSyncOutcome::AlreadyCurrent);
+
+    // Replacing a role image with a hard link to final_bin must be rejected and broken.
+    #[cfg(unix)]
+    {
+        fs::remove_file(&paths.temacs).unwrap();
+        fs::hard_link(&paths.final_bin, &paths.temacs).unwrap();
+        let sync3 = copy_executable_role_images(&options, &paths, &second).unwrap();
+        assert_eq!(sync3.temacs, RoleImageSyncOutcome::Copied);
+        assert_eq!(sync3.bootstrap, RoleImageSyncOutcome::AlreadyCurrent);
+    }
+
+    // Rebuilding final_bin with new bytes triggers a fresh patch and role copies.
+    write_fake_fingerprint_binary(&paths.final_bin, b"binary-v2-changed");
+    let third = patch_primary_executable_fingerprint(&options, &paths).unwrap();
+    assert!(third.state.was_mutated());
+    assert_ne!(third.state.fingerprint().unwrap(), fp1);
+    let sync4 = copy_executable_role_images(&options, &paths, &third).unwrap();
+    assert_eq!(sync4.temacs, RoleImageSyncOutcome::Copied);
+    assert_eq!(sync4.bootstrap, RoleImageSyncOutcome::Copied);
+}
+
+#[test]
+fn pdump_plan_skips_unused_bootstrap_and_reuses_current_final_pdump() {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+    write_fake_fingerprint_binary(&paths.final_bin, b"neomacs-bin");
+    let patched = patch_primary_executable_fingerprint(&options, &paths).unwrap();
+    copy_executable_role_images(&options, &paths, &patched).unwrap();
+    let fp = patched.state.fingerprint().unwrap();
+
+    fs::write(lisp.join("subdirs.el"), ";; subdirs\n").unwrap();
+    fs::write(lisp.join("loaddefs.el"), ";; loaddefs\n").unwrap();
+    fs::write(lisp.join("theme-loaddefs.el"), ";; theme\n").unwrap();
+
+    let clean_plan = BytecodePlan::scoped_for_test(InvalidationSet::EMPTY);
+
+    // 1. With zero bootstrap consumers, pbootstrap is skipped even when no
+    //    bootstrap pdump exists (GNU src/Makefile.in:951 order-only rule).
+    let no_work = BootstrapConsumerWork::default();
+    assert_eq!(
+        plan_bootstrap_pdump(&options, &paths, &patched, &clean_plan, &no_work, &[]).unwrap(),
+        DumpDecision::SkipUnusedBootstrap
+    );
+
+    // 2. When a bootstrap consumer DOES need bootstrap-neomacs, a missing
+    //    bootstrap pdump triggers Rebuild; creating a fresh matching pair
+    //    switches it to ReuseExisting.
+    let mut with_work = BootstrapConsumerWork::default();
+    with_work.loaddefs_needed = true;
+    assert!(matches!(
+        plan_bootstrap_pdump(&options, &paths, &patched, &clean_plan, &with_work, &[]).unwrap(),
+        DumpDecision::Rebuild(DumpRebuildReason::MissingPdump(_))
+    ));
+    let (boot_fp, boot_can) = pdump_paths(&options.bin_dir, "bootstrap-neomacs", &fp);
+    write_file_newer_than(&boot_fp, "boot-pdump", &paths.bootstrap);
+    #[cfg(unix)]
+    fs::hard_link(&boot_fp, &boot_can).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(&boot_fp, &boot_can).unwrap();
+    assert_eq!(
+        plan_bootstrap_pdump(&options, &paths, &patched, &clean_plan, &with_work, &[]).unwrap(),
+        DumpDecision::ReuseExisting {
+            pdump_path: boot_fp
+        }
+    );
+
+    // 3. Final pdump: missing -> Rebuild; fresh matching pair -> ReuseExisting.
+    assert!(matches!(
+        plan_final_pdump(&options, &paths, &patched, &clean_plan, &[]).unwrap(),
+        DumpDecision::Rebuild(DumpRebuildReason::MissingPdump(_))
+    ));
+    let (final_fp, final_can) = pdump_paths(&options.bin_dir, "neomacs", &fp);
+    write_file_newer_than(&final_fp, "final-pdump", &paths.final_bin);
+    #[cfg(unix)]
+    fs::hard_link(&final_fp, &final_can).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(&final_fp, &final_can).unwrap();
+    assert_eq!(
+        plan_final_pdump(&options, &paths, &patched, &clean_plan, &[]).unwrap(),
+        DumpDecision::ReuseExisting {
+            pdump_path: final_fp.clone()
+        }
+    );
+
+    // 4. Updating loadup.el makes final pdump stale -> Rebuild(InputNewerThanPdump).
+    write_file_newer_than(&lisp.join("loadup.el"), ";; updated loadup\n", &final_fp);
+    assert!(matches!(
+        plan_final_pdump(&options, &paths, &patched, &clean_plan, &[]).unwrap(),
+        DumpDecision::Rebuild(DumpRebuildReason::InputNewerThanPdump(_))
+    ));
+
+    // 5. Invalidating Bytecode or passing custom runtime_envs forces Rebuild.
+    let bytecode_plan =
+        BytecodePlan::scoped_for_test(InvalidationSet::singleton(InvalidationDomain::Bytecode));
+    assert!(matches!(
+        plan_final_pdump(&options, &paths, &patched, &bytecode_plan, &[]).unwrap(),
+        DumpDecision::Rebuild(DumpRebuildReason::DomainInvalidated(_))
+    ));
+    assert!(matches!(
+        plan_final_pdump(
+            &options,
+            &paths,
+            &patched,
+            &clean_plan,
+            &[(OsString::from("K"), OsString::from("V"))],
+        )
+        .unwrap(),
+        DumpDecision::Rebuild(DumpRebuildReason::CustomRuntimeEnv)
+    ));
+    let _ = root;
+}
+
+#[test]
+fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
+    use bootstrap_inputs::InvalidationSet;
+
+    let (_root, lisp, _options, paths) = bootstrap_escalation_fixture();
+    let loaddefs_gen = lisp.join("emacs-lisp/loaddefs-gen.el");
+    fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
+    fs::write(&loaddefs_gen, ";; gen\n").unwrap();
+    fs::write(lisp.join("leaf.el"), "(defun leaf-a () 1)\n").unwrap();
+
+    let loaddefs_el = lisp.join("loaddefs.el");
+    let theme_loaddefs_el = lisp.join("theme-loaddefs.el");
+    write_file_newer_than(&loaddefs_el, ";; loaddefs\n", &lisp.join("leaf.el"));
+    write_file_newer_than(&theme_loaddefs_el, ";; theme\n", &loaddefs_el);
+    // Write stamp strictly newer than all lisp dirs so prior fixture writes do
+    // not look like post-build directory changes.
+    let stamp_path = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
+    write_file_newer_than(&stamp_path, "stamp\n", &theme_loaddefs_el);
+
+    let dirs = loaddefs_dirs(&lisp).unwrap();
+    let clean_plan = BytecodePlan::scoped_for_test(InvalidationSet::EMPTY);
+    assert!(
+        !loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        "up-to-date tree must skip loaddefs-generate--emacs-batch"
+    );
+
+    // Editing any non-generated .el file newer than loaddefs.el triggers a scan.
+    write_file_newer_than(&lisp.join("leaf.el"), "(defun leaf-a () 2)\n", &loaddefs_el);
+    assert!(
+        loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        "edited .el newer than loaddefs.el must trigger loaddefs scan"
+    );
+}

@@ -28,7 +28,7 @@ pub(crate) use fresh_build::production_capabilities::{
 };
 #[cfg(test)]
 pub(crate) use fresh_build::{
-    bootstrap_inputs, fingerprint::*, options::*, plan::*, rebuild_check, *,
+    bootstrap_inputs, fingerprint::*, options::*, pdump_plan::*, plan::*, rebuild_check, *,
 };
 #[cfg(test)]
 pub(crate) use info_manuals::InfoSelection;

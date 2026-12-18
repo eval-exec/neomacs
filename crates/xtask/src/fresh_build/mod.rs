@@ -5,6 +5,7 @@ pub(crate) mod compile;
 pub(crate) mod fingerprint;
 pub(crate) mod generators;
 pub(crate) mod options;
+pub(crate) mod pdump_plan;
 pub(crate) mod plan;
 pub(crate) mod production_capabilities;
 pub(crate) mod rebuild_check;
@@ -15,9 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::Result;
-use crate::fresh_build::compile::makefile_parse::{
-    compile_first_args_for_source, compile_first_needs_rebuild, parse_compile_first_sources,
-};
+use crate::fresh_build::compile::makefile_parse::compile_first_args_for_source;
 use crate::fresh_build::compile::{
     run_compile_main, run_preloaded_lisp_byte_compile, run_update_subdirs,
 };
@@ -35,6 +34,9 @@ use crate::fresh_build::generators::unidata::run_unidata_lisp_generation;
 use crate::fresh_build::generators::{UnchangedSourceMtimes, remove_file_if_exists};
 use crate::fresh_build::options::{
     AotPreloadMode, FreshBuildOptions, PipelinePaths, RequestedCargoFeature, pipeline_paths,
+};
+use crate::fresh_build::pdump_plan::{
+    BootstrapConsumerWork, DumpDecision, plan_bootstrap_pdump, plan_final_pdump,
 };
 use crate::fresh_build::plan::{
     apply_bootstrap_clean_sweep, finalize_fresh_build_stamp, info_selection,
@@ -99,6 +101,14 @@ pub(crate) fn run_fresh_build_pipeline(
     let paths = pipeline_paths(options);
     ensure_runtime_inputs(&paths)?;
 
+    // GNU src/Makefile.in makes temacs depend on the generated charset
+    // translation tables plus the AWK-generated Unicode helpers needed by
+    // early loadup.  Running them BEFORE `cargo build` ensures those files
+    // already exist with final bytes before `neovm-core/build.rs` starts, so
+    // `build.rs` sees them as Unchanged and does not self-dirty `neovm-core`
+    // on the very next incremental build.
+    run_early_international_generation(options, &paths)?;
+
     if !options.skip_build {
         let cargo_args = initial_cargo_build_args(options);
         let cargo_envs = cargo_build_envs(options, build_envs);
@@ -115,17 +125,30 @@ pub(crate) fn run_fresh_build_pipeline(
         verify_built_product(options, &paths.final_bin)?;
     }
 
-    patch_primary_executable_fingerprint(options, &paths)?;
-    copy_executable_role_images(options, &paths)?;
+    let patched = patch_primary_executable_fingerprint(options, &paths)?;
+    let role_sync = copy_executable_role_images(options, &paths, &patched)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = role_sync;
 
-    // macOS: re-sign all role binaries after patching.  Patching the pdump
-    // fingerprint modifies the executable image in-place, which invalidates
-    // the code signature.  Without a fresh ad-hoc signature the kernel sends
-    // SIGKILL when the binary is executed (exit status: signal 9).
+    // macOS: re-sign any role binary that was patched or copied.  Patching the
+    // pdump fingerprint modifies the executable image in-place, which
+    // invalidates the code signature.  Without a fresh ad-hoc signature the
+    // kernel sends SIGKILL when the binary is executed (exit status: signal 9).
     #[cfg(target_os = "macos")]
     {
-        for bin in [&paths.temacs, &paths.bootstrap, &paths.final_bin] {
-            if bin.exists() {
+        use crate::fresh_build::fingerprint::RoleImageSyncOutcome;
+        for (bin, needs_sign) in [
+            (&paths.final_bin, patched.state.was_mutated()),
+            (
+                &paths.temacs,
+                role_sync.temacs == RoleImageSyncOutcome::Copied,
+            ),
+            (
+                &paths.bootstrap,
+                role_sync.bootstrap == RoleImageSyncOutcome::Copied,
+            ),
+        ] {
+            if needs_sign && bin.exists() {
                 let status = std::process::Command::new("codesign")
                     .args(["--force", "--sign", "-", bin.to_str().unwrap()])
                     .status()?;
@@ -150,96 +173,86 @@ pub(crate) fn run_fresh_build_pipeline(
     let ldefs_boot = paths.lisp_root.join("ldefs-boot.el");
 
     // Ledger 207.  Every step below that removes a `.elc` is handed this, and
-    // can only act on the `Bootstrap` arm -- so "delete bytecode this run will
-    // never rebuild" is not a state the pipeline can reach.  On a default run,
-    // `resolve_bootstrap_plan` compares the bootstrap-sensitive input
-    // fingerprint against the fresh-build stamp beside `paths.final_bin` and
-    // promotes `Incremental -> Bootstrap` automatically when inputs drifted or
-    // the stamp is missing.
+    // can only act on the `Scoped` arm with `Bytecode` invalidated -- so
+    // "delete bytecode this run will never rebuild" is not a state the pipeline
+    // can reach.
     let (bytecode_plan, bootstrap_resolution) = resolve_bootstrap_plan(options, &paths)?;
     log_bootstrap_plan_decision(options, &bootstrap_resolution.decision);
 
+    let loaddefs_gen = {
+        let compiled = paths.lisp_root.join("emacs-lisp/loaddefs-gen.elc");
+        if compiled.is_file() {
+            compiled
+        } else {
+            paths.lisp_root.join("emacs-lisp/loaddefs-gen.el")
+        }
+    };
+    let loaddefs_dirs = loaddefs_dirs(&paths.lisp_root)?;
+    let work = BootstrapConsumerWork::compute(
+        options,
+        &paths,
+        &bytecode_plan,
+        &loaddefs_dirs,
+        &loaddefs_gen,
+    )?;
+
     // Before ANY generator runs, and before the three `remove_stale_*` steps
     // below destroy what it would be compared against: hash and stamp every
-    // `.el` under lisp/, so a file that is regenerated with identical bytes can
-    // have its timestamp put back afterwards.  Without this, every fresh-build
-    // hands ~30 unchanged grammar and Unicode tables a new mtime, and a
-    // `--no-byte-compile` run leaves all of them newer than the `.elc` nobody
-    // recompiled -- 2,384 correct refusals in a peer's suite.  Ledger 206.
-    let unchanged_source_mtimes = if options.dry_run {
-        None
-    } else {
-        Some(UnchangedSourceMtimes::capture(&paths.lisp_root)?)
-    };
+    // `.el` under lisp/ when a generator or clean sweep will actually execute,
+    // so a file that is regenerated with identical bytes can have its timestamp
+    // put back afterwards.  Ledger 206.
+    let unchanged_source_mtimes =
+        if options.dry_run || !work.needs_unchanged_mtime_guard(&bytecode_plan) {
+            None
+        } else {
+            Some(UnchangedSourceMtimes::capture(&paths.lisp_root)?)
+        };
 
-    // lisp/ldefs-boot.el is the ONE tracked file this pipeline overwrites: it
-    // is the bootstrap fallback `(load "ldefs-boot.el")` used while loaddefs.el
-    // does not exist yet, and GNU's comment in loadup.el keeps the tracked copy
-    // as the repository's bootstrap autoload snapshot
-    // (`admin/update_autogen` refreshes it periodically, not every build).
-    // The final dump runs loadup AFTER loaddefs.el exists, so it loads the
-    // generated loaddefs.el, not this file; restoring the tracked bytes after
-    // the dump cannot change the runtime.  The local build scripts restored
-    // this file with `git checkout --` after fresh-build, which would make the
-    // fresh-build stamp's manifest stale; the restore belongs here, before the
-    // stamp, and needs no `.git` (a remote lane copy has none).
-    let tracked_ldefs_boot = if options.dry_run {
+    // lisp/ldefs-boot.el is the ONE tracked file this pipeline overwrites
+    // (only when `Bytecode` is invalidated).  Capture it so we can restore the
+    // tracked bytes before writing the fresh-build stamp.
+    let tracked_ldefs_boot = if options.dry_run
+        || !bytecode_plan.invalidates(bootstrap_inputs::InvalidationDomain::Bytecode)
+    {
         None
     } else {
         fs::read(&ldefs_boot).ok()
     };
 
     apply_bootstrap_clean_sweep(&bytecode_plan, options, &paths)?;
-    // GNU src/Makefile.in makes temacs depend on the generated charset
-    // translation tables plus the AWK-generated Unicode helpers needed by
-    // early loadup.  These are source artifacts in lisp/international/, but
-    // they are intentionally not tracked in Git.
-    run_early_international_generation(options, &paths)?;
     // GNU src/Makefile.in runs `make -C ../lisp update-subdirs` before
     // bootstrap-emacs is dumped, so the bootstrap load path sees current
     // generated subdirectory metadata.
     run_update_subdirs(options, &paths)?;
 
-    run_captured_step(
+    match plan_bootstrap_pdump(
         options,
-        &options.repo_root,
-        &paths.temacs,
-        &dump_producer_args(DumpProducerStage::Bootstrap),
-        &envs,
-    )?;
+        &paths,
+        &patched,
+        &bytecode_plan,
+        &work,
+        runtime_envs,
+    )? {
+        DumpDecision::SkipUnusedBootstrap => {}
+        DumpDecision::ReuseExisting { .. } => {
+            println!("  INFO  bootstrap pdump is up to date");
+        }
+        DumpDecision::Rebuild(_) => {
+            run_captured_step(
+                options,
+                &options.repo_root,
+                &paths.temacs,
+                &dump_producer_args(DumpProducerStage::Bootstrap),
+                &envs,
+            )?;
+        }
+    }
 
     if !options.no_byte_compile {
-        // ---------------------------------------------------------------
-        // COMPILE_FIRST: byte-compile the compiler infrastructure.
-        //
-        // GNU lisp/Makefile.in compiles COMPILE_FIRST files ONE AT A TIME,
-        // each in a SEPARATE emacs process, in the listed order:
-        //   macroexp.elc → cconv.elc → byte-opt.elc → bytecomp.elc
-        //   → loaddefs-gen.elc → radix-tree.elc
-        //
-        // This ordering is critical: each file is compiled with a compiler
-        // that already has the previously-compiled .elc files loaded,
-        // making each successive compilation faster.  The comment in GNU's
-        // Makefile explains: "They're ordered by size, so we use the
-        // slowest-compiler on the smallest file and move to larger files
-        // as the compiler gets faster."
-        //
-        // This MUST run before loaddefs generation, because
-        // loaddefs-generate--emacs-batch loads bytecomp.el which loads
-        // byte-opt.el.  Without compiled .elc files, the pcase macro
-        // expansion in byte-opt.el runs as interpreted elisp and hangs.
-        // ---------------------------------------------------------------
-        let compile_first_sources =
-            parse_compile_first_sources(&paths.makefile_in, &paths.lisp_root, options.native_comp)?;
-        let compile_first_sources: Vec<PathBuf> = compile_first_sources
-            .into_iter()
-            .filter(|source| options.dry_run || compile_first_needs_rebuild(source))
-            .collect();
-        // Compile one file at a time, each in its own bootstrap-neomacs
-        // process.  This matches GNU's make suffix rule which runs
-        // `$(emacs) -f batch-byte-compile $<` per file.  Each process
-        // picks up the .elc files from previous compilations.
-        for source in &compile_first_sources {
+        // COMPILE_FIRST: byte-compile the compiler infrastructure one file at
+        // a time, each in its own bootstrap-neomacs process, matching GNU's
+        // lisp/Makefile.in suffix rule.
+        for source in &work.compile_first {
             let compile_args = compile_first_args_for_source(options.native_comp, source);
             run_captured_step(
                 options,
@@ -251,112 +264,61 @@ pub(crate) fn run_fresh_build_pipeline(
         }
     }
 
-    // GNU src/Makefile.in generates the full Unicode data set with
-    // bootstrap-emacs before final dumping and before Lisp files such as
-    // ucs-normalize.el are byte-compiled.  On a Bootstrap plan, force
-    // regeneration in-place regardless of mtimes so content-drifted unidata
-    // inputs or an updated compiler/dumper cannot leave stale unidata outputs.
-    run_unidata_lisp_generation(options, &paths, &envs, &bytecode_plan)?;
-
-    // GNU lisp/Makefile.in makes both autoloads and compile-main depend on
-    // gen-lisp.  This generates Lisp sources that are intentionally not
-    // checked into the Neomacs tree, such as leim-list.el and CEDET parser
-    // tables, before autoload scanning and byte compilation see the tree.
-    run_gen_lisp(options, &paths, &envs)?;
-
-    // ---------------------------------------------------------------
-    // Loaddefs generation: uses the now-compiled .elc files.
-    //
-    // This mirrors GNU lisp/Makefile.in's `autoloads-force` target:
-    // bootstrap-neomacs loads loaddefs-gen.elc and runs loaddefs-generate
-    // with GENERATE-FULL non-nil.  The same call writes lisp/loaddefs.el,
-    // lisp/theme-loaddefs.el, and secondary loaddefs such as
-    // org/org-loaddefs.el and dired-loaddefs.el.
-    // ---------------------------------------------------------------
-    // GNU lisp/Makefile.in guarantees loaddefs-gen.elc exists here by make
-    // dependency ($(lisp)/loaddefs.el depends on $(LOADDEFS_GEN), which the
-    // compile rules build first).  A --no-byte-compile Neomacs pipeline
-    // deliberately drops that guarantee, so on a pristine source-only tree
-    // the .elc is absent; fall back to loading loaddefs-gen.el from source.
-    //
-    // THE FALLBACK IS NOT FAITHFUL, and the comment here used to say it was
-    // ("produces the identical generated loaddefs set (only the scrape itself
-    // runs slower)").  Ledger 206 §9.1 measured it dropping `\\{flymake-mode-map}`
-    // and `\\{rectangle-mark-mode-map}` from the generated set; ledger 207
-    // measured a --no-byte-compile tree's ldefs-boot.el at 1634580 bytes
-    // against the full build's 1634631, and ledger 202's refusal named
-    // lisp/loaddefs.el stale afterwards because the bytes had genuinely moved.
-    // So a --no-byte-compile tree is not a cheap substitute for a full build
-    // in any measurement, and this fallback is a way to finish, not a way to
-    // get the same answer.  Correcting the claim rather than the fallback:
-    // making it faithful means byte-compiling loaddefs-gen.el, which is the
-    // one thing the flag exists to skip.
-    let loaddefs_gen = {
-        let compiled = paths.lisp_root.join("emacs-lisp/loaddefs-gen.elc");
-        if compiled.is_file() {
-            compiled
-        } else {
-            paths.lisp_root.join("emacs-lisp/loaddefs-gen.el")
-        }
-    };
-    let loaddefs_dirs = loaddefs_dirs(&paths.lisp_root)?;
-    let loaddefs_args = loaddefs_generation_args(&loaddefs_gen, &loaddefs_dirs);
-    remove_primary_loaddefs_for_regeneration(
-        &bytecode_plan,
-        options,
-        &paths,
-        &loaddefs_el,
-        &theme_loaddefs_el,
-    )?;
-    // GNU's `autoloads-force` removes only the primary `loaddefs.el` here.
-    // Secondary loaddefs are also bootstrap inputs: custom autoload macros
-    // can require their previous generated definitions while this full scrape
-    // loads source files.  In particular, `tramp-compat.el` deliberately
-    // requires `tramp-loaddefs` as its autoload-generation guard.  Keep every
-    // secondary source and its bytecode loadable until the producer succeeds.
-    //
-    // A pre-generation filename sweep cannot distinguish a stale output from
-    // a required seed.  If obsolete secondary outputs ever need pruning, the
-    // generator must first expose a manifest and pruning must consume a
-    // successful-generation proof after this command returns.
-    run_captured_step(
-        options,
-        &options.repo_root,
-        &paths.bootstrap,
-        &loaddefs_args,
-        &envs,
-    )?;
-    remove_loaddefs_outputs_still_recording_a_removed_source(&bytecode_plan, options, &paths)?;
-
-    // GNU's plain `make` does not rebuild the tracked ldefs-boot.el: its rule
-    // depends on autoloads-force, and `all` does not request it.  Only when
-    // the `Bytecode` domain is invalidated do we refresh the bootstrap snapshot.
-    if bytecode_plan.invalidates(bootstrap_inputs::InvalidationDomain::Bytecode) {
-        print_synthetic_step(&format!(
-            "generate {} from {}",
-            ldefs_boot.display(),
-            loaddefs_el.display()
-        ));
-        if !options.dry_run {
-            validate_primary_loaddefs(&loaddefs_el)?;
-            write_ldefs_boot(&loaddefs_el, &ldefs_boot)?;
-        }
-    } else if !options.dry_run {
-        validate_primary_loaddefs(&loaddefs_el)?;
+    if work.unidata_needed {
+        run_unidata_lisp_generation(options, &paths, &envs, &bytecode_plan)?;
     }
 
-    // GNU lisp/Makefile.in's top-level `all' target explicitly includes
-    // cus-load.el and finder-inf.el because ordinary dependencies do not
-    // request them.  They are independent targets, and both generated files
-    // mark themselves no-byte-compile, so run them together before the final
-    // dump sees the completed generated-source set.
-    run_custom_finder_generation(options, &paths, &envs)?;
+    if work.gen_lisp_needed {
+        run_gen_lisp(options, &paths, &envs)?;
+    }
 
-    // Every generator has now run.  Undo the timestamp on each generated `.el`
-    // whose bytes came out identical, BEFORE the byte-compile passes below read
-    // those timestamps to decide what to recompile -- so "regenerated" means
-    // "changed" again, which is what every mtime consumer here, in GNU's
-    // `%.elc: %.el` rule, and in `Fload` already assumes.  Ledger 206.
+    if work.loaddefs_needed {
+        // Re-check compiled loaddefs-gen.elc because COMPILE_FIRST above may
+        // have just built it on a cold or Bytecode-invalidated run.
+        let loaddefs_gen = {
+            let compiled = paths.lisp_root.join("emacs-lisp/loaddefs-gen.elc");
+            if compiled.is_file() {
+                compiled
+            } else {
+                paths.lisp_root.join("emacs-lisp/loaddefs-gen.el")
+            }
+        };
+        let loaddefs_args = loaddefs_generation_args(&loaddefs_gen, &loaddefs_dirs);
+        remove_primary_loaddefs_for_regeneration(
+            &bytecode_plan,
+            options,
+            &paths,
+            &loaddefs_el,
+            &theme_loaddefs_el,
+        )?;
+        run_captured_step(
+            options,
+            &options.repo_root,
+            &paths.bootstrap,
+            &loaddefs_args,
+            &envs,
+        )?;
+        remove_loaddefs_outputs_still_recording_a_removed_source(&bytecode_plan, options, &paths)?;
+
+        if bytecode_plan.invalidates(bootstrap_inputs::InvalidationDomain::Bytecode) {
+            print_synthetic_step(&format!(
+                "generate {} from {}",
+                ldefs_boot.display(),
+                loaddefs_el.display()
+            ));
+            if !options.dry_run {
+                validate_primary_loaddefs(&loaddefs_el)?;
+                write_ldefs_boot(&loaddefs_el, &ldefs_boot)?;
+            }
+        } else if !options.dry_run {
+            validate_primary_loaddefs(&loaddefs_el)?;
+        }
+    }
+
+    if work.custom_finder_needed {
+        run_custom_finder_generation(options, &paths, &envs)?;
+    }
+
     if let Some(captured) = &unchanged_source_mtimes {
         let restored = captured.restore_unchanged()?;
         if restored > 0 {
@@ -368,59 +330,39 @@ pub(crate) fn run_fresh_build_pipeline(
         }
     }
 
-    // GNU `make install` copies the binary last, so its timestamp is newer
-    // than every .el file — `byte-compile-refresh-preloaded` never reloads
-    // anything.  Loaddefs generation above wrote generated .el files (e.g.
-    // ldefs-boot.el, theme-loaddefs.el) that are now newer than the pdump
-    // created by the earlier pbootstrap step.  Touch the pdump to match
-    // GNU's invariant: the dump is always the newest file.
-    //
-    // Without this, bootstrap-neomacs in the preloaded compile step would
-    // detect those generated files as "stale" and reload them as source,
-    // wasting ~200ms per file on the 3-pass load (full-file read + UTF-8
-    // decode + eager macroexpand).
-    touch_bootstrap_pdump(options, &paths.bootstrap)?;
-
-    // GNU src/Makefile.in generates src/lisp.mk from loadup.el, then makes
-    // the final emacs target depend on that preloaded Lisp set.  That means
-    // loadup's libraries are byte-compiled by bootstrap-emacs before the final
-    // pdump, while the broad lisp/compile-main pass still runs later.
-    if !options.no_byte_compile {
+    if !options.no_byte_compile && work.preloaded_compile_needed {
+        touch_bootstrap_pdump(options, &paths.bootstrap)?;
         run_preloaded_lisp_byte_compile(options, &paths, &envs, &bytecode_plan)?;
     }
 
     // R2-B1 dry-run gate (resolution B): when `--aot-preload --dry-run`, run the
     // dump FOR REAL with `NEOVM_AOT_PRELOAD_DRY_RUN=1` so the in-neomacs producer
-    // LOGS its candidates + dedup stats (skipping link/write), then stop. This is
-    // the only way to observe the producer enumeration — it needs a live neomacs
-    // process — so this combination intentionally executes the dump even under
-    // `--dry-run` (logged explicitly below so it is not a silent contract break).
+    // LOGS its candidates + dedup stats (skipping link/write), then stop.
     if options.aot_preload == AotPreloadMode::Explicit && options.dry_run {
         run_aot_preload_dry_run_gate(options, &paths, &envs)?;
         return Ok(());
     }
 
-    print_synthetic_step("dump final Emacs executable (GNU temacs --temacs=pdump)");
-    // R2-B1: dump-time AOT preload (resolution B). The preload `.so` is built
-    // INSIDE the neomacs dump process — `dump-emacs-portable`, after the pdump is
-    // written, gated by `NEOVM_AOT_PRELOAD`. That process owns the patched
-    // fingerprint slot + the live obarray (the #A eq-identity source), so the
-    // emitted `.so`'s content-hashes + the manifest fingerprint match the runtime
-    // by construction (xtask cannot satisfy the pdump fingerprint check itself).
-    // xtask only sets the env here + verifies the artifacts afterward.
-    let pdump_envs = aot_preload_dump_envs(options, &envs);
-    prepare_aot_preload_artifacts(options, &paths)?;
-    run_captured_step(
-        options,
-        &options.repo_root,
-        &paths.temacs,
-        &dump_producer_args(DumpProducerStage::Final),
-        &pdump_envs,
-    )?;
+    match plan_final_pdump(options, &paths, &patched, &bytecode_plan, runtime_envs)? {
+        DumpDecision::ReuseExisting { pdump_path } => {
+            println!("  INFO  pdump {} is up to date", pdump_path.display());
+        }
+        DumpDecision::Rebuild(_) | DumpDecision::SkipUnusedBootstrap => {
+            print_synthetic_step("dump final Emacs executable (GNU temacs --temacs=pdump)");
+            let pdump_envs = aot_preload_dump_envs(options, &envs);
+            prepare_aot_preload_artifacts(options, &paths)?;
+            run_captured_step(
+                options,
+                &options.repo_root,
+                &paths.temacs,
+                &dump_producer_args(DumpProducerStage::Final),
+                &pdump_envs,
+            )?;
 
-    // Verify the in-neomacs producer actually emitted the artifacts (real run).
-    if options.aot_preload.enabled() && !options.dry_run {
-        verify_aot_preload_artifacts(&paths)?;
+            if options.aot_preload.enabled() && !options.dry_run {
+                verify_aot_preload_artifacts(&paths)?;
+            }
+        }
     }
 
     // GNU top-level Makefile.in makes `lisp' depend on `src', so the general
