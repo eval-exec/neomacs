@@ -240,3 +240,48 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
         "(t nil t crossfade 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
     );
 }
+
+#[test]
+fn neomacs_effects_sync_pushes_only_pre_setup_deltas() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let binary = release_binary(&root);
+    let eval_form = r#"(progn
+      (require 'cl-lib)
+      (load (expand-file-name "lisp/neomacs-effects.el") nil t)
+      (let ((stock-calls nil)
+            (delta-calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect &rest props)
+                     (push (cons effect props) stock-calls))))
+          ;; Stock Lisp defaults match the renderer's stock snapshot:
+          ;; zero redundant IPC commands should be emitted.
+          (neomacs-effects-sync))
+        ;; Customize multiple options via pre-setup `setq' (no :set hook)
+        ;; across master, behavioral, and gallery shader namespaces.
+        (setq neomacs-visual-effects-mode nil
+              neomacs-window-animations-slowdown 2.5
+              neomacs-buffer-transition-effect 'slide
+              neomacs-child-frame-animations-enabled t)
+        (when (boundp 'neomacs-effect-vignette)
+          (setq neomacs-effect-vignette
+                (plist-put (copy-sequence neomacs-effect-vignette) :enabled t)))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect &rest props)
+                     (push (cons effect props) delta-calls))))
+          (neomacs-effects-sync))
+        (princ (format "%S"
+                       (list stock-calls
+                             (nreverse delta-calls))))))"#;
+    let output = Command::new(binary)
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", eval_form])
+        .output()
+        .expect("run neomacs-effects-sync batch probe");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "(nil ((visual-effects :enabled nil) (window-animations :slowdown 2.5) (buffer-transition :effect slide) (child-frame-animations :enabled t) (vignette :enabled t)))"
+    );
+}

@@ -820,19 +820,103 @@ backgrounds.  Each is one option holding that effect's properties."
 
 ;;;; Keeping the options honest
 
+(defconst neomacs-effects--behavioral-effects
+  '(window-open window-close window-resize
+    window-movement window-animations cursor-blink
+    cursor-motion cursor-size-transition
+    buffer-transition scroll-transition
+    child-frame-open child-frame-close
+    child-frame-movement child-frame-resize
+    child-frame-animations)
+  "Behavioural effect namespaces whose options follow `neomacs-EFFECT-PROPERTY'.")
+
+(defun neomacs-effects--value-equal (a b)
+  "Compare two effect property values A and B.
+Treats numerically equal values and f32/f64 widening equivalents (such as
+Lisp `0.7' vs Rust `0.7f32') as equal so stock defaults emit no spurious sync."
+  (cond
+   ((and (numberp a) (numberp b))
+    (or (= a b)
+        (and (or (floatp a) (floatp b))
+             (<= (abs (- a b))
+                 (* 1e-6 (max 1.0 (abs a) (abs b)))))))
+   ((and (consp a) (consp b))
+    (and (neomacs-effects--value-equal (car a) (car b))
+         (neomacs-effects--value-equal (cdr a) (cdr b))))
+   (t (equal a b))))
+
+(defun neomacs-effects--plist-delta (desired current)
+  "Return a plist of keys from DESIRED whose values differ from CURRENT."
+  (let ((tail desired)
+        (delta nil))
+    (while tail
+      (let* ((key (car tail))
+             (val (cadr tail)))
+        (unless (and (plist-member current key)
+                     (neomacs-effects--value-equal val (plist-get current key)))
+          (setq delta (plist-put delta key val))))
+      (setq tail (cddr tail)))
+    delta))
+
+(defun neomacs-effects-sync ()
+  "Push all Lisp effect options that differ from the renderer's current snapshot.
+
+Called from `window-setup-hook' once the display exists, so any option set
+during init (whether via `setopt', Customize, or pre-setup `setq') takes effect
+without sending redundant commands when options remain at their stock defaults.
+`cursor-blink' is skipped here because `neomacs--setup-cursor-blink' owns its
+mirroring with `blink-cursor-mode'."
+  (when (fboundp 'neomacs--effect-set)
+    (let ((has-get (fboundp 'neomacs-effect-get)))
+      (when (boundp 'neomacs-visual-effects-mode)
+        (let* ((desired (and (default-value 'neomacs-visual-effects-mode) t))
+               (visual-cur (and has-get
+                                (ignore-errors
+                                  (neomacs-effect-get 'visual-effects)))))
+          (unless (and has-get
+                       (plist-member visual-cur :enabled)
+                       (eq desired (and (plist-get visual-cur :enabled) t)))
+            (neomacs-effects--set 'visual-effects :enabled desired))))
+      (when (fboundp 'neomacs-effect-schema)
+        (dolist (effect neomacs-effects--behavioral-effects)
+          (unless (eq effect 'cursor-blink)
+            (let ((current (and has-get
+                                (ignore-errors (neomacs-effect-get effect))))
+                  (delta nil))
+              (dolist (entry (ignore-errors (neomacs-effect-schema effect)))
+                (let* ((key (car entry))
+                       (property (substring (symbol-name key) 1))
+                       (symbol (intern (format "neomacs-%s-%s" effect property))))
+                  (when (boundp symbol)
+                    (let ((desired (default-value symbol)))
+                      (unless (and has-get
+                                   (plist-member current key)
+                                   (neomacs-effects--value-equal
+                                    desired (plist-get current key)))
+                        (setq delta (plist-put delta key desired)))))))
+              (when delta
+                (ignore-errors (apply #'neomacs--effect-set effect delta)))))))
+      (when (fboundp 'neomacs-effect-names)
+        (dolist (effect (ignore-errors (neomacs-effect-names 'shader)))
+          (let ((symbol (intern (format "neomacs-effect-%s" effect))))
+            (when (boundp symbol)
+              (let* ((desired (default-value symbol))
+                     (current (and has-get
+                                   (ignore-errors (neomacs-effect-get effect))))
+                     (delta (if has-get
+                                (neomacs-effects--plist-delta desired current)
+                              desired)))
+                (when delta
+                  (ignore-errors
+                    (apply #'neomacs--effect-set effect delta)))))))))))
+
 (defun neomacs-effects--check-schema ()
   "Warn if the options above no longer match what the renderer accepts.
 
 The behavioural options are written by hand, so a property renamed or removed
 in Rust would leave an option that silently does nothing.  This compares the
 two and reports the difference rather than letting it rot."
-  (dolist (effect (list 'window-open 'window-close 'window-resize
-                        'window-movement 'window-animations 'cursor-blink
-                        'cursor-motion 'cursor-size-transition
-                        'buffer-transition 'scroll-transition
-                        'child-frame-open 'child-frame-close
-                        'child-frame-movement 'child-frame-resize
-                        'child-frame-animations))
+  (dolist (effect neomacs-effects--behavioral-effects)
     (dolist (entry (neomacs-effect-schema effect))
       (let* ((property (substring (symbol-name (car entry)) 1))
              (symbol (intern (format "neomacs-%s-%s" effect property))))

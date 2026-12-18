@@ -217,6 +217,7 @@ pub(crate) const MAX_SLOWDOWN: f32 = 20.0;
 /// their own defaults. Close stays off. Setting `enabled` to false makes
 /// every slot instant and drops the offscreen texture ring.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WindowAnimationsConfig {
     /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
     pub enabled: bool,
