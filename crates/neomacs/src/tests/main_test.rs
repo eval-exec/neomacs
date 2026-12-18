@@ -12802,10 +12802,12 @@ fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
 
     let tmp_dir = tempfile::tempdir().expect("tempdir for bitmap probe");
     std::fs::write(tmp_dir.path().join("probe.xbm"), "").expect("dummy bitmap");
-    let dir_str = tmp_dir.path().to_string_lossy().replace('\\', "\\\\");
+    eval.set_variable(
+        "neo-ws-test-bitmap-dir",
+        Value::string(tmp_dir.path().to_string_lossy().as_ref()),
+    );
 
-    let form = format!(
-        r#"
+    let form = r#"
         (progn
           (require 'cl-lib)
           (require 'cus-edit)
@@ -12849,7 +12851,7 @@ fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
                                      (eval mule-enable-form)))
                  (mule-enabled-tty (let ((initial-window-system nil))
                                      (eval mule-enable-form)))
-                 (stipple-neo (let ((x-bitmap-file-path (list "{dir_str}")))
+                 (stipple-neo (let ((x-bitmap-file-path (list neo-ws-test-bitmap-dir)))
                                 (and (cl-some (lambda (pair)
                                                 (string-suffix-p "probe.xbm" (car pair)))
                                               (face-valid-attribute-values :stipple f))
@@ -12901,11 +12903,10 @@ fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
              (cons 'yank-media-linux (funcall probe-yank-media 'gnu/linux))
              (cons 'yank-media-darwin (funcall probe-yank-media 'darwin))
              (cons 'yank-media-windows (funcall probe-yank-media 'windows-nt)))))
-        "#
-    );
+        "#;
 
     let rendered = eval
-        .eval_str(&form)
+        .eval_str(form)
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
