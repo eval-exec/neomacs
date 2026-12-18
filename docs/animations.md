@@ -7,7 +7,8 @@ Everything is configurable from Elisp — see [Configuration](#configuration).
 
 By default cursor motion, cursor blink, the cursor color cycle, window layout
 animation, and buffer switches animate.  A layout change is one spring: the
-boxes move, and the pictures stay clipped and opaque.
+boxes move, and the pictures stay clipped and opaque.  A buffer switch turns
+a page.
 Child-frame animations, scroll transitions, cursor-size transitions, and the
 decorative gallery start off.
 
@@ -53,10 +54,19 @@ ahead and trailing corners stretch behind, controlled by a `trail-size` paramete
 
 ## Buffer Switch
 
-Buffer switches crossfade by default.  Set
-`neomacs-buffer-transition-enabled` to nil for an instant switch, or pick
-another style from the catalog below.  Effect,
-orientation, and direction are independent typed settings:
+A buffer switch turns a page by default (`page-curl`).  The outgoing buffer
+peels from a corner and the incoming buffer is already underneath.  `auto`
+is horizontal; `forward` picks up the bottom-right corner and carries it
+off the left side, and `backward` peels the bottom-left corner the other
+way.  The turn takes 0.2 seconds.  The back of the peeled sheet, its edge,
+and the shadow along the crease are shades of the frame background (the
+default face): light paper darkens and dark paper lightens.
+
+`neomacs-buffer-transition-mode` and `neomacs-buffer-transition-enabled`
+ship on.  Set the option to nil, or turn the mode off, for an instant
+switch.  Effect, duration, easing, axis, and direction are the feel.
+The catalog in the scroll section is the same list.  Effect, orientation,
+and direction are independent typed settings:
 
 - `crossfade` and `scale-zoom` have no direction.
 - `slide`, `parallax`, and `card-flip` support either axis. `auto` chooses the
@@ -81,7 +91,7 @@ to use one.  **21 scroll animation effects** organized into categories:
 | 4 | `cascade` | 2D | Lines drop in with stagger delay |
 | 5 | `parallax` | 2D | Layers scroll at different speeds |
 | 6 | `tilt` | 3D | Subtle 3D perspective tilt |
-| 7 | `page-curl` | 3D | Page turning effect |
+| 7 | `page-curl` | 3D | Page peels from a corner, like a book |
 | 8 | `card-flip` | 3D | Card flips around X-axis |
 | 9 | `cylinder-roll` | 3D | Content wraps around cylinder |
 | 10 | `wobbly` | Deformation | Jelly-like deformation |
@@ -120,6 +130,7 @@ instant and drops the offscreen texture ring (two full-frame textures and
 one extra blit per frame).  `neomacs-child-frame-animations-enabled` is the
 same kind of switch for popups, and it ships nil.  `neomacs-window-animations-mode`
 and `neomacs-child-frame-animations-mode` toggle those options.
+`neomacs-buffer-transition-mode` toggles `neomacs-buffer-transition-enabled`.
 
 `neomacs-window-animations-stiffness` (default 800) and
 `neomacs-window-animations-damping-ratio` (default 1.0, critically damped)
@@ -161,7 +172,8 @@ does not signal.
 ;; Cursor color cycling is on by default; turn it off with:
 (customize-set-variable 'neomacs-effect-cursor-color-cycle '(:enabled nil))
 
-;; Buffer switches ship on.  Scroll transitions stay off; opt in here.
+;; Buffer switches ship on as a page turn.  This changes the effect to a
+;; slide.  Scroll transitions stay off; opt in here.
 (setopt neomacs-buffer-transition-enabled t
         neomacs-buffer-transition-effect 'slide
         neomacs-buffer-transition-duration 0.2)

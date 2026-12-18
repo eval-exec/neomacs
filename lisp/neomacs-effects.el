@@ -12,14 +12,17 @@
 ;;
 ;; Animation defaults: window animations and buffer transitions are on.
 ;; A window layout change is one spring: the boxes shrink and grow, and
-;; the pictures stay opaque.  Child-frame animations, scroll and
-;; cursor-size transitions, and the decorative gallery are off.  Cursor
-;; motion and the cursor color cycle stay on, and cursor blink follows
-;; GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
-;; global minor mode that allows every Neomacs-only animation and decorative
-;; effect.  It ships on.  Turn it off and none of them are allowed.  Each
-;; family master is a minor mode plus an `-enabled' option.  The window
-;; master ships t.  The child-frame master ships nil.
+;; the pictures stay opaque.  A buffer switch uses `page-curl' by default:
+;; the outgoing buffer peels from a corner and the new one is already
+;; underneath.  Child-frame animations, scroll and cursor-size
+;; transitions, and the decorative gallery are off.  Cursor motion and
+;; the cursor color cycle stay on, and cursor blink follows GNU's
+;; `blink-cursor-mode'.
+;; `neomacs-visual-effects-mode' is the global minor mode that allows every
+;; Neomacs-only animation and decorative effect.  It ships on.  Turn it off
+;; and none of them are allowed.  Each family master is a minor mode plus an
+;; `-enabled' option.  The window master and the buffer master ship t.  The
+;; child-frame master ships nil.
 ;;
 ;; The properties themselves are defined in Rust and published by
 ;; `neomacs-effect-schema', which reports each property's kind, its bounds and,
@@ -65,7 +68,18 @@ off, for an instant layout."
   :prefix "neomacs-cursor-")
 
 (defgroup neomacs-transitions nil
-  "Animated transitions when a window's contents change."
+  "How a window's contents change.
+
+A buffer switch turns a page by default.  With `page-curl', the outgoing
+buffer peels from a corner and the incoming buffer is already underneath.
+`auto' is horizontal, and `forward' carries the bottom-right corner off
+the left side.
+
+`neomacs-buffer-transition-mode' and `neomacs-buffer-transition-enabled'
+ship t.  Effect, duration, easing, axis and direction are the feel.  Set
+the option to nil, or turn the mode off, for an instant switch.
+
+Scroll stays off.  `neomacs-scroll-transition-enabled' opts in."
   :group 'neomacs
   :prefix "neomacs-")
 
@@ -652,13 +666,41 @@ between characters of different widths."
 
 (defcustom neomacs-buffer-transition-enabled t
   "Whether switching the buffer shown in a window is animated.
+
 When t, the default, the switch uses `neomacs-buffer-transition-effect'.
-When nil the new buffer is drawn on the next frame."
+When nil the new buffer is drawn on the next frame.
+
+`neomacs-buffer-transition-mode' toggles this.  `setq' stores the value but
+does not push it to the renderer.  Use the mode command, `setopt', or
+Customize."
   :type 'boolean
   :group 'neomacs-transitions
   :set (lambda (symbol value)
          (set-default symbol value)
-         (neomacs-effects--set 'buffer-transition :enabled value)))
+         (neomacs-effects--set 'buffer-transition :enabled value)
+         (when (boundp 'global-minor-modes)
+           (if value
+               (add-to-list 'global-minor-modes
+                            'neomacs-buffer-transition-mode)
+             (setq global-minor-modes
+                   (delq 'neomacs-buffer-transition-mode
+                         global-minor-modes))))))
+
+(define-minor-mode neomacs-buffer-transition-mode
+  "Animate switching the buffer shown in a window.
+
+When on, the default, a switch uses `neomacs-buffer-transition-effect'.
+`page-curl', the default effect, peels the outgoing buffer from a corner
+and the incoming buffer is already underneath.  When off, the switch is
+instant.
+
+The boolean is `neomacs-buffer-transition-enabled'."
+  :global t
+  :init-value t
+  :lighter nil
+  :variable neomacs-buffer-transition-enabled
+  (neomacs-effects--set 'buffer-transition :enabled
+                        neomacs-buffer-transition-enabled))
 
 (defcustom neomacs-buffer-transition-duration 0.2
   "Seconds a buffer switch takes."
@@ -668,10 +710,13 @@ When nil the new buffer is drawn on the next frame."
          (set-default symbol value)
          (neomacs-effects--set 'buffer-transition :duration value)))
 
-(defcustom neomacs-buffer-transition-effect 'crossfade
+(defcustom neomacs-buffer-transition-effect 'page-curl
   "How the outgoing buffer gives way to the incoming one.
-`crossfade' blends them; `slide' moves one across the other; the remainder are
-decorative."
+
+`page-curl', the default, peels the outgoing buffer from a corner.
+With `auto' and `forward', that carries the bottom-right corner off
+to the left.  `slide' moves one buffer across the other.  The
+remainder are decorative."
   :type '(choice (const crossfade) (const slide) (const scale-zoom)
                  (const fade-edges) (const cascade) (const parallax)
                  (const tilt) (const page-curl) (const card-flip)
@@ -697,7 +742,9 @@ decorative."
 
 (defcustom neomacs-buffer-transition-axis 'auto
   "Which way a directional buffer transition moves.
-`auto' lets the effect choose, usually horizontally."
+
+`auto' is horizontal for a buffer switch.  With `page-curl' and `forward',
+that peels the bottom-right corner off to the left."
   :type '(choice (const auto) (const horizontal) (const vertical))
   :group 'neomacs-transitions
   :set (lambda (symbol value)
@@ -706,7 +753,12 @@ decorative."
 
 (defcustom neomacs-buffer-transition-direction 'forward
   "Which sense a directional buffer transition runs in.
-Used when nothing about the switch implies a direction of its own."
+
+`forward' is the default.  With `page-curl' and a horizontal axis, that
+peels the bottom-right corner off to the left, and `backward' peels the
+bottom-left corner the other way.  A vertical axis peels the right corner
+of the top or bottom edge.  Other effects use the same sense and do not
+peel.  Used when the switch itself does not imply a direction."
   :type '(choice (const forward) (const backward))
   :group 'neomacs-transitions
   :set (lambda (symbol value)

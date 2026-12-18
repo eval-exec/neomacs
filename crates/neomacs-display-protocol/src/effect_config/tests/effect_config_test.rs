@@ -305,12 +305,12 @@ fn buffer_transition_is_the_canonical_transition_configuration() {
 
 #[test]
 fn transition_defaults_match_lisp() {
-    // lisp/neomacs-effects.el: buffer switches ship on as `crossfade'.
+    // lisp/neomacs-effects.el: buffer switches ship on as `page-curl'.
     // Scroll and cursor-size transitions stay off. The cursor-size duration
     // is 0.1s and applies once that option is enabled.
     let config = VisualConfig::default();
     assert!(config.buffer_transition.enabled);
-    assert_eq!(config.buffer_transition.effect, TransitionEffect::Crossfade);
+    assert_eq!(config.buffer_transition.effect, TransitionEffect::PageCurl);
     assert!(!config.scroll_transition.enabled);
     assert!(!config.cursor_size_transition.enabled);
     assert_eq!(
