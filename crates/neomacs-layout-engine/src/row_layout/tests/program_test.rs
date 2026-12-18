@@ -1,5 +1,6 @@
 use super::*;
 use crate::display_row::face_state::DisplayRowGlyphMeasurer;
+use crate::font::frame_fonts::FrameFonts;
 use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::ResolvedFace;
 
@@ -74,13 +75,8 @@ fn row_capture_preserves_a_measured_face_width_below_the_frame_grid() {
     use crate::display_row::face_state::DisplayRowFaceRealizer;
 
     let mut native_fonts = None;
-    let captured = DisplayRowFaceRealizer::new(&mut native_fonts).realize_face(
-        FaceId::new(1),
-        &narrow_newline_face(),
-        20.0,
-        14.0,
-        18.0,
-    );
+    let captured = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut native_fonts))
+        .realize_face(FaceId::new(1), &narrow_newline_face(), 20.0, 14.0, 18.0);
     // Capture retains the measured fact. Interpreting it as GUI pixels or
     // terminal cells belongs to replay, after the measurement mode is known.
     assert_eq!(captured.metrics.char_width_px(1.0), 19.0);
@@ -111,12 +107,12 @@ fn assert_captured_newline_matches_canonical_width(
         Some(metrics),
         20.0,
         fallback,
-        &mut native_fonts,
+        FrameFonts::of_optional(&mut native_fonts),
     );
     assert_eq!(canonical.metrics().char_width(), expected_width);
     // The direct face isolates the replay getter from realization; the
     // realized face also exercises the actual worker capture boundary.
-    let realized = DisplayRowFaceRealizer::new(&mut native_fonts)
+    let realized = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut native_fonts))
         .realize_face(id, &resolved, 20.0, 14.0, 18.0);
     for face in [DisplayRowFace::from_resolved(id, &resolved), realized] {
         let faces = vec![face];

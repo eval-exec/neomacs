@@ -39,7 +39,7 @@ use crate::display_source::DisplayItemSource;
 use crate::display_source_resolver::{
     CategorySymbolPropertyLookup, DisplaySourceFaceScope, RefCellCategoryLookup,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::chrome_memo::{
     CHROME_MEMO_HITS, CHROME_MEMO_VERIFY_MISMATCHES, ChromeMemo, ChromeMemoMode,
@@ -187,7 +187,7 @@ impl<'a> FrameChromeOutputTarget<'a> {
 
 pub(crate) struct ChromeRowRenderServices<'emit, 'face> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
-    font_metrics: &'emit mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'emit>,
     measurement_mode: DisplayRowMeasurementMode,
     overline_margin: crate::types::OverlineMargin,
     face_resolver: &'face FaceResolver,
@@ -217,7 +217,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
     }
 
     pub(crate) fn new(
-        font_metrics: &'emit mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'emit>,
         face_resolver: &'face FaceResolver,
         face_ids: &'emit mut FrameFaceAttempt,
         root_scope: StringSourceRootScope,
@@ -258,7 +258,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
     pub(crate) fn reborrow(&mut self) -> ChromeRowRenderServices<'_, 'face> {
         ChromeRowRenderServices {
             automatic_composition: self.automatic_composition,
-            font_metrics: self.font_metrics,
+            font_metrics: self.font_metrics.reborrow(),
             measurement_mode: self.measurement_mode,
             overline_margin: self.overline_margin,
             face_resolver: self.face_resolver,
@@ -286,7 +286,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         if !self.measurement_mode.uses_concrete_font_geometry() {
             return fallback;
         }
-        DisplayRowFaceRealizer::new(&mut *self.font_metrics).row_metrics_for_face(
+        DisplayRowFaceRealizer::new(self.font_metrics.reborrow()).row_metrics_for_face(
             face,
             fallback,
             self.overline_margin,
@@ -299,7 +299,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         display_host: Option<&dyn DisplayHost>,
     ) -> Option<RenderedDisplayRow> {
         let mut render_executor = DisplayRowRenderExecutor::new(
-            &mut *self.font_metrics,
+            self.font_metrics.reborrow(),
             self.measurement_mode,
             self.overline_margin,
             self.face_resolver,
@@ -322,7 +322,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         source_state: &mut DisplayRowSourceState,
     ) -> Option<DisplayRowRenderIntoRowResult> {
         let mut render_executor = DisplayRowRenderExecutor::new(
-            &mut *self.font_metrics,
+            self.font_metrics.reborrow(),
             self.measurement_mode,
             self.overline_margin,
             self.face_resolver,
@@ -3209,7 +3209,7 @@ fn presented_window_chrome_area(kind: WindowChromeKind) -> PresentedWindowChrome
 
 #[cfg(test)]
 pub(crate) fn window_chrome_row_height_for_face(
-    font_metrics: &mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'_>,
     face: &ResolvedFace,
     fallback_metrics: DisplayRowFallbackMetrics,
 ) -> f32 {
@@ -3223,7 +3223,7 @@ pub(crate) fn window_chrome_row_height_for_face(
 
 #[cfg(test)]
 pub(crate) fn window_chrome_row_height_for_face_at_scale(
-    font_metrics: &mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'_>,
     face: &ResolvedFace,
     fallback_metrics: DisplayRowFallbackMetrics,
     device_scale: neomacs_display_protocol::DeviceScale,

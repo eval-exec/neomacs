@@ -24,6 +24,7 @@ use crate::display_spec::{
     DisplaySpecHead, DisplayVideoReference, parse_display_image_layout_with_colors,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{
     FontMetricsService, image_font_for_face, image_font_for_spec, image_font_or_diagnose,
 };
@@ -709,7 +710,7 @@ pub(crate) struct DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     anchor_charpos: CharPos0,
     source_text: &'source [u8],
     active_face_state: &'a DisplayRowActiveFaceState,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     current_x: f32,
     content_x: f32,
     params: &'a WindowParams,
@@ -723,7 +724,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
         anchor_charpos: CharPos0,
         source_text: &'source [u8],
         active_face_state: &'a DisplayRowActiveFaceState,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         current_x: f32,
         content_x: f32,
         params: &'a WindowParams,
@@ -746,7 +747,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
         self.active_face_state.metrics()
     }
 
-    pub(crate) fn resolve(self) -> Option<DisplayPropertyReplacementSourceItem> {
+    pub(crate) fn resolve(mut self) -> Option<DisplayPropertyReplacementSourceItem> {
         let display_property = self.display_property;
         // The payload of the replacement is the SPEC that produced it, not the
         // whole `display` value -- see `DisplayPropertyClassification`.
@@ -817,7 +818,10 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                 let (display_ch, _) = decode_utf8(source_text);
                 let display_char_width = self
                     .active_face_state
-                    .display_replacement_stretch_source_char_width(self.font_metrics, display_ch);
+                    .display_replacement_stretch_source_char_width(
+                        self.font_metrics.reborrow(),
+                        display_ch,
+                    );
                 DisplayPropertyReplacementSourceInputs::empty()
                     .with_stretch_display_char_width_px(display_char_width)
                     .with_image_font(if self.params.space_image_catalog.is_some()

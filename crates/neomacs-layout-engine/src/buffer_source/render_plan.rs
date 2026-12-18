@@ -36,7 +36,7 @@ use crate::display_status_line::{
 use crate::display_text_window_row_lifecycle::{
     TallPointRowScrollMode, TextWindowBeginRequest, TextWindowFinishState,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::{
     CursorOnlyReplay, RetainedChrome, RetainedTextWindowCursor, ScrollReplay,
@@ -741,7 +741,7 @@ impl BufferSourceOutputSetup {
     ) -> BufferSourceRenderAttemptOutcome {
         let (
             mut output,
-            font_metrics,
+            mut font_metrics,
             face_resolver,
             mut face_ids,
             _,
@@ -768,7 +768,7 @@ impl BufferSourceOutputSetup {
         let mut emitter = output.begin_text_window_output(self.begin_request);
         let (mut output, evaluator) = output.into_parts();
         let services = ChromeRowRenderServices::new(
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver.resolver(),
             &mut face_ids,
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -810,13 +810,13 @@ impl BufferSourceDefaultFacePlan {
     pub(crate) fn new(
         face_resolver: &FaceResolver,
         buffer: &impl LayoutBufferView,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         measurement_mode: DisplayRowMeasurementMode,
         fallback_metrics: DisplayRowFallbackMetrics,
     ) -> Self {
         let face = face_resolver.resolve_buffer_default_face(buffer);
         let metrics = if measurement_mode.uses_concrete_font_geometry()
-            && let Some(service) = font_metrics
+            && let Some(service) = font_metrics.as_mut()
         {
             let metrics = service.font_metrics_for_selection(face.font_selection());
             DisplayRowFallbackMetrics::from_font_metrics(metrics)
@@ -943,7 +943,7 @@ impl BufferSourceOutputSetup {
     {
         let (
             mut output,
-            font_metrics,
+            mut font_metrics,
             face_resolver,
             mut face_ids,
             window_snapshot,
@@ -1166,7 +1166,7 @@ impl BufferSourceOutputSetup {
             // allocation. This window can now install rows without mutating the
             // namespace behind glyphs emitted by an earlier sibling.
             let mut render_services = ChromeRowRenderServices::new(
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver.resolver(),
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -1387,7 +1387,7 @@ impl BufferSourceOutputSetup {
             None,
             default_face.char_width(),
             fallback_metrics,
-            font_metrics,
+            font_metrics.reborrow(),
         );
         let mut active_face_state =
             DisplayRowActiveFaceState::new(default_face.face().clone(), default_measured_face);
@@ -1416,7 +1416,7 @@ impl BufferSourceOutputSetup {
                 self.begin_request,
                 preparation,
                 &mut output,
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver,
                 &mut face_ids,
                 &mut line_numbers,
@@ -1589,7 +1589,7 @@ impl BufferSourceOutputSetup {
             }
 
             let mut render_services = ChromeRowRenderServices::new(
-                font_metrics,
+                font_metrics.reborrow(),
                 face_resolver.resolver(),
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
@@ -2106,7 +2106,7 @@ impl BufferSourceOutputSetup {
             self.begin_request,
             None,
             &mut output,
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver,
             &mut face_ids,
             &mut line_numbers,
@@ -2340,7 +2340,7 @@ impl BufferSourceOutputSetup {
         let (mut output, evaluator) = output.into_parts();
         let window_faces = FrameFaces::new(face_resolver).for_window(buffer);
         let mut render_services = ChromeRowRenderServices::new(
-            font_metrics,
+            font_metrics.reborrow(),
             face_resolver.resolver(),
             &mut face_ids,
             crate::string_property_snapshot::StringSourceRootScope::Rooted(

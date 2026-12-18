@@ -1,6 +1,6 @@
 use crate::display_item::DisplayItem;
 use crate::display_row::builder::DisplayRowItemMeasurement;
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::neovm_bridge::ResolvedFace;
 use neomacs_display_protocol::types::FaceId;
 
@@ -28,7 +28,7 @@ pub(crate) trait DisplayRowRenderPolicy {
         &mut self,
         _item: &DisplayItem,
         _face_id: FaceId,
-        _font_metrics: &mut Option<FontMetricsService>,
+        _font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         DisplayRowItemMeasurement::Default
     }

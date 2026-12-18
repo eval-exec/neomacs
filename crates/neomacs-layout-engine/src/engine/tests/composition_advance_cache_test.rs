@@ -1028,7 +1028,7 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
     for face in uncached_state.faces.values_mut() {
         face.default_resolved_font_id = None;
     }
-    crate::font::metrics::realize_frame_fonts(&mut uncached_state, &mut engine.font_metrics);
+    crate::font::metrics::realize_frame_fonts(&mut uncached_state, engine.test_frame_fonts());
     assert_eq!(
         cached_state.fonts, uncached_state.fonts,
         "fonts must match uncached realize_frame_fonts bit-for-bit"

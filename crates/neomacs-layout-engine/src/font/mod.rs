@@ -6,6 +6,7 @@ pub(crate) mod fallback_order;
 pub mod font_match;
 #[cfg(target_os = "linux")]
 pub mod fontconfig;
+pub(crate) mod frame_fonts;
 pub(crate) mod frame_metrics;
 mod instance;
 pub mod metrics;

@@ -11,6 +11,7 @@ use crate::display_status_line::{
     ChromeRowRenderServices, WindowChromeRowsPlan, WindowChromeRowsRenderOutcome,
     WindowChromeRowsRenderState,
 };
+use crate::font::frame_fonts::FrameFonts;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::output::window_request::OutputWindowRowCapacity;
 use crate::window_output::{
@@ -61,7 +62,7 @@ impl MeasuredPositionChrome {
         params: &WindowParams,
         layout_box: WindowLayoutBox,
         resolver: &super::super::neovm_bridge::FaceResolver,
-        font_metrics: &mut Option<crate::font::metrics::FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         geometry: WindowFrameGeometry,
         pass_records: &mut crate::pass_records::PassRecords,
         captured_chrome: &mut crate::display_status_line::CapturedChromeOutputs,
@@ -417,7 +418,7 @@ impl<'run> QueryRun<'run> {
             &inputs.window,
             layout,
             &fonts.resolver,
-            &mut self.engine.font_metrics,
+            self.engine.fonts.frame_fonts(),
             geometry,
             &mut self.engine.pass_records,
             &mut self.lisp_ledger.captured_chrome_outputs,

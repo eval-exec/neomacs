@@ -408,7 +408,7 @@ impl LayoutEngine {
         if !evaluator.input_wait_redisplay_allowed() {
             return Err(Refusal::InitialFrameSkipped);
         }
-        if frame.effective_window_system().is_none() || self.font_metrics.is_none() {
+        if frame.effective_window_system().is_none() || !self.fonts.is_visible() {
             return Err(Refusal::NoFontMetrics);
         }
         let frame_id = frame.id;
@@ -493,7 +493,7 @@ impl LayoutEngine {
                 &self.retained_window_matrices,
                 template,
                 arena,
-                &mut self.font_metrics,
+                self.fonts.frame_fonts(),
                 |owner| {
                     let window = WindowId(owner.get() as u64);
                     (

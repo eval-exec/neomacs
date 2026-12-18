@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use crate::string_property_snapshot::StringSourceRootScope;
 
 fn window_chrome_test_face(face_resolver: &FaceResolver, origin: &DisplayOrigin) -> ResolvedFace {
@@ -36,7 +37,7 @@ fn display_row_height_for_face_uses_realized_line_height_and_box() {
 
     assert_eq!(
         window_chrome_row_height_for_face(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 20.0, 12.0),
         ),
@@ -57,7 +58,7 @@ fn positive_box_width_expands_chrome_in_device_pixels_at_two_x_scale() {
 
     assert_eq!(
         window_chrome_row_height_for_face_at_scale(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 20.0, 12.0),
             neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
@@ -80,7 +81,7 @@ fn negative_box_line_width_draws_inside_without_increasing_chrome_row_height() {
 
     assert_eq!(
         window_chrome_row_height_for_face(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 20.0, 12.0),
         ),
@@ -96,11 +97,8 @@ fn display_row_metrics_for_smaller_gui_face_do_not_inherit_default_descent() {
     face.font_family = std::sync::Arc::from("default");
     face.font_size = 11.5;
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(13.0, 32.0, 25.0);
-    let metrics = DisplayRowFaceRealizer::new(&mut font_metrics).row_metrics_for_face(
-        &face,
-        fallback,
-        crate::types::OverlineMargin::GNU_DEFAULT,
-    );
+    let metrics = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut font_metrics))
+        .row_metrics_for_face(&face, fallback, crate::types::OverlineMargin::GNU_DEFAULT);
 
     assert!(
         metrics.row_height() < fallback.row_height(),
@@ -151,7 +149,7 @@ fn window_chrome_display_row_request_renders_measured_lifecycle_row() {
     let mut font_metrics = None;
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let mut render_services = ChromeRowRenderServices::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -210,7 +208,7 @@ fn header_line_fills_the_complete_window_width_with_its_base_face() {
     let mut font_metrics = None;
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let mut render_services = ChromeRowRenderServices::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -307,7 +305,7 @@ fn window_chrome_gui_tab_and_mode_lines_use_font_backed_glyph_advances() {
         let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
         let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
         let mut render_services = ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -353,7 +351,7 @@ fn frame_tab_bar_gui_uses_font_backed_glyph_advances() {
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let mut render_services = ChromeRowRenderServices::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(_eval.owned_root_retainer()),
@@ -390,7 +388,7 @@ fn frame_tab_bar_fills_the_complete_frame_width_with_its_base_face() {
     let mut font_metrics = None;
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let mut render_services = ChromeRowRenderServices::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(_eval.owned_root_retainer()),
@@ -761,7 +759,7 @@ fn tab_bar_pointer_counts_compositions_as_one_primitive_not_one_per_source_chara
         let mut fonts = None;
         let mut faces = FrameFaceAttempt::for_test_with_next_id(1);
         let mut services = ChromeRowRenderServices::new(
-            &mut fonts,
+            FrameFonts::of_optional(&mut fonts),
             &resolver,
             &mut faces,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -1069,7 +1067,7 @@ fn window_chrome_mode_line_row_grows_for_tall_display_element() {
     let mut font_metrics = None;
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let mut render_services = ChromeRowRenderServices::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -1495,11 +1493,12 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
 
     let mut fonts = Some(crate::font::metrics::test_catalog::metrics_service());
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 17.0, 13.0);
-    let base_metrics = DisplayRowFaceRealizer::new(&mut fonts).row_metrics_for_face(
-        &base_face,
-        fallback,
-        crate::types::OverlineMargin::GNU_DEFAULT,
-    );
+    let base_metrics = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut fonts))
+        .row_metrics_for_face(
+            &base_face,
+            fallback,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        );
     let unboxed_height = base_metrics.row_height();
 
     let measure_tab = |eval: &mut neovm_core::emacs_core::Context,
@@ -1509,7 +1508,7 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
         let text = eval.eval_str(lisp_expr).expect("tab bar string");
         let mut faces = FrameFaceAttempt::for_test_with_next_id(1);
         let mut services = ChromeRowRenderServices::new(
-            fonts,
+            FrameFonts::of_optional(fonts),
             &resolver,
             &mut faces,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),

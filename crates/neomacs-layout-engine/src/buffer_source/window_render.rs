@@ -581,7 +581,7 @@ where
         // the widest line-number role Neomacs can emit so every row keeps one
         // stable buffer-text origin even when face remapping changes font size.
         let line_number_cell_width = if params.display_line_numbers.enabled() {
-            state.with_face_services(|face_resolver, font_metrics| {
+            state.with_face_services(|face_resolver, mut font_metrics| {
                 let faces = FrameFaces::new(face_resolver).for_window(buffer);
                 crate::display_row::walk_state::LineNumberTextPrefixFace::ALL
                     .into_iter()
@@ -670,7 +670,7 @@ where
             && params.measurement_pixels.is_none()
             && params.source_extent == crate::types::WindowSourceExtent::Viewport
         {
-            let face_line = state.with_face_services(|resolver, font_metrics| {
+            let face_line = state.with_face_services(|resolver, mut font_metrics| {
                 let metrics = font_metrics.as_mut()?;
                 shorter_face_line_at_window_start(
                     buffer,

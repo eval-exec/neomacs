@@ -1,5 +1,6 @@
 use super::*;
 use crate::display_property::DisplayPropertyObject;
+use crate::font::frame_fonts::FrameFonts;
 use crate::string_property_snapshot::StringSourceRootScope;
 use neomacs_display_protocol::VideoId;
 
@@ -165,7 +166,7 @@ fn text_row_source_render_state<'a>(
 ) -> TextRowSourceRenderState<'a> {
     TextRowSourceRenderState::from_output_render(
         text_row_output_render_state(builder, output_emitter, evaluator),
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
         crate::display_row::face_environment::FrameFaces::new(face_resolver)
@@ -182,7 +183,7 @@ fn text_row_source_measure_state<'a>(
     TextRowSourceMeasureState::from_current_row(
         DisplayRowCurrentRowOutput::from_output_builder(builder),
         evaluator,
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         face_resolver,
     )
 }
@@ -541,7 +542,7 @@ fn display_row_append_metrics_builds_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
 
@@ -579,7 +580,7 @@ fn display_row_append_metrics_builds_display_box_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
 
@@ -623,7 +624,7 @@ fn buffer_current_face_resolution_context_skips_before_checkpoint() {
         None,
         8.0,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
     let mut active_face = DisplayRowActiveFaceState::new(default_face.clone(), measured);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -702,7 +703,7 @@ fn buffer_current_face_resolution_context_resolves_due_face() {
         None,
         8.0,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
     let mut active_face = DisplayRowActiveFaceState::new(default_face.clone(), measured);
     let mut face_scan = FaceScanCheckpoint::initial();
@@ -4144,7 +4145,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
             None,
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
     let append_context = BufferSourceRowAppendContext::new_with_face_attempt(
@@ -4387,7 +4388,7 @@ fn test_active_face_state_with_extend(
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     DisplayRowActiveFaceState::new(base, measured)
 }
@@ -4444,7 +4445,7 @@ fn fallback_display_source_natural_measurement_uses_frame_tab_policy() {
         DisplaySourceClusterState::for_char('\t', None),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(8.0, 1),
@@ -4464,7 +4465,7 @@ fn fallback_display_source_natural_measurement_zeroes_cluster_continuation() {
         DisplaySourceClusterState::for_char('\u{301}', Some(('e', false))),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(8.0, 1),
@@ -4484,7 +4485,7 @@ fn fallback_display_source_natural_measurement_uses_face_columns() {
         DisplaySourceClusterState::for_char('中', None),
     )
     .resolve_to_text_row(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         &active_face,
         &frame,
         DisplayRowPosition::new(0.0, 0),
@@ -5844,7 +5845,7 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
             crate::display_source::LispStringInvisibility::capture(buffer, &eval),
         );
         let mut renderer = DisplayRowRenderer::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -6446,7 +6447,7 @@ fn display_row_append_surface_builds_frame_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(base, measured);
     let surface = DisplayRowAppendSurface::new(
@@ -8378,7 +8379,7 @@ fn buffer_text_window_body_install_request_records_positions_and_edge_markers() 
             TextWindowOutputTarget::from_builder(&mut builder),
             &mut output_emitter,
             crate::display_status_line::ChromeRowRenderServices::new(
-                &mut font_metrics,
+                FrameFonts::of_optional(&mut font_metrics),
                 &face_resolver,
                 &mut face_ids,
                 StringSourceRootScope::Rooted(eval.owned_root_retainer()),
@@ -8540,7 +8541,7 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
     let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8586,7 +8587,7 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
     TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8641,7 +8642,7 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
     let border_face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8688,7 +8689,7 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
     let face_id = TextWindowTerminalRightBorderRequest::new(8.0).install_and_apply(
         TextWindowOutputTarget::from_builder(&mut builder),
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -8785,7 +8786,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
     crate::display_row::special_glyphs::install_text_window_right_border_rows(
         &mut builder,
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::Rooted(_runtime.owned_root_retainer()),
@@ -8899,7 +8900,7 @@ fn right_edge_truncation_marker_measures_text_area_only_with_margins() {
     crate::display_row::special_glyphs::install_text_window_right_edge_markers(
         &mut builder,
         crate::display_status_line::ChromeRowRenderServices::new(
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
@@ -10782,7 +10783,7 @@ impl DisplayRowRenderPolicy for SourceMappedTextWidthByFace {
         &mut self,
         item: &crate::display_item::DisplayItem,
         face_id: FaceId,
-        _font_metrics: &mut Option<FontMetricsService>,
+        _font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let DisplayItemKind::SourceMappedText(text) = &item.kind else {
             return DisplayRowItemMeasurement::Default;
@@ -10900,7 +10901,7 @@ fn display_replacement_string_append_item_measures_source_text_from_active_face(
         &active_face,
         &source_item,
         FaceId::new(7),
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
     );
 
     let DisplayRowItemMeasurement::TextRun(measurement) = measurement else {
@@ -10929,7 +10930,7 @@ fn test_display_property_replacement_resolve_context<'a>(
         CharPos0::new(4),
         b"x",
         active_face,
-        font_metrics,
+        FrameFonts::of_optional(font_metrics),
         0.0,
         0.0,
         params,
@@ -10971,7 +10972,7 @@ fn display_property_replacement_append_item_resolves_string_replacement() {
 fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-    let active_face = test_concrete_replacement_face(&mut font_metrics);
+    let active_face = test_concrete_replacement_face(FrameFonts::of_optional(&mut font_metrics));
     let params = test_display_space_window_params();
     for (bytes, expected, first_glyph) in [
         (
@@ -10994,7 +10995,11 @@ fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
                 DisplayPropertyObject::Buffer,
                 crate::display_property::DisplayPropertyTarget::Graphical,
             );
-            let expected_width = active_face.advance_for_char(&mut font_metrics, first_glyph, 31.0);
+            let expected_width = active_face.advance_for_char(
+                FrameFonts::of_optional(&mut font_metrics),
+                first_glyph,
+                31.0,
+            );
             assert_ne!(expected_width, 31.0, "must measure a font, not fallback");
             assert_ne!(
                 expected_width, 8.0,
@@ -11018,9 +11023,7 @@ fn display_property_replacement_resolves_raw_byte_strings_in_either_storage() {
     }
 }
 
-fn test_concrete_replacement_face(
-    font_metrics: &mut Option<FontMetricsService>,
-) -> DisplayRowActiveFaceState {
+fn test_concrete_replacement_face(font_metrics: FrameFonts<'_>) -> DisplayRowActiveFaceState {
     let mut base = test_active_face_state(FaceId::new(7), 31.0)
         .resolved_face()
         .clone();
@@ -11078,8 +11081,10 @@ fn display_property_replacement_measures_non_unicode_first_escape_glyph() {
             crate::display_property::DisplayPropertyTarget::Graphical,
         );
         let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-        let active_face = test_concrete_replacement_face(&mut font_metrics);
-        let expected_width = active_face.advance_for_char(&mut font_metrics, '\\', 31.0);
+        let active_face =
+            test_concrete_replacement_face(FrameFonts::of_optional(&mut font_metrics));
+        let expected_width =
+            active_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '\\', 31.0);
         assert_ne!(expected_width, 31.0);
         assert_ne!(expected_width, 8.0);
         assert_eq!(bounded_replacement_source_text(value), expected);
@@ -11136,7 +11141,7 @@ fn display_property_media_replacement_carries_the_frame_foreground() {
         CharPos0::new(4),
         b"x",
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         0.0,
         0.0,
         &params,
@@ -11195,7 +11200,7 @@ fn margin_media_replacement_carries_the_frame_foreground() {
         CharPos0::new(4),
         b"x",
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         0.0,
         0.0,
         &params,
@@ -11429,7 +11434,7 @@ fn display_property_replacement_row_render_request_builds_append_plan() {
         &descriptor,
         b"x",
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         24.0,
         8.0,
         &params,
@@ -11679,7 +11684,7 @@ fn display_property_replacement_resolve_request_appends_and_reports_outcome() {
         &descriptor,
         b"x",
         &active_face,
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         24.0,
         8.0,
         &params,
@@ -12105,7 +12110,8 @@ fn display_replacement_stretch_append_item_resolves_display_space_property() {
         Value::fixnum(40),
     ]);
 
-    let display_char_width = active_face.advance_for_char(&mut font_metrics, 'x', 8.0);
+    let display_char_width =
+        active_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), 'x', 8.0);
     let item = DisplayReplacementStretchSourceItem::from_display_space_spec(
         &spec,
         0.0,

@@ -112,6 +112,7 @@ use crate::display_row::walk_state::{
     TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::display_status_line::{max_mini_window_lines, max_mini_window_lines_for_buffer};
+use crate::font::frame_fonts::{FontServiceSlot, FrameFontAccess, SlotTransition};
 use crate::font::frame_metrics::FrameFontDomain;
 use crate::font::metrics::{FontMetricsService, FrameCellGeometry};
 use crate::font::sizing::FontSizing;
@@ -1080,42 +1081,47 @@ fn tab_bar_button_relief_geometry(evaluator: &neovm_core::emacs_core::Context) -
     (horizontal_margin, vertical_margin, thickness)
 }
 
-/// The font geometry one frame's layout may consult.
+/// One frame's layout pass with exactly the fonts that frame may use.
 ///
-/// GNU realizes fonts only for window-system frames.  A terminal frame has
-/// one-cell columns and lines (`src/frame.c:1184-1185`) and its faces carry no
-/// font (`realize_tty_face`, `src/xfaces.c`), so no face can make a terminal
-/// row taller than one line.  The decision is the frame's, whatever else the
-/// process can display.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FrameFontAccess {
-    /// A window-system frame: faces realize fonts through `font_metrics`.
-    ConcreteFonts,
-    /// A terminal frame: every glyph is one character cell.
-    LogicalCells,
+/// Opening the scope withholds the engine's font service from a terminal
+/// frame (or reveals it again for a window-system frame laid out inside a
+/// terminal frame's pass); dropping it restores the enclosing state, on every
+/// return and on unwind.  Per-frame work runs through the scope, which derefs
+/// to the engine.
+pub(crate) struct FrameFontScope<'e> {
+    engine: &'e mut LayoutEngine,
+    transition: SlotTransition,
 }
 
-impl FrameFontAccess {
-    pub(crate) fn of_frame(frame: &neovm_core::window::Frame) -> Self {
-        if frame.effective_window_system().is_some() {
-            Self::ConcreteFonts
-        } else {
-            Self::LogicalCells
-        }
+/// Evidence that the caller runs inside a [`FrameFontScope`].  Only the scope
+/// mints it, so the per-frame bodies that require it cannot be reached with
+/// another frame's font access.
+pub(crate) struct InFrameFontScope(());
+
+impl FrameFontScope<'_> {
+    fn proof(&self) -> InFrameFontScope {
+        InFrameFontScope(())
     }
 }
 
-/// How entering a frame's [`FrameFontAccess`] changed the engine's font
-/// service, so that leaving restores exactly the enclosing state (a terminal
-/// frame's mode line can evaluate Lisp that lays out a window-system frame).
-#[must_use]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FontAccessTransition {
-    Unchanged,
-    /// A terminal frame moved the service aside.
-    Parked,
-    /// A window-system frame inside a terminal frame's pass took it back.
-    Unparked,
+impl std::ops::Deref for FrameFontScope<'_> {
+    type Target = LayoutEngine;
+
+    fn deref(&self) -> &LayoutEngine {
+        self.engine
+    }
+}
+
+impl std::ops::DerefMut for FrameFontScope<'_> {
+    fn deref_mut(&mut self) -> &mut LayoutEngine {
+        self.engine
+    }
+}
+
+impl Drop for FrameFontScope<'_> {
+    fn drop(&mut self) {
+        self.engine.fonts.leave(self.transition);
+    }
 }
 
 /// The main Rust layout engine.
@@ -1153,25 +1159,15 @@ pub struct LayoutEngine {
     /// neither clears nor re-waits another frame's stalled load. An entry is
     /// dropped when a walk no longer meets the load and with the frame itself.
     timed_out_image_loads: rustc_hash::FxHashMap<neovm_core::window::FrameId, FrameTimedOutImages>,
-    /// Cosmic-text font metrics service.
+    /// The cosmic-text font metrics service, and whether the frame being laid
+    /// out may use it.
     ///
-    /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
-    /// `None` for TTY mode, where all measurements go through the
-    /// character-cell grid. A GUI-capable process can still lay out
-    /// terminal frames (a daemon's `neomacsclient -nw` clients); while one
-    /// of those is laid out the service is moved to `parked_font_metrics`,
-    /// so a frame sees fonts only when it is a window-system frame
-    /// ([`FrameFontAccess`]).
-    pub font_metrics: Option<FontMetricsService>,
-    /// `font_metrics`, moved aside while a terminal frame is laid out.
-    ///
-    /// One engine lays out every frame of a process, and a daemon that holds a
-    /// graphical connection has terminal client frames too.  Fonts belong to
-    /// the frame, not the process: GNU realizes them only for window-system
-    /// frames, and a terminal frame has one-cell columns and lines
-    /// (`src/frame.c:1184-1185`) with faces that carry no font
-    /// (`realize_tty_face`, `src/xfaces.c`).  See [`FrameFontAccess`].
-    parked_font_metrics: Option<FontMetricsService>,
+    /// Installed by `enable_cosmic_metrics()` at GUI startup and absent in a
+    /// terminal-only process.  A GUI-capable process still lays out terminal
+    /// frames (a daemon's `neomacsclient -nw` clients); a [`FrameFontScope`]
+    /// withholds the service for those, so layout code only ever receives the
+    /// [`FrameFonts`] its frame is entitled to.
+    fonts: FontServiceSlot,
     /// Connection binding survives disabling or lazily recreating font metrics.
     display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     /// Converts Emacs face height units into layout pixels for this display.
@@ -2417,47 +2413,49 @@ impl Default for LayoutEngine {
 }
 
 impl LayoutEngine {
-    /// Give the font service to FRAME's layout only when FRAME is a
-    /// window-system frame ([`FrameFontAccess`]).  An unknown frame changes
-    /// nothing; the entry point reports it.
-    fn enter_frame_font_access(
+    /// Open FRAME's font scope ([`FrameFontScope`]).  An unknown frame
+    /// changes nothing; the per-frame entry point reports it.
+    fn frame_font_scope(
         &mut self,
         evaluator: &neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
-    ) -> FontAccessTransition {
-        let Some(access) = evaluator
+    ) -> FrameFontScope<'_> {
+        let transition = match evaluator
             .frame_manager()
             .get(frame_id)
             .map(FrameFontAccess::of_frame)
-        else {
-            return FontAccessTransition::Unchanged;
+        {
+            Some(access) => self.fonts.enter(access),
+            None => SlotTransition::Unchanged,
         };
-        match access {
-            FrameFontAccess::LogicalCells => match self.font_metrics.take() {
-                Some(service) => {
-                    debug_assert!(self.parked_font_metrics.is_none());
-                    self.parked_font_metrics = Some(service);
-                    FontAccessTransition::Parked
-                }
-                None => FontAccessTransition::Unchanged,
-            },
-            FrameFontAccess::ConcreteFonts => match self.parked_font_metrics.take() {
-                Some(service) => {
-                    debug_assert!(self.font_metrics.is_none());
-                    self.font_metrics = Some(service);
-                    FontAccessTransition::Unparked
-                }
-                None => FontAccessTransition::Unchanged,
-            },
+        FrameFontScope {
+            engine: self,
+            transition,
         }
     }
 
-    fn leave_frame_font_access(&mut self, transition: FontAccessTransition) {
-        match transition {
-            FontAccessTransition::Unchanged => {}
-            FontAccessTransition::Parked => self.font_metrics = self.parked_font_metrics.take(),
-            FontAccessTransition::Unparked => self.parked_font_metrics = self.font_metrics.take(),
-        }
+    /// The process's font service, for configuration and font queries that
+    /// do not lay out a frame.
+    pub fn font_metrics_service(&self) -> Option<&FontMetricsService> {
+        self.fonts.visible()
+    }
+
+    pub fn font_metrics_service_mut(&mut self) -> Option<&mut FontMetricsService> {
+        self.fonts.owned_mut()
+    }
+
+    /// The fonts layout currently sees, for tests that drive row rendering
+    /// below the frame entry points.
+    #[cfg(test)]
+    pub(crate) fn test_frame_fonts(&mut self) -> crate::font::frame_fonts::FrameFonts<'_> {
+        self.fonts.frame_fonts()
+    }
+
+    /// Install SERVICE as this engine's font service (tests and tools that
+    /// build their own catalog).
+    pub fn install_font_metrics(&mut self, service: FontMetricsService) {
+        self.query_cache.clear();
+        self.fonts.install(service);
     }
 
     fn committed_gui_distant_cache(
@@ -2921,7 +2919,7 @@ impl LayoutEngine {
         // (font realization / render boundary design, Phase 1).
         crate::font::metrics::realize_frame_fonts_with_body_cache(
             &mut state,
-            &mut self.font_metrics,
+            self.fonts.frame_fonts(),
             frame_id,
             face_epoch,
             &window_bodies,
@@ -2943,7 +2941,7 @@ impl LayoutEngine {
         face_attempt: &FrameFaceAttempt,
     ) {
         let mut decoration_face_ids = face_attempt.clone();
-        let font_metrics = &mut self.font_metrics;
+        let font_metrics = self.fonts.frame_fonts();
         self.frame_output.render_window_decorations(
             WindowFrameDecorationsRenderRequest::new(
                 params,
@@ -3011,8 +3009,7 @@ impl LayoutEngine {
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
-            font_metrics: Some(FontMetricsService::new()),
-            parked_font_metrics: None,
+            fonts: FontServiceSlot::active(FontMetricsService::new()),
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
             frame_visual_histories: FrameVisualHistories::default(),
@@ -3113,8 +3110,7 @@ impl LayoutEngine {
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
-            font_metrics: None,
-            parked_font_metrics: None,
+            fonts: FontServiceSlot::Absent,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
             frame_visual_histories: FrameVisualHistories::default(),
@@ -3220,8 +3216,7 @@ impl LayoutEngine {
     /// the binary that constructs the layout engine.
     pub fn disable_cosmic_metrics(&mut self) {
         self.query_cache.clear();
-        self.font_metrics = None;
-        self.parked_font_metrics = None;
+        self.fonts.clear();
     }
 
     /// Enable cosmic-text font measurement for GUI rendering.
@@ -3243,7 +3238,7 @@ impl LayoutEngine {
         identity: neomacs_display_protocol::GraphicalDisplayIdentity,
     ) {
         self.query_cache.clear();
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.owned_mut() {
             service.set_display_identity(identity.clone());
         }
         self.display_identity = Some(identity);
@@ -3251,14 +3246,14 @@ impl LayoutEngine {
 
     pub fn enable_cosmic_metrics(&mut self) {
         self.query_cache.clear();
-        if self.font_metrics.is_none() && self.parked_font_metrics.is_none() {
+        if self.fonts.is_absent() {
             let mut service = FontMetricsService::new();
             if let Some(identity) = self.display_identity.as_ref() {
                 service.set_display_identity(identity.clone());
             }
-            self.font_metrics = Some(service);
+            self.fonts.install(service);
         }
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.owned_mut() {
             service.set_point_dpi(self.font_sizing.layout_dpi());
         }
     }
@@ -3266,7 +3261,7 @@ impl LayoutEngine {
     pub fn set_font_sizing(&mut self, font_sizing: FontSizing) {
         self.query_cache.clear();
         self.font_sizing = font_sizing;
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.owned_mut() {
             service.set_point_dpi(font_sizing.layout_dpi());
         }
     }
@@ -3525,34 +3520,35 @@ impl LayoutEngine {
                 .unwrap_or(neomacs_display_protocol::geometry::DeviceScale::ONE),
             )
         };
-        let font_selection_changed = if let Some(font_metrics) = self.font_metrics.as_mut() {
-            font_metrics.set_device_scale(device_scale);
-            let font_catalog_changed = font_metrics.synchronize_font_catalog().changed();
-            let use_primary_font = crate::neovm_bridge::visible_value(
-                evaluator,
-                crate::fixed_symbols::USE_DEFAULT_FONT_FOR_SYMBOLS.id(),
-            )
-            .is_none_or(|value| !value.is_nil());
-            let char_script_table = crate::neovm_bridge::visible_value(
-                evaluator,
-                crate::fixed_symbols::CHAR_SCRIPT_TABLE.id(),
-            );
-            // GNU reads `face-font-rescale-alist` at every font open. The
-            // engine cannot evaluate it, so capture the caller's live binding
-            // here, at the evaluator-side boundary every frame layout passes
-            // through, and bind this pass's opens to it.
-            font_metrics.set_face_font_rescale_rules(std::sync::Arc::new(
-                neovm_core::emacs_core::fontset::capture_face_font_rescale_rules(evaluator),
-            ));
-            let iso639_changed =
-                neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
-            let symbol_policy_changed = font_metrics
-                .synchronize_symbol_font_policy(use_primary_font, char_script_table)
-                .changed();
-            font_catalog_changed || symbol_policy_changed || iso639_changed
-        } else {
-            false
-        };
+        let font_selection_changed =
+            if let Some(font_metrics) = self.fonts.frame_fonts().into_service() {
+                font_metrics.set_device_scale(device_scale);
+                let font_catalog_changed = font_metrics.synchronize_font_catalog().changed();
+                let use_primary_font = crate::neovm_bridge::visible_value(
+                    evaluator,
+                    crate::fixed_symbols::USE_DEFAULT_FONT_FOR_SYMBOLS.id(),
+                )
+                .is_none_or(|value| !value.is_nil());
+                let char_script_table = crate::neovm_bridge::visible_value(
+                    evaluator,
+                    crate::fixed_symbols::CHAR_SCRIPT_TABLE.id(),
+                );
+                // GNU reads `face-font-rescale-alist` at every font open. The
+                // engine cannot evaluate it, so capture the caller's live binding
+                // here, at the evaluator-side boundary every frame layout passes
+                // through, and bind this pass's opens to it.
+                font_metrics.set_face_font_rescale_rules(std::sync::Arc::new(
+                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules(evaluator),
+                ));
+                let iso639_changed =
+                    neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
+                let symbol_policy_changed = font_metrics
+                    .synchronize_symbol_font_policy(use_primary_font, char_script_table)
+                    .changed();
+                font_catalog_changed || symbol_policy_changed || iso639_changed
+            } else {
+                false
+            };
         if font_selection_changed {
             self.invalidate_for_font_selection_change();
         }
@@ -3571,7 +3567,7 @@ impl LayoutEngine {
         // One read for this realization. Position queries and the layout loop
         // both enter here, and a later bump must not re-key this attempt.
         let face_epoch = crate::frame_face_arena::FaceEpoch::new(evaluator.face_change_count());
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.frame_fonts().into_service() {
             service.set_realized_fontset_context(frame_id.0, face_epoch.get());
         }
         // Realize the default face before collecting window params so frame and
@@ -3597,7 +3593,7 @@ impl LayoutEngine {
             inputs.bootstrap.font_pixel_size,
         );
         let default_geometry = if inputs.window_system.is_some() {
-            self.font_metrics.as_mut().map(|svc| {
+            self.fonts.frame_fonts().into_service().map(|svc| {
                 svc.frame_cell_geometry_for_selection(
                     default_resolved.font_selection(),
                     default_resolved.font_size,
@@ -3653,7 +3649,7 @@ impl LayoutEngine {
         }
 
         if matches!(default_geometry, Some(FrameCellGeometry::Graphic(_)))
-            && let Some(service) = self.font_metrics.as_mut()
+            && let Some(service) = self.fonts.frame_fonts().into_service()
         {
             use neovm_core::face::BasicFace;
             use strum::IntoEnumIterator;
@@ -3726,8 +3722,10 @@ impl LayoutEngine {
         position_chrome: Option<&position_chrome::MeasuredPositionChrome>,
         external_lisp_ledger: Option<&mut RedisplayLispLedger>,
     ) -> FrameLayoutInnerOutcome {
-        let font_access = self.enter_frame_font_access(evaluator, frame_id);
-        let outcome = self.layout_frame_rust_with_face_services_in_font_access(
+        let mut font_scope = self.frame_font_scope(evaluator, frame_id);
+        let in_scope = font_scope.proof();
+        font_scope.layout_frame_rust_with_face_services_in_font_access(
+            in_scope,
             evaluator,
             frame_id,
             purpose,
@@ -3737,14 +3735,13 @@ impl LayoutEngine {
             face_services,
             position_chrome,
             external_lisp_ledger,
-        );
-        self.leave_frame_font_access(font_access);
-        outcome
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn layout_frame_rust_with_face_services_in_font_access<F: FaceServiceFactory>(
         &mut self,
+        _in_scope: InFrameFontScope,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         purpose: LayoutPurpose,
@@ -3900,7 +3897,7 @@ impl LayoutEngine {
         // under the old definitions fail admission with a typed
         // `StaleGeneration` instead of colliding on a recycled basic id.
         let mut frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.frame_fonts().into_service() {
             // Bind the arena epoch once. Lisp inside the retry loop can bump
             // the live counter; re-reading it would key this arena's face ids
             // under the next epoch.
@@ -4026,7 +4023,7 @@ impl LayoutEngine {
                     resolver_face_change_count = face_epoch.get();
                     resolver_refresh = FaceResolverRefresh::Current;
                     frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-                    if let Some(service) = self.font_metrics.as_mut() {
+                    if let Some(service) = self.fonts.frame_fonts().into_service() {
                         service.set_realized_fontset_context(frame_id.0, frame_face_epoch.get());
                     }
                     committed_face_arena = match self.frame_face_arenas.get(&frame_id) {
@@ -4116,7 +4113,7 @@ impl LayoutEngine {
                 resolver_face_change_count = face_epoch.get();
                 resolver_refresh = FaceResolverRefresh::Current;
                 frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-                if let Some(service) = self.font_metrics.as_mut() {
+                if let Some(service) = self.fonts.frame_fonts().into_service() {
                     service.set_realized_fontset_context(frame_id.0, frame_face_epoch.get());
                 }
                 committed_face_arena = match self.frame_face_arenas.get(&frame_id) {
@@ -4859,7 +4856,7 @@ impl LayoutEngine {
                             && let Some(buffer) = evaluator
                                 .buffer_manager()
                                 .get(neovm_core::buffer::BufferId(params.buffer_id))
-                            && let Some(metrics) = self.font_metrics.as_mut()
+                            && let Some(metrics) = self.fonts.frame_fonts().into_service()
                         {
                             let start =
                                 neovm_core::buffer::CharPos0::new(key.window_start.max(0) as usize);
@@ -6798,8 +6795,8 @@ impl LayoutEngine {
                         font_width: menu_face.font_width,
                         font_size_bits: menu_face.font_size.to_bits(),
                         font_stamp: self
-                            .font_metrics
-                            .as_ref()
+                            .fonts
+                            .visible()
                             .map(FontMetricsService::font_resolution_stamp),
                     };
                     let content = if let Some((cached_key, cached_content)) =
@@ -6808,7 +6805,7 @@ impl LayoutEngine {
                     {
                         cached_content.clone()
                     } else {
-                        let mut metrics = match self.font_metrics.as_mut() {
+                        let mut metrics = match self.fonts.frame_fonts().into_service() {
                             Some(service) => crate::gui_chrome::MenuHeadingMetrics::Pixels {
                                 service,
                                 face: &menu_face,
@@ -6879,8 +6876,8 @@ impl LayoutEngine {
                             font_width: face.font_width,
                             font_size_bits: face.font_size.to_bits(),
                             font_stamp: self
-                                .font_metrics
-                                .as_ref()
+                                .fonts
+                                .visible()
                                 .map(FontMetricsService::font_resolution_stamp),
                         };
                         let content = if let Some((cached_key, cached_content)) =
@@ -6889,18 +6886,20 @@ impl LayoutEngine {
                         {
                             cached_content.clone()
                         } else {
-                            let mut metrics =
-                                match (window_system.is_some(), self.font_metrics.as_mut()) {
-                                    (true, Some(service)) => {
-                                        crate::gui_chrome::MenuHeadingMetrics::Pixels {
-                                            service,
-                                            face: &face,
-                                        }
+                            let mut metrics = match (
+                                window_system.is_some(),
+                                self.fonts.frame_fonts().into_service(),
+                            ) {
+                                (true, Some(service)) => {
+                                    crate::gui_chrome::MenuHeadingMetrics::Pixels {
+                                        service,
+                                        face: &face,
                                     }
-                                    _ => crate::gui_chrome::MenuHeadingMetrics::Cells(
-                                        frame_params.char_width,
-                                    ),
-                                };
+                                }
+                                _ => crate::gui_chrome::MenuHeadingMetrics::Cells(
+                                    frame_params.char_width,
+                                ),
+                            };
                             let built = layout_gui_menu_bar_content(
                                 menu_items.clone(),
                                 frame_params.width,
@@ -7474,7 +7473,7 @@ impl LayoutEngine {
                 .map(|id| neomacs_display_protocol::PresentationId::new(id.get())),
             &mut frame_display_state,
             &sealed_face_arena,
-            &mut self.font_metrics,
+            self.fonts.frame_fonts(),
             |window| {
                 let window = neovm_core::window::WindowId(window.get() as u64);
                 (
@@ -8190,8 +8189,10 @@ impl LayoutEngine {
         >,
     ) -> Result<neovm_core::window::WindowLayoutQuery, neovm_core::window::WindowLayoutQueryFailure>
     {
-        let font_access = self.enter_frame_font_access(evaluator, frame_id);
-        let result = self.query_window_layout_observed_with_policy_in_font_access(
+        let mut font_scope = self.frame_font_scope(evaluator, frame_id);
+        let in_scope = font_scope.proof();
+        font_scope.query_window_layout_observed_with_policy_in_font_access(
+            in_scope,
             evaluator,
             frame_id,
             window_id,
@@ -8199,13 +8200,12 @@ impl LayoutEngine {
             policy,
             #[cfg(test)]
             report_sink,
-        );
-        self.leave_frame_font_access(font_access);
-        result
+        )
     }
 
     fn query_window_layout_observed_with_policy_in_font_access(
         &mut self,
+        _in_scope: InFrameFontScope,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         window_id: neovm_core::window::WindowId,
@@ -8236,7 +8236,7 @@ impl LayoutEngine {
             )
         );
         if certified_rows {
-            if self.font_metrics.is_none()
+            if !self.fonts.is_visible()
                 && let Some(hit) = self
                     .query_cache
                     .get_certified(evaluator, frame_id, window_id, scope)
@@ -9812,7 +9812,7 @@ impl LayoutEngine {
             ViewportResolutionPhase::Commit(window_start) => *window_start,
         };
         let resolved_params;
-        let force_full_presentation = self.font_metrics.is_some()
+        let force_full_presentation = self.fonts.is_visible()
             && matches!(
                 params.snapshot_content_kind,
                 neovm_core::window::SnapshotContentKind::GeometryOnly {
@@ -10768,7 +10768,7 @@ impl LayoutEngine {
             BufferSourceRenderAttemptContext::from_frame_output_owner(
                 &mut self.frame_output,
                 evaluator,
-                &mut self.font_metrics,
+                self.fonts.frame_fonts(),
                 face_services,
                 face_attempt.clone(),
                 &mut window_snapshot,
@@ -12238,7 +12238,7 @@ impl LayoutEngine {
         let tab_bar_ascent = frame_params.char_height * 0.8;
         let fallback_metrics =
             DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
-        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics).row_metrics_for_face(
+        let metrics = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).row_metrics_for_face(
             &tab_bar_face,
             fallback_metrics,
             overline_margin,
@@ -12303,7 +12303,7 @@ impl LayoutEngine {
                     image_scale_environment: frame_params.image_scale_environment,
                 },
                 ChromeRowRenderServices::new(
-                    &mut self.font_metrics,
+                    self.fonts.frame_fonts(),
                     face_resolver,
                     &mut face_ids,
                     root_scope,
@@ -12338,7 +12338,7 @@ impl LayoutEngine {
                 &resolved,
             );
             resolved.face_id = face_id.get();
-            let realized = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+            let realized = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).realize_face(
                 face_id,
                 &resolved,
                 metrics.char_width(),
@@ -12410,7 +12410,7 @@ impl LayoutEngine {
         let tab_bar_ascent = frame_params.char_height * 0.8;
         let fallback_metrics =
             DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
-        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics).row_metrics_for_face(
+        let metrics = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).row_metrics_for_face(
             &tab_bar_face,
             fallback_metrics,
             overline_margin,
@@ -12421,7 +12421,7 @@ impl LayoutEngine {
             &tab_bar_face,
         );
         tab_bar_face.face_id = face_id.get();
-        let realized = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+        let realized = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).realize_face(
             face_id,
             &tab_bar_face,
             metrics.char_width(),
@@ -12476,7 +12476,7 @@ impl LayoutEngine {
         char_w: f32,
         char_h: f32,
     ) -> Vec<neomacs_display_protocol::glyph_matrix::FrameDisplayState> {
-        layout_mock_frame_content(content, char_w, char_h, &mut self.font_metrics)
+        layout_mock_frame_content(content, char_w, char_h, self.fonts.frame_fonts())
     }
 }
 
