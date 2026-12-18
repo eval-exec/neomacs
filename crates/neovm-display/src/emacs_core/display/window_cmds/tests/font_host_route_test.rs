@@ -342,13 +342,21 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             .family
             .as_ref()
             .map(|family| family.as_bytes().to_vec());
-        if wanted.as_deref() != Some(b"Neo Mono".as_slice()) {
-            return Ok(None);
-        }
+        // "Neo Strike" is the same face published as a fixed 18px strike.
+        let (family, size) = match wanted.as_deref() {
+            Some(b"Neo Mono") => ("Neo Mono", None),
+            Some(b"Neo Strike") => (
+                "Neo Strike",
+                Some(neovm_eval::emacs_core::eval::EntityPixelSize::Fixed(
+                    std::num::NonZeroU32::new(18).expect("nonzero"),
+                )),
+            ),
+            _ => return Ok(None),
+        };
         Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontSpecMatch {
             coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(3),
             driver: Some(neovm_value::intern::intern("neo-driver")),
-            family: LispString::new("Neo Mono".to_owned(), false),
+            family: LispString::new(family.to_owned(), false),
             foundry: Some(LispString::new("neo".to_owned(), false)),
             registry: Some(LispString::new("iso10646-1".to_owned(), false)),
             file: Some(LispString::new(
@@ -360,7 +368,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
             spacing: Some(100),
             postscript_name: Some(LispString::new("NeoMono-Bold".to_owned(), false)),
-            size: None,
+            size,
         }))
     }
 }
@@ -1152,4 +1160,20 @@ fn a_workers_face_support_keeps_its_faces_rooted_across_a_hop_gc() {
     crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut ev, frame);
     collect_and_churn(&mut ev);
     assert_eq!(eval(&mut ev, "(thread-join support-worker)"), "t");
+}
+
+/// GNU `font_open_entity` opens a fixed-size entity at its own size whatever
+/// `open-font`'s operand (`src/font.c:2943-2944`), stores that size as the
+/// object's `:size`, and caches the object per final pixel size, so every
+/// operand returns the same object. On a scalable entity an explicit 0
+/// becomes 120 (`Fopen_font`), the same object as 120 itself.
+#[test]
+fn open_font_uses_a_fixed_entity_size_and_caches_by_final_pixel_size() {
+    let form = "(let* ((strike (find-font (font-spec :family \"Neo Strike\"))) \
+                       (a (open-font strike 20)) (b (open-font strike 9.0)) (c (open-font strike)) \
+                       (mono (find-font (font-spec :family \"Neo Mono\")))) \
+                  (list (font-get strike :size) (font-get a :size) (aref (query-font a) 2) \
+                        (eq a b) (eq a c) \
+                        (eq (open-font mono 0) (open-font mono 120))))";
+    assert_eq!(on_fresh_main(form).0, "(18 18 18 t t t)");
 }
