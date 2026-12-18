@@ -24,6 +24,13 @@ pub(crate) use princ_text::PrincStringOutput;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use princ_text::princ_string_bytes;
 
+mod diagnostic;
+pub use diagnostic::{
+    DiagnosticBudget, DiagnosticText, DiagnosticValue, DiagnosticValues, diagnostic_value,
+    diagnostic_value_with_budget, diagnostic_values, diagnostic_values_with_budget,
+    format_value_for_diagnostic, format_value_for_diagnostic_with_budget,
+};
+
 mod error_format;
 #[doc(hidden)]
 pub use error_format::{

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use strum::IntoStaticStr;
 
 use crate::buffer::BufferId;
+use crate::emacs_core::print::DiagnosticText;
 use crate::window::FrameId;
 
 use super::error::{Flow, FlowRef};
@@ -33,13 +34,16 @@ impl UserCommandObservationStart {
 }
 
 /// Stable identity attached to both records for one command iteration.
+///
+/// The text fields are sealed [`DiagnosticText`] values so callers cannot pass
+/// unbounded `print_value(...)` output into command-loop telemetry.
 #[derive(Debug)]
 pub(crate) struct UserCommandIdentity {
     context_id: u64,
     depth: usize,
-    keys: String,
-    original_command: String,
-    command: String,
+    keys: DiagnosticText,
+    original_command: DiagnosticText,
+    command: DiagnosticText,
     frame_id: Option<FrameId>,
     buffer_id: Option<BufferId>,
 }
@@ -48,9 +52,9 @@ impl UserCommandIdentity {
     pub(crate) fn new(
         context_id: u64,
         depth: usize,
-        keys: String,
-        original_command: String,
-        command: String,
+        keys: DiagnosticText,
+        original_command: DiagnosticText,
+        command: DiagnosticText,
         frame_id: Option<FrameId>,
         buffer_id: Option<BufferId>,
     ) -> Self {

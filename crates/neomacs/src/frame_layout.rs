@@ -505,7 +505,7 @@ fn capture_display_debug_bundle_json(
         .frame_manager()
         .selected_frame()
         .and_then(|f| f.window_system)
-        .map(|ws| neovm_core::emacs_core::print::print_value(&ws))
+        .map(|ws| neovm_core::emacs_core::print::format_value_for_diagnostic(&ws))
         .unwrap_or_else(|| "none".to_string());
     let capture_unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
