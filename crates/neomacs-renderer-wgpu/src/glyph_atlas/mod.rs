@@ -10,6 +10,8 @@ mod linux;
 mod macos;
 pub mod pages;
 pub mod types;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+mod variations;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(any(target_os = "windows", test))]
@@ -1766,7 +1768,7 @@ impl WgpuGlyphAtlas {
         &mut self,
         cache_key: cosmic_text::CacheKey,
         enable_subpixel: bool,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+        #[cfg_attr(target_os = "macos", allow(unused_variables))]
         explicit_variations: &[neomacs_display_protocol::font::FontVariationCoord],
         synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
@@ -1774,18 +1776,24 @@ impl WgpuGlyphAtlas {
         let font = self
             .font_system
             .get_font(cache_key.font_id, cache_key.font_weight)?;
-        // Native rasterizers draw the real face; only the Swash chain below
-        // replays a driver's synthetic italic shear and bold stroke.
+        // macOS and Windows native rasterizers currently draw the real face
+        // only; Linux FreeType handles variable axes and synthetic oblique/bold
+        // directly so Fontconfig hinting and LCD subpixel filtering stay active.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let native_allowed = synthesis == FontSynthesis::None;
 
         // FreeType can replay Fontconfig's light/full hinting policy, while
         // Swash's public hint switch cannot represent that distinction.
         #[cfg(target_os = "linux")]
-        if native_allowed
-            && let Some(info) = self.font_system.db().face(cache_key.font_id)
-            && let Some(image) =
-                self.native_rasterizer
-                    .rasterize(&font, info, cache_key, render_mode)
+        if let Some(info) = self.font_system.db().face(cache_key.font_id)
+            && let Some(image) = self.native_rasterizer.rasterize(
+                &font,
+                info,
+                cache_key,
+                render_mode,
+                explicit_variations,
+                synthesis,
+            )
         {
             return Some(image);
         }
