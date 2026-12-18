@@ -509,8 +509,9 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -1759,7 +1760,8 @@ fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
     let restored = captured.restore_unchanged().unwrap();
 
     assert_eq!(
-        restored, 1,
+        restored.len(),
+        1,
         "exactly the identical rewrite is undone; the real change and the file \
          nothing touched are left alone"
     );
@@ -1849,7 +1851,8 @@ fn unchanged_mtime_restore_does_not_roll_back_no_bytecode_generated_el_into_rebu
         .unwrap();
     let restored = captured.restore_unchanged().unwrap();
     assert_eq!(
-        restored, 0,
+        restored.len(),
+        0,
         "generated .el with no .elc sibling must not have its mtime rolled back"
     );
     assert!(
@@ -1876,6 +1879,24 @@ fn unchanged_mtime_restore_does_not_roll_back_no_bytecode_generated_el_into_rebu
         first_mtime, second_mtime,
         "identical sed output must not rewrite admin/unidata/unidata.txt or bump its mtime"
     );
+
+    // Calling make_output_writable on an already-writable file must be a no-op
+    // so it does not bump POSIX ctime on unchanged generated sources (such as
+    // charscript.el / emoji-zwj.el) and trigger spurious loaddefs rescans.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let before = fs::metadata(&unidata_txt).unwrap();
+        let before_ctime = (before.ctime(), before.ctime_nsec());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        make_output_writable(&options, &unidata_txt).unwrap();
+        let after = fs::metadata(&unidata_txt).unwrap();
+        let after_ctime = (after.ctime(), after.ctime_nsec());
+        assert_eq!(
+            before_ctime, after_ctime,
+            "make_output_writable must not chmod (bump ctime) when the file is already writable"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1964,8 +1985,9 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -2040,8 +2062,9 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -2104,8 +2127,9 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),

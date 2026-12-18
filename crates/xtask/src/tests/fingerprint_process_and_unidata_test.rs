@@ -485,7 +485,7 @@ fn pdump_plan_skips_unused_bootstrap_and_reuses_current_final_pdump() {
     //    bootstrap pdump triggers Rebuild; creating a fresh matching pair
     //    switches it to ReuseExisting.
     let mut with_work = BootstrapConsumerWork::default();
-    with_work.loaddefs_plan = LoaddefsScanPlan::IncrementalUpdate;
+    with_work.loaddefs_plan = LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate);
     assert!(matches!(
         plan_bootstrap_pdump(&options, &paths, &patched, &clean_plan, &with_work, &[]).unwrap(),
         DumpDecision::Rebuild(DumpRebuildReason::MissingPdump(_))
@@ -550,14 +550,23 @@ fn pdump_plan_skips_unused_bootstrap_and_reuses_current_final_pdump() {
 }
 
 #[test]
-fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
+fn plan_loaddefs_scan_tracks_edits_themes_outputs_lockfiles_and_preserved_mtimes() {
     use bootstrap_inputs::InvalidationSet;
 
-    let (_root, lisp, options, paths) = bootstrap_escalation_fixture();
-    let loaddefs_gen = lisp.join("emacs-lisp/loaddefs-gen.el");
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+    let themes_dir = root.join("etc/themes");
+    fs::create_dir_all(&themes_dir).unwrap();
+    let theme_el = themes_dir.join("foo-theme.el");
+    fs::write(&theme_el, ";;;###theme-autoload\n").unwrap();
+
+    let loaddefs_gen_el = lisp.join("emacs-lisp/loaddefs-gen.el");
+    let loaddefs_gen_elc = lisp.join("emacs-lisp/loaddefs-gen.elc");
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
-    fs::write(&loaddefs_gen, ";; gen\n").unwrap();
+    fs::write(&loaddefs_gen_el, ";; gen\n").unwrap();
+    fs::write(&loaddefs_gen_elc, ";ELC\n").unwrap();
     fs::write(lisp.join("leaf.el"), "(defun leaf-a () 1)\n").unwrap();
+    let cl_loaddefs_el = lisp.join("emacs-lisp/cl-loaddefs.el");
+    fs::write(&cl_loaddefs_el, ";; cl-loaddefs\n").unwrap();
 
     let loaddefs_el = lisp.join("loaddefs.el");
     let theme_loaddefs_el = lisp.join("theme-loaddefs.el");
@@ -565,32 +574,53 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
     write_file_newer_than(&theme_loaddefs_el, ";; theme\n", &loaddefs_el);
 
     let dirs = loaddefs_dirs(&lisp).unwrap();
+    let clean_plan = BytecodePlan::scoped_for_test(InvalidationSet::EMPTY);
+
+    // 1. Missing watermark forces a one-time FullRegenerate so preserved-mtime
+    //    files cannot be silently stamped as already scanned.
+    assert_eq!(
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MissingWatermark
+        )),
+        "missing scan watermark must force FullRegenerate"
+    );
+
+    // 2. Write a current watermark; post-scan .elc outputs, a newer build
+    //    stamp, and an Emacs dangling lockfile (`.#leaf.el`) must all Skip.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("user@host.1234", lisp.join(".#leaf.el")).unwrap();
     let initial_sources = collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap();
+    let initial_themes = collect_theme_loaddefs_scan_inputs(&lisp).unwrap().unwrap();
+    let initial_outputs = collect_secondary_loaddefs_outputs(&lisp, &dirs).unwrap();
+    assert_eq!(initial_outputs, vec!["emacs-lisp/cl-loaddefs.el"]);
     let scan_started_at = fs::metadata(&theme_loaddefs_el)
         .unwrap()
         .modified()
         .unwrap();
     write_loaddefs_scan_watermark(
         &paths.final_bin,
-        &LoaddefsScanWatermark::new(scan_started_at, initial_sources),
+        &LoaddefsScanWatermark::new(
+            scan_started_at,
+            initial_sources,
+            initial_themes.clone(),
+            initial_outputs.clone(),
+        ),
     )
     .unwrap();
-    // Write a newer build-completion stamp AND a .elc file (simulating
-    // compile-main finishing after loaddefs); neither must trigger a rescan.
     let stamp_path = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
     write_file_newer_than(&lisp.join("leaf.elc"), ";ELC", &theme_loaddefs_el);
     write_file_newer_than(&stamp_path, "stamp\n", &lisp.join("leaf.elc"));
 
-    let clean_plan = BytecodePlan::scoped_for_test(InvalidationSet::EMPTY);
     assert_eq!(
-        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
         LoaddefsScanPlan::Skip,
-        "up-to-date tree with post-scan .elc outputs must skip loaddefs-generate--emacs-batch"
+        "up-to-date tree with .elc outputs and Emacs .# lockfile must Skip"
     );
 
-    // Editing a .el file AFTER the scan started (mtime > loaddefs.el) but
-    // BEFORE build completion must trigger an incremental update even when a
-    // later build-completion stamp exists.
+    // 3. Editing a .el file AFTER the scan started (mtime > loaddefs.el) but
+    //    BEFORE build completion must trigger IncrementalUpdate even when a
+    //    later build-completion stamp exists.
     write_file_newer_than(
         &lisp.join("leaf.el"),
         "(defun leaf-a () 2)\n",
@@ -598,86 +628,173 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
     );
     write_file_newer_than(&stamp_path, "stamp-v2\n", &lisp.join("leaf.el"));
     assert_eq!(
-        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        LoaddefsScanPlan::IncrementalUpdate,
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate),
         "post-scan edit newer than loaddefs.el must trigger IncrementalUpdate"
     );
 
-    // Once a subsequent scan succeeds and records the post-edit source stamps
-    // and watermark (even if loaddefs.el itself was unchanged), the next run
-    // settles.
+    // 4. Once a subsequent scan succeeds and records post-edit + post-restore
+    //    source stamps (even if loaddefs.el itself was unchanged), the next
+    //    run settles.
     let leaf_mtime = fs::metadata(lisp.join("leaf.el"))
         .unwrap()
         .modified()
         .unwrap();
     let settled_started_at = leaf_mtime + std::time::Duration::from_secs(1);
-    let settled_sources = collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap();
-    write_loaddefs_scan_watermark(
-        &paths.final_bin,
-        &LoaddefsScanWatermark::new(settled_started_at, settled_sources),
-    )
-    .unwrap();
+    let mut settled_watermark = LoaddefsScanWatermark::new(
+        settled_started_at,
+        collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap(),
+        initial_themes.clone(),
+        initial_outputs.clone(),
+    );
+    // Simulate restore_unchanged rolling leaf.el back to an older mtime
+    // (bumping ctime) and refreshing the watermark before persisting it.
+    let restored_mtime = scan_started_at - std::time::Duration::from_secs(30);
+    fs::File::options()
+        .write(true)
+        .open(lisp.join("leaf.el"))
+        .unwrap()
+        .set_modified(restored_mtime)
+        .unwrap();
+    settled_watermark.refresh_restored_sources(&lisp, std::slice::from_ref(&lisp.join("leaf.el")));
+    write_loaddefs_scan_watermark(&paths.final_bin, &settled_watermark).unwrap();
     assert_eq!(
-        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
         LoaddefsScanPlan::Skip,
-        "source scanned before the latest scan watermark must settle"
+        "restored-mtime source refreshed in watermark must settle without spurious FullRegenerate"
     );
 
-    // Overwriting an existing .el file in-place with the EXACT same byte length
-    // and an OLDER preserved mtime (<= loaddefs.el) must trigger FullRegenerate
-    // so GNU's incremental mtime check cannot skip it.
-    let hash_before = sha256_file(&lisp.join("leaf.el")).unwrap();
-    let old_mtime = scan_started_at - std::time::Duration::from_secs(60);
+    // 5. Overwriting leaf.el in-place with the EXACT same byte length AND
+    //    preserving leaf.el's EXACT own prior mtime (`restored_mtime`) must
+    //    still be detected (via Unix ctime / non-Unix content_sha256) and
+    //    trigger FullRegenerate.
+    let hash_before = file_content_digest(&lisp.join("leaf.el")).unwrap();
     fs::write(lisp.join("leaf.el"), "(defun leaf-a () 3)\n").unwrap();
     fs::File::options()
         .write(true)
         .open(lisp.join("leaf.el"))
         .unwrap()
-        .set_modified(old_mtime)
+        .set_modified(restored_mtime)
         .unwrap();
     assert_ne!(
-        sha256_file(&lisp.join("leaf.el")).unwrap(),
+        file_content_digest(&lisp.join("leaf.el")).unwrap(),
         hash_before,
-        "non-Unix content digest helper must detect same-length overwrites"
+        "content digest helper must detect same-length overwrites"
     );
     assert_eq!(
-        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        LoaddefsScanPlan::FullRegenerate,
-        "in-place overwrite with preserved older mtime must trigger FullRegenerate"
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::PreservedOrStaleMtimeEdit
+        )),
+        "same-length in-place overwrite preserving exact prior mtime must trigger FullRegenerate"
     );
 
-    // Re-settle after the overwrite, then add a brand-new .el file with an
-    // OLD preserved mtime (e.g. `cp -p` during compile-main). It must trigger
-    // FullRegenerate AND remove primary loaddefs outputs before scanning.
-    let post_overwrite_sources = collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap();
-    write_loaddefs_scan_watermark(
-        &paths.final_bin,
-        &LoaddefsScanWatermark::new(settled_started_at, post_overwrite_sources),
-    )
-    .unwrap();
+    // Re-settle watermark after the overwrite.
+    let post_overwrite_watermark = LoaddefsScanWatermark::new(
+        settled_started_at,
+        collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap(),
+        initial_themes.clone(),
+        initial_outputs.clone(),
+    );
+    write_loaddefs_scan_watermark(&paths.final_bin, &post_overwrite_watermark).unwrap();
     assert_eq!(
-        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
         LoaddefsScanPlan::Skip
     );
 
+    // 6. Editing etc/themes/foo-theme.el triggers an incremental scan.
+    write_file_newer_than(
+        &theme_el,
+        ";;;###theme-autoload\n;; v2\n",
+        &theme_loaddefs_el,
+    );
+    assert_eq!(
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate),
+        "editing etc/themes/*.el must trigger loaddefs scan"
+    );
+    // Re-settle theme watermark.
+    let theme_mtime = fs::metadata(&theme_el).unwrap().modified().unwrap();
+    let settled_after_theme = theme_mtime + std::time::Duration::from_secs(1);
+    let post_theme_watermark = LoaddefsScanWatermark::new(
+        settled_after_theme,
+        collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap(),
+        collect_theme_loaddefs_scan_inputs(&lisp).unwrap().unwrap(),
+        initial_outputs.clone(),
+    );
+    write_loaddefs_scan_watermark(&paths.final_bin, &post_theme_watermark).unwrap();
+    assert_eq!(
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Skip
+    );
+
+    // 7. Deleting a recorded secondary `*-loaddefs.el` file triggers
+    //    FullRegenerate.
+    fs::remove_file(&cl_loaddefs_el).unwrap();
+    assert_eq!(
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MembershipOrOutputChanged
+        )),
+        "deleting a secondary *-loaddefs.el must trigger FullRegenerate"
+    );
+    fs::write(&cl_loaddefs_el, ";; cl-loaddefs\n").unwrap();
+
+    // 8. Editing `loaddefs-gen.el` even while a stale `loaddefs-gen.elc`
+    //    exists must trigger FullRegenerate(GeneratorChanged).
+    write_file_newer_than(&loaddefs_gen_el, ";; gen v2\n", &theme_el);
+    fs::File::options()
+        .write(true)
+        .open(&loaddefs_gen_el)
+        .unwrap()
+        .set_modified(settled_after_theme + std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap(),
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::GeneratorChanged
+        )),
+        "editing loaddefs-gen.el while stale loaddefs-gen.elc exists must trigger GeneratorChanged"
+    );
+    // Reset loaddefs-gen.el timestamp and watermark before membership test.
+    fs::File::options()
+        .write(true)
+        .open(&loaddefs_gen_el)
+        .unwrap()
+        .set_modified(restored_mtime)
+        .unwrap();
+    let reset_watermark = LoaddefsScanWatermark::new(
+        settled_after_theme,
+        collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap(),
+        collect_theme_loaddefs_scan_inputs(&lisp).unwrap().unwrap(),
+        initial_outputs,
+    );
+    write_loaddefs_scan_watermark(&paths.final_bin, &reset_watermark).unwrap();
+
+    // 9. Adding a brand-new .el file with an OLD preserved mtime triggers
+    //    FullRegenerate AND removes primary loaddefs outputs before scanning.
     let preserved_copy = lisp.join("preserved-copy.el");
     fs::write(&preserved_copy, ";;;###autoload\n(defun copied () t)\n").unwrap();
     fs::File::options()
         .write(true)
         .open(&preserved_copy)
         .unwrap()
-        .set_modified(old_mtime)
+        .set_modified(restored_mtime)
         .unwrap();
     write_file_newer_than(&stamp_path, "stamp-v3\n", &lisp);
-    let scan_plan = plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap();
+    let scan_plan =
+        plan_loaddefs_scan(&paths, &dirs, &loaddefs_gen_elc, &clean_plan, false).unwrap();
+    let LoaddefsScanPlan::Run(scan_mode) = scan_plan else {
+        panic!("expected FullRegenerate, got {scan_plan:?}");
+    };
     assert_eq!(
-        scan_plan,
-        LoaddefsScanPlan::FullRegenerate,
+        scan_mode,
+        LoaddefsScanMode::FullRegenerate(FullRegenerateReason::MembershipOrOutputChanged),
         "preserved-mtime .el added after scan must trigger FullRegenerate"
     );
-    remove_primary_loaddefs_for_scan_plan(
+    remove_primary_loaddefs_for_scan_mode(
         &clean_plan,
-        scan_plan,
+        scan_mode,
         &options,
         &paths,
         &loaddefs_el,
