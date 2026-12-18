@@ -8957,7 +8957,12 @@ pub fn builtin_x_create_frame(
             args[0] = Value::cons(Value::cons(symbol, value), args[0]);
         }
     }
-    for name in ["alpha", "alpha-background"] {
+    for name in [
+        "alpha",
+        "alpha-background",
+        "ns-appearance",
+        "ns-transparent-titlebar",
+    ] {
         let key = intern(name);
         if !explicit.all.contains_key(&key)
             && let Some(value) = defaults.all.get(&key)
@@ -9116,6 +9121,10 @@ pub fn builtin_x_create_frame(
             (
                 "focus redirects",
                 super::frame::sync_gui_frame_focus_redirects(eval),
+            ),
+            (
+                "ns chrome",
+                super::frame::sync_gui_frame_ns_chrome(eval, FrameId(id)),
             ),
         ] {
             if let Err(err) = sync {

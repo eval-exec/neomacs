@@ -124,6 +124,12 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::Undecorated { frame, undecorated } => {
             host.set_gui_frame_undecorated(FrameId(frame), undecorated)
         }
+        FrameHostRequest::Appearance { frame, appearance } => {
+            host.set_gui_frame_appearance(FrameId(frame), appearance)
+        }
+        FrameHostRequest::TransparentTitlebar { frame, transparent } => {
+            host.set_gui_frame_transparent_titlebar(FrameId(frame), transparent)
+        }
         FrameHostRequest::PointerVisible { frame, visible } => {
             host.set_gui_frame_pointer_visible(FrameId(frame), visible)
         }

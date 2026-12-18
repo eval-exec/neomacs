@@ -160,6 +160,67 @@ pub fn sync_gui_frame_focus_redirects(
     Ok(Value::NIL)
 }
 
+pub(crate) fn native_window_appearance_from_value(
+    value: Value,
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> neomacs_display_protocol::NativeWindowAppearance {
+    let dark = neovm_value::intern::intern("dark");
+    let light = neovm_value::intern::intern("light");
+    match value.as_symbol_id(symbol_mode) {
+        Some(id) if id == dark => neomacs_display_protocol::NativeWindowAppearance::Dark,
+        Some(id) if id == light => neomacs_display_protocol::NativeWindowAppearance::Light,
+        _ => neomacs_display_protocol::NativeWindowAppearance::System,
+    }
+}
+
+/// Synchronize initial `ns-appearance` and `ns-transparent-titlebar` frame
+/// parameters to the GUI host for a newly realized top-level frame, matching
+/// GNU `Fx_create_frame` (`src/nsfns.m:1407-1419`). Parameters that were not
+/// explicitly specified on the frame are left at the platform default.
+pub(crate) fn sync_gui_frame_ns_chrome(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
+    let appearance = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsAppearance)
+                .map(|val| native_window_appearance_from_value(val, symbol_mode))
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(appearance) = appearance {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                frame: frame.0,
+                appearance,
+            },
+        )?;
+    }
+    // Re-read after the routed appearance host call in case another Lisp
+    // thread updated `ns-transparent-titlebar` or deleted/reparented the frame.
+    let transparent = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsTransparentTitlebar)
+                .map(|val| val.is_truthy())
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(transparent) = transparent {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                frame: frame.0,
+                transparent,
+            },
+        )?;
+    }
+    Ok(Value::NIL)
+}
+
 pub(crate) fn sync_gui_frame_alpha(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
@@ -3360,6 +3421,49 @@ fn modify_frame_parameters_rooted(
                                 })?;
                                 }
                             }
+                            FrameParamKey::Known(FrameParam::NsAppearance) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::NsAppearance, pair_cdr);
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                                            frame: fid.0,
+                                            appearance: native_window_appearance_from_value(
+                                                pair_cdr,
+                                                symbol_mode,
+                                            ),
+                                        },
+                                    )?;
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::NsTransparentTitlebar) => {
+                                let transparent = pair_cdr.is_truthy();
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(
+                                        FrameParam::NsTransparentTitlebar,
+                                        pair_cdr,
+                                    );
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                                            frame: fid.0,
+                                            transparent,
+                                        },
+                                    )?;
+                                }
+                            }
                             FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.no_accept_focus = pair_cdr.is_truthy();
@@ -4513,4 +4617,141 @@ fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
         },
         |pending| pending.committed_lines,
     ))
+}
+
+#[cfg(test)]
+mod ns_appearance_tests {
+    use super::*;
+    use neomacs_display_protocol::NativeWindowAppearance;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct RecordingAppearanceHost {
+        appearances: Rc<RefCell<Vec<(FrameId, NativeWindowAppearance)>>>,
+        transparents: Rc<RefCell<Vec<(FrameId, bool)>>>,
+    }
+
+    impl neovm_eval::emacs_core::eval::DisplayHost for RecordingAppearanceHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_appearance(
+            &mut self,
+            frame_id: FrameId,
+            appearance: NativeWindowAppearance,
+        ) -> Result<(), String> {
+            self.appearances.borrow_mut().push((frame_id, appearance));
+            Ok(())
+        }
+
+        fn set_gui_frame_transparent_titlebar(
+            &mut self,
+            frame_id: FrameId,
+            transparent: bool,
+        ) -> Result<(), String> {
+            self.transparents.borrow_mut().push((frame_id, transparent));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_window_appearance_from_value_matches_gnu_ns_set_appearance_1() {
+        let mode = neovm_value::tagged::SymbolMode::Bare;
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("dark"), mode),
+            NativeWindowAppearance::Dark
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("light"), mode),
+            NativeWindowAppearance::Light
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::NIL, mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("unknown"), mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::fixnum(1), mode),
+            NativeWindowAppearance::System
+        );
+        // Uninterned symbols must NOT match `dark` or `light` (GNU uses EQ).
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let eval_mode = eval.symbol_mode();
+        let uninterned_dark = eval
+            .eval_str(r#"(make-symbol "dark")"#)
+            .expect("make-symbol dark");
+        let uninterned_light = eval
+            .eval_str(r#"(make-symbol "light")"#)
+            .expect("make-symbol light");
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_dark, eval_mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_light, eval_mode),
+            NativeWindowAppearance::System
+        );
+    }
+
+    #[test]
+    fn modify_frame_parameters_dispatches_ns_appearance_and_transparent_titlebar() {
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let appearances = Rc::new(RefCell::new(Vec::new()));
+        let transparents = Rc::new(RefCell::new(Vec::new()));
+        eval.set_display_host(Box::new(RecordingAppearanceHost {
+            appearances: Rc::clone(&appearances),
+            transparents: Rc::clone(&transparents),
+        }));
+
+        let buf = eval.buffer_manager().current_buffer().unwrap().id();
+        let fid = eval.frame_manager_mut().create_frame("gui", 800, 600, buf);
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.set_window_system(Some(Value::symbol("ns")));
+        }
+
+        let alist = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::symbol("dark")),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::T),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, vec![Value::make_frame(fid.0), alist])
+            .expect("modify-frame-parameters dark + t");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![(fid, NativeWindowAppearance::Dark)]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true)]);
+
+        let alist_reset = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::NIL),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::NIL),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, vec![Value::make_frame(fid.0), alist_reset])
+            .expect("modify-frame-parameters nil + nil");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![
+                (fid, NativeWindowAppearance::Dark),
+                (fid, NativeWindowAppearance::System),
+            ]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true), (fid, false)]);
+    }
 }

@@ -743,13 +743,22 @@ impl GuiFrameNativeWindowState {
         let right = to_logical(insets.right);
         let bottom = to_logical(insets.bottom);
         #[cfg(target_os = "macos")]
-        let tool_bar_height = {
-            let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
-                self.window.as_ref(),
-                self.chrome.decorations_enabled,
-                Some(top.saturating_sub(bottom)),
-            );
-            tb_h.min(top.saturating_sub(bottom))
+        let (top, tool_bar_height) = {
+            if top == 0 && self.chrome.decorations_enabled && self.window.fullscreen().is_none() {
+                let (title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    true,
+                    None,
+                );
+                (title_h.saturating_add(tb_h), tb_h)
+            } else {
+                let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    self.chrome.decorations_enabled,
+                    Some(top.saturating_sub(bottom)),
+                );
+                (top, tb_h.min(top.saturating_sub(bottom)))
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let tool_bar_height = 0;
@@ -789,6 +798,7 @@ impl GuiFrameNativeWindowState {
         self.content_insets = crate::window_chrome::WindowChromeController::insets(
             self.window.as_ref(),
             self.chrome.decorations_enabled,
+            self.chrome.transparent_titlebar,
         );
     }
 
@@ -2455,13 +2465,19 @@ impl GuiFrameWindowState {
             return None;
         };
         let previous_size = native.content_size();
-        if let Some(frame) = self.render.compositor.current_frame.as_ref() {
-            native.window_chrome.synchronize(
-                native.window.as_ref(),
-                native.chrome.decorations_enabled,
-                frame.background,
-            );
-        }
+        let background = self
+            .render
+            .compositor
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.background);
+        native.window_chrome.synchronize(
+            native.window.as_ref(),
+            native.chrome.decorations_enabled,
+            native.chrome.transparent_titlebar,
+            native.chrome.appearance,
+            background,
+        );
         native.refresh_content_geometry();
         self.render.set_surface_state(native.surface_state());
         let size = native.content_size();
@@ -3203,6 +3219,10 @@ pub(crate) struct PendingWindow {
     pub position: Option<(i32, i32)>,
     /// Activation requested before the native window exists.
     pub focus: bool,
+    /// Native window appearance requested before the window exists.
+    pub appearance: neomacs_display_protocol::NativeWindowAppearance,
+    /// Explicit transparent titlebar override requested before the window exists.
+    pub transparent_titlebar: Option<bool>,
 }
 
 impl GuiFrameWindowManager {
@@ -3492,6 +3512,8 @@ impl GuiFrameWindowManager {
             visibility,
             position: None,
             focus: false,
+            appearance: self.chrome_defaults.appearance,
+            transparent_titlebar: self.chrome_defaults.transparent_titlebar,
         });
     }
 
@@ -3536,6 +3558,70 @@ impl GuiFrameWindowManager {
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
             pending.visibility = visibility;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn set_appearance(
+        &mut self,
+        emacs_frame_id: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().appearance = appearance;
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().appearance = appearance;
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.appearance = appearance;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn set_transparent_titlebar(
+        &mut self,
+        emacs_frame_id: u64,
+        transparent: bool,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.transparent_titlebar = Some(transparent);
             found = true;
         }
         found
@@ -3663,6 +3749,7 @@ impl GuiFrameWindowManager {
             let attrs = crate::window_chrome::WindowChromeController::prepare(
                 attrs,
                 self.chrome_defaults.decorations_enabled,
+                req.transparent_titlebar,
             );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
@@ -3687,6 +3774,7 @@ impl GuiFrameWindowManager {
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             self.chrome_defaults.decorations_enabled,
+                            req.transparent_titlebar,
                             window_size_from_emacs_pixels(req.width, req.height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -3766,6 +3854,8 @@ impl GuiFrameWindowManager {
                     self.winit_to_emacs.insert(winit_id, req.emacs_frame_id);
                     let chrome = WindowChrome {
                         title: req.title.clone(),
+                        appearance: req.appearance,
+                        transparent_titlebar: req.transparent_titlebar,
                         titlebar_hover: 0,
                         resize_edge: None,
                         last_titlebar_click: None,
@@ -3838,6 +3928,13 @@ impl GuiFrameWindowManager {
                                 &mut native.macos_tool_bar,
                             );
                         }
+                        native.window_chrome.synchronize(
+                            native.window.as_ref(),
+                            native.chrome.decorations_enabled,
+                            native.chrome.transparent_titlebar,
+                            native.chrome.appearance,
+                            None,
+                        );
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);

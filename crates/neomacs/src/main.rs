@@ -1616,6 +1616,10 @@ struct GuiStartupParameters {
     /// with `pending_request` so an abandoned constructor does not leave an
     /// icon on the next frame.
     pending_icon: Option<WindowIconCommand>,
+    /// `ns-appearance` requested before the opening window is published.
+    pending_appearance: Option<neomacs_display_protocol::NativeWindowAppearance>,
+    /// `ns-transparent-titlebar` requested before the opening window is published.
+    pending_transparent_titlebar: Option<bool>,
     /// Session-level graphical window identity (`x-resource-name` /
     /// `x-resource-class`) captured when `x-open-connection` initializes the
     /// display connection.
@@ -2245,6 +2249,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame icon",
             )?;
         }
+        if let Some(appearance) = startup.pending_appearance {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameAppearance {
+                    frame: FrameRef::Primary,
+                    appearance,
+                }),
+                "failed to finalize initial GUI frame appearance",
+            )?;
+        }
+        if let Some(transparent) = startup.pending_transparent_titlebar {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
+                    frame: FrameRef::Primary,
+                    transparent,
+                }),
+                "failed to finalize initial GUI frame transparent titlebar",
+            )?;
+        }
         self.last_geometry_hints
             .lock()
             .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
@@ -2569,6 +2591,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 startup.pending_request = None;
                 startup.pending_position = None;
                 startup.pending_icon = None;
+                startup.pending_appearance = None;
+                startup.pending_transparent_titlebar = None;
                 self.primary_frame = PrimaryFrame::Awaiting;
                 return Ok(());
             }
@@ -2904,6 +2928,45 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 decorated: !undecorated,
             }),
             "failed to update GUI frame decorations",
+        )
+    }
+
+    fn set_gui_frame_appearance(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    ) -> Result<(), String> {
+        if self.pending_primary_request_mut(frame_id).is_some()
+            && let Some(startup) = self.gui_startup.as_mut()
+        {
+            startup.pending_appearance = Some(appearance);
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameAppearance { frame, appearance }),
+            "failed to update GUI frame appearance",
+        )
+    }
+
+    fn set_gui_frame_transparent_titlebar(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        transparent: bool,
+    ) -> Result<(), String> {
+        if self.pending_primary_request_mut(frame_id).is_some()
+            && let Some(startup) = self.gui_startup.as_mut()
+        {
+            startup.pending_transparent_titlebar = Some(transparent);
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
+                frame,
+                transparent,
+            }),
+            "failed to update GUI frame transparent titlebar",
         )
     }
 
@@ -5533,6 +5596,8 @@ fn run_gui_evaluator_worker(
             pending_request: None,
             pending_position: None,
             pending_icon: None,
+            pending_appearance: None,
+            pending_transparent_titlebar: None,
             window_identity: None,
         }),
         last_window_titles: Mutex::new(HashMap::new()),

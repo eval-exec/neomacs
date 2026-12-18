@@ -2335,6 +2335,8 @@ fn pending_window_stores_all_fields() {
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2354,6 +2356,8 @@ fn pending_window_unicode_title() {
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
