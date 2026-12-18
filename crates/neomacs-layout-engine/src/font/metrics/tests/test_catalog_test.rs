@@ -80,3 +80,23 @@ fn standard_catalog_opens_primary_entity_and_matches_table_fallback() {
     assert!(table_16.max_width >= table_16.space_width);
     assert!(table_16.average_width > 0);
 }
+
+/// Native catalogs report ordinary Windows paths, never the verbatim form
+/// `std::fs::canonicalize` returns.
+#[cfg(windows)]
+#[test]
+fn catalog_paths_use_the_ordinary_windows_form() {
+    use std::path::PathBuf;
+    assert_eq!(
+        ordinary_windows_path(PathBuf::from(r"\\?\C:\fonts\Noto.ttf")),
+        PathBuf::from(r"C:\fonts\Noto.ttf")
+    );
+    assert_eq!(
+        ordinary_windows_path(PathBuf::from(r"\\?\UNC\server\share\Noto.ttf")),
+        PathBuf::from(r"\\server\share\Noto.ttf")
+    );
+    assert_eq!(
+        ordinary_windows_path(PathBuf::from(r"C:\fonts\Noto.ttf")),
+        PathBuf::from(r"C:\fonts\Noto.ttf")
+    );
+}
