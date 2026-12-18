@@ -10,10 +10,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
-#[path = "../../neovm-core/build_support/pentry_inventory.rs"]
+#[path = "../../../neovm-core/build_support/pentry_inventory.rs"]
 mod generator;
 
-pub(super) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> super::Result<()> {
+pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> crate::Result<()> {
     let mut args = args.into_iter();
     let raw_output = args
         .next()
@@ -25,7 +25,7 @@ pub(super) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) ->
         )
         .into());
     }
-    let output = super::resolve_cli_path(repo_root, raw_output);
+    let output = crate::process::resolve_cli_path(repo_root, raw_output);
     fs::create_dir_all(&output).map_err(|error| format!("create {}: {error}", output.display()))?;
     let manifest = repo_root.join("crates/neovm-eval");
     generator::generate(&manifest, repo_root, &output)

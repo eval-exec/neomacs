@@ -200,9 +200,10 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::OpeningFramePending => {
             return FrameHostReply::Pending(host.opening_gui_frame_pending());
         }
-        FrameHostRequest::WaitForInitialWindowReady => {
-            host.wait_for_initial_window_ready();
-            Ok(())
+        FrameHostRequest::WaitForInitialWindowReady { map_timeout } => {
+            return FrameHostReply::InitialWindowReady(
+                host.wait_for_initial_window_ready(map_timeout),
+            );
         }
         FrameHostRequest::PrimaryWindowSize => {
             return FrameHostReply::Size(
@@ -732,6 +733,7 @@ impl Context {
                 Err(signal("error", vec![Value::string(message)]))
             }
             FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
@@ -776,6 +778,7 @@ impl Context {
                 vec![Value::string(format!("{function}: {message}"))],
             )),
             FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
@@ -819,6 +822,7 @@ impl Context {
                 Err(signal("error", vec![Value::string(message)]))
             }
             FrameHostReply::Done
+            | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::NativeWindowIds(_)
@@ -862,6 +866,7 @@ impl Context {
                 Err(signal("error", vec![Value::string(message)]))
             }
             FrameHostReply::Done
+            | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::Pending(_)
@@ -895,22 +900,28 @@ impl Context {
     }
 
     /// Wait until the host's one-time initial GUI window / GPU startup has
-    /// finished, wherever the host is; no-op without a host.
-    pub fn wait_for_initial_window_ready_where_hosted(&mut self) -> Result<(), Flow> {
+    /// finished, wherever the host is; returns `Ready` without a host.
+    pub fn wait_for_initial_window_ready_where_hosted(
+        &mut self,
+        map_timeout: std::time::Duration,
+    ) -> Result<crate::host_effect::contracts::InitialWindowReadyOutcome, Flow> {
         match self.host_route_tier() {
             HostRouteTier::LocalMain => {
-                self.with_reclaim_suspended_for_display_host(
-                    "frame_host::wait_for_initial_window_ready",
-                    |host| host.wait_for_initial_window_ready(),
-                )
-                .expect("LocalMain has host");
-                return Ok(());
+                let outcome = self
+                    .with_reclaim_suspended_for_display_host(
+                        "frame_host::wait_for_initial_window_ready",
+                        |host| host.wait_for_initial_window_ready(map_timeout),
+                    )
+                    .expect("LocalMain has host");
+                return Ok(outcome);
             }
-            HostRouteTier::NoHost => return Ok(()),
+            HostRouteTier::NoHost => {
+                return Ok(crate::host_effect::contracts::InitialWindowReadyOutcome::Ready);
+            }
             HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
-        match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady)? {
-            FrameHostReply::Done => Ok(()),
+        match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady { map_timeout })? {
+            FrameHostReply::InitialWindowReady(outcome) => Ok(outcome),
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
@@ -1020,6 +1031,7 @@ impl Context {
                 }
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
                 FrameHostReply::Done
+                | FrameHostReply::InitialWindowReady(_)
                 | FrameHostReply::InitialGuiFramePrepared(_)
                 | FrameHostReply::NativeWindowIds(_)
                 | FrameHostReply::Pending(_)
@@ -1128,6 +1140,7 @@ impl Context {
                 Err(signal("error", vec![Value::string(message)]))
             }
             FrameHostReply::Done
+            | FrameHostReply::InitialWindowReady(_)
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)

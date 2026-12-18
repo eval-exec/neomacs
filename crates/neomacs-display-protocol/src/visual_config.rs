@@ -90,13 +90,10 @@ pub struct BufferTransitionConfig {
 impl Default for BufferTransitionConfig {
     fn default() -> Self {
         Self {
-            // Off until the user opts in: switching buffers repaints instantly,
-            // matching stock Emacs, the same choice ScrollTransitionConfig makes
-            // below. Opt in with
-            //   (setopt neomacs-buffer-transition-enabled t)
-            // The effect matches Lisp `neomacs-buffer-transition-effect'
-            // (`crossfade'). These values apply once the option is enabled.
-            enabled: false,
+            // On, matching Lisp `neomacs-buffer-transition-enabled'. The effect
+            // matches `neomacs-buffer-transition-effect' (`crossfade'). Set
+            // the option to nil for an instant switch. Scroll stays off.
+            enabled: true,
             duration: Duration::from_millis(200),
             effect: TransitionEffect::Crossfade,
             easing: TransitionEasing::EaseOutQuad,
@@ -128,6 +125,25 @@ impl Default for ScrollTransitionConfig {
         }
     }
 }
+
+/// Master switch for every Neomacs-only animation and decorative effect.
+///
+/// `enabled` defaults to true. Turning it off does not erase the other
+/// fields: the render policy publishes [`VisualConfig::without_visual_effects`]
+/// and keeps this snapshot so the same options apply again when it is turned
+/// back on. Cursor blink is GNU behavior and is not part of this switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VisualEffectsConfig {
+    pub enabled: bool,
+}
+
+impl Default for VisualEffectsConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+crate::effect_schema!(VisualEffectsConfig { enabled: bool });
 
 /// Desired visual configuration owned by the evaluator and published as one
 /// snapshot to the render thread.
@@ -172,16 +188,21 @@ pub struct VisualConfig {
     /// A child frame whose size changes. Reserved for content crossfades.
     #[serde(default = "default_child_frame_resize")]
     pub child_frame_resize: ChildFrameAnimation,
+    /// Product opt-out for Neomacs-only animation and decoration.
+    ///
+    /// Missing on older snapshots, which means on: those snapshots were saved
+    /// when the switch did not exist and the effects were already running.
+    #[serde(default)]
+    pub visual_effects: VisualEffectsConfig,
 }
 
 /// Written out rather than derived, because the four window-animation slots do
 /// not share a default: opening and closing are easings, resizing and moving
-/// are springs, and closing ships disabled. Those per-slot values are what a
-/// user gets after clearing the master, which itself ships off so that an
-/// ordinary configuration has instant layout changes. A `#[derive(Default)]`
-/// would give all four the same value and silently ignore the
-/// `#[serde(default = ...)]` attributes above, which only apply to
-/// deserialization.
+/// are springs, and closing ships disabled. The master ships enabled, so
+/// open, resize, and movement run; close stays off until its own option is
+/// set. A `#[derive(Default)]` would give all four the same value and
+/// silently ignore the `#[serde(default = ...)]` attributes above, which
+/// only apply to deserialization.
 impl Default for VisualConfig {
     fn default() -> Self {
         Self {
@@ -201,6 +222,7 @@ impl Default for VisualConfig {
             child_frame_close: default_child_frame_close(),
             child_frame_movement: default_child_frame_movement(),
             child_frame_resize: default_child_frame_resize(),
+            visual_effects: VisualEffectsConfig::default(),
         }
     }
 }
@@ -243,6 +265,7 @@ impl VisualConfig {
     pub(crate) fn registered_effect_names() -> Vec<String> {
         let mut names = EffectsConfig::registered_effect_names();
         names.extend([
+            "visual-effects".to_owned(),
             "cursor-blink".to_owned(),
             "cursor-motion".to_owned(),
             "cursor-size-transition".to_owned(),
@@ -271,6 +294,11 @@ impl VisualConfig {
             EffectOperation::Set { effect, properties } => {
                 let effect_key = rust_name(effect.as_str());
                 match effect_key.as_str() {
+                    "visual_effects" => apply_record_properties(
+                        &mut self.visual_effects,
+                        effect.as_str(),
+                        properties,
+                    ),
                     "cursor_blink" => {
                         apply_record_properties(&mut self.cursor_blink, effect.as_str(), properties)
                     }
@@ -346,6 +374,10 @@ impl VisualConfig {
             EffectOperation::Reset { effect } => {
                 let effect_key = rust_name(effect.as_str());
                 match effect_key.as_str() {
+                    "visual_effects" => {
+                        self.visual_effects = VisualEffectsConfig::default();
+                        Ok(())
+                    }
                     "cursor_blink" => {
                         self.cursor_blink = CursorBlinkConfig::default();
                         Ok(())
@@ -422,6 +454,7 @@ impl VisualConfig {
         use crate::effect_command::{EffectRecord, rust_name};
         let effect_key = rust_name(effect);
         match effect_key.as_str() {
+            "visual_effects" => Ok(self.visual_effects.get_effect_values()),
             "cursor_blink" => Ok(self.cursor_blink.get_effect_values()),
             "cursor_motion" => Ok(self.cursor_motion.get_effect_values()),
             "cursor_size_transition" => Ok(self.cursor_size_transition.get_effect_values()),
@@ -439,5 +472,26 @@ impl VisualConfig {
             "child_frame_resize" => Ok(self.child_frame_resize.get_effect_values()),
             _ => self.effects.effect_values_typed(effect),
         }
+    }
+
+    /// Projection used when `visual_effects` is off.
+    ///
+    /// Cursor blink is left as stored: GNU Emacs blinks too, and
+    /// `blink-cursor-mode` owns that. Scroll-bar thickness is left as stored:
+    /// it is a width, and GNU paints a scroll bar. Every Neomacs-only
+    /// animation slot and decorative catalog entry is forced off. The receiver
+    /// is not mutated.
+    #[must_use]
+    pub fn without_visual_effects(&self) -> Self {
+        let mut effective = self.clone();
+        effective.visual_effects.enabled = false;
+        effective.cursor_motion.enabled = false;
+        effective.cursor_size_transition.enabled = false;
+        effective.buffer_transition.enabled = false;
+        effective.scroll_transition.enabled = false;
+        effective.window_animations.enabled = false;
+        effective.child_frame_animations.enabled = false;
+        effective.effects = effective.effects.with_catalog_disabled();
+        effective
     }
 }

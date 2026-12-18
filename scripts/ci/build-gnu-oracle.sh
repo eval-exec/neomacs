@@ -42,7 +42,7 @@
 # "uncompressing FILE.el.gz...done" into the message stream the MELPA/TUI
 # harnesses compare.
 #
-# On Linux the oracle also bundles the pinned Tree-sitter runtime.  GNU's
+# On Linux and Windows the oracle also bundles the pinned Tree-sitter runtime.  GNU's
 # `treesit' refuses a grammar whose ABI is newer than the runtime it was
 # COMPILED against (src/treesit.c:728-755 compares the language's abi_version
 # with TREE_SITTER_LANGUAGE_VERSION); Ubuntu 24.04 ships tree-sitter 0.20
@@ -257,6 +257,37 @@ case $(uname -s) in
             exit 2
         fi
         ;;
+    MINGW*|UCRT*)
+        # The Windows reference: GNU's native w32 window system, built in an
+        # MSYS2 UCRT64 shell (nt/INSTALL.W64; MSYS2's default environment,
+        # whose repository now carries the libraries the old MINGW64 one did).  Neomacs's Windows
+        # backend is compared against w32font/w32uniscribe/harfbuzz and the
+        # w32 frame surface, so the window system is the point of this
+        # profile, as on macOS.  The packages it needs are listed in
+        # .github/actions/setup-gnu-emacs-windows/packages.txt.
+        if [[ -n $profile_override && $profile_override != windows-w32 ]]; then
+            echo "build-gnu-oracle: profile '$profile_override' is not available on $(uname -s)" >&2
+            exit 2
+        fi
+        if [[ ${MSYSTEM:-} != UCRT64 ]]; then
+            echo "build-gnu-oracle: run the Windows oracle build in an MSYS2 UCRT64 shell (MSYSTEM=${MSYSTEM:-unset})" >&2
+            exit 2
+        fi
+        profile=windows-w32
+        configure_args=(
+            --with-tree-sitter
+            --with-native-compilation=no
+            --without-compress-install
+            --with-gnutls=ifavailable
+            --with-xml2=ifavailable
+            --with-libgmp=ifavailable
+            # The same choices as the Linux reference: no sound, no SQLite,
+            # and no host-dependent ACL support.
+            --with-sound=no
+            --without-sqlite3
+            --disable-acl
+        )
+        ;;
     *)
         if [[ -n $profile_override && $profile_override != linux-gtk3 ]]; then
             echo "build-gnu-oracle: profile '$profile_override' is not available on $(uname -s)" >&2
@@ -375,7 +406,7 @@ if [[ $profile == macos-x11 ]]; then
     export LDFLAGS="-L$brew_gmp/lib"
 fi
 
-if [[ $profile == linux-gtk3 ]]; then
+if [[ $profile == linux-gtk3 || $profile == windows-w32 ]]; then
     log "tree-sitter $tree_sitter_version into $prefix"
     ts_work=$(mktemp -d "$workdir/tree-sitter.XXXXXX")
     curl -fsSL -o "$ts_work/tree-sitter.tar.gz" "$tree_sitter_url"
@@ -391,6 +422,23 @@ if [[ $profile == linux-gtk3 ]]; then
     rm -rf "$ts_work"
     ts_work=
     export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
+if [[ $profile == windows-w32 ]]; then
+    # GNU's w32 build loads the runtime by name through dynamic-library-alist
+    # and, for a language ABI above 14, accepts only libtree-sitter-0.26.dll
+    # or libtree-sitter-0.25.dll (lisp/term/w32-nt.el:108-122), the versioned
+    # names MSYS2 gives the runtime.  The pinned 0.26 release installs an
+    # unversioned DLL, so publish it under the name GNU looks up.  The
+    # bootstrap emacs byte-compiles the *-ts-mode files during `make' and
+    # loads the runtime then, so $prefix/bin must be on PATH (the Windows
+    # DLL search path) for the build as well as for the installed oracle,
+    # which carries the DLL next to emacs.exe.
+    cp -f "$prefix/bin/libtree-sitter.dll" "$prefix/bin/libtree-sitter-0.26.dll"
+    export PATH="$prefix/bin:$PATH"
+fi
+
+if [[ $profile == linux-gtk3 ]]; then
     # GNU runs the freshly linked temacs to dump bootstrap-emacs.pdmp while
     # `make` is still running, BEFORE `make install` and the RUNPATH patchelf
     # pass below.  temacs links the pinned runtime from $prefix/lib, so the
@@ -446,6 +494,36 @@ if [[ -n $rpath ]]; then
     shopt -u nullglob
 fi
 
+# A Windows oracle must run without the MSYS2 tree on PATH, as the Linux one
+# runs from its RUNPATH: copy the UCRT64 DLLs emacs.exe links, plus every
+# library GNU loads at run time through `dynamic-library-alist' (gnutls,
+# image and XML libraries, src/w32.c and lisp/term/w32-win.el) together with
+# their own UCRT64 dependencies, next to the executable.
+if [[ $profile == windows-w32 ]]; then
+    log "bundling UCRT64 runtime DLLs into $prefix/bin"
+    runtime_dlls=$(
+        "$prefix/bin/emacs" --batch --quick --eval \
+            '(dolist (entry dynamic-library-alist) (dolist (name (cdr entry)) (princ name) (terpri)))'
+    )
+    bundle=("$prefix/bin/emacs.exe")
+    while IFS= read -r dll; do
+        # emacs.exe writes its batch stdout in text mode, so each name ends
+        # in CR; a name kept with it matches no file and is skipped silently.
+        dll=${dll%$'\r'}
+        if [[ -n $dll && -f /ucrt64/bin/$dll ]]; then
+            bundle+=("/ucrt64/bin/$dll")
+        fi
+    done <<<"$runtime_dlls"
+    for binary in "${bundle[@]}"; do
+        if [[ $binary == /ucrt64/* ]]; then
+            cp -f "$binary" "$prefix/bin/"
+        fi
+        ldd "$binary" | awk '$3 ~ /^\/ucrt64\// { print $3 }' | while IFS= read -r dep; do
+            cp -f "$dep" "$prefix/bin/"
+        done
+    done
+fi
+
 readonly manifest_dir="$prefix/share/gnu-emacs-oracle"
 readonly manifest="$manifest_dir/build-manifest"
 mkdir -p "$manifest_dir"
@@ -470,9 +548,13 @@ mkdir -p "$manifest_dir"
     # syms_of_image and records `unbound`.
     printf 'x_bitmap_file_path=%s\n' \
         "$("$prefix/bin/emacs" --batch --quick --eval '(princ (if (boundp (quote x-bitmap-file-path)) (prin1-to-string x-bitmap-file-path) "unbound"))')"
-    if [[ $profile == linux-gtk3 ]]; then
+    if [[ $profile == linux-gtk3 || $profile == windows-w32 ]]; then
         printf 'tree_sitter_version=%s\n' "$tree_sitter_version"
         printf 'tree_sitter_sha256=%s\n' "$tree_sitter_sha256"
+    fi
+    if [[ $profile == windows-w32 ]]; then
+        printf 'w32_feature=%s\n' \
+            "$("$prefix/bin/emacs" --batch --quick --eval '(princ (if (featurep (quote w32)) "yes" "no"))')"
     fi
     if [[ $profile == macos-ns ]]; then
         # The NS window-system surface the macOS reference is characterized

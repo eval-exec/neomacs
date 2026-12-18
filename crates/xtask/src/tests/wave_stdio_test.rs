@@ -1,5 +1,15 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::Command;
+
+use rayon::prelude::*;
+
 use crate::*;
 
 #[cfg(unix)]

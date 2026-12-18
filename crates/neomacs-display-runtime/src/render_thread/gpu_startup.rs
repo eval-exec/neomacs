@@ -80,6 +80,7 @@ impl TryFrom<WindowEvent> for PendingNativeInput {
             | WindowEvent::PointerLeft { .. }
             | WindowEvent::PointerButton { .. }
             | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
             | WindowEvent::Occluded(_)) => Ok(Self(event)),
             other => Err(other),
         }

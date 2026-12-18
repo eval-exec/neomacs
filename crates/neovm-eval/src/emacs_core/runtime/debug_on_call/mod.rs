@@ -297,28 +297,33 @@ impl Context {
         // aborts the interrupted pass to `top-level` (eval.c:326-330).
         let debug_while_redisplaying = self.is_redisplaying_for_debugger();
         let redisplay_counter_before = self.gnu_redisplay_counter();
-        self.release_world_redisplay_marker();
-        // GNU's four `specbind`s, in GNU's order (`src/eval.c:306-314`).
-        self.try_specbind_or_unwind_to(
-            count,
-            intern("debugger-may-continue"),
-            Value::bool_val(!debug_while_redisplaying),
-        )?;
-        // eval.c:308.  "Resetting redisplaying_p to 0 makes sure that debug
-        // output is displayed if the debugger is invoked during redisplay":
-        // the debugger must be able to draw even when its caller had display
-        // switched off.  Measured, `-Q --batch`, entering from inside
-        // `(let ((inhibit-redisplay t)) ...)`: GNU reads `nil` in the debugger
-        // and this port read `t` (`tmp/l183-p9.el`).
-        self.try_specbind_or_unwind_to(count, intern("inhibit-redisplay"), Value::NIL)?;
-        self.try_specbind_or_unwind_to(count, intern("inhibit-debugger"), Value::T)?;
-        // eval.c:314, with GNU's own reason attached: "If we are debugging an
-        // error while `inhibit-changing-match-data' is bound to non-nil (e.g.,
-        // within a call to `string-match-p'), then make sure debugger code can
-        // still use match data."  Measured: a `string-match` run inside the
-        // debugger sets the match data in GNU and did not here.
-        self.try_specbind_or_unwind_to(count, intern("inhibit-changing-match-data"), Value::NIL)?;
-        let result = self.apply(debugger, arg);
+        let result = self.with_nested_redisplay_release_scope(|ctx| {
+            // GNU's four `specbind`s, in GNU's order (`src/eval.c:306-314`).
+            ctx.try_specbind_or_unwind_to(
+                count,
+                intern("debugger-may-continue"),
+                Value::bool_val(!debug_while_redisplaying),
+            )?;
+            // eval.c:308.  "Resetting redisplaying_p to 0 makes sure that debug
+            // output is displayed if the debugger is invoked during redisplay":
+            // the debugger must be able to draw even when its caller had display
+            // switched off.  Measured, `-Q --batch`, entering from inside
+            // `(let ((inhibit-redisplay t)) ...)`: GNU reads `nil` in the debugger
+            // and this port read `t` (`tmp/l183-p9.el`).
+            ctx.try_specbind_or_unwind_to(count, intern("inhibit-redisplay"), Value::NIL)?;
+            ctx.try_specbind_or_unwind_to(count, intern("inhibit-debugger"), Value::T)?;
+            // eval.c:314, with GNU's own reason attached: "If we are debugging an
+            // error while `inhibit-changing-match-data' is bound to non-nil (e.g.,
+            // within a call to `string-match-p'), then make sure debugger code can
+            // still use match data."  Measured: a `string-match` run inside the
+            // debugger sets the match data in GNU and did not here.
+            ctx.try_specbind_or_unwind_to(
+                count,
+                intern("inhibit-changing-match-data"),
+                Value::NIL,
+            )?;
+            ctx.apply(debugger, arg)
+        });
         let result = if result.is_ok()
             && debug_while_redisplaying
             && self.gnu_redisplay_counter() != redisplay_counter_before

@@ -7,6 +7,8 @@ use neomacs_test_env::{CanonicalEnvironment, CanonicalPin, CanonicalProfile, Pin
 use std::{
     ffi::OsString,
     fs::{self, File},
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd},
     os::unix::ffi::{OsStrExt, OsStringExt},
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -350,6 +352,28 @@ impl<'a> Fixture<'a> {
         display_selection: DisplaySelection,
         inherited_descriptor: Option<BorrowedFd<'_>>,
     ) -> Self {
+        Self::spawn(
+            display,
+            isolation,
+            artifacts,
+            display_environment,
+            display_selection,
+            inherited_descriptor,
+            &[],
+        )
+    }
+
+    /// As [`Self::with_display_environment`], with `daemon_environment` set
+    /// on the daemon only, after the isolation pins.
+    fn spawn(
+        display: &'a DisplaySession,
+        isolation: &Path,
+        artifacts: neomacs_test_env::TestScratchDir,
+        display_environment: Vec<(String, String)>,
+        display_selection: DisplaySelection,
+        inherited_descriptor: Option<BorrowedFd<'_>>,
+        daemon_environment: &[(&str, String)],
+    ) -> Self {
         let root = neomacs_infra::workspace_root();
         for name in ["home", "tmp", "runtime", "config", "data", "cache"] {
             let path = isolation.join(
@@ -388,6 +412,7 @@ impl<'a> Fixture<'a> {
             &root,
         );
         command
+            .envs(daemon_environment.iter().map(|(key, value)| (*key, value)))
             .args(["-Q", "--fg-daemon=gui-client-test"])
             .env("NEOMACS_LOG_FILE", artifacts.join("daemon.log"))
             .stdin(Stdio::null())
@@ -1598,6 +1623,374 @@ fn daemon_frame_publishes_a_configured_size_emacs_does_not_assume() {
     panic!(
         "the frame must take the 1280x800 its window was created at; \
          Emacs reports {observed}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
+/// Read the render thread's `scene_commits` counter from the daemon's
+/// diagnostics server.
+fn scene_commits(port: u16) -> Option<u64> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    stream
+        .write_all(b"GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let (_, body) = response.split_once("\r\n\r\n")?;
+    serde_json::from_str::<serde_json::Value>(body).ok()?["frame"]["scene_commits"].as_u64()
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// #434: a compositor hosted in the Emacs process (EWM) starts after the
+// daemon, so the daemon's WAYLAND_DISPLAY names a socket that does not exist
+// yet. The daemon must keep its one winit event loop through startup, open
+// the connection when the first graphical frame is asked for, send frames to
+// the render thread, and reuse that connection for every later frame.
+//
+// This follows EWM's calls: a relative `wayland-N` name under
+// XDG_RUNTIME_DIR, `setenv` of that name once the compositor is up, the first
+// frame made from a process filter (EWM makes frames from the filter of the
+// pipe its compositor writes events to; a subprocess's filter stands in for
+// it), then a plain frame and one naming the display explicitly.
+fn daemon_opens_a_wayland_display_that_starts_after_it() {
+    const NAME: &str = "wayland-late";
+    let artifacts = identity_artifacts("late-wayland");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-wayland-").unwrap();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("reserve a diagnostics port")
+        .port();
+    // No display exists while the daemon starts, so it has no session to own.
+    let no_display = DisplaySession::current_desktop();
+    // EWM sets WAYLAND_DISPLAY in the process environment from inside Emacs
+    // once its compositor is up. The harness cannot change a running
+    // daemon's environment, so the name is set from the start, naming a
+    // socket that does not exist yet; that is the state the daemon sees.
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[("NEOMACS_DIAGNOSTICS_PORT", port.to_string())],
+    );
+    fixture.wait_for_socket();
+    fixture.assert_boot_identity();
+
+    // The compositor starts after the daemon and appears at that name.
+    let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    std::os::unix::fs::symlink(&weston_socket, fixture.runtime.join(NAME))
+        .expect("publish the compositor at the daemon's WAYLAND_DISPLAY");
+
+    // EWM's environment event, then its first frame from the event filter.
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (setenv \"WAYLAND_DISPLAY\" \"{NAME}\") \
+               (setq late-frames nil) \
+               (make-process :name \"late-events\" :noquery t \
+                             :command '(\"printf\" \"output-detected\") \
+                             :filter (lambda (_process _output) \
+                                       (push (make-frame '((visibility . t) \
+                                                           (window-system . neo))) \
+                                             late-frames))) \
+               t)"
+        )),
+        "t"
+    );
+    fixture.wait_for("the frame made from the process filter", |fixture| {
+        fixture.evaluate("(length late-frames)") == "1"
+    });
+    for frame in [
+        "(make-frame '((visibility . t) (window-system . neo)))".to_owned(),
+        format!("(make-frame '((window-system . neo) (display . \"{NAME}\")))"),
+    ] {
+        assert_eq!(
+            fixture.evaluate(&format!("(progn (push {frame} late-frames) t)")),
+            "t"
+        );
+    }
+    assert_eq!(
+        fixture.evaluate(
+            "(seq-count (lambda (frame) (and (frame-live-p frame) \
+                                             (eq (window-system frame) 'neo))) \
+                        late-frames)"
+        ),
+        "3"
+    );
+    fixture.wait_for("visible late GUI frame", |fixture| {
+        fixture.evaluate(FIND_VISIBLE_GUI) == "t"
+    });
+    // A visible frame alone is not enough: the window is created whether or
+    // not redisplay publishes to it. Frames must reach the render thread.
+    //
+    // `scene_commits` answers `None` for a refused connection as well as for a
+    // render thread that has committed nothing, so name both causes rather
+    // than report a diagnostics-port failure as a redisplay failure.
+    fixture.wait_for(
+        "a scene committed on the late connection, or its diagnostics server \
+         unreachable",
+        |_| scene_commits(port).is_some_and(|commits| commits > 0),
+    );
+    let log = fs::read_to_string(fixture.artifacts.join("daemon.log")).unwrap();
+    assert_eq!(
+        log.matches("opening a late graphical connection").count(),
+        1,
+        "every frame after the first reuses the late connection; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// A compositor that picks a frame's size at its first configure, as EWM and
+// weston's kiosk shell do, creates the native window at that size rather than
+// the one Lisp asked for. A resize Lisp queued before the renderer was ready
+// is then never acknowledged, because the compositor keeps the size it chose.
+// Lisp must still learn the size the window was created at, or the frame
+// stays at its requested size and draws into part of the window.
+fn late_wayland_frame_takes_the_size_the_compositor_dictates() {
+    const NAME: &str = "wayland-kiosk";
+    let artifacts = identity_artifacts("late-wayland-kiosk");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-kiosk-").unwrap();
+    let no_display = DisplaySession::current_desktop();
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[],
+    );
+    fixture.wait_for_socket();
+    let weston = neomacs_infra::display::start_weston_with_desktop(
+        &artifacts.join("wayland"),
+        neomacs_infra::display::WaylandOutput::Standard,
+        neomacs_infra::display::WestonDesktop::Kiosk,
+    )
+    .expect("start owned kiosk Wayland display");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    std::os::unix::fs::symlink(&weston_socket, fixture.runtime.join(NAME))
+        .expect("publish the compositor at the daemon's WAYLAND_DISPLAY");
+
+    // The resize is queued before the renderer is ready, as EWM's frame
+    // setup is while the compositor has not configured the window yet.
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (setenv \"WAYLAND_DISPLAY\" \"{NAME}\") \
+               (setq kiosk-frame (make-frame '((visibility . t) \
+                                               (window-system . neo)))) \
+               (set-frame-size kiosk-frame 80 24) t)"
+        )),
+        "t"
+    );
+    // WaylandOutput::Standard is a 1280x800 output, which kiosk-shell fills.
+    let mut observed = String::new();
+    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    while !deadline.is_expired() {
+        observed = fixture
+            .evaluate("(list (frame-outer-width kiosk-frame) (frame-outer-height kiosk-frame))");
+        if observed == "(1280 800)" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!(
+        "the frame must take the 1280x800 the compositor created its window at; \
+         Lisp reports {observed}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// EWM sends a new frame's first configure only after Lisp has placed the
+// frame, and Lisp places it from the filter of EWM's event pipe. A frame-size
+// request made right after make-frame used to wait up to 5s for the renderer,
+// which cannot start until the compositor configures the window, so the two
+// waited on each other until the timeout. Here weston is stopped once the
+// connection is open and a process filter resumes it, which is the same
+// dependency: the window can be configured only after Lisp runs a filter.
+fn late_wayland_frame_does_not_wait_for_a_compositor_that_waits_for_lisp() {
+    const NAME: &str = "wayland-placed";
+    let artifacts = identity_artifacts("late-wayland-placed");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-placed-").unwrap();
+    let no_display = DisplaySession::current_desktop();
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[],
+    );
+    fixture.wait_for_socket();
+    let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let weston_pid = weston.pid().expect("owned weston process");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    std::os::unix::fs::symlink(&weston_socket, fixture.runtime.join(NAME))
+        .expect("publish the compositor at the daemon's WAYLAND_DISPLAY");
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (setenv \"WAYLAND_DISPLAY\" \"{NAME}\") \
+               (and (x-open-connection \"{NAME}\") t) t)"
+        )),
+        "t"
+    );
+
+    // From here the compositor configures nothing until the Lisp filter
+    // resumes it. Ensure SIGCONT is always sent on teardown/panic without
+    // hiding a broken Lisp filter on the passing path.
+    struct ResumeWestonOnDrop(libc::pid_t);
+    impl Drop for ResumeWestonOnDrop {
+        fn drop(&mut self) {
+            // SAFETY: kill(2) on the owned weston child's pid has no memory effects.
+            let _ = unsafe { libc::kill(self.0, libc::SIGCONT) };
+        }
+    }
+    let _resume_guard = ResumeWestonOnDrop(weston_pid as libc::pid_t);
+    // SAFETY: kill(2) on the owned weston child's pid has no memory effects.
+    assert_eq!(
+        unsafe { libc::kill(weston_pid as libc::pid_t, libc::SIGSTOP) },
+        0,
+        "stop weston"
+    );
+    let placed = fixture.evaluate(&format!(
+        "(progn (setq placed-resumed nil) \
+                (make-process :name \"placement\" :noquery t \
+                              :command '(\"printf\" \"placed\") \
+                              :filter (lambda (_process _output) \
+                                        (setq placed-resumed t) \
+                                        (signal-process {weston_pid} 'SIGCONT))) \
+           (let ((start (float-time))) \
+             (setq placed-frame (make-frame '((visibility . t) \
+                                              (window-system . neo)))) \
+             (set-frame-size placed-frame 80 24) \
+             (- (float-time) start)))"
+    ));
+    let seconds: f64 = placed.parse().expect("elapsed seconds");
+    // 3.5s, not 2s: the regression is 5.15s and a pass is about 1s, so this
+    // still separates them with room for the parallel CI job's load. A tighter
+    // bound would make the row latency-sensitive, which that job's own design
+    // comment says it has none of.
+    assert!(
+        seconds < 3.5,
+        "make-frame and set-frame-size took {seconds}s while the compositor waited \
+         for Lisp; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    // Require the Lisp filter itself (not our drop guard) to resume weston and
+    // make the placed frame visible.
+    fixture.wait_for("the Lisp filter to resume weston and show the placed frame", |fixture| {
+        fixture.evaluate("(and placed-resumed (if (cl-some (lambda (f) (and (eq (framep f) 'neo) (frame-visible-p f))) (frame-list)) t nil))")
+            == "t"
+    });
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// Covers four lifecycle invariants of late Wayland daemon hosting:
+// 1. A stale Unix socket file left on disk at WAYLAND_DISPLAY during daemon
+//    startup must not burn winit's one-shot event loop (`UnixStream::connect`
+//    rejects it).
+// 2. Once Weston is live, `(x-open-connection "wayland-wrong")` must be
+//    refused before building winit's event loop so the daemon can still open
+//    its real display afterwards.
+// 3. Opening the late connection primes initial monitor metadata so
+//    `(display-monitor-attributes-list)` is immediately non-nil.
+// 4. `(kill-emacs)` on a daemon that opened a late GUI connection without ever
+//    creating a GUI frame exits cleanly without hanging on the first-window
+//    handshake or render thread.
+fn late_wayland_daemon_rejects_stale_socket_and_mismatched_display_and_exits_cleanly() {
+    let artifacts = identity_artifacts("late-wayland-lifecycle");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-life-").unwrap();
+    let stale_socket = isolation.path().join("wayland-stale");
+    // Leave an unlistening Unix socket file on disk before daemon startup.
+    let dead_listener =
+        std::os::unix::net::UnixListener::bind(&stale_socket).expect("bind stale socket");
+    drop(dead_listener);
+    assert!(stale_socket.exists(), "stale socket remains on disk");
+    let display_name = stale_socket.to_str().expect("UTF-8 socket path").to_owned();
+
+    let no_display = DisplaySession::current_desktop();
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), display_name.clone())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[],
+    );
+    fixture.wait_for_socket();
+    fixture.assert_boot_identity();
+
+    // Start real Weston and replace the stale socket file with its live socket.
+    let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    fs::remove_file(&stale_socket).expect("remove stale socket file");
+    std::os::unix::fs::symlink(&weston_socket, &stale_socket)
+        .expect("publish live compositor socket at WAYLAND_DISPLAY");
+
+    // 1. Mismatched explicit display name is refused without opening winit.
+    assert_eq!(
+        fixture.evaluate(
+            "(condition-case _ (progn (x-open-connection \"wayland-wrong\") 'opened) (error 'refused))"
+        ),
+        "refused"
+    );
+    let log_before = fs::read_to_string(fixture.artifacts.join("daemon.log")).unwrap();
+    assert_eq!(
+        log_before
+            .matches("opening a late graphical connection")
+            .count(),
+        0,
+        "mismatched display must be refused before opening winit; artifacts: {}",
+        fixture.artifacts.display()
+    );
+
+    // 2. Real display still opens (winit was not burned) and primes monitors.
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (x-open-connection \"{display_name}\") \
+                    (if (consp (display-monitor-attributes-list)) t nil))"
+        )),
+        "t"
+    );
+
+    // 3. Shutting down via (kill-emacs) with no GUI frame ever created exits
+    //    cleanly instead of hanging on InitialWindowOwner or render thread.
+    let mut kill_cmd = fixture.client_command();
+    let _ = kill_cmd
+        .args(["-w", "5", "-e", "(kill-emacs)"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let exit_cap = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    let status = fixture.daemon.wait_until(
+        "daemon clean exit after late x-open-connection",
+        &fixture.artifacts,
+        &exit_cap,
+    );
+    assert!(
+        status.success(),
+        "daemon must exit cleanly after late x-open-connection, got {status}; artifacts: {}",
         fixture.artifacts.display()
     );
 }

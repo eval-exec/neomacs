@@ -4061,7 +4061,11 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
     if !can_wait_for_live_gui_configure(eval, fid)? {
         return Ok(());
     }
-    eval.wait_for_initial_window_ready_where_hosted()?;
+    if eval.wait_for_initial_window_ready_where_hosted(timeout)?
+        == neovm_eval::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut
+    {
+        return Ok(());
+    }
     // One-time GPU/window startup inside `wait_for_initial_window_ready_where_hosted`
     // can exceed `x-wait-for-event-timeout` (0.1 s). Anchor the configure wait
     // deadline AFTER the renderer is ready to drain `startup_commands`.
@@ -4144,7 +4148,11 @@ fn wait_for_live_gui_fullscreen_after_request(
     if !can_wait_for_live_gui_configure(eval, fid)? {
         return Ok(());
     }
-    eval.wait_for_initial_window_ready_where_hosted()?;
+    if eval.wait_for_initial_window_ready_where_hosted(timeout)?
+        == neovm_eval::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut
+    {
+        return Ok(());
+    }
     if timeout.is_zero() {
         eval.sync_pending_resize_events();
         return Ok(());

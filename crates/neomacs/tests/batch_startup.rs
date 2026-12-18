@@ -202,22 +202,31 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     );
 }
 
-/// Lisp master defaults after PR #977, plus the two dormant values the
-/// renderer stores. Window and child-frame animations ship off (`t`).
-/// `neomacs-buffer-transition-effect` is `crossfade` and
-/// `neomacs-cursor-size-transition-duration` is 0.1. Both stay disabled
-/// until the user enables them.
+/// Lisp master defaults. Window animations and buffer transitions ship on.
+/// Child-frame animations stay nil. `neomacs-buffer-transition-effect` is
+/// `crossfade`. `neomacs-cursor-size-transition-duration` is 0.1 and that
+/// transition stays disabled until the user enables it.
 #[test]
 fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = release_binary(&root);
     let eval_form = r#"(progn
+      (require 'cl-lib)
       (load (expand-file-name "lisp/neomacs-effects.el") nil t)
-      (princ (format "%S"
-                     (list neomacs-window-animations-off
-                           neomacs-child-frame-animations-off
-                           neomacs-buffer-transition-effect
-                           neomacs-cursor-size-transition-duration))))"#;
+      (let ((calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (effect property value)
+                     (push (list effect property value) calls))))
+          (setopt neomacs-visual-effects-mode nil)
+          (setopt neomacs-visual-effects-mode t)
+          (princ (format "%S"
+                         (list neomacs-window-animations-enabled
+                               neomacs-child-frame-animations-enabled
+                               neomacs-buffer-transition-enabled
+                               neomacs-buffer-transition-effect
+                               neomacs-cursor-size-transition-duration
+                               neomacs-visual-effects-mode
+                               (nreverse calls)))))))"#;
     let output = Command::new(binary)
         .current_dir(&root)
         .env("RUST_LOG", "off")
@@ -226,5 +235,8 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
         .expect("run animation-default batch probe");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout, "(t t crossfade 0.1)");
+    assert_eq!(
+        stdout,
+        "(t nil t crossfade 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
+    );
 }

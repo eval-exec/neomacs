@@ -265,26 +265,50 @@ fn a_painted_pass_and_a_painted_retry_record_the_signature_exactly_once() {
     );
 }
 
-/// Single-owner equivalence with main for the R4 limitation "a recursive edit
-/// inside a frontend pass cannot paint". Main (479a0d81fd) takes
-/// `redisplay_fn` for the whole frontend call (command_loop.rs:1323), so a
-/// nested same-owner redisplay there: legacy runs the hooks, reaches the
-/// None arm (command_loop.rs:1346-1348), paints nothing and still writes the
-/// signature once; GNU-hooks returns at `redisplay_fn.is_none()`
-/// (redisplay_hooks.rs:1452), with no hook and no write. With the World
-/// marker released as a recursive edit does (keyboard.c:739), R4 must give
-/// exactly that.
+/// Issue #1057 (GNU `recursive_edit_1` keyboard.c:739, `dsafe__call`
+/// xdisp.c:3085-3142):
+/// 1. An un-released nested `(redisplay t)` inside a frontend pass returns
+///    early with zero hooks, zero paints, and zero signature writes.
+/// 2. Once `recursive_edit_1` or `call_debugger` releases the World redisplay
+///    marker (`release_world_redisplay_marker`), a same-owner nested
+///    `(redisplay t)` runs its hooks, paints through the re-entrant frontend
+///    callback, and records its signature, matching GNU Emacs 31.1.
 #[test]
 fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_session() {
     let mut eval = fixture(|_| ());
     let paints = Rc::new(Cell::new(0usize));
-    let nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
-    let (painted, observed) = (paints.clone(), nested.clone());
+    let unreleased_nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
+    let released_nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
+    let (painted, obs_unreleased, obs_released) = (
+        paints.clone(),
+        unreleased_nested.clone(),
+        released_nested.clone(),
+    );
     eval.install_frontend_redisplay(move |eval| {
         painted.set(painted.get() + 1);
-        if observed.get().is_none() {
-            // A recursive edit entered inside this pass releases the
-            // marker and redisplays from the same owner.
+        if obs_unreleased.get().is_none() {
+            // 1. Without releasing the marker, nested redisplay is a no-op.
+            let pre_before = eval
+                .eval_str("(length r4-pre)")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0) as usize;
+            let paints_before = painted.get();
+            reset_redisplay_signature_writes_for_test();
+            eval.eval_str("(redisplay t)").expect("unreleased nested");
+            let pre_after = eval
+                .eval_str("(length r4-pre)")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0) as usize;
+            obs_unreleased.set(Some((
+                pre_after - pre_before,
+                redisplay_signature_writes_for_test(),
+                painted.get() - paints_before,
+            )));
+
+            // 2. After recursive_edit_1 / call_debugger releases the marker,
+            //    a same-owner nested redisplay paints cleanly.
             eval.release_world_redisplay_marker();
             let pre_before = eval
                 .eval_str("(length r4-pre)")
@@ -293,13 +317,13 @@ fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_sess
                 .unwrap_or(0) as usize;
             let paints_before = painted.get();
             reset_redisplay_signature_writes_for_test();
-            eval.eval_str("(redisplay t)").expect("nested redisplay");
+            eval.eval_str("(redisplay t)").expect("released nested");
             let pre_after = eval
                 .eval_str("(length r4-pre)")
                 .ok()
                 .and_then(|v| v.as_fixnum())
                 .unwrap_or(0) as usize;
-            observed.set(Some((
+            obs_released.set(Some((
                 pre_after - pre_before,
                 redisplay_signature_writes_for_test(),
                 painted.get() - paints_before,
@@ -309,9 +333,22 @@ fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_sess
         RedisplayOutcome::Painted
     });
     eval.eval_str("(redisplay t)").expect("outer redisplay");
-    let (hooks, writes, nested_paints) = nested.get().expect("nested redisplay observed");
-    assert_eq!(nested_paints, 0, "the nested redisplay paints nothing");
-    assert_eq!((hooks, writes), (0, 0), "GNU hooks: early return");
+    let (u_hooks, u_writes, u_paints) = unreleased_nested.get().expect("unreleased observed");
+    assert_eq!(
+        (u_hooks, u_writes, u_paints),
+        (0, 0, 0),
+        "un-released nested redisplay inside a frontend pass stays a no-op"
+    );
+    let (r_hooks, r_writes, r_paints) = released_nested.get().expect("released observed");
+    assert_eq!(
+        r_paints, 1,
+        "released nested redisplay paints through the re-entrant frontend seam"
+    );
+    assert_eq!(
+        (r_hooks, r_writes),
+        (1, 1),
+        "released nested redisplay runs pre-redisplay hooks and records its signature"
+    );
 }
 
 /// R4 review N3: a call whose pass is Busy painted nothing, so the garbaged

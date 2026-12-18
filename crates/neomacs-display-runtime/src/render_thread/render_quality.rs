@@ -9,9 +9,7 @@
 use neomacs_display_protocol::motion_spec::MotionSpec;
 use std::num::NonZeroU16;
 
-use neomacs_display_protocol::{
-    EffectOperation, EffectValue, FrameGlyphBuffer, TransitionPolicy, VisualConfig,
-};
+use neomacs_display_protocol::{FrameGlyphBuffer, TransitionPolicy, VisualConfig};
 
 /// Coarse cost class of the active adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,9 +135,16 @@ impl RenderQualityPolicy {
         } else {
             QualityMode::Full
         };
+        // `neomacs-visual-effects-mode` nil is a product opt-out. The request keeps
+        // every individual option; only this projection forces them off.
+        let requested = if requested.visual_effects.enabled {
+            requested.clone()
+        } else {
+            requested.without_visual_effects()
+        };
         let effective_visual_config = match mode {
-            QualityMode::Full => requested.clone(),
-            QualityMode::SoftwareCompatibility => software_compat_visual_config(requested),
+            QualityMode::Full => requested,
+            QualityMode::SoftwareCompatibility => software_compat_visual_config(&requested),
         };
         Self {
             profile,
@@ -183,9 +188,12 @@ impl RenderQualityPolicy {
 
     /// One predicate owns both execution and continuous scheduler demand for
     /// the installed post shader, so suppression cannot stop drawing while
-    /// accidentally leaving its clock alive (or vice versa).
+    /// accidentally leaving its clock alive (or vice versa). Software
+    /// compatibility and `neomacs-visual-effects-mode` nil both suppress it.
     pub(super) const fn frame_post_active(&self, installed: bool) -> bool {
-        self.frame_post_disposition().is_enabled() && installed
+        self.frame_post_disposition().is_enabled()
+            && installed
+            && self.effective_visual_config.visual_effects.enabled
     }
 
     /// A renderer-global post pipeline creates demand only for windows with a
@@ -255,14 +263,19 @@ impl RenderQualityPolicy {
         frame_post_installed: bool,
     ) -> RenderFeaturePlan {
         let full = self.mode == QualityMode::Full;
+        // The projection already cleared the slots. This flag also drops
+        // buffer-local cursor profiles and one-shot transition hints, which
+        // are not fields of that snapshot.
+        let extras = self.effective_visual_config.visual_effects.enabled;
         RenderFeaturePlan {
             compose_offscreen: full
+                && extras
                 && (self.transition_policy().needs_offscreen()
                     || self.pane_motion().needs_previous_picture()
                     || frame_has_theme_transition),
-            accept_transition_hints: full,
-            accept_derived_effects: full,
-            accept_cursor_effects: full,
+            accept_transition_hints: full && extras,
+            accept_derived_effects: full && extras,
+            accept_cursor_effects: full && extras,
             apply_frame_post: self.frame_post_active(frame_post_installed),
         }
     }
@@ -388,28 +401,10 @@ fn software_compat_visual_config(requested: &VisualConfig) -> VisualConfig {
     // A software adapter redraws the whole surface for every frame of a morph.
     // Disabling it there is the honest setting, and it also costs nothing: the
     // compositor builds no motion at all for a disabled spec.
-    effective.window_animations.off = true;
-
-    let disable_effects = effective
-        .effects
-        .effect_names()
-        .into_iter()
-        .filter(|name| {
-            effective
-                .effects
-                .effect_values(name)
-                .is_ok_and(|properties| {
-                    properties.iter().any(|(property, _)| property == "enabled")
-                })
-        })
-        .map(|name| EffectOperation::set(name, [("enabled", EffectValue::Bool(false))]))
-        .collect::<Vec<_>>();
-    effective.effects = effective
-        .effects
-        .apply_effects(&disable_effects)
-        .expect("effect registry must be able to disable every enabled effect");
-    effective.effects.bg_pattern.style = 0;
-    effective.effects.mode_line_separator.style = 0;
+    effective.window_animations.enabled = false;
+    effective.effects = effective.effects.with_catalog_disabled();
+    // Thickness, not an animation. A software adapter still paints GNU's
+    // scroll bar, at the half-band width rather than a custom one.
     effective.effects.scroll_bar.width = 0;
     effective
 }

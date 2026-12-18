@@ -428,6 +428,9 @@ impl RenderApp {
                 .get_or_insert(super::startup::RequestedContentSize::new(width, height));
             match event_loop.create_window(attrs) {
                 Ok(window) => {
+                    // The compositor has configured the window, so a wait for
+                    // the GPU now ends without Lisp having to act first.
+                    self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
                     if matches!(visibility, crate::thread_comm::WindowVisibility::Iconified) {
                         window.set_minimized(true);
@@ -1195,7 +1198,15 @@ impl RenderApp {
             // contribute to the aggregate rate because the cycle cannot change
             // their pixels. Color remains a function of elapsed presentation
             // time, not the number of ticks.
-            let cycle_frame = if dynamic_effects_allowed {
+            // A nil `neomacs-visual-effects-mode` withdraws the standing color-cycle
+            // clock even when a buffer-local cursor profile would keep it.
+            let cycle_frame = if dynamic_effects_allowed
+                && self
+                    .render_policy
+                    .effective_visual_config()
+                    .visual_effects
+                    .enabled
+            {
                 window_state.render.compositor.current_frame.as_ref()
             } else {
                 None

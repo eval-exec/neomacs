@@ -1250,6 +1250,75 @@ impl Context {
     pub fn set_tty_frame_host_factory(&mut self, factory: Box<dyn TtyFrameHostFactory>) {
         self.tty_frame_host_factory = Some(factory);
     }
+
+    /// Install a late graphical-connection establisher on this `Context`.
+    pub fn set_graphical_connection_establisher(
+        &mut self,
+        establisher: Box<dyn super::protocol::GraphicalConnectionEstablisher>,
+    ) {
+        self.graphical_connection_establisher =
+            super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+    }
+
+    /// Ask the frontend's establisher to open and install a graphical
+    /// connection that appeared after startup. `Ok(None)` means nothing was
+    /// opened and the caller keeps its refusal.
+    ///
+    /// Transitions [`GraphicalConnectionEstablisherSlot`] atomically through
+    /// `Available -> InProgress -> Established`, preventing re-entrant double
+    /// opens and verifying that `install` actually installed a display host.
+    pub fn open_graphical_connection(
+        &mut self,
+        display: Option<&str>,
+    ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+        let mut establisher = match std::mem::replace(
+            &mut self.graphical_connection_establisher,
+            super::protocol::GraphicalConnectionEstablisherSlot::InProgress,
+        ) {
+            super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher) => {
+                establisher
+            }
+            other => {
+                self.graphical_connection_establisher = other;
+                return Ok(None);
+            }
+        };
+
+        let open_result = self
+            .with_reclaim_suspended_for_os_wait("eval::open_graphical_connection", |_| {
+                establisher.open(display)
+            });
+        match open_result {
+            Ok(Some(opened)) => {
+                let identity = opened.identity;
+                if let Err(error) = (opened.install)(self) {
+                    self.graphical_connection_establisher =
+                        super::protocol::GraphicalConnectionEstablisherSlot::Exhausted;
+                    return Err(error);
+                }
+                if self.display_host.is_none() {
+                    self.graphical_connection_establisher =
+                        super::protocol::GraphicalConnectionEstablisherSlot::Exhausted;
+                    return Err(
+                        "late graphical connection did not install a display host".to_owned()
+                    );
+                }
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Established;
+                Ok(Some(identity))
+            }
+            Ok(None) => {
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+                Ok(None)
+            }
+            Err(error) => {
+                self.graphical_connection_establisher =
+                    super::protocol::GraphicalConnectionEstablisherSlot::Available(establisher);
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(test)]

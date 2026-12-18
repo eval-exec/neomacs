@@ -1,7 +1,7 @@
 ;;; child-frame-animation-test.el --- Test child frame animations -*- lexical-binding: t; -*-
 
 ;; Test child-frame lifecycle animation: open fade/slide, close fade/slide,
-;; slowdown observation, and the off master switch.
+;; slowdown observation, and the enabled master switch.
 ;; Usage: emacs -Q -l test/neomacs/child-frame-animation-test.el
 ;;
 ;; Tests 1-4 are visually driven; the messages log what to watch for.
@@ -100,12 +100,12 @@
   (message "Test 3: Slowdown — watch the 20x popup appear, then the 20x fade-out"))
 
 ;; ============================================================================
-;; Test 4: Master off switch
+;; Test 4: Master switch off
 ;; ============================================================================
 
 (defun child-frame-animation-test--off ()
-  "With the master switch off, popups must appear and vanish instantly."
-  (setopt neomacs-child-frame-animations-off t)
+  "With the master switch nil, popups must appear and vanish instantly."
+  (setopt neomacs-child-frame-animations-enabled nil)
   (child-frame-animation-test--cleanup)
   (setq child-frame-animation-test--frames nil)
   (child-frame-animation-test--make-child "instant" 60 120 40 8)
@@ -115,8 +115,8 @@
     (setq child-frame-animation-test--frames
           (remq doomed child-frame-animation-test--frames)))
   (message "Test 4: Off — popup appeared and vanished with no fade")
-  ;; Restore.
-  (setopt neomacs-child-frame-animations-off nil))
+  ;; Restore the opt-in this file turned on.
+  (setopt neomacs-child-frame-animations-enabled t))
 
 ;; ============================================================================
 ;; Automated sequence
@@ -124,9 +124,9 @@
 
 (defun child-frame-animation-test--run-all ()
   "Run every step in sequence."
-  ;; Child-frame animations are off by default; this test exists to observe
-  ;; them, so opt in before the first popup appears.
-  (setopt neomacs-child-frame-animations-off nil)
+  ;; Child-frame animations ship nil; this test exists to observe them, so
+  ;; opt in before the first popup appears.
+  (setopt neomacs-child-frame-animations-enabled t)
   (child-frame-animation-test--appear)
   (run-at-time 3 nil #'child-frame-animation-test--disappear)
   (run-at-time 6 nil #'child-frame-animation-test--slowdown)

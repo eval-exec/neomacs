@@ -86,7 +86,7 @@ impl fmt::Display for CoherenceViolation {
     }
 }
 
-pub(super) fn run(repo_root: &Path) -> super::Result<()> {
+pub(crate) fn run(repo_root: &Path) -> crate::Result<()> {
     let output = Command::new("cargo")
         .current_dir(repo_root)
         .args([
@@ -108,7 +108,7 @@ pub(super) fn run(repo_root: &Path) -> super::Result<()> {
 
     let metadata: CargoMetadata = serde_json::from_slice(&output.stdout)?;
     validate_windows_com_family(&metadata)
-        .map_err(|violation| -> super::DynError { violation.to_string().into() })?;
+        .map_err(|violation| -> crate::DynError { violation.to_string().into() })?;
     println!("Windows native dependency type families are coherent");
     Ok(())
 }
@@ -180,5 +180,5 @@ fn dependency_id<'a>(
 }
 
 #[cfg(test)]
-#[path = "dependency_coherence/tests/dependency_coherence_test.rs"]
+#[path = "tests/dependency_coherence_test.rs"]
 mod tests;

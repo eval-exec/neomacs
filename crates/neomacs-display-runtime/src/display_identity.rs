@@ -317,7 +317,182 @@ pub fn should_open_daemon_gui_host() -> bool {
             }
             return true;
         }
-        environment.wayland_display.is_some() || environment.x11_display.is_some()
+        // A Wayland name with no listening socket behind it is not a display
+        // yet, and probing it through winit costs more than it looks: building
+        // the connection consumes the process's single winit event loop, so a
+        // daemon that probed a display which had not started yet (or a stale
+        // socket left by a dead compositor) could never host graphics later.
+        // A compositor hosted in the same process is exactly that case. Such a
+        // name still leaves an X11 display to host on, as at startup.
+        if environment
+            .wayland_display
+            .as_deref()
+            .is_some_and(|display| {
+                wayland_display_socket_reachable(
+                    display,
+                    std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                )
+            })
+        {
+            return true;
+        }
+        environment.x11_display.is_some()
+    }
+}
+
+/// Whether the Unix socket a `WAYLAND_DISPLAY` value names is actively
+/// accepting connections: an absolute path as given, otherwise the name under
+/// `runtime_dir` (`XDG_RUNTIME_DIR`), matching libwayland's resolution rules.
+///
+/// Uses a non-blocking `AF_UNIX` `connect` (`SOCK_NONBLOCK | SOCK_CLOEXEC`) so
+/// a stale socket file left by an exited compositor returns `false`
+/// (`ECONNREFUSED`) while a paused/busy compositor with a full listen backlog
+/// returns `true` (`EAGAIN` / `EINPROGRESS`) immediately without blocking.
+#[cfg(target_os = "linux")]
+pub(crate) fn wayland_display_socket_reachable(
+    display: &str,
+    runtime_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    use rustix::io::Errno;
+    use rustix::net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with,
+    };
+
+    let socket = if display.starts_with('/') {
+        Some(std::path::PathBuf::from(display))
+    } else {
+        runtime_dir.map(|runtime| std::path::Path::new(runtime).join(display))
+    };
+    let Some(socket) = socket else {
+        return false;
+    };
+    let Ok(addr) = SocketAddrUnix::new(&socket) else {
+        return false;
+    };
+    let Ok(fd) = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    ) else {
+        return false;
+    };
+    match connect(&fd, &addr) {
+        Ok(()) | Err(Errno::AGAIN | Errno::INPROGRESS) => true,
+        Err(_) => false,
+    }
+}
+
+/// Decision for a daemon attempting to establish a late graphical connection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LateDaemonDisplayPlan {
+    /// A reachable display matches the request; proceed to open winit.
+    Ready(Option<ExplicitDisplayRequest>),
+    /// No display is reachable from the process environment yet; keep the
+    /// ordinary refusal without consuming winit's one-shot event loop.
+    NoDisplayAvailable,
+    /// Caller explicitly named a display that does not match any reachable
+    /// display in the process environment; refuse without consuming winit.
+    MismatchedDisplay(String),
+}
+
+/// Pure planning function for late daemon graphical admission.
+///
+/// Because winit reads `WAYLAND_DISPLAY`/`DISPLAY` from the process environment
+/// and `std::env::set_var` is unsound after threads exist, a late daemon host
+/// can only open a display present in the process environment. Validating an
+/// explicit `requested` display name *before* building the winit event loop
+/// keeps first-call and post-install admission consistent and preserves the
+/// process's single event loop on bogus display names.
+pub fn plan_late_daemon_display(
+    requested: Option<&str>,
+    env: &LinuxDisplayEnv,
+    wayland_reachable: bool,
+) -> LateDaemonDisplayPlan {
+    if env.wayland_socket.is_some() {
+        return LateDaemonDisplayPlan::NoDisplayAvailable;
+    }
+    let has_wayland = env.wayland_display.is_some() && wayland_reachable;
+    let has_x11 = env.x11_display.is_some();
+    match requested {
+        None => {
+            if has_wayland || has_x11 {
+                LateDaemonDisplayPlan::Ready(None)
+            } else {
+                LateDaemonDisplayPlan::NoDisplayAvailable
+            }
+        }
+        Some(name) => {
+            if !name.is_empty() && has_wayland && env.wayland_display.as_deref() == Some(name) {
+                LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+                    backend: LinuxDisplayBackend::Wayland,
+                    display: name.to_owned(),
+                }))
+            } else if !name.is_empty() && has_x11 && env.x11_display.as_deref() == Some(name) {
+                LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+                    backend: LinuxDisplayBackend::X11,
+                    display: name.to_owned(),
+                }))
+            } else if has_wayland || has_x11 {
+                LateDaemonDisplayPlan::MismatchedDisplay(format!(
+                    "Cannot connect to display \"{name}\": late daemon GUI hosting only supports the daemon's environment display"
+                ))
+            } else {
+                LateDaemonDisplayPlan::NoDisplayAvailable
+            }
+        }
+    }
+}
+
+/// Evaluate [`plan_late_daemon_display`] against the current process
+/// environment.
+pub fn plan_late_daemon_display_from_env(requested: Option<&str>) -> LateDaemonDisplayPlan {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = requested;
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let env = LinuxDisplayEnv::capture();
+        if env.wayland_socket.is_some() {
+            return LateDaemonDisplayPlan::NoDisplayAvailable;
+        }
+        // An explicit request matching DISPLAY does not need to probe Wayland
+        // at all, so a broken or slow Wayland socket cannot interfere with it.
+        if let Some(name) = requested
+            && !name.is_empty()
+            && env.x11_display.as_deref() == Some(name)
+        {
+            return LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+                backend: LinuxDisplayBackend::X11,
+                display: name.to_owned(),
+            }));
+        }
+        let wayland_reachable = env.wayland_display.as_deref().is_some_and(|display| {
+            wayland_display_socket_reachable(
+                display,
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+            )
+        });
+        plan_late_daemon_display(requested, &env, wayland_reachable)
+    }
+}
+
+/// Whether an interactive daemon that started without a graphical host may
+/// open one later, when its first graphical frame is asked for.
+///
+/// An inherited WAYLAND_SOCKET is decided once, at startup: a valid one opened
+/// a host, and an invalid one is refused for the life of the daemon, as
+/// [`should_open_daemon_gui_host`] says. Only Linux opens a late connection.
+pub fn daemon_may_open_gui_host_later() -> bool {
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+    #[cfg(target_os = "linux")]
+    {
+        LinuxDisplayEnv::capture().wayland_socket.is_none()
     }
 }
 

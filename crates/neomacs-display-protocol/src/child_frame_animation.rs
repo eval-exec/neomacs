@@ -125,7 +125,7 @@ impl ChildFrameAnimation {
     /// frame configuration because one number was out of range.
     #[must_use]
     pub fn motion(&self, globals: ChildFrameAnimationsConfig) -> MotionSpec {
-        if !self.enabled || globals.off {
+        if !self.enabled || !globals.enabled {
             return MotionSpec::Instant;
         }
         let slowdown = if globals.slowdown.is_finite() {
@@ -181,14 +181,14 @@ impl ChildFrameAnimation {
 /// Global controls over every child-frame slot, matching
 /// [`crate::window_animation::WindowAnimationsConfig`].
 ///
-/// Like the window-animation master, this ships **off**: popups appear and
-/// vanish instantly until the user opts in by clearing `off` (or
-/// `neomacs-child-frame-animations-off` from Lisp). The four child-frame slots
-/// then use their own defaults.
+/// Like the window-animation master, this ships **disabled**: popups appear
+/// and vanish instantly until the user sets `enabled` (or
+/// `neomacs-child-frame-animations-enabled` from Lisp). The four child-frame
+/// slots then use their own defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ChildFrameAnimationsConfig {
-    /// Master off switch. Every slot resolves to `MotionSpec::Instant`.
-    pub off: bool,
+    /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
+    pub enabled: bool,
     /// Multiplies every slot's wall-clock length. `1.0` is normal speed.
     pub slowdown: f32,
 }
@@ -196,7 +196,7 @@ pub struct ChildFrameAnimationsConfig {
 impl Default for ChildFrameAnimationsConfig {
     fn default() -> Self {
         Self {
-            off: true,
+            enabled: false,
             slowdown: 1.0,
         }
     }
@@ -204,8 +204,8 @@ impl Default for ChildFrameAnimationsConfig {
 
 /// A child frame appearing: 150ms ease-out-expo with an 8px rise.
 ///
-/// The master switch ships off, so this slot's settings are dormant until the
-/// user clears `ChildFrameAnimationsConfig::off`.
+/// The master switch ships disabled, so this slot's settings are dormant
+/// until the user sets `ChildFrameAnimationsConfig::enabled`.
 #[must_use]
 pub fn default_child_frame_open() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutExpo, 8.0)
@@ -213,8 +213,8 @@ pub fn default_child_frame_open() -> ChildFrameAnimation {
 
 /// A child frame going away: 150ms ease-out quad, pure fade.
 ///
-/// The master switch ships off, so this slot's settings are dormant until the
-/// user clears `ChildFrameAnimationsConfig::off`.
+/// The master switch ships disabled, so this slot's settings are dormant
+/// until the user sets `ChildFrameAnimationsConfig::enabled`.
 #[must_use]
 pub fn default_child_frame_close() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutQuad, 0.0)
@@ -264,6 +264,6 @@ crate::effect_schema!(ChildFrameAnimation {
     scale_from: f32,
 });
 crate::effect_schema!(ChildFrameAnimationsConfig {
-    off: bool,
+    enabled: bool,
     slowdown: f32
 });

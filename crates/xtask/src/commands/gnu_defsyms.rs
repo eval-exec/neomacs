@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use neovm_gnu_ledgers as generator;
 
-pub(super) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> super::Result<()> {
+pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> crate::Result<()> {
     let mut check = false;
     let mut source: Option<PathBuf> = None;
     let mut args = args.into_iter();

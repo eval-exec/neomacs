@@ -39,17 +39,17 @@ use winapi::um::winuser::{GetDC, ReleaseDC};
 use wio::com::ComPtr;
 
 /// Screen DC held until drop. `GetDC(null)` is the primary-monitor DC.
-struct ScreenDc(HDC);
+pub(super) struct ScreenDc(HDC);
 
 impl ScreenDc {
-    fn primary() -> Option<Self> {
+    pub(super) fn primary() -> Option<Self> {
         // SAFETY: a null window asks for the screen DC. The handle is released
         // in Drop and is not used after that.
         let dc = unsafe { GetDC(ptr::null_mut()) };
         if dc.is_null() { None } else { Some(Self(dc)) }
     }
 
-    fn get(&self) -> HDC {
+    pub(super) fn get(&self) -> HDC {
         self.0
     }
 }

@@ -4209,8 +4209,17 @@ pub(crate) fn ensure_daemon_graphical_connection(
         ConnectionAdmission::Refused(message) => {
             return Err(signal("error", vec![Value::string(message)]));
         }
+        // A daemon started without a display can acquire one later: a
+        // compositor hosted in this process boots after Emacs starts, so the
+        // connection exists only once the first graphical frame is asked for.
+        // The frontend's establisher opens it and hands back the installation
+        // that completes it. Without an establisher this keeps the refusal.
         ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
-            return Err(refusal());
+            match eval.open_graphical_connection(display.as_deref()) {
+                Ok(Some(identity)) => identity,
+                Ok(None) => return Err(refusal()),
+                Err(message) => return Err(signal("error", vec![Value::string(message)])),
+            }
         }
     };
     // Reopening frames must not reset a live graphical keyboard's forwarded

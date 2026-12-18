@@ -115,7 +115,7 @@ done <"$manifest"
 [[ -n $manifest_version ]] || fail "$manifest records no emacs_version"
 [[ -n $manifest_commit ]] || fail "$manifest records no commit"
 [[ ${#configure_args[@]} -gt 0 ]] || fail "$manifest records no configure args"
-if [[ $profile == linux-gtk3 ]]; then
+if [[ $profile == linux-gtk3 || $profile == windows-w32 ]]; then
     [[ -n $tree_sitter_version ]] || fail "$manifest records no tree_sitter_version"
     [[ -n $tree_sitter_sha256 ]] || fail "$manifest records no tree_sitter_sha256"
 fi
@@ -261,6 +261,31 @@ window-system Lisp surface (image support, x-* functions, face :font)
 differs from the Linux reference."
         fi
         ;;
+    windows-w32)
+        # The Windows reference: GNU's w32 window system with the HarfBuzz
+        # shaping driver (w32uniscribe.c) and the GDI driver (w32font.c),
+        # w32notify for file notifications, and the image libraries GNU loads
+        # through dynamic-library-alist.  Native compilation, sound, SQLite
+        # and ACL are off as on the Linux reference.
+        for want in \
+            PDUMPER W32NOTIFY GNUTLS LIBXML2 GMP HARFBUZZ MODULES THREADS TREE_SITTER \
+            PNG JPEG GIF TIFF WEBP RSVG LCMS2 ZLIB XPM; do
+            case " $features " in
+                *" $want "*) ;;
+                *) missing="$missing $want" ;;
+            esac
+        done
+        for forbidden in NATIVE_COMP SOUND SQLITE3 ACL X11 GTK3 PGTK NS DBUS; do
+            case " $features " in
+                *" $forbidden "*) missing="$missing -$forbidden" ;;
+            esac
+        done
+        if [[ -n $missing ]]; then
+            fail "GNU oracle configuration does not match the pinned Windows w32 reference; wrong:$missing
+The w32 window system with HarfBuzz is required: the Windows font, frame
+and image surface is what Neomacs's Windows backend is compared against."
+        fi
+        ;;
     *)
         fail "$manifest records unknown profile '$profile'"
         ;;
@@ -344,6 +369,37 @@ if [[ $profile == linux-gtk3 ]]; then
         fail "bundled Tree-sitter .pc prefix '$pc_prefix' disagrees with $prefix"
     "$emacs" --batch --quick --eval '(unless (treesit-available-p)
   (error "GNU oracle cannot load its bundled Tree-sitter runtime"))'
+fi
+
+# On w32, system-configuration-features records what was compiled in, but
+# GNU loads GnuTLS, libxml2, the image libraries, LittleCMS, zlib and the
+# Tree-sitter runtime by name through dynamic-library-alist at first use
+# (src/w32.c w32_delayed_load); a missing DLL only turns the feature off.
+# Load each one with the oracle's own bin directory and the Windows system
+# directories as the whole search path, so an MSYS2 shell's /ucrt64/bin
+# cannot stand in for an incomplete bundle.  PNG, JPEG, GIF and TIFF are
+# decoded by the native GDI+ image API (w32-use-native-image-API), which
+# this also covers through image-type-available-p.
+if [[ $profile == windows-w32 ]]; then
+    # cygpath: a caller may name the oracle as C:/..., whose drive colon
+    # would split a PATH entry.
+    windows_dir=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")
+    oracle_bin=$(cygpath -u "$(dirname "$emacs")")
+    PATH="$oracle_bin:$windows_dir/System32:$windows_dir" \
+        "$emacs" --batch --quick --eval '(let (missing)
+  (dolist (probe (list (cons "gnutls" (gnutls-available-p))
+                       (cons "libxml2" (libxml-available-p))
+                       (cons "lcms2" (lcms2-available-p))
+                       (cons "zlib" (zlib-available-p))
+                       (cons "tree-sitter" (treesit-available-p))))
+    (unless (cdr probe) (push (car probe) missing)))
+  (dolist (type (quote (png jpeg gif tiff svg webp xpm)))
+    (unless (image-type-available-p type)
+      (push (symbol-name type) missing)))
+  (when missing
+    (error "GNU oracle cannot load its bundled runtime libraries: %s"
+           (mapconcat (function identity) (nreverse missing) " "))))' ||
+        fail "the Windows oracle's bin directory lacks a runtime DLL GNU loads through dynamic-library-alist"
 fi
 
 # Lazy docstring references are what a canonical byte-compiled installation

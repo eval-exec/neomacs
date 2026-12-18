@@ -5,6 +5,7 @@
 
 mod catalog;
 mod cell_metrics;
+mod family_list;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]
@@ -135,18 +136,10 @@ impl FontBackend for DirectWriteBackend {
         FontBackendKind::DirectWrite
     }
 
+    /// GDI face names from GNU's three w32 frame font drivers
+    /// (`family_list`).
     fn list_families(&self) -> Vec<FontFamilyName> {
-        let collection = FontCollection::system();
-        collection
-            .families_iter()
-            .flat_map(localized_family_names)
-            .filter_map(FontFamilyName::new)
-            .filter(|name| {
-                collection
-                    .font_family_by_name(name.as_str())
-                    .is_ok_and(|family| family.is_some())
-            })
-            .collect()
+        family_list::frame_family_list()
     }
 
     fn resolve_family(&self, family: &str) -> String {
