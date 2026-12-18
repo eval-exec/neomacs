@@ -7456,6 +7456,10 @@ impl FrameManager {
         self.frames.get_mut(&id)
     }
 
+    pub fn frames(&self) -> impl Iterator<Item = &Frame> {
+        self.frames.values()
+    }
+
     pub fn frames_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
         self.frames.values_mut()
     }
