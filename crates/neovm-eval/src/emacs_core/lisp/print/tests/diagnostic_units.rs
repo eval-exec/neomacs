@@ -163,3 +163,37 @@ fn string_text_property_dags_are_not_traversed() {
     );
     assert_eq!(format_value_for_diagnostic(&text), "\"hello\"");
 }
+
+#[test]
+fn oversized_numeric_symbol_respects_budget_without_full_scan() {
+    let _harness = crate::test_utils::unit_harness();
+
+    // Short names preserve exact `symbol_name_confusing` spelling.
+    let short_num = Value::symbol("12345");
+    assert_eq!(format_value_for_diagnostic(&short_num), "\\12345");
+    let short_mixed = Value::symbol("123abc");
+    assert_eq!(format_value_for_diagnostic(&short_mixed), "123abc");
+
+    // Oversized numeric-looking symbol conservatively escapes its leading char
+    // and stops at the byte budget without scanning the full name.
+    let huge_digits_name = "1".repeat(100_000);
+    let huge_digits = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(
+        &huge_digits_name,
+    ));
+    let tight = DiagnosticBudget {
+        max_bytes: 8,
+        ..DiagnosticBudget::COMPACT
+    };
+    let rendered = format_value_for_diagnostic_with_budget(&huge_digits, tight);
+    assert_eq!(rendered, "\\1111111...");
+
+    // Zero byte budget still terminates immediately with the truncation marker.
+    let zero = DiagnosticBudget {
+        max_bytes: 0,
+        ..DiagnosticBudget::COMPACT
+    };
+    assert_eq!(
+        format_value_for_diagnostic_with_budget(&huge_digits, zero),
+        "..."
+    );
+}

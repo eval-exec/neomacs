@@ -25844,17 +25844,6 @@ fn command_loop_anonymous_closure_capturing_shared_dag_completes_under_debug_tra
 #[test]
 fn uncaught_signal_from_dag_closure_renders_bounded_diagnostics_and_preserves_printer_index() {
     let mut ev = command_loop_test_context();
-    let closure = ev
-        .eval_str(
-            r#"(eval
-                 '(let ((node (vector 'leaf)))
-                    (dotimes (_ 80)
-                      (setq node (vector node node)))
-                    (let ((captured node))
-                      (lambda () (signal 'error (list captured)))))
-                 t)"#,
-        )
-        .expect("build DAG closure");
     let first_circle = ev
         .eval_str(
             r#"(progn
@@ -25867,6 +25856,18 @@ fn uncaught_signal_from_dag_closure_renders_bounded_diagnostics_and_preserves_pr
         )
         .expect("first continuous print");
     assert_eq!(first_circle, Value::string("#1=(1 . #1#)"));
+
+    let closure = ev
+        .eval_str(
+            r#"(eval
+                 '(let ((node (vector 'leaf)))
+                    (dotimes (_ 80)
+                      (setq node (vector node node)))
+                    (let ((captured node))
+                      (lambda () (signal 'error (list captured)))))
+                 t)"#,
+        )
+        .expect("build DAG closure");
 
     ev.push_backtrace_frame(closure, &[closure]);
     let bt = ev.render_uncaught_signal_backtrace(16);

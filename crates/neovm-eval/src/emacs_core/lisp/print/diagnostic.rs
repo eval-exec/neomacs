@@ -37,9 +37,13 @@ use neovm_value::value::{Value, ValueKind, VecLikeType};
 /// Explicit traversal and output bounds for diagnostic rendering.
 ///
 /// All five caps are enforced *while* traversing and writing, guaranteeing
-/// `O(min(max_nodes, max_bytes))` time and `O(max_nodes)` scratch memory on
-/// every possible Lisp heap graph — including shared acyclic DAGs, cycles,
-/// massive vectors/lists/hash-tables, giant bignums, and multi-megabyte strings.
+/// `O(min(max_nodes, max_bytes))` traversal work and `O(max_nodes)` scratch
+/// memory on every Lisp heap graph — including shared acyclic DAGs, cycles,
+/// massive vectors/lists, giant bignums, oversized symbol names, and
+/// multi-megabyte strings. (The sole one-time exception is querying the length
+/// of a dump-loaded hash table whose entries are still pending lazy hydration,
+/// where `Value::as_hash_table` performs its one-time O(entries) hydration
+/// without expanding nested values or altering Lisp-visible state.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiagnosticBudget {
     /// Maximum container nesting depth before emitting `#`.
@@ -386,6 +390,23 @@ impl<'a, W: fmt::Write + ?Sized> BoundedFmtWriter<'a, W> {
     #[inline]
     fn is_truncated(&self) -> bool {
         self.state == WriterState::Truncated
+    }
+
+    #[inline]
+    fn remaining_bytes(&self) -> usize {
+        if self.is_truncated() {
+            0
+        } else {
+            self.limit.saturating_sub(self.written)
+        }
+    }
+
+    fn truncate_now(&mut self) -> Result<EmitControl, fmt::Error> {
+        if !self.is_truncated() {
+            self.inner.write_str(TRUNCATION_ELLIPSIS)?;
+            self.state = WriterState::Truncated;
+        }
+        Ok(EmitControl::Stop)
     }
 
     fn write_str_bounded(&mut self, text: &str) -> Result<EmitControl, fmt::Error> {
@@ -752,21 +773,52 @@ fn write_bounded_subr<W: fmt::Write + ?Sized>(
     writer.write_str_bounded(">")
 }
 
+/// Bounded confusing-prefix classification for diagnostic symbol rendering.
+///
+/// For symbols that fit within `remaining_bytes`, delegates directly to
+/// [`symbol_name_confusing`] to preserve exact Lisp spelling. For oversized
+/// names whose length exceeds the remaining byte budget, avoids scanning the
+/// entire name and conservatively escapes numeric-looking prefixes (`[+-]?[0-9.]`)
+/// in `O(1)`.
+fn bounded_symbol_name_confusing(bytes: &[u8], remaining_bytes: usize) -> bool {
+    if bytes.len() <= remaining_bytes {
+        return symbol_name_confusing(bytes);
+    }
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    let after_sign = usize::from(matches!(first, b'+' | b'-'));
+    let number_like_start = bytes
+        .get(after_sign)
+        .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.');
+    number_like_start
+        || first == b'?'
+        || (first == b'.' && !bytes.get(1).is_some_and(u8::is_ascii_alphabetic))
+}
+
 /// Stream a symbol name directly through `writer` using the same escaping rules
 /// as `neovm_value::intern::format_lisp_symbol_name_for_diagnostic`, without
-/// allocating a full `String` if the symbol name is huge.
+/// allocating a full `String` or scanning past the remaining byte budget when
+/// the symbol name is huge.
 fn write_bounded_symbol_name<W: fmt::Write + ?Sized>(
     symbol: SymId,
     writer: &mut BoundedFmtWriter<'_, W>,
 ) -> Result<EmitControl, fmt::Error> {
+    if writer.is_truncated() {
+        return Ok(EmitControl::Stop);
+    }
     let name_view = resolve_lisp_visible_symbol_name(symbol);
     let name = name_view.text();
     if name.is_empty() {
         return writer.write_str_bounded("##");
     }
+    let remaining = writer.remaining_bytes();
+    if remaining == 0 {
+        return writer.truncate_now();
+    }
 
     let bytes = name.as_bytes();
-    let mut confusing_prefix = symbol_name_confusing(bytes);
+    let mut confusing_prefix = bounded_symbol_name_confusing(bytes, remaining);
     if !name.is_multibyte() {
         for &byte in bytes {
             if write_escaped_symbol_code(unibyte_to_char(byte), confusing_prefix, writer)?
