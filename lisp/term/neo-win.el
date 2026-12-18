@@ -397,7 +397,11 @@ DISPLAY is the name of the display Emacs should connect to."
   ;; so EXWM would silently never start.  The window-system dispatch above
   ;; already ran as `neo' (keeping the startup feature check happy), so
   ;; flipping the variable afterwards gives client code the GNU value.
-  (when (eq 'x (bound-and-true-p neomacs--native-window-system))
+  ;; Only replace the initial GUI startup sentinel `neo' with `x'.  In daemon
+  ;; mode GNU keeps `initial-window-system' nil even after the first X11 client
+  ;; frame initializes the window system.
+  (when (and (eq initial-window-system 'neo)
+             (eq 'x (bound-and-true-p neomacs--native-window-system)))
     (setq initial-window-system 'x)))
 
 ;; Handle args function (required by common-win)

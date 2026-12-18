@@ -28,7 +28,9 @@ const FIND_VISIBLE_GUI: &str = r#"
 (progn
   (setq neomacsclient-test-frame nil)
   (dolist (frame (frame-list))
-    (when (and (eq (window-system frame) 'neo)
+    ;; X11 GUI frames report `x' (matching GNU for EXWM); Wayland GUI frames
+    ;; report `neo'.
+    (when (and (memq (window-system frame) '(neo x))
                (display-graphic-p frame)
                (eq (frame-visible-p frame) t))
       (setq neomacsclient-test-frame frame)))
