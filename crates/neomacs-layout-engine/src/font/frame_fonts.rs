@@ -14,25 +14,7 @@
 //! for a window-system frame and can only be used, not filled or replaced.
 
 use super::metrics::FontMetricsService;
-
-/// The font geometry one frame's layout may consult.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FrameFontAccess {
-    /// A window-system frame: faces realize fonts.
-    ConcreteFonts,
-    /// A terminal frame: every glyph is one character cell.
-    LogicalCells,
-}
-
-impl FrameFontAccess {
-    pub(crate) fn of_frame(frame: &neovm_core::window::Frame) -> Self {
-        if frame.effective_window_system().is_some() {
-            Self::ConcreteFonts
-        } else {
-            Self::LogicalCells
-        }
-    }
-}
+use crate::display_row::face_state::DisplayRowMeasurementMode;
 
 /// The font measurement available to one layout pass.
 ///
@@ -92,7 +74,7 @@ pub(crate) enum FontServiceSlot {
     Withheld(FontMetricsService),
 }
 
-/// How entering one frame's [`FrameFontAccess`] changed a
+/// How entering one frame's [`DisplayRowMeasurementMode`] changed a
 /// [`FontServiceSlot`], so leaving restores exactly the enclosing state (a
 /// terminal frame's mode line can lay out a window-system frame).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,13 +136,13 @@ impl FontServiceSlot {
         *self = Self::Absent;
     }
 
-    pub(crate) fn enter(&mut self, access: FrameFontAccess) -> SlotTransition {
-        match (access, std::mem::take(self)) {
-            (FrameFontAccess::LogicalCells, Self::Active(service)) => {
+    pub(crate) fn enter(&mut self, mode: DisplayRowMeasurementMode) -> SlotTransition {
+        match (mode, std::mem::take(self)) {
+            (DisplayRowMeasurementMode::LogicalCells, Self::Active(service)) => {
                 *self = Self::Withheld(service);
                 SlotTransition::Withheld
             }
-            (FrameFontAccess::ConcreteFonts, Self::Withheld(service)) => {
+            (DisplayRowMeasurementMode::ConcreteFont, Self::Withheld(service)) => {
                 *self = Self::Active(service);
                 SlotTransition::Revealed
             }

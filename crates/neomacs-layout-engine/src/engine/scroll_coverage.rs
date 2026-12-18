@@ -505,8 +505,8 @@ impl LayoutEngine {
         // only, whatever else the process displays.
         if self.retained_frame != Some(frame.id)
             || !self.fonts.is_visible()
-            || crate::font::frame_fonts::FrameFontAccess::of_frame(frame)
-                == crate::font::frame_fonts::FrameFontAccess::LogicalCells
+            || crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame)
+                == crate::display_row::face_state::DisplayRowMeasurementMode::LogicalCells
         {
             self.scroll_coverage.cancel();
             return None;

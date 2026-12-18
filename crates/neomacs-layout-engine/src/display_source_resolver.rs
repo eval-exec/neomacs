@@ -1177,8 +1177,9 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
 
     fn resolve_height_face_ref(&mut self, face: RenderFaceRef, factor: f32) -> RenderFaceRef {
         let face_basis = self.params.face_basis();
-        let fallback = face_basis.fallback_metrics();
-        if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+        // A terminal frame's faces have no font, so `:height' cannot change a
+        // terminal row (`realize_tty_face').
+        if !face_basis.face_resolver().is_window_system() {
             return face;
         }
 
@@ -1195,11 +1196,7 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         // This resolver has no font service of its own; the installed active
         // face is measured later, so only the stored `ResolvedFace` keeps the
         // scaled-advance fallback here.
-        let measurement = if face_basis.face_resolver().is_window_system() {
-            crate::display_face_layout::HeightFaceMeasurement::DeferredFont
-        } else {
-            crate::display_face_layout::HeightFaceMeasurement::LogicalCells
-        };
+        let measurement = crate::display_face_layout::HeightFaceMeasurement::DeferredFont;
         let Some(resolved) =
             height_adjusted_face(&source, face_basis.height_basis(), factor, measurement)
         else {

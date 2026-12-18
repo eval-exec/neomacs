@@ -534,10 +534,11 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         face: &ResolvedFace,
         fallback: DisplayRowFallbackMetrics,
         overline_margin: crate::types::OverlineMargin,
+        mode: DisplayRowMeasurementMode,
     ) -> DisplayRowFallbackMetrics {
-        // GNU TTY frames use 1x1 character cells for chrome rows; GUI font
-        // metrics must not make mode/header/tab-line rows taller there.
-        if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+        // A terminal frame's rows are its character cells: GUI font metrics,
+        // boxes and overlines never make a terminal row taller.
+        if mode == DisplayRowMeasurementMode::LogicalCells {
             return fallback;
         }
         // GNU's early redisplay path falls back to the frame font until the
@@ -582,6 +583,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
                 fallback_ascent,
             ),
             overline_margin,
+            DisplayRowMeasurementMode::ConcreteFont,
         )
         .row_height()
     }
@@ -654,6 +656,13 @@ pub(crate) enum DisplayRowMeasurementMode {
 }
 
 impl DisplayRowMeasurementMode {
+    /// A window-system frame measures with concrete fonts; a terminal frame
+    /// in character cells (`src/frame.c:1184-1185`, `realize_tty_face`),
+    /// whatever else the process can display.
+    pub(crate) fn of_frame(frame: &neovm_core::window::Frame) -> Self {
+        Self::from_frame_window_system(frame.effective_window_system().is_some())
+    }
+
     pub(crate) fn from_frame_window_system(window_system: bool) -> Self {
         if window_system {
             Self::ConcreteFont

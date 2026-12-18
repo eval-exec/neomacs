@@ -8588,6 +8588,11 @@ fn layout_frame_rust_display_table_face_preserves_attributes_and_height() {
     let frame_id =
         eval.frame_manager_mut()
             .create_frame("display-table-full-face", 360, 180, buf_id);
+    // `:height' faces are realized only on window-system frames.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
     assert!(eval.frame_manager_mut().select_frame(frame_id));
     let face_setup = eval.eval_str_each(
         "(internal-set-lisp-face-attribute \
@@ -23941,6 +23946,11 @@ fn layout_frame_rust_grows_mode_line_height_for_tall_display_element() {
         let frame_id =
             eval.frame_manager_mut()
                 .create_frame("layout-window-mode-line-tall", 640, 160, buf_id);
+        // A tall display element grows only a window-system frame's mode line.
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
         let selected_window = eval
             .frame_manager()
             .get(frame_id)

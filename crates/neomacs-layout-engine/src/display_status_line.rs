@@ -290,6 +290,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             face,
             fallback,
             self.overline_margin,
+            self.measurement_mode,
         )
     }
 

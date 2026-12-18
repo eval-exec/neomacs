@@ -6703,8 +6703,14 @@ fn resolve_next_display_source_item_merges_glyphless_char_face() {
 fn resolve_next_display_source_item_resolves_height_modifier_to_pending_face() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let table = neovm_core::face::FaceTable::new();
-    let face_resolver =
-        crate::neovm_bridge::FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
+    let face_resolver = crate::neovm_bridge::FaceResolver::new(
+        &table,
+        0x00ffffff,
+        0x000000,
+        14.0,
+        // GNU realizes height faces only on window-system frames.
+        Some("neo".to_owned()),
+    );
     let base_face = face_resolver.default_face();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(20);
     let mut resolve_state = crate::display_source_resolver::DisplaySourceResolveState::default();

@@ -90,7 +90,7 @@ use crate::display_frame_output::{
 use crate::display_mock_frame::layout_mock_frame_content;
 use crate::display_origin::DisplayOrigin;
 use crate::display_rendered_row_output_install::frame_chrome_display_row;
-use crate::display_row::face_state::DisplayRowFaceRealizer;
+use crate::display_row::face_state::{DisplayRowFaceRealizer, DisplayRowMeasurementMode};
 #[cfg(test)]
 use crate::display_row::geometry::{DisplayRowMarker, DisplayRowStartMarker};
 #[cfg(test)]
@@ -112,7 +112,7 @@ use crate::display_row::walk_state::{
     TrailingWhitespaceRenderState, WordWrapRenderState,
 };
 use crate::display_status_line::{max_mini_window_lines, max_mini_window_lines_for_buffer};
-use crate::font::frame_fonts::{FontServiceSlot, FrameFontAccess, SlotTransition};
+use crate::font::frame_fonts::{FontServiceSlot, SlotTransition};
 use crate::font::frame_metrics::FrameFontDomain;
 use crate::font::metrics::{FontMetricsService, FrameCellGeometry};
 use crate::font::sizing::FontSizing;
@@ -2423,7 +2423,7 @@ impl LayoutEngine {
         let transition = match evaluator
             .frame_manager()
             .get(frame_id)
-            .map(FrameFontAccess::of_frame)
+            .map(DisplayRowMeasurementMode::of_frame)
         {
             Some(access) => self.fonts.enter(access),
             None => SlotTransition::Unchanged,
@@ -12242,6 +12242,7 @@ impl LayoutEngine {
             &tab_bar_face,
             fallback_metrics,
             overline_margin,
+            DisplayRowMeasurementMode::from_frame_window_system(frame_params.window_system),
         );
         let mut face_ids = face_attempt.clone();
         let automatic_composition =
@@ -12414,6 +12415,7 @@ impl LayoutEngine {
             &tab_bar_face,
             fallback_metrics,
             overline_margin,
+            DisplayRowMeasurementMode::from_frame_window_system(frame_params.window_system),
         );
         let mut face_ids = face_attempt.clone();
         let face_id = crate::display_row::face_state::stable_face_id_for_resolved(

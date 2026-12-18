@@ -98,7 +98,12 @@ fn display_row_metrics_for_smaller_gui_face_do_not_inherit_default_descent() {
     face.font_size = 11.5;
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(13.0, 32.0, 25.0);
     let metrics = DisplayRowFaceRealizer::new(FrameFonts::of_optional(&mut font_metrics))
-        .row_metrics_for_face(&face, fallback, crate::types::OverlineMargin::GNU_DEFAULT);
+        .row_metrics_for_face(
+            &face,
+            fallback,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
+        );
 
     assert!(
         metrics.row_height() < fallback.row_height(),
@@ -1061,7 +1066,9 @@ fn built_tab_bar_preserves_concatenated_caption_ranges() {
 fn window_chrome_mode_line_row_grows_for_tall_display_element() {
     let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let table = FaceTable::new();
-    let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
+    // A tall display element grows only a window-system frame's mode line.
+    let face_resolver =
+        FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, Some("neo".to_owned()));
     let base_face =
         window_chrome_test_face(&face_resolver, &DisplayOrigin::ModeLine { selected: true });
     let mut font_metrics = None;
@@ -1498,6 +1505,7 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
             &base_face,
             fallback,
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         );
     let unboxed_height = base_metrics.row_height();
 

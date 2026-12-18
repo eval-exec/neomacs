@@ -1806,10 +1806,6 @@ fn render_lisp_display_row_with_symbols(
     render_lisp_display_row_output_with_symbols(rendered, role, symbol_values).into_row()
 }
 
-fn render_lisp_display_row_output(rendered: Value, role: GlyphRowRole) -> RenderedDisplayRow {
-    render_lisp_display_row_output_with_symbols(rendered, role, std::collections::HashMap::new())
-}
-
 fn render_lisp_display_row_output_with_symbols(
     rendered: Value,
     role: GlyphRowRole,
@@ -1824,7 +1820,51 @@ fn render_lisp_display_row_output_with_symbols(
     )
 }
 
+/// The kind of frame a test row is rendered for.  GNU ignores face-height
+/// specs on a terminal frame (`handle_single_display_spec`, `src/xdisp.c`:
+/// `if (!FRAME_WINDOW_P (it->f)) return 0;`), so height tests need a
+/// window-system frame.
+#[derive(Clone, Copy)]
+enum TestRowFrame {
+    Terminal,
+    WindowSystem,
+}
+
+impl TestRowFrame {
+    fn measurement_mode(self) -> DisplayRowMeasurementMode {
+        match self {
+            Self::Terminal => DisplayRowMeasurementMode::LogicalCells,
+            Self::WindowSystem => DisplayRowMeasurementMode::ConcreteFont,
+        }
+    }
+
+    fn window_system(self) -> Option<String> {
+        match self {
+            Self::Terminal => None,
+            Self::WindowSystem => Some("neo".to_owned()),
+        }
+    }
+}
+
 fn render_lisp_display_row_output_with_symbols_and_chrome_text_area_left(
+    rendered: Value,
+    role: GlyphRowRole,
+    symbol_values: std::collections::HashMap<String, Value>,
+    chrome_text_area_left_px: f32,
+    automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+) -> RenderedDisplayRow {
+    render_lisp_display_row_output_in_frame(
+        TestRowFrame::Terminal,
+        rendered,
+        role,
+        symbol_values,
+        chrome_text_area_left_px,
+        automatic_composition,
+    )
+}
+
+fn render_lisp_display_row_output_in_frame(
+    frame: TestRowFrame,
     rendered: Value,
     role: GlyphRowRole,
     symbol_values: std::collections::HashMap<String, Value>,
@@ -1834,11 +1874,11 @@ fn render_lisp_display_row_output_with_symbols_and_chrome_text_area_left(
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
         FrameFonts::of_optional(&mut font_metrics),
-        DisplayRowMeasurementMode::LogicalCells,
+        frame.measurement_mode(),
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
-    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, frame.window_system());
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let request = display_row_request_from_base_face(
         DisplayRowGeometry {
@@ -1891,6 +1931,15 @@ fn render_buffer_display_row_with_properties(
     properties: Vec<(usize, usize, Value, Value)>,
     role: GlyphRowRole,
 ) -> GlyphRow {
+    render_buffer_display_row_in_frame(TestRowFrame::Terminal, text, properties, role)
+}
+
+fn render_buffer_display_row_in_frame(
+    frame: TestRowFrame,
+    text: &str,
+    properties: Vec<(usize, usize, Value, Value)>,
+    role: GlyphRowRole,
+) -> GlyphRow {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
         .buffer_manager()
@@ -1916,11 +1965,11 @@ fn render_buffer_display_row_with_properties(
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
         FrameFonts::of_optional(&mut font_metrics),
-        DisplayRowMeasurementMode::LogicalCells,
+        frame.measurement_mode(),
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
-    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, frame.window_system());
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     let request = display_row_request_from_base_face(
         DisplayRowGeometry {
@@ -2726,7 +2775,8 @@ fn display_row_buffer_and_lisp_sources_share_raise_property_semantics() {
 fn display_row_buffer_and_lisp_sources_share_height_property_semantics() {
     let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let height = Value::list(vec![Value::symbol("height"), Value::make_float(2.0)]);
-    let lisp_row = render_lisp_display_row(
+    let lisp_row = render_lisp_display_row_output_in_frame(
+        TestRowFrame::WindowSystem,
         Value::string_with_text_properties(
             "AB",
             vec![neovm_core::emacs_core::value::StringTextPropertyRun {
@@ -2736,15 +2786,18 @@ fn display_row_buffer_and_lisp_sources_share_height_property_semantics() {
             }],
         ),
         GlyphRowRole::ModeLine,
-    );
+        std::collections::HashMap::new(),
+        0.0,
+        None,
+    )
+    .row()
+    .clone();
     let display_name = Value::symbol("display");
     let _parked = eval.park_for_test();
-    let buffer_row = render_buffer_display_row_with_property(
+    let buffer_row = render_buffer_display_row_in_frame(
+        TestRowFrame::WindowSystem,
         "AB",
-        1,
-        2,
-        display_name,
-        height,
+        vec![(1, 2, display_name, height)],
         GlyphRowRole::ModeLine,
     );
 
@@ -3594,7 +3647,14 @@ fn display_row_baseline_tab_bar_preserves_lisp_string_height_property() {
         }],
     );
 
-    let rendered = render_lisp_display_row_output(rendered, GlyphRowRole::TabBar);
+    let rendered = render_lisp_display_row_output_in_frame(
+        TestRowFrame::WindowSystem,
+        rendered,
+        GlyphRowRole::TabBar,
+        std::collections::HashMap::new(),
+        0.0,
+        None,
+    );
     let row = rendered.row();
     let glyphs = &row.glyphs[1];
 
@@ -4976,6 +5036,7 @@ fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
         &base_face,
         frame_fallback,
         crate::types::OverlineMargin::GNU_DEFAULT,
+        crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
     );
     assert_eq!(
         row_metrics.row_height(),
