@@ -35,6 +35,9 @@ pub(super) struct Candidate {
     pub(super) width: FontWidth,
     pub(super) spacing: i32,
     pub(super) variation_coords: Vec<FontVariationCoord>,
+    /// CoreText's `kCTFontTraitBold` symbolic trait, which GNU's driver uses
+    /// (with `kCTFontTraitItalic`) to decide which styles to synthesize.
+    pub(super) bold_trait: bool,
 }
 
 pub(super) fn available_family_names() -> Vec<String> {
@@ -519,6 +522,7 @@ fn candidate_from_font(font: CFRetained<CTFont>) -> Option<Candidate> {
             0
         },
         variation_coords: realized_variations(&font),
+        bold_trait: symbolic.contains(CTFontSymbolicTraits::TraitBold),
     })
 }
 

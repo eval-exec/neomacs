@@ -7188,8 +7188,8 @@ impl crate::emacs_core::eval::Context {
                 {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                let mut symbol = String::new();
-                Self::append_modifier_prefix(&modifiers, &mut symbol);
+                let mut symbol =
+                    neovm_value::keyboard_pure::event_modifier_prefix(modifiers.to_bits() as i64);
                 symbol.push_str("pinch");
                 Self::mark_event_head_kind(self, "pinch", "pinch");
                 Self::mark_event_head_kind(self, &symbol, "pinch");

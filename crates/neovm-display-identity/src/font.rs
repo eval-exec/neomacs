@@ -149,6 +149,53 @@ impl<'de> serde::Deserialize<'de> for FontVariationSet {
     }
 }
 
+/// Styles a native driver synthesizes for a face that lacks them.
+///
+/// GNU's CoreText driver lists synthetic italic, bold, and bold-italic
+/// entities for a family without those faces and opens them by shearing or
+/// stroking the real face (`src/macfont.m:107-112`, `:944-982`,
+/// `:2723-2739`). The synthesis is part of the identity: a synthetic face is
+/// a different face from its base for every cache and for the renderer.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum FontSynthesis {
+    #[default]
+    None,
+    Italic,
+    Bold,
+    BoldItalic,
+}
+
+impl FontSynthesis {
+    pub const fn from_parts(italic: bool, bold: bool) -> Self {
+        match (italic, bold) {
+            (false, false) => Self::None,
+            (true, false) => Self::Italic,
+            (false, true) => Self::Bold,
+            (true, true) => Self::BoldItalic,
+        }
+    }
+
+    pub const fn italic(self) -> bool {
+        matches!(self, Self::Italic | Self::BoldItalic)
+    }
+
+    pub const fn bold(self) -> bool {
+        matches!(self, Self::Bold | Self::BoldItalic)
+    }
+
+    /// The `stable_key` suffix that keeps a synthetic face distinct.
+    const fn key_suffix(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Italic => "+synth=italic",
+            Self::Bold => "+synth=bold",
+            Self::BoldItalic => "+synth=bold,italic",
+        }
+    }
+}
+
 /// Exact, platform-openable font identity.
 ///
 /// Not "file path only": macOS/Windows may need native descriptors, so
@@ -174,6 +221,9 @@ pub struct ResolvedFontIdentity {
     pub postscript_name: Option<String>,
     /// Variable font instance coordinates, if any.
     pub variation_coords: FontVariationSet,
+    /// Styles the driver synthesizes over the real face.
+    #[serde(default)]
+    synthesis: FontSynthesis,
 }
 
 /// Opaque selector understood by the platform font backend.
@@ -224,6 +274,7 @@ impl ResolvedFontIdentity {
             face_selector: BackendFontSelector::from_raw(face_index),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
     }
 
@@ -259,6 +310,7 @@ impl ResolvedFontIdentity {
             face_selector: BackendFontSelector::from_raw(face_selector),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
     }
 
@@ -297,7 +349,29 @@ impl ResolvedFontIdentity {
             face_selector: BackendFontSelector::from_raw(backend_selector),
             postscript_name,
             variation_coords,
+            synthesis: FontSynthesis::None,
         }
+    }
+
+    /// Styles the driver synthesizes over the real face.
+    pub const fn synthesis(&self) -> FontSynthesis {
+        self.synthesis
+    }
+
+    /// The same real face with `synthesis` applied by the driver. The
+    /// stable key gains a suffix, so the synthetic face never shares a cache
+    /// entry with its base face.
+    pub fn with_synthesis(mut self, synthesis: FontSynthesis) -> Self {
+        let base_len = self.stable_key.len() - self.synthesis.key_suffix().len();
+        self.stable_key.truncate(base_len);
+        self.stable_key.push_str(synthesis.key_suffix());
+        self.synthesis = synthesis;
+        self
+    }
+
+    /// The real face a synthetic identity is drawn from.
+    pub fn without_synthesis(self) -> Self {
+        self.with_synthesis(FontSynthesis::None)
     }
 
     /// The opaque selector value for diagnostics and platform-native APIs.
@@ -368,6 +442,31 @@ fn append_variation_key(stable_key: &mut String, variation_coords: &[FontVariati
 
 #[cfg(test)]
 mod tests {
+    use super::{FontSynthesis, ResolvedFontIdentity};
+
+    #[test]
+    fn synthesis_is_part_of_the_identity_and_round_trips() {
+        let base = ResolvedFontIdentity::from_native_with_variations(
+            FontBackendKind::CoreText,
+            "coretext:Monaco#0".to_owned(),
+            0,
+            Some("Monaco".to_owned()),
+            Vec::new(),
+        );
+        let bold_italic = base.clone().with_synthesis(FontSynthesis::BoldItalic);
+        assert_ne!(bold_italic, base);
+        assert_eq!(
+            bold_italic.stable_key,
+            "coretext:Monaco#0+synth=bold,italic"
+        );
+        assert_eq!(bold_italic.synthesis(), FontSynthesis::BoldItalic);
+        let italic = bold_italic.clone().with_synthesis(FontSynthesis::Italic);
+        assert_eq!(italic.stable_key, "coretext:Monaco#0+synth=italic");
+        assert_eq!(bold_italic.without_synthesis(), base);
+        assert!(FontSynthesis::BoldItalic.bold() && FontSynthesis::BoldItalic.italic());
+        assert_eq!(FontSynthesis::from_parts(false, true), FontSynthesis::Bold);
+    }
+
     use super::FontBackendKind;
 
     #[test]

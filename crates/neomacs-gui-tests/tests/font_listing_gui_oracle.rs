@@ -44,7 +44,7 @@ fn native_font_listing_matches_gnu_on_macos() {
     // family without real italic or bold faces (see `SyntheticStyles`).
     for (family, styles) in [
         ("Menlo", SyntheticStyles::NotNeeded),
-        ("Monaco", SyntheticStyles::NotYetListed),
+        ("Monaco", SyntheticStyles::NotNeeded),
     ] {
         let listed = gnu[family]["x-list-fonts-family"]
             .as_array()
