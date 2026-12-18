@@ -145,12 +145,8 @@ fn seed_pending_layout(
     origin: neomacs_display_protocol::frame_time::EventTime,
 ) {
     use neomacs_display_protocol::types::Rect;
-    render.compositor.pane_motion = crate::render_thread::render_quality::WindowAnimationSpecs {
-        resize: linear_second(),
-        movement: linear_second(),
-        open: linear_second(),
-        close: linear_second(),
-    };
+    render.compositor.pane_motion =
+        crate::render_thread::render_quality::LayoutMotionSpec::new(linear_second());
     let mut before = root.clone();
     before.window_infos = vec![window(1, Rect::new(0.0, 0.0, W as f32, 48.0))];
     install_layout(render, &before, origin);
@@ -762,12 +758,7 @@ fn production_split_delete_placements_keep_background_opacity() {
         let origin = observe_platform_now();
         let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, origin);
         render.compositor.pane_motion =
-            crate::render_thread::render_quality::WindowAnimationSpecs {
-                resize: linear_second(),
-                movement: linear_second(),
-                open: linear_second(),
-                close: linear_second(),
-            };
+            crate::render_thread::render_quality::LayoutMotionSpec::new(linear_second());
         let single = vec![window(1, Rect::new(0.0, 0.0, W as f32, 48.0))];
         let split = vec![
             window(1, Rect::new(0.0, 0.0, 48.0, 48.0)),

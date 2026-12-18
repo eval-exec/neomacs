@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::render_thread::render_quality::WindowAnimationSpecs;
+use crate::render_thread::render_quality::LayoutMotionSpec;
 
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
 use neomacs_display_protocol::motion_spec::{MotionDuration, MotionSpec, TweenSpec};
@@ -20,18 +20,12 @@ fn now() -> EventTime {
 /// These tests pass an explicit tween. `try_new` builds no morph for
 /// `Instant`, so a test that forgot the spec would observe "no morph" for a
 /// reason that has nothing to do with the origin.
-fn tween() -> WindowAnimationSpecs {
-    let spec = MotionSpec::Tween(TweenSpec {
+fn tween() -> LayoutMotionSpec {
+    LayoutMotionSpec::new(MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::new(Duration::from_millis(100)).expect("a positive duration"),
         easing: TransitionEasing::Linear,
         bezier: None,
-    });
-    WindowAnimationSpecs {
-        resize: spec,
-        movement: spec,
-        open: spec,
-        close: spec,
-    }
+    }))
 }
 
 fn window(id: i64, bounds: Rect) -> WindowInfo {

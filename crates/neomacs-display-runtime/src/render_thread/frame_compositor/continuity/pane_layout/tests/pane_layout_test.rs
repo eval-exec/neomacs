@@ -1,7 +1,7 @@
 use super::*;
 
-/// The role samples halfway through a 100ms linear motion.
-fn half_way(origin: EventTime) -> RoleSamples {
+/// The motion sample halfway through a 100ms linear motion.
+fn half_way(origin: EventTime) -> MotionSample {
     let motion = Motion::start(
         MotionSpec::Tween(TweenSpec {
             duration: MotionDuration::new(Duration::from_millis(100)).expect("positive"),
@@ -11,12 +11,7 @@ fn half_way(origin: EventTime) -> RoleSamples {
         origin,
     )
     .expect("a tween is not instant");
-    let sample = motion.sample(frame_at(origin, 50));
-    RoleSamples {
-        geometry: sample,
-        open: sample,
-        close: Some(sample),
-    }
+    motion.sample(frame_at(origin, 50))
 }
 
 /// A 1x device grid: logical pixels are device pixels, so snapping is to whole
@@ -24,7 +19,7 @@ fn half_way(origin: EventTime) -> RoleSamples {
 fn grid() -> PixelGrid {
     PixelGrid::new(1.0)
 }
-use crate::render_thread::render_quality::WindowAnimationSpecs;
+use crate::render_thread::render_quality::LayoutMotionSpec;
 use neomacs_display_protocol::motion_spec::MotionSpec;
 use neomacs_display_protocol::motion_spec::{MotionDuration, TweenSpec};
 use neomacs_display_protocol::presentation_origin::BufferModiff;
@@ -40,35 +35,14 @@ fn frame_at(origin: EventTime, millis: u64) -> FrameSample {
     FrameSample::new(origin.plus(Duration::from_millis(millis)), Duration::ZERO)
 }
 
-/// A 100ms linear tween, so a sample's progress is the elapsed fraction and
+/// A 100ms linear curve, so a sample's progress is the elapsed fraction and
 /// every placement below can be read off directly.
-/// The shipped shape of the close slot: disabled, so a departing pane is
-/// uncovered rather than faded. Tests about the default must say so, because
-/// `linear_100ms` deliberately enables every role.
-fn close_disabled() -> WindowAnimationSpecs {
-    WindowAnimationSpecs {
-        close: MotionSpec::Instant,
-        ..linear_100ms()
-    }
-}
-
-/// Every role on one 100ms linear curve.
-///
-/// The tests below are about the morph's mechanics, not about the four slots
-/// having different shapes, so giving each role the same curve keeps their
-/// arithmetic readable: a sample's progress is the elapsed fraction.
-fn linear_100ms() -> WindowAnimationSpecs {
-    let tween = MotionSpec::Tween(TweenSpec {
+fn linear_100ms() -> LayoutMotionSpec {
+    LayoutMotionSpec::new(MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::new(Duration::from_millis(100)).expect("a positive duration"),
         easing: TransitionEasing::Linear,
         bezier: None,
-    });
-    WindowAnimationSpecs {
-        resize: tween,
-        movement: tween,
-        open: tween,
-        close: tween,
-    }
+    }))
 }
 
 fn window(id: i64, bounds: Rect) -> WindowInfo {
@@ -156,8 +130,7 @@ fn an_instant_policy_produces_no_morph_to_allocate() {
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
     assert!(
-        PaneLayoutMorph::try_new(&before, &after, WindowAnimationSpecs::INSTANT, origin())
-            .is_none()
+        PaneLayoutMorph::try_new(&before, &after, LayoutMotionSpec::INSTANT, origin()).is_none()
     );
 }
 
@@ -294,7 +267,7 @@ fn a_persisted_pane_starts_at_its_old_rect_and_arrives_at_its_new_one() {
 
     let arrived = morph.sample(frame_at(origin, 100), grid());
     assert!((placed(&arrived, 1).bounds.width - 400.0).abs() < 1e-3);
-    assert!(arrived.motion.finished());
+    assert!(arrived.motion.finished);
 }
 
 #[test]
@@ -404,10 +377,6 @@ fn a_shrinking_panes_mode_line_travels_to_its_new_edge_instead_of_being_clipped(
         (mode_line.content_origin.1 - 580.0).abs() < 1.0,
         "and be sampled from where it was in the old picture, not {}",
         mode_line.content_origin.1
-    );
-    assert_eq!(
-        mode_line.opacity, 1.0,
-        "it is over ground the pane has not given up, so it is opaque"
     );
 
     // The patches tile the pane's rect with no gap: every row of the outgoing
@@ -525,9 +494,9 @@ fn a_vertical_split_keeps_the_old_mode_line_on_the_moving_edge() {
     let sample = morph.sample(frame_at(origin, 20), grid());
     assert!(
         sample
-            .panes
+            .pane_blits()
             .iter()
-            .all(|pane| (pane.opacity - 1.0).abs() < 1e-6),
+            .all(|blit| (blit.opacity - 1.0).abs() < 1e-6),
         "neither picture fades"
     );
     let cover = sample
@@ -556,17 +525,12 @@ fn a_vertical_split_keeps_the_old_mode_line_on_the_moving_edge() {
     );
 }
 
-fn at_progress(progress: f32) -> RoleSamples {
-    let sample = MotionSample {
+fn at_progress(progress: f32) -> MotionSample {
+    MotionSample {
         progress,
         content_mix: neomacs_display_protocol::motion_spec::UnitInterval::clamp(progress),
         rate: 0.0,
         finished: progress >= 1.0,
-    };
-    RoleSamples {
-        geometry: sample,
-        open: sample,
-        close: None,
     }
 }
 
@@ -611,6 +575,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
     let full_gap = VacatedStrip {
         bounds: rect(0.0, 300.0, 800.0, 300.0),
         axis: StripAxis::Vertical,
+        edge: VacatedEdge::Trailing,
     };
     place(entering, at_progress(0.0), &[], &[full_gap], &mut born);
     assert!(born.is_empty(), "a zero-height gap draws nothing");
@@ -629,11 +594,11 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
         "rode to {}",
         mode_line.bounds.y
     );
-    assert_eq!(mode_line.opacity, 1.0);
 
     let strip = VacatedStrip {
         bounds: rect(0.0, 300.0, 800.0, 240.0),
         axis: StripAxis::Vertical,
+        edge: VacatedEdge::Trailing,
     };
     let mut gap = Vec::new();
     place(entering, at_progress(0.2), &[], &[strip], &mut gap);
@@ -646,7 +611,6 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
         "the new mode line stays on the floor, not at {}",
         new_mode_line.bounds.y
     );
-    assert_eq!(new_mode_line.opacity, 1.0);
     assert!(
         gap.iter()
             .all(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Destination)
@@ -758,7 +722,7 @@ fn an_entering_pane_grows_in_the_gap_the_divider_opens() {
             (entering.bounds.x + entering.bounds.width - 800.0).abs() < 1.0,
             "the stable edge left the frame's right side"
         );
-        assert_eq!(entering.opacity, 1.0);
+        assert!(sample.pane_blits().iter().all(|blit| blit.opacity == 1.0));
     }
 
     let sample = morph.sample(frame_at(origin, 50), grid());
@@ -803,16 +767,11 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
     // is interrupted and resumed carries its entry rate in, and the tween bump
     // peaks around progress 1.3. Two things break past 1.0, and neither is
     // visible at rest, so both are asserted at an explicit sample.
-    let overshot = MotionSample {
+    let motion = MotionSample {
         progress: 1.3,
         content_mix: neomacs_display_protocol::motion_spec::UnitInterval::clamp(1.0),
         rate: 0.0,
         finished: false,
-    };
-    let motion = RoleSamples {
-        geometry: overshot,
-        open: overshot,
-        close: Some(overshot),
     };
 
     // A pane that GROWS must never emit a vacated strip. The guard used to read
@@ -1038,7 +997,7 @@ fn a_disabled_policy_installs_no_morph_at_all() {
     // per-pane blit, and the pass composes exactly as it did before the
     // feature existed.
     let mut render = empty_render();
-    render.compositor.pane_motion = WindowAnimationSpecs::INSTANT;
+    render.compositor.pane_motion = LayoutMotionSpec::INSTANT;
     let origin = origin();
     install(
         &mut render,
@@ -1159,7 +1118,7 @@ fn a_spliced_motion_does_not_stall_at_the_splice() {
         PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
     let at_splice = morph.sample(frame_at(origin, 50), grid());
     assert!(
-        at_splice.motion.geometry.rate > 0.0,
+        at_splice.motion.rate > 0.0,
         "the motion is moving before it is cut"
     );
 
@@ -1173,7 +1132,7 @@ fn a_spliced_motion_does_not_stall_at_the_splice() {
         .expect("a spliced morph");
     let just_after = spliced.sample(frame_at(origin, 51), grid());
     assert!(
-        just_after.motion.geometry.rate > 0.0,
+        just_after.motion.rate > 0.0,
         "the spliced motion left the splice already moving, rather than from rest"
     );
 }
@@ -1313,32 +1272,10 @@ fn a_leaving_pane_reads_the_previous_composition_because_the_new_one_has_none_of
     );
 }
 
-/// Four roles with distinguishable curves, so a placement reading the wrong one
-/// shows up as a wrong number rather than as a plausible animation.
-fn distinguishable_roles() -> WindowAnimationSpecs {
-    let tween = |millis| {
-        MotionSpec::Tween(TweenSpec {
-            duration: MotionDuration::new(Duration::from_millis(millis))
-                .expect("a positive duration"),
-            easing: TransitionEasing::Linear,
-            bezier: None,
-        })
-    };
-    WindowAnimationSpecs {
-        resize: tween(100),
-        movement: tween(1000),
-        open: tween(200),
-        close: tween(400),
-    }
-}
-
 #[test]
-fn resize_wins_a_mixed_morph_because_the_panes_have_to_share_one_curve() {
-    // Geometry is one curve for the whole morph: `placed_bounds` reads a single
-    // progress and adjacent panes tile, so two panes on two clocks would
-    // disagree about where their shared edge is. In an edge-to-edge tiling the
-    // mixed morph is the common case -- moving one pane's edge resizes its
-    // neighbour -- and resize is the clock the vacated strip follows.
+fn a_mixed_morph_drives_resizing_and_moving_panes_on_one_shared_clock() {
+    // Geometry is one curve for the whole morph: adjacent panes tile, so two
+    // panes on two clocks would disagree about where their shared edge is.
     let origin = origin();
     let before = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
@@ -1349,51 +1286,43 @@ fn resize_wins_a_mixed_morph_because_the_panes_have_to_share_one_curve() {
         window(1, rect(0.0, 0.0, 300.0, 600.0)),
         window(2, rect(300.0, 0.0, 400.0, 600.0)),
     ];
-    let morph = PaneLayoutMorph::try_new(&before, &after, distinguishable_roles(), origin)
-        .expect("a morph");
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
-    // At 100ms the 100ms resize curve has arrived and the 1000ms movement curve
-    // would be a tenth of the way along.
-    let sample = morph.sample(frame_at(origin, 100), grid());
-    assert!(
-        (sample.motion.geometry.progress - 1.0).abs() < 1e-3,
-        "the movement curve drove a morph containing a resize: progress {}",
-        sample.motion.geometry.progress
+    let mid = morph.sample(frame_at(origin, 50), grid());
+    let w1 = placed(&mid, 1);
+    let w2 = placed(&mid, 2);
+    assert_eq!(
+        w1.bounds.x + w1.bounds.width,
+        w2.bounds.x,
+        "shared edge must stay flush on the single clock"
     );
 
-    // A morph where nothing resizes takes the movement curve instead.
-    let moved_only = [
-        window(1, rect(0.0, 0.0, 400.0, 600.0)),
-        window(2, rect(410.0, 0.0, 400.0, 600.0)),
-    ];
-    let morph = PaneLayoutMorph::try_new(&before, &moved_only, distinguishable_roles(), origin)
-        .expect("a morph");
-    let sample = morph.sample(frame_at(origin, 100), grid());
+    let arrived = morph.sample(frame_at(origin, 100), grid());
     assert!(
-        (sample.motion.geometry.progress - 0.1).abs() < 1e-2,
-        "a pure move should use the movement curve: progress {}",
-        sample.motion.geometry.progress
+        (arrived.motion.progress - 1.0).abs() < 1e-3 && arrived.motion.finished,
+        "the shared clock must finish at 100ms: {:?}",
+        arrived.motion
     );
 }
 
 #[test]
 fn an_entering_pane_stays_opaque_and_the_morph_ends_with_the_boxes() {
-    // The open curve is not started. A 200ms fade must not hold the morph
-    // open after the 100ms geometry clock has arrived, and the new window
-    // does not fade in while its rect grows.
+    // Only the single layout clock runs. A new window grows in the gap without
+    // fading and the morph ends when the boxes land.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
         window(2, rect(400.0, 0.0, 400.0, 600.0)),
     ];
-    let morph = PaneLayoutMorph::try_new(&before, &after, distinguishable_roles(), origin)
-        .expect("a morph");
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
-    let early = placed(&morph.sample(frame_at(origin, 10), grid()), 2);
-    let late = placed(&morph.sample(frame_at(origin, 90), grid()), 2);
-    assert_eq!(early.opacity, 1.0);
-    assert_eq!(late.opacity, 1.0);
+    let early_sample = morph.sample(frame_at(origin, 10), grid());
+    let late_sample = morph.sample(frame_at(origin, 90), grid());
+    let early = placed(&early_sample, 2);
+    let late = placed(&late_sample, 2);
+    assert!(early_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
+    assert!(late_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
     assert!(
         late.bounds.width > early.bounds.width,
         "the new window grows in the gap: {} then {}",
@@ -1403,15 +1332,14 @@ fn an_entering_pane_stays_opaque_and_the_morph_ends_with_the_boxes() {
 
     let arrived = morph.sample(frame_at(origin, 100), grid());
     assert!(
-        arrived.motion.finished(),
-        "the open curve held the morph open after the boxes arrived"
+        arrived.motion.finished,
+        "the morph must finish when the boxes arrive"
     );
 }
 
 #[test]
-fn a_departing_pane_stays_opaque_even_when_close_is_a_tween() {
-    // Close is not a layout picture. A tween in that spec must not fade the
-    // deleted window: it stays solid and shrinks as the survivor claims ground.
+fn a_departing_pane_stays_opaque_and_is_uncovered() {
+    // A deleted window stays solid and shrinks as the survivor claims ground.
     let origin = origin();
     let before = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
@@ -1420,10 +1348,12 @@ fn a_departing_pane_stays_opaque_even_when_close_is_a_tween() {
     let after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
 
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
-    let early = departing(&morph.sample(frame_at(origin, 10), grid()), 2);
-    let late = departing(&morph.sample(frame_at(origin, 90), grid()), 2);
-    assert_eq!(early.opacity, 1.0);
-    assert_eq!(late.opacity, 1.0);
+    let early_sample = morph.sample(frame_at(origin, 10), grid());
+    let late_sample = morph.sample(frame_at(origin, 90), grid());
+    let early = departing(&early_sample, 2);
+    let late = departing(&late_sample, 2);
+    assert!(early_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
+    assert!(late_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
     assert!(
         late.bounds.width < early.bounds.width,
         "uncovered rather than faded: {} then {}",
@@ -1444,8 +1374,7 @@ fn deleting_a_window_leaves_the_old_picture_standing_where_the_survivor_has_not_
         window(2, rect(656.0, 0.0, 656.0, 1200.0)),
     ];
     let after = [window(2, rect(0.0, 0.0, 1312.0, 1200.0))];
-    let morph =
-        PaneLayoutMorph::try_new(&before, &after, close_disabled(), origin).expect("a morph");
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
     let sample = morph.sample(frame_at(origin, 50), grid());
     // Halfway the survivor spans [328, 1312), so the deleted window still shows
@@ -1457,7 +1386,10 @@ fn deleting_a_window_leaves_the_old_picture_standing_where_the_survivor_has_not_
         "the deleted window was trimmed to {:?}",
         leaving.bounds
     );
-    assert_eq!(leaving.opacity, 1.0, "opaque, not faded");
+    assert!(
+        sample.pane_blits().iter().all(|b| b.opacity == 1.0),
+        "opaque, not faded"
+    );
     assert_eq!(leaving.content_origin, (0.0, 0.0));
 
     let survivor = placed(&sample, 2);
@@ -1481,19 +1413,26 @@ fn an_entering_pane_grows_and_a_leaving_one_is_uncovered() {
     ];
     let entering = PaneLayoutMorph::try_new(&split_before, &split_after, linear_100ms(), origin)
         .expect("a morph");
-    let early = placed(&entering.sample(frame_at(origin, 10), grid()), 2);
-    let late = placed(&entering.sample(frame_at(origin, 90), grid()), 2);
-    assert_eq!(early.opacity, 1.0);
-    assert_eq!(late.opacity, 1.0);
+    let early_sample = entering.sample(frame_at(origin, 10), grid());
+    let late_sample = entering.sample(frame_at(origin, 90), grid());
+    let early = placed(&early_sample, 2);
+    let late = placed(&late_sample, 2);
+    assert!(early_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
+    assert!(late_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
     assert!(late.bounds.width > early.bounds.width);
 
     let delete_after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
-    let leaving = PaneLayoutMorph::try_new(&split_after, &delete_after, close_disabled(), origin)
+    let leaving = PaneLayoutMorph::try_new(&split_after, &delete_after, linear_100ms(), origin)
         .expect("a morph");
-    let early = departing(&leaving.sample(frame_at(origin, 10), grid()), 2);
-    let late = departing(&leaving.sample(frame_at(origin, 90), grid()), 2);
-    assert_eq!(early.opacity, 1.0, "opaque throughout");
-    assert_eq!(late.opacity, 1.0);
+    let early_sample = leaving.sample(frame_at(origin, 10), grid());
+    let late_sample = leaving.sample(frame_at(origin, 90), grid());
+    let early = departing(&early_sample, 2);
+    let late = departing(&late_sample, 2);
+    assert!(
+        early_sample.pane_blits().iter().all(|b| b.opacity == 1.0),
+        "opaque throughout"
+    );
+    assert!(late_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
     assert!(
         late.bounds.width < early.bounds.width,
         "uncovered rather than faded: {} then {}",
@@ -1512,16 +1451,18 @@ fn a_persisted_pane_stays_opaque_and_shows_its_old_picture_while_it_moves() {
     let after = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
     for ms in [0, 50, 100] {
-        let pane = placed(&morph.sample(frame_at(origin, ms), grid()), 1);
-        assert_eq!(pane.opacity, 1.0);
+        let sample = morph.sample(frame_at(origin, ms), grid());
+        let pane = placed(&sample, 1);
+        assert!(sample.pane_blits().iter().all(|b| b.opacity == 1.0));
         assert_eq!(pane.source, neomacs_renderer_wgpu::PaneSource::Destination);
     }
-    let mid = all_placed(&morph.sample(frame_at(origin, 50), grid()), 1);
+    let mid_sample = morph.sample(frame_at(origin, 50), grid());
+    let mid = all_placed(&mid_sample, 1);
     let cover = mid
         .iter()
         .find(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
         .expect("the old picture is what is drawn");
-    assert_eq!(cover.opacity, 1.0);
+    assert!(mid_sample.pane_blits().iter().all(|b| b.opacity == 1.0));
     assert!(
         (cover.bounds.width - 600.0).abs() < 1.0,
         "the old picture covers the current rect, not the settled 400: {:?}",
@@ -1554,11 +1495,13 @@ fn a_pane_whose_width_changed_shows_its_old_wrapping_while_it_is_still_the_old_s
     let after = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
-    let placements = all_placed(&morph.sample(frame_at(origin, 50), grid()), 1);
+    let sample = morph.sample(frame_at(origin, 50), grid());
+    let placements = all_placed(&sample, 1);
     assert!(
-        placements
+        sample
+            .pane_blits()
             .iter()
-            .all(|pane| (pane.opacity - 1.0).abs() < 1e-6),
+            .all(|blit| (blit.opacity - 1.0).abs() < 1e-6),
         "the old wrapping does not fade"
     );
     let previous: Vec<_> = placements
@@ -1595,13 +1538,14 @@ fn a_pane_that_only_moved_does_not_crossfade_anything() {
     let before = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
     let after = [window(1, rect(400.0, 0.0, 400.0, 600.0))];
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
-    let placements = all_placed(&morph.sample(frame_at(origin, 50), grid()), 1);
+    let sample = morph.sample(frame_at(origin, 50), grid());
+    let placements = all_placed(&sample, 1);
     assert_eq!(placements.len(), 1);
     assert_eq!(
         placements[0].source,
         neomacs_renderer_wgpu::PaneSource::Destination
     );
-    assert_eq!(placements[0].opacity, 1.0);
+    assert!(sample.pane_blits().iter().all(|b| b.opacity == 1.0));
 }
 
 #[test]
@@ -1676,5 +1620,162 @@ fn a_pane_moving_under_a_still_pointer_changes_what_the_pointer_is_over() {
         "an unmoved pointer is over different content as the pane travels \
          ({early} then {late}); resolving hover only on pointer events would \
          report the first answer for the whole motion"
+    );
+}
+
+#[test]
+fn cut_axis_keeps_trailing_chrome_when_squeezed_below_combined_chrome() {
+    // Header line (20px) + mode line (20px) = 40px, squeezed into 30px.
+    // Trailing chrome (mode line) must win the squeeze, matching GNU Emacs.
+    let spans = cut_axis(0.0, 200.0, 0.0, 30.0, 20.0, 20.0);
+    assert_eq!(
+        spans,
+        vec![
+            Span {
+                dest: 0.0,
+                source: 0.0,
+                extent: 10.0,
+            },
+            Span {
+                dest: 10.0,
+                source: 180.0,
+                extent: 20.0,
+            },
+        ],
+        "trailing chrome must keep its full 20px while leading chrome yields to 10px"
+    );
+
+    // Squeezed tighter than trailing chrome alone: only the trailing chrome remains.
+    let tight = cut_axis(0.0, 200.0, 0.0, 15.0, 20.0, 20.0);
+    assert_eq!(
+        tight,
+        vec![Span {
+            dest: 0.0,
+            source: 185.0,
+            extent: 15.0,
+        }]
+    );
+}
+
+#[test]
+fn retarget_preserves_chrome_insets_for_newly_entered_pane() {
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let split = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &split, linear_100ms(), origin).expect("a morph");
+
+    // Mid-flight, split window 2 vertically so window 3 enters with a 20px mode line.
+    let mut w3 = window(3, rect(400.0, 300.0, 400.0, 300.0));
+    w3.geometry = neomacs_display_protocol::PresentedWindowGeometry::Complete {
+        cell_origin: neomacs_display_protocol::PresentedCellOrigin::default(),
+        regions: neomacs_display_protocol::PresentedWindowRegions {
+            outer: rect(400.0, 300.0, 400.0, 300.0),
+            text_body: rect(400.0, 300.0, 400.0, 280.0),
+            ..neomacs_display_protocol::PresentedWindowRegions::default()
+        },
+    };
+    let retargeted = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 300.0)),
+        w3,
+    ];
+    morph.retarget(
+        &retargeted,
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("retarget must produce a spliced morph");
+
+    let entered_insets = spliced
+        .changes()
+        .find_map(|change| match change {
+            PaneChange::Entered { window, insets, .. } if window == live(3) => Some(insets),
+            _ => None,
+        })
+        .expect("window 3 must be Entered in the spliced morph");
+    assert_eq!(
+        entered_insets,
+        ChromeInsets::for_test(0.0, 20.0, 0.0, 0.0),
+        "retargeting must preserve the entering window's chrome insets"
+    );
+}
+
+#[test]
+fn entering_pane_on_leading_edge_grows_flush_with_the_moving_seam() {
+    // `(split-window nil nil 'left)`: window 1 shrinks from the left, window 2
+    // enters on the left and must grow rightward from 0 to 400 flush with
+    // window 1's moving left edge instead of snapping to full size on frame 0.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let split_left = [
+        window(2, rect(0.0, 0.0, 400.0, 600.0)),
+        window(1, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let left_morph =
+        PaneLayoutMorph::try_new(&before, &split_left, linear_100ms(), origin).expect("a morph");
+
+    let start = left_morph.sample(frame_at(origin, 0), grid());
+    assert!(
+        start.panes.iter().all(|pane| pane.window != live(2)),
+        "at t=0 a left-entering pane has zero width"
+    );
+
+    let mid = left_morph.sample(frame_at(origin, 50), grid());
+    let entering_left = placed(&mid, 2);
+    let shrinking_right = placed(&mid, 1);
+    assert!(
+        (entering_left.bounds.x - 0.0).abs() < 1.0,
+        "left edge stays anchored on the frame: {:?}",
+        entering_left.bounds
+    );
+    assert!(
+        (entering_left.bounds.width - 200.0).abs() < 1.0,
+        "at midpoint the left-entering pane must be 200px wide, not {:?}",
+        entering_left.bounds
+    );
+    assert_eq!(
+        entering_left.bounds.x + entering_left.bounds.width,
+        shrinking_right.bounds.x,
+        "leading-edge seam must stay flush"
+    );
+
+    // `(split-window nil nil 'above)`: window 1 shrinks from the top, window 2
+    // enters above and grows downward from 0 to 300 flush with window 1's top.
+    let split_above = [
+        window(2, rect(0.0, 0.0, 800.0, 300.0)),
+        window(1, rect(0.0, 300.0, 800.0, 300.0)),
+    ];
+    let above_morph =
+        PaneLayoutMorph::try_new(&before, &split_above, linear_100ms(), origin).expect("a morph");
+
+    let start = above_morph.sample(frame_at(origin, 0), grid());
+    assert!(
+        start.panes.iter().all(|pane| pane.window != live(2)),
+        "at t=0 an above-entering pane has zero height"
+    );
+
+    let mid = above_morph.sample(frame_at(origin, 50), grid());
+    let entering_above = placed(&mid, 2);
+    let shrinking_below = placed(&mid, 1);
+    assert!(
+        (entering_above.bounds.y - 0.0).abs() < 1.0,
+        "top edge stays anchored on the frame: {:?}",
+        entering_above.bounds
+    );
+    assert!(
+        (entering_above.bounds.height - 150.0).abs() < 1.0,
+        "at midpoint the above-entering pane must be 150px tall, not {:?}",
+        entering_above.bounds
+    );
+    assert_eq!(
+        entering_above.bounds.y + entering_above.bounds.height,
+        shrinking_below.bounds.y,
+        "vertical leading-edge seam must stay flush"
     );
 }

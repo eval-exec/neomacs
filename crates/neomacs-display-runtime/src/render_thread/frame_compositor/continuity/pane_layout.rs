@@ -37,7 +37,7 @@
 //! samples and travels with its own pane for free.
 
 use crate::render_thread::frame_compositor::motion::{Motion, MotionSample};
-use crate::render_thread::render_quality::{GeometryRole, WindowAnimationSpecs};
+use crate::render_thread::render_quality::LayoutMotionSpec;
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
 use neomacs_display_protocol::frame_time::{EventTime, FrameSample};
 use neomacs_display_protocol::types::{LiveDisplayWindowId, Rect};
@@ -68,9 +68,8 @@ pub(in crate::render_thread) enum PaneChange {
     },
     /// A window the source had and the destination does not.
     ///
-    /// Retained here so the compositor knows the pane is leaving rather than
-    /// simply gone; drawing it during its exit needs a snapshot, which is
-    /// step 8.
+    /// Drawn opaque from the previous picture and uncovered as surviving
+    /// windows claim its ground.
     Exited {
         window: LiveDisplayWindowId,
         from: Rect,
@@ -87,30 +86,20 @@ impl PaneChange {
     }
 }
 
-/// A layout change in progress. Non-empty by construction.
+/// A layout change in progress. Non-empty and actively animating by
+/// construction.
 ///
-/// [`Self::try_new`] returns `None` rather than an empty morph, so holding one
-/// means there is something to animate — no caller has to check.
+/// [`Self::try_new`] returns `None` when nothing persists or when the layout
+/// spec is instant, so holding a morph means there is a live motion to sample.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::render_thread) struct PaneLayoutMorph {
-    /// One motion for every pane that travels.
+    /// One shared motion for every pane that travels.
     ///
     /// One, not one per pane, and not one per role: `placed_bounds` reads a
     /// single progress and adjacent panes tile edge to edge. Two panes on two
     /// clocks disagree about where their shared edge is, and a one-pixel gap on
-    /// a moving seam is far more visible than the motion itself. niri gives
-    /// every window its own curve because its windows have gaps between them.
-    ///
-    /// `None` when no pane persists, or when the layout spring is off --
-    /// then every pane is placed at rest, which for an entering or leaving pane
-    /// is exactly where it belongs.
-    geometry: Option<Motion>,
-    /// Unused. A new window grows in the gap; it does not fade, and a second
-    /// clock beside the geometry spring would tear the seam.
-    open: Option<Motion>,
-    /// Unused. A deleted window stays opaque and is uncovered. Fading it
-    /// would draw the old window and its replacement in the same pixels.
-    close: Option<Motion>,
+    /// a moving seam is far more visible than the motion itself.
+    motion: Motion,
     first: PaneChange,
     additional: Vec<PaneChange>,
     /// A layout committed while these panes were still travelling.
@@ -127,48 +116,12 @@ pub(in crate::render_thread) struct PaneLayoutMorph {
 /// Where the panes must go next, once there is a frame to splice at.
 #[derive(Clone, Debug, PartialEq)]
 struct PendingRetarget {
-    /// Destination rects ordered by window id, so a spliced morph is as
-    /// reproducible as `try_new`'s sort makes a fresh one.
-    destination: Vec<(LiveDisplayWindowId, Rect)>,
-    specs: WindowAnimationSpecs,
+    /// Destination rects and chrome insets ordered by window id, so a spliced
+    /// morph is as reproducible as `try_new`'s sort makes a fresh one and
+    /// newly entered panes keep their chrome pinning.
+    destination: Vec<(LiveDisplayWindowId, Rect, ChromeInsets)>,
+    spec: LayoutMotionSpec,
     requested: EventTime,
-}
-
-/// One sample of each role, taken from one frame.
-///
-/// Passed around together so a placement cannot read one role's progress and
-/// another's opacity by accident -- which is silent, and looks like a curve
-/// that is subtly wrong rather than like a bug.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::render_thread) struct RoleSamples {
-    pub(in crate::render_thread) geometry: MotionSample,
-    open: MotionSample,
-    /// Always absent. Layout pictures stay opaque; a close sample is not a
-    /// fade curve.
-    close: Option<MotionSample>,
-}
-
-/// A role with no motion samples as *arrived*, never as absent.
-///
-/// The layout clock is the only one that runs. Open and close sample as
-/// arrived so they cannot hold a morph open after the boxes have landed.
-impl RoleSamples {
-    /// Whether the boxes have arrived.
-    ///
-    /// Open and close are not started, so this is the geometry clock. A fade
-    /// must not keep the morph alive after the seam has stopped.
-    pub(in crate::render_thread) fn finished(self) -> bool {
-        self.geometry.finished && self.open.finished && self.close.is_none_or(|c| c.finished)
-    }
-}
-
-fn rest() -> MotionSample {
-    MotionSample {
-        progress: 1.0,
-        content_mix: neomacs_display_protocol::motion_spec::UnitInterval::clamp(1.0),
-        rate: 0.0,
-        finished: true,
-    }
 }
 
 /// Rects closer than this are the same rect.
@@ -251,24 +204,10 @@ impl PixelGrid {
     }
 }
 
-/// Which geometry slot a morph's changes ask for, or `None` if no pane travels.
-///
-/// Resize wins a mixed morph: in an edge-to-edge tiling, moving one pane's edge
-/// resizes its neighbour, so the mixed morph is the common one. The vacated
-/// strip and the nine-patch both follow this one clock.
-fn geometry_role(changes: impl Iterator<Item = PaneChange>) -> Option<GeometryRole> {
-    let mut role = None;
-    for change in changes {
-        if let PaneChange::Persisted { from, to, .. } = change {
-            if (from.width - to.width).abs() > RECT_EPSILON
-                || (from.height - to.height).abs() > RECT_EPSILON
-            {
-                return Some(GeometryRole::Resize);
-            }
-            role = Some(GeometryRole::Movement);
-        }
-    }
-    role
+fn has_persisted_change(changes: &[PaneChange]) -> bool {
+    changes
+        .iter()
+        .any(|change| matches!(change, PaneChange::Persisted { .. }))
 }
 
 fn rect_changed(from: Rect, to: Rect) -> bool {
@@ -319,7 +258,7 @@ impl PaneLayoutMorph {
     pub(in crate::render_thread) fn try_new(
         previous: &[WindowInfo],
         next: &[WindowInfo],
-        specs: WindowAnimationSpecs,
+        spec: LayoutMotionSpec,
         origin: EventTime,
     ) -> Option<Self> {
         let before = panes_by_window(previous);
@@ -362,41 +301,21 @@ impl PaneLayoutMorph {
         // hits differently each time.
         changes.sort_by_key(|change| change.window().get());
 
-        // The motions are built *after* the diff, and only for roles that have
-        // changes. Building all of them up front would keep the morph -- and
-        // its standing frame demand -- alive for the slowest slot even when a
-        // single role is in play.
-        let (geometry, open, close) = Self::motions(&changes, specs, origin);
-        if geometry.is_none() && open.is_none() && close.is_none() {
-            // Every role that has changes asked for no motion. A policy that
-            // wants none must not allocate one: that is what keeps a
-            // reduced-motion setting free rather than merely fast.
+        // Only animate when at least one surviving pane travels; a policy that
+        // wants instant layout changes allocates nothing.
+        if !has_persisted_change(&changes) {
             return None;
         }
+        let motion = Motion::start(spec.spec(), origin)?;
 
         let mut changes = changes.into_iter();
         let first = changes.next()?;
         Some(Self {
-            geometry,
-            open,
-            close,
+            motion,
             first,
             additional: changes.collect(),
             pending: None,
         })
-    }
-
-    /// One motion per role that `changes` actually asks for.
-    fn motions(
-        changes: &[PaneChange],
-        specs: WindowAnimationSpecs,
-        origin: EventTime,
-    ) -> (Option<Motion>, Option<Motion>, Option<Motion>) {
-        let geometry = geometry_role(changes.iter().copied())
-            .and_then(|role| Motion::start(specs.geometry(role), origin));
-        // Open and close do not run. A new window grows in the gap and a
-        // deleted window is uncovered; neither picture fades.
-        (geometry, None, None)
     }
 
     /// Where these panes are currently heading, ordered by window id.
@@ -406,7 +325,11 @@ impl PaneLayoutMorph {
     /// changes in flight.
     fn destination(&self) -> Vec<(LiveDisplayWindowId, Rect)> {
         if let Some(pending) = self.pending.as_ref() {
-            return pending.destination.clone();
+            return pending
+                .destination
+                .iter()
+                .map(|&(window, rect, _)| (window, rect))
+                .collect();
         }
         let mut destination: Vec<(LiveDisplayWindowId, Rect)> = self
             .changes()
@@ -454,15 +377,17 @@ impl PaneLayoutMorph {
     pub(in crate::render_thread) fn retarget(
         &mut self,
         next: &[WindowInfo],
-        specs: WindowAnimationSpecs,
+        spec: LayoutMotionSpec,
         requested: EventTime,
     ) {
-        let mut destination: Vec<(LiveDisplayWindowId, Rect)> =
-            rects_by_window(next).into_iter().collect();
-        destination.sort_by_key(|(window, _)| window.get());
+        let mut destination: Vec<(LiveDisplayWindowId, Rect, ChromeInsets)> = panes_by_window(next)
+            .into_iter()
+            .map(|(window, (rect, insets))| (window, rect, insets))
+            .collect();
+        destination.sort_by_key(|(window, _, _)| window.get());
         self.pending = Some(PendingRetarget {
             destination,
-            specs,
+            spec,
             requested,
         });
     }
@@ -473,13 +398,13 @@ impl PaneLayoutMorph {
     /// are already where the new layout wants them, so the motion is over.
     pub(in crate::render_thread) fn spliced(&self, frame: FrameSample) -> Option<Self> {
         let pending = self.pending.as_ref()?;
-        let samples = self.sample_roles(frame);
-        let vacated = self.vacated_at(samples);
+        let sample = self.motion.sample(frame);
+        let vacated = self.vacated_at(sample);
         // Where the panes actually are on screen right now. This, not the
         // committed layout, is what the next motion must start from.
         let placed: std::collections::HashMap<LiveDisplayWindowId, Rect> = self
             .changes()
-            .filter_map(|change| PanePlacement::at(change, samples, &vacated))
+            .filter_map(|change| PanePlacement::at(change, sample, &vacated))
             .map(|placement| (placement.window, placement.bounds))
             .collect();
 
@@ -498,30 +423,26 @@ impl PaneLayoutMorph {
             .collect();
 
         let mut changes = Vec::new();
-        for (window, to) in &pending.destination {
-            match placed.get(window) {
-                Some(&from) if rect_changed(from, *to) => changes.push(PaneChange::Persisted {
-                    window: *window,
+        for &(window, to, insets) in &pending.destination {
+            match placed.get(&window) {
+                Some(&from) if rect_changed(from, to) => changes.push(PaneChange::Persisted {
+                    window,
                     from,
-                    to: *to,
+                    to,
                     insets: insets_before
-                        .get(window)
+                        .get(&window)
                         .copied()
                         .unwrap_or(ChromeInsets::ZERO),
                 }),
                 Some(_) => {}
-                None => changes.push(PaneChange::Entered {
-                    window: *window,
-                    to: *to,
-                    insets: ChromeInsets::ZERO,
-                }),
+                None => changes.push(PaneChange::Entered { window, to, insets }),
             }
         }
         // A window the new layout drops keeps its record at the position it had
-        // reached, so step 8 has something to fade rather than a rect from a
+        // reached, so it stays uncovered from where it was rather than from a
         // presentation two commits old.
         for (window, from) in &placed {
-            if !pending.destination.iter().any(|(id, _)| id == window) {
+            if !pending.destination.iter().any(|(id, _, _)| id == window) {
                 changes.push(PaneChange::Exited {
                     window: *window,
                     from: *from,
@@ -530,34 +451,20 @@ impl PaneLayoutMorph {
         }
         changes.sort_by_key(|change| change.window().get());
 
-        // Hand each role's speed across so the panes do not visibly stall at
-        // the splice, and hand across the *matching* rate: resuming geometry
-        // from an opacity's rate is silently wrong and looks like a curve that
-        // is merely mistuned. Within geometry there is one shared rate for one
-        // shared motion -- with a single scalar progress driving independent
-        // per-pane lerps, per-pane velocity continuity is not expressible, and
-        // claiming it would be a lie about what the motion does.
-        let resume = |spec, rate: f32| {
-            Motion::resume(
-                spec,
-                pending.requested,
-                super::super::motion::ProgressRate::new(rate),
-            )
-        };
-        let role = geometry_role(changes.iter().copied());
-        let geometry =
-            role.and_then(|role| resume(pending.specs.geometry(role), samples.geometry.rate));
-        // The layout clock is the only one. A fade must not hold the morph
-        // open after the boxes have arrived.
-        if geometry.is_none() {
+        if !has_persisted_change(&changes) {
             return None;
         }
+        // Hand the shared layout motion's speed across so the panes do not
+        // visibly stall at the splice.
+        let motion = Motion::resume(
+            pending.spec.spec(),
+            pending.requested,
+            super::super::motion::ProgressRate::new(sample.rate),
+        )?;
         let mut changes = changes.into_iter();
         let first = changes.next()?;
         Some(Self {
-            geometry,
-            open: None,
-            close: None,
+            motion,
             first,
             additional: changes.collect(),
             pending: None,
@@ -573,14 +480,13 @@ impl PaneLayoutMorph {
         std::iter::once(self.first).chain(self.additional.iter().copied())
     }
 
-    /// Where every pane sits at `frame`.
-    /// Where every shrinking pane is currently giving ground up.
+    /// Where every retreating pane is currently giving ground up.
     ///
     /// Needed wherever an entering pane is placed, because it arrives through
     /// that gap: `spliced` reads it for the same reason `sample` does, so a
     /// layout arriving mid-slide carries the pane on from where it actually is
     /// rather than snapping it to its destination.
-    fn vacated_at(&self, motion: RoleSamples) -> Vec<VacatedStrip> {
+    fn vacated_at(&self, motion: MotionSample) -> Vec<VacatedStrip> {
         self.changes()
             .filter_map(|change| match change {
                 PaneChange::Persisted { from, to, .. } => {
@@ -592,21 +498,12 @@ impl PaneLayoutMorph {
             .collect()
     }
 
-    /// One sample of every role at `frame`.
-    fn sample_roles(&self, frame: FrameSample) -> RoleSamples {
-        RoleSamples {
-            geometry: self.geometry.map_or_else(rest, |m| m.sample(frame)),
-            open: self.open.map_or_else(rest, |m| m.sample(frame)),
-            close: self.close.map(|m| m.sample(frame)),
-        }
-    }
-
     pub(in crate::render_thread) fn sample(
         &self,
         frame: FrameSample,
         grid: PixelGrid,
     ) -> LayoutSample {
-        let motion = self.sample_roles(frame);
+        let motion = self.motion.sample(frame);
         // What the surviving panes have reached, computed before anything is
         // placed because a departing pane has to be trimmed to what is left.
         //
@@ -674,8 +571,6 @@ pub(in crate::render_thread) struct PanePlacement {
     pub(in crate::render_thread) content_origin: (f32, f32),
     /// Which picture holds this pane's pixels.
     pub(in crate::render_thread) source: neomacs_renderer_wgpu::PaneSource,
-    /// How opaque to draw it, for a pane entering or leaving.
-    pub(in crate::render_thread) opacity: f32,
 }
 
 /// Linear interpolation at `t`, which may exceed `[0, 1]` for a spring.
@@ -688,7 +583,7 @@ impl PanePlacement {
     ///
     /// One placement each. A shrinking or growing pane contributes more, and
     /// [`place`] is what adds them.
-    fn at(change: PaneChange, motion: RoleSamples, vacated: &[VacatedStrip]) -> Option<Self> {
+    fn at(change: PaneChange, motion: MotionSample, vacated: &[VacatedStrip]) -> Option<Self> {
         Some(match change {
             PaneChange::Persisted {
                 window, from, to, ..
@@ -710,7 +605,6 @@ impl PanePlacement {
                         // as it travelled.
                         content_origin: (to.x, to.y),
                         source: neomacs_renderer_wgpu::PaneSource::Destination,
-                        opacity: 1.0,
                     });
                 }
                 // A *growing* pane cannot carry its content. Carrying means
@@ -738,7 +632,6 @@ impl PanePlacement {
                     painted: visible,
                     content_origin: (visible.x, visible.y),
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
-                    opacity: 1.0,
                 }
             }
             // An entering pane grows in the gap. `place` draws it; this rect
@@ -751,7 +644,6 @@ impl PanePlacement {
                     painted: bounds,
                     content_origin: (to.x, to.y),
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
-                    opacity: 1.0,
                 }
             }
             // A leaving pane holds still at the rect it had reached, reading
@@ -769,9 +661,6 @@ impl PanePlacement {
                 painted: from,
                 content_origin: (from.x, from.y),
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
-                // Opaque. The survivor uncovers it. Fading it would draw the
-                // deleted window and its replacement in the same pixels.
-                opacity: 1.0,
             },
         })
     }
@@ -786,10 +675,10 @@ fn grows(from: Rect, to: Rect) -> bool {
 }
 
 /// The whole rect a pane covers at `motion`, before any clipping.
-fn placed_bounds(change: PaneChange, motion: RoleSamples) -> Rect {
+fn placed_bounds(change: PaneChange, motion: MotionSample) -> Rect {
     match change {
         PaneChange::Persisted { from, to, .. } => {
-            let t = motion.geometry.progress;
+            let t = motion.progress;
             Rect {
                 x: lerp(from.x, to.x, t),
                 y: lerp(from.y, to.y, t),
@@ -889,7 +778,7 @@ const REFLOW_WIDTH_EPSILON: f32 = 1.0;
 /// not yet claimed.
 fn place(
     change: PaneChange,
-    motion: RoleSamples,
+    motion: MotionSample,
     claimed: &[Rect],
     vacated: &[VacatedStrip],
     out: &mut Vec<PanePlacement>,
@@ -954,33 +843,49 @@ fn old_picture_origin(from: Rect, bounds: Rect, visible: Rect) -> (f32, f32) {
 
 /// The rect an entering window occupies right now.
 ///
-/// Its stable edges are the edges of `to` that the neighbour is not sweeping.
-/// The moving edge is the seam, the far side of the strip that neighbour has
-/// not given up. At the first instant the strip reaches the stable edge and
-/// this rect has no area, so the frame is still one window.
+/// Its stable edges are the edges of `to` that no retreating neighbour is
+/// sweeping. Each moving edge is the seam on the retreating neighbour's
+/// [`VacatedStrip`]: a trailing strip clamps the entering window's leading
+/// edge, and a leading strip clamps its trailing edge. At the first instant
+/// the strip reaches the stable edge and this rect has no area, so the frame
+/// is still the previous layout.
 ///
 /// With no strip touching `to`, the window has nowhere to grow from and is
 /// already at its destination.
 fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
-    let Some(strip) = vacated.iter().find(|strip| {
-        intersection(strip.bounds, to).is_some_and(|shared| {
+    let mut left = to.x;
+    let mut top = to.y;
+    let mut right = to.x + to.width;
+    let mut bottom = to.y + to.height;
+
+    for strip in vacated {
+        let overlaps = intersection(strip.bounds, to).is_some_and(|shared| {
             shared.width > REFLOW_WIDTH_EPSILON && shared.height > REFLOW_WIDTH_EPSILON
-        })
-    }) else {
-        return to;
-    };
-    match strip.axis {
-        StripAxis::Horizontal => {
-            let seam = strip.bounds.x + strip.bounds.width;
-            let right = to.x + to.width;
-            Rect::new(seam, to.y, (right - seam).max(0.0), to.height)
+        });
+        if !overlaps {
+            continue;
         }
-        StripAxis::Vertical => {
-            let seam = strip.bounds.y + strip.bounds.height;
-            let bottom = to.y + to.height;
-            Rect::new(to.x, seam, to.width, (bottom - seam).max(0.0))
+        match (strip.axis, strip.edge) {
+            (StripAxis::Horizontal, VacatedEdge::Trailing) => {
+                let seam = strip.bounds.x + strip.bounds.width;
+                left = left.max(seam).min(right);
+            }
+            (StripAxis::Horizontal, VacatedEdge::Leading) => {
+                let seam = strip.bounds.x;
+                right = right.min(seam).max(left);
+            }
+            (StripAxis::Vertical, VacatedEdge::Trailing) => {
+                let seam = strip.bounds.y + strip.bounds.height;
+                top = top.max(seam).min(bottom);
+            }
+            (StripAxis::Vertical, VacatedEdge::Leading) => {
+                let seam = strip.bounds.y;
+                bottom = bottom.min(seam).max(top);
+            }
         }
     }
+
+    Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
 }
 
 /// Draw `src` onto `dst` as a nine-patch: chrome pinned to the current edges,
@@ -1026,7 +931,6 @@ fn push_fitted(
                 painted: rect,
                 content_origin: (column.source, row.source),
                 source,
-                opacity: 1.0,
             });
         }
     }
@@ -1138,8 +1042,11 @@ fn cut_axis(
     lead: f32,
     trail: f32,
 ) -> Vec<Span> {
-    let lead = lead.min(dst_extent).min(src_extent).max(0.0);
-    let trail = trail.min(dst_extent - lead).min(src_extent - lead).max(0.0);
+    let trail = trail.min(dst_extent).min(src_extent).max(0.0);
+    let lead = lead
+        .min(dst_extent - trail)
+        .min(src_extent - trail)
+        .max(0.0);
     let middle = (dst_extent - lead - trail)
         .min(src_extent - lead - trail)
         .max(0.0);
@@ -1165,69 +1072,103 @@ fn cut_axis(
     .collect()
 }
 
-/// One rectangle of ground a shrinking pane has not given up.
+/// Which side of a pane gave ground up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum VacatedEdge {
+    /// Left edge on the horizontal axis, or top edge on the vertical axis.
+    Leading,
+    /// Right edge on the horizontal axis, or bottom edge on the vertical axis.
+    Trailing,
+}
+
+/// One rectangle of ground a retreating pane has not given up.
 ///
-/// `entered_bounds` reads the far edge: that is the seam the new window grows
-/// from. The old pixels inside the shrinking pane are placed by `place`, which
+/// `entered_bounds` reads the moving seam edge (the leading edge of a
+/// [`VacatedEdge::Leading`] strip, or the trailing edge of a
+/// [`VacatedEdge::Trailing`] strip): that is the boundary the new window grows
+/// from. The old pixels inside the retreating pane are placed by `place`, which
 /// fits the old picture onto the pane's current rect.
 struct VacatedStrip {
     bounds: Rect,
     axis: StripAxis,
+    edge: VacatedEdge,
 }
 
 /// Which way a pane gave ground up.
 ///
-/// Kept because an entering pane arrives *through* the gap: the axis says
-/// whether it slides in horizontally or vertically.
+/// Kept because an entering pane arrives *through* the gap: the axis and edge
+/// say which boundary is the moving seam.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StripAxis {
     Horizontal,
     Vertical,
 }
 
-/// The strips of `bounds` that lie beyond what the pane will keep.
+/// The strips of `bounds` that lie beyond the edges the pane is giving up.
 fn vacated_strips(from: Rect, to: Rect, bounds: Rect) -> impl Iterator<Item = VacatedStrip> {
-    let strip = |rect: Rect, axis: StripAxis| VacatedStrip { bounds: rect, axis };
-    // Gated on the *change* being a shrink, not on the instantaneous width.
-    // Reading only `bounds` meant a GROWING pane briefly measured wider than
-    // its destination while overshooting, and published an opaque slab of
-    // stale pre-change pixels -- drawn last, over the neighbour it had just
-    // uncovered. This is also what the doc above already claims: the strips of
-    // `bounds` beyond what the pane *will keep*.
-    let shrinks_horizontally = from.width - to.width > REFLOW_WIDTH_EPSILON;
-    let shrinks_vertically = from.height - to.height > REFLOW_WIDTH_EPSILON;
-    let horizontal =
-        (shrinks_horizontally && bounds.width - to.width > REFLOW_WIDTH_EPSILON).then(|| {
-            strip(
-                Rect::new(
-                    bounds.x + to.width,
-                    bounds.y,
-                    bounds.width - to.width,
-                    bounds.height,
-                ),
-                StripAxis::Horizontal,
-            )
-        });
-    let vertical =
-        (shrinks_vertically && bounds.height - to.height > REFLOW_WIDTH_EPSILON).then(|| {
-            strip(
-                Rect::new(
-                    bounds.x,
-                    bounds.y + to.height,
-                    bounds.width,
-                    bounds.height - to.height,
-                ),
-                StripAxis::Vertical,
-            )
-        });
-    horizontal.into_iter().chain(vertical)
+    let from_right = from.x + from.width;
+    let to_right = to.x + to.width;
+    let bounds_right = bounds.x + bounds.width;
+    let from_bottom = from.y + from.height;
+    let to_bottom = to.y + to.height;
+    let bounds_bottom = bounds.y + bounds.height;
+
+    // Each edge is gated on the *change* retreating that edge, not merely on
+    // the instantaneous rect: a growing pane overshooting past its destination
+    // must never publish a vacated strip.
+    let left = (to.x - from.x > REFLOW_WIDTH_EPSILON)
+        .then(|| {
+            let end = to.x.min(bounds_right);
+            let width = end - bounds.x;
+            (width > REFLOW_WIDTH_EPSILON).then_some(VacatedStrip {
+                bounds: Rect::new(bounds.x, bounds.y, width, bounds.height),
+                axis: StripAxis::Horizontal,
+                edge: VacatedEdge::Leading,
+            })
+        })
+        .flatten();
+    let right = (from_right - to_right > REFLOW_WIDTH_EPSILON)
+        .then(|| {
+            let start = to_right.max(bounds.x);
+            let width = bounds_right - start;
+            (width > REFLOW_WIDTH_EPSILON).then_some(VacatedStrip {
+                bounds: Rect::new(start, bounds.y, width, bounds.height),
+                axis: StripAxis::Horizontal,
+                edge: VacatedEdge::Trailing,
+            })
+        })
+        .flatten();
+    let top = (to.y - from.y > REFLOW_WIDTH_EPSILON)
+        .then(|| {
+            let end = to.y.min(bounds_bottom);
+            let height = end - bounds.y;
+            (height > REFLOW_WIDTH_EPSILON).then_some(VacatedStrip {
+                bounds: Rect::new(bounds.x, bounds.y, bounds.width, height),
+                axis: StripAxis::Vertical,
+                edge: VacatedEdge::Leading,
+            })
+        })
+        .flatten();
+    let bottom = (from_bottom - to_bottom > REFLOW_WIDTH_EPSILON)
+        .then(|| {
+            let start = to_bottom.max(bounds.y);
+            let height = bounds_bottom - start;
+            (height > REFLOW_WIDTH_EPSILON).then_some(VacatedStrip {
+                bounds: Rect::new(bounds.x, start, bounds.width, height),
+                axis: StripAxis::Vertical,
+                edge: VacatedEdge::Trailing,
+            })
+        })
+        .flatten();
+
+    [left, right, top, bottom].into_iter().flatten()
 }
 
 /// Every pane's placement for one frame, from one shared motion sample.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::render_thread) struct LayoutSample {
     pub(in crate::render_thread) panes: Vec<PanePlacement>,
-    pub(in crate::render_thread) motion: RoleSamples,
+    pub(in crate::render_thread) motion: MotionSample,
 }
 
 /// What one composition places, and the transform matching those pixels.
@@ -1250,7 +1191,7 @@ impl LayoutSample {
                 bounds: placement.painted,
                 content_origin: placement.content_origin,
                 source: placement.source,
-                opacity: placement.opacity,
+                opacity: 1.0,
             })
             .collect()
     }
