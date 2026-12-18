@@ -33,8 +33,8 @@ impl PendingOutput {
         if args[insertion] != "-f" || args.last().is_none_or(|arg| arg != self.source.as_os_str()) {
             return Err(io::Error::other("unexpected batch compiler argv shape"));
         }
-        let source = crate::elisp_string_literal(&self.source);
-        let pending = crate::elisp_string_literal(&self.pending);
+        let source = crate::fresh_build::generators::elisp_string_literal(&self.source);
+        let pending = crate::fresh_build::generators::elisp_string_literal(&self.pending);
         let expression = format!(
             "(progn (require 'bytecomp) (setq byte-compile-dest-file-function \
              (lambda (file) (if (equal (expand-file-name file) (expand-file-name {source})) \
@@ -178,7 +178,7 @@ impl PublishedWave {
 /// The Lisp program that lists each source's compile-time loads
 /// (`require`s the compiler evaluates and autoloads it triggers).  Run with
 /// the final dumped binary before compile-main; see the file's commentary.
-pub(crate) const LOAD_SCAN_PROGRAM: &str = include_str!("../compile-deps.el");
+pub(crate) const LOAD_SCAN_PROGRAM: &str = include_str!("../../../compile-deps.el");
 
 /// Parse the scanner's "SOURCE<TAB>DEPENDENCY" lines into edges between
 /// members of `sources`.  Edges to files outside the set (bytecode compiled by
@@ -399,9 +399,9 @@ fn strongly_connected_components(edges: &[BTreeSet<usize>]) -> Vec<usize> {
 }
 
 #[cfg(test)]
-#[path = "compile_wave/tests/publication_test.rs"]
+#[path = "tests/publication_test.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "compile_wave/tests/order_test.rs"]
+#[path = "tests/order_test.rs"]
 mod order_tests;

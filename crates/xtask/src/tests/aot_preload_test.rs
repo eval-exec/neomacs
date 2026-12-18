@@ -1,5 +1,10 @@
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::process::Command;
+
 use crate::*;
 
 fn options(args: &[&str]) -> FreshBuildOptions {

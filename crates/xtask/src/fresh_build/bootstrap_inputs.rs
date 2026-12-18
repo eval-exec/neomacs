@@ -30,10 +30,14 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use strum::{EnumCount, IntoEnumIterator};
 
-use crate::{
-    FreshBuildOptions, PipelinePaths, Result, SEMANTIC_GRAMMAR_TARGETS, charset_lisp_roots,
-    generated_lisp, parse_compile_first_sources, parse_preloaded_lisp_sources,
+use crate::Result;
+use crate::fresh_build::compile::makefile_parse::{
+    parse_compile_first_sources, parse_preloaded_lisp_sources,
 };
+use crate::fresh_build::generators::charsets::charset_lisp_roots;
+use crate::fresh_build::generators::generated_lisp;
+use crate::fresh_build::generators::semantic_grammars::SEMANTIC_GRAMMAR_TARGETS;
+use crate::fresh_build::options::{FreshBuildOptions, PipelinePaths};
 
 /// Maximum number of drifted paths formatted inline in a single reason line.
 const MAX_INLINE_PATHS: usize = 8;
@@ -491,6 +495,7 @@ pub(crate) fn audit(
 
 /// Compute the deterministic content fingerprint of every bootstrap-sensitive
 /// input currently on disk.
+#[cfg(test)]
 pub(crate) fn compute_fingerprint(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,

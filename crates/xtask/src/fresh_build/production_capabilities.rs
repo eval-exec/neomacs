@@ -180,5 +180,5 @@ fn validate_capabilities(
 }
 
 #[cfg(test)]
-#[path = "production_capabilities/tests/production_capabilities_test.rs"]
+#[path = "tests/production_capabilities_test.rs"]
 mod tests;
