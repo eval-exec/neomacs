@@ -117,10 +117,8 @@ fn hardware_visual_effects_off_strips_extras_and_refuses_their_frame_plan() {
         "scroll-bar thickness is not an animation"
     );
     assert_eq!(effective.cursor_blink, blink);
-    assert!(policy.pane_motion().resize.is_instant());
-    assert!(policy.pane_motion().movement.is_instant());
-    assert!(policy.pane_motion().open.is_instant());
-    assert!(policy.pane_motion().close.is_instant());
+    assert!(policy.pane_motion().is_instant());
+    assert!(!policy.pane_motion().needs_previous_picture());
     assert!(policy.child_frame_motion().open.is_instant());
     assert!(policy.child_frame_motion().close.is_instant());
     assert!(policy.child_frame_motion().movement.is_instant());

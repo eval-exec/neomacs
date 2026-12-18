@@ -5,7 +5,7 @@ use super::*;
 fn grid() -> PixelGrid {
     PixelGrid::new(1.0)
 }
-use crate::render_thread::render_quality::WindowAnimationSpecs;
+use crate::render_thread::render_quality::LayoutMotionSpec;
 use neomacs_display_protocol::motion_spec::MotionSpec;
 use neomacs_display_protocol::motion_spec::{MotionDuration, TweenSpec};
 use neomacs_display_protocol::presentation_origin::BufferModiff;
@@ -21,23 +21,13 @@ fn frame_at(origin: EventTime, millis: u64) -> FrameSample {
     FrameSample::new(origin.plus(Duration::from_millis(millis)), Duration::ZERO)
 }
 
-/// Every role on one 100ms linear curve.
-///
-/// The tests below are about the morph's mechanics, not about the four slots
-/// having different shapes, so giving each role the same curve keeps their
-/// arithmetic readable: a sample's progress is the elapsed fraction.
-fn tween_100ms() -> WindowAnimationSpecs {
-    let tween = MotionSpec::Tween(TweenSpec {
+/// A 100ms linear curve, so a sample's progress is the elapsed fraction.
+fn tween_100ms() -> LayoutMotionSpec {
+    LayoutMotionSpec::new(MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::new(Duration::from_millis(100)).expect("a positive duration"),
         easing: TransitionEasing::Linear,
         bezier: None,
-    });
-    WindowAnimationSpecs {
-        resize: tween,
-        movement: tween,
-        open: tween,
-        close: tween,
-    }
+    }))
 }
 
 fn window(id: i64, bounds: Rect) -> WindowInfo {

@@ -139,7 +139,7 @@ pub(crate) struct FrameCompositor {
     /// identity — the ordinary case, not a fallback.
     pub(super) interaction: Option<neomacs_display_protocol::InteractionProjection>,
     /// How panes should travel, from the current quality policy.
-    pub(super) pane_motion: crate::render_thread::render_quality::WindowAnimationSpecs,
+    pub(super) pane_motion: crate::render_thread::render_quality::LayoutMotionSpec,
     /// How child frames live and die, from the current quality policy.
     pub(super) child_frame_motion: crate::render_thread::render_quality::ChildFrameMotionSpecs,
     /// What the compositor is doing about the layout: settled, or carrying the
@@ -238,7 +238,7 @@ impl FrameCompositor {
             reflow_imprints: ReflowImprintsByWindow::default(),
             baseline: None,
             interaction: None,
-            pane_motion: crate::render_thread::render_quality::WindowAnimationSpecs::INSTANT,
+            pane_motion: crate::render_thread::render_quality::LayoutMotionSpec::INSTANT,
             child_frame_motion:
                 crate::render_thread::render_quality::ChildFrameMotionSpecs::INSTANT,
             layout: layout_driver::LayoutDriver::default(),

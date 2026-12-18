@@ -19,7 +19,7 @@
 //! to be drawn. Nothing else may touch the motion.
 
 use super::continuity::pane_layout::{PaneLayoutComposition, PaneLayoutMorph, PixelGrid};
-use crate::render_thread::render_quality::WindowAnimationSpecs;
+use crate::render_thread::render_quality::LayoutMotionSpec;
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
 use neomacs_display_protocol::frame_time::{EventTime, FrameSample};
 use neomacs_display_protocol::{InteractionProjection, PresentationId};
@@ -123,7 +123,6 @@ impl LayoutDriver {
         self.planned_sample(frame, grid).is_some_and(|sample| {
             sample.pane_blits().iter().any(|pane| {
                 pane.source == neomacs_renderer_wgpu::PaneSource::Previous
-                    && pane.opacity > 0.0
                     && pane.bounds.width > 0.0
                     && pane.bounds.height > 0.0
             })
@@ -157,7 +156,7 @@ impl LayoutDriver {
     ) {
         if self
             .planned_sample(frame, grid)
-            .is_none_or(|sample| sample.motion.finished())
+            .is_none_or(|sample| sample.motion.finished)
         {
             if let Self::Animating { outgoing, .. } = self {
                 *outgoing = OutgoingPicture::Pinned(None);
@@ -213,18 +212,20 @@ impl LayoutDriver {
     pub(in crate::render_thread) fn on_commit(
         self,
         delta: LayoutDelta<'_>,
-        specs: WindowAnimationSpecs,
+        spec: LayoutMotionSpec,
         at: EventTime,
     ) -> Self {
         match self {
             // Nothing in flight: a rearrangement starts one, anything else is
             // still nothing. `try_new` answers both by returning `None` when no
             // pane moved.
-            Self::Settled => PaneLayoutMorph::try_new(delta.previous, delta.next, specs, at)
-                .map_or(Self::Settled, |morph| Self::Animating {
+            Self::Settled => PaneLayoutMorph::try_new(delta.previous, delta.next, spec, at).map_or(
+                Self::Settled,
+                |morph| Self::Animating {
                     morph: Box::new(morph),
                     outgoing: OutgoingPicture::Unpinned,
-                }),
+                },
+            ),
             Self::Animating {
                 mut morph,
                 outgoing,
@@ -235,7 +236,7 @@ impl LayoutDriver {
                 // while one runs — a keystroke, a blink, a mode-line tick — so
                 // retargeting on all of them is what made the panes crawl.
                 if morph.destination_differs_from(delta.next) {
-                    morph.retarget(delta.next, specs, at);
+                    morph.retarget(delta.next, spec, at);
                 }
                 // The pinned picture is kept across a retarget. It is what the
                 // user last saw settled, which a change of destination does not
@@ -289,7 +290,7 @@ impl LayoutDriver {
                 // only be answered by rebuilding with a probe. That cost real
                 // time twice.
                 tracing::debug!(
-                    progress = sample.motion.geometry.progress,
+                    progress = sample.motion.progress,
                     panes = sample.panes.len(),
                     // The travelling frontier is `bounds`, where the box is now.
                     // A shrinking pane's destination underlayer paints only the
@@ -306,7 +307,7 @@ impl LayoutDriver {
                     blits: sample.pane_blits(),
                     projection: Some(sample.projection(presentation)),
                 };
-                if sample.motion.finished() {
+                if sample.motion.finished {
                     // The last frame still draws the panes, at their
                     // destination; only then is the motion over.
                     (Self::Settled, composition)

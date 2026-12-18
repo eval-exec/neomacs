@@ -4340,10 +4340,10 @@ impl GuiFrameWindowManager {
     /// leave panes wherever the policy change happened to catch them.
     pub(super) fn apply_top_level_pane_motion(
         &mut self,
-        specs: crate::render_thread::render_quality::WindowAnimationSpecs,
+        spec: crate::render_thread::render_quality::LayoutMotionSpec,
     ) {
         self.for_each_top_level_window_mut(|window_state| {
-            window_state.render.compositor.pane_motion = specs;
+            window_state.render.compositor.pane_motion = spec;
         });
     }
 

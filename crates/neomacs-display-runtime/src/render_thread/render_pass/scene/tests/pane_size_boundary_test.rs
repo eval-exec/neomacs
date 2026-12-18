@@ -25,12 +25,8 @@ pub(super) fn pane_frame() -> FrameGlyphBuffer {
     root
 }
 fn pane_specs(render: &mut GuiFrameRenderState) {
-    render.compositor.pane_motion = crate::render_thread::render_quality::WindowAnimationSpecs {
-        resize: linear_second(),
-        movement: linear_second(),
-        open: linear_second(),
-        close: linear_second(),
-    };
+    render.compositor.pane_motion =
+        crate::render_thread::render_quality::LayoutMotionSpec::new(linear_second());
 }
 pub(super) fn install_pane_change(
     render: &mut GuiFrameRenderState,
