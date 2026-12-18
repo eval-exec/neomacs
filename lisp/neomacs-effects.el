@@ -11,13 +11,14 @@
 ;; (`setq' stores the value but does not push it to the renderer.)
 ;;
 ;; Animation defaults: window animations and buffer transitions are on.
-;; The window close slot stays off.  Child-frame animations, scroll and
+;; A window layout change is one spring: the boxes shrink and grow, and
+;; the pictures stay opaque.  Child-frame animations, scroll and
 ;; cursor-size transitions, and the decorative gallery are off.  Cursor
 ;; motion and the cursor color cycle stay on, and cursor blink follows
 ;; GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
 ;; global minor mode that allows every Neomacs-only animation and decorative
 ;; effect.  It ships on.  Turn it off and none of them are allowed.  Each
-;; slot master is a minor mode plus an `-enabled' option.  The window
+;; family master is a minor mode plus an `-enabled' option.  The window
 ;; master ships t.  The child-frame master ships nil.
 ;;
 ;; The properties themselves are defined in Rust and published by
@@ -41,21 +42,20 @@
 (defgroup neomacs-window-animation nil
   "How a window layout change is animated.
 
-A `split-window' or `delete-window' does not appear all at once: the panes
-travel to their new rectangles, the picture that was on screen holds the ground
-it has not yet given up, and a window that is appearing fades in.  Four slots
-shape that, named as niri names them — one for a window appearing, one for a
-window leaving, one for a pane whose size changes, one for a pane that only
-moves.
+A `split-window' or `delete-window' moves the window boxes.  The picture
+that was on screen is clipped by the moving edge, and chrome rides that
+edge: the mode line is the bottom border, the header line and tab line are
+the top border, and the fringes, margins, scroll bars and divider are the
+side borders.  Glyphs are not scaled, and neither picture fades.
 
-Geometry uses ONE curve for the whole frame, whichever slot supplies it.  Emacs
-windows abut, so two panes animating on separate clocks would disagree about
-where their shared edge is, and a one-pixel gap on a moving seam is far more
-visible than the motion itself.
+One spring moves every box.  Emacs windows abut, so two clocks would
+disagree about where their shared edge is, and a one-pixel gap on a moving
+seam is far more visible than the motion itself.
 
 `neomacs-window-animations-mode' and `neomacs-window-animations-enabled'
-ship t, so open, resize, and movement run.  The close slot stays off.
-Set the option to nil, or turn the mode off, for an instant layout."
+ship t.  Stiffness and damping are the feel.  Slowdown only stretches the
+same spring so it can be watched.  Set the option to nil, or turn the mode
+off, for an instant layout."
   :group 'neomacs
   :prefix "neomacs-window-")
 
@@ -106,27 +106,26 @@ boolean, and there is no separate option.  Call this command, or use
                         neomacs-visual-effects-mode))
 
 (defmacro neomacs-effects--defslot (slot summary occasion &rest defaults)
-  "Define the ten options of window-animation SLOT.
+  "Define the options of animation SLOT.
 
 SUMMARY names what the slot animates and OCCASION when it happens; both are
 woven into each option's docstring.  DEFAULTS is a plist of the properties
 whose default differs from the shared one.
 
-A macro rather than forty written-out options because the four slots really are
-parallel — they take the same ten properties, meaning the same things — and
-forty hand-copied docstrings would drift apart at the first edit.
+A macro rather than hand-copied options because the child-frame slots are
+parallel — they take the same properties, meaning the same things — and
+hand-copied docstrings would drift apart at the first edit.  Window layout
+is not one of these slots: it is the single spring on
+`neomacs-window-animations-enabled'.
 
-DEFAULTS also accepts three keys that shape the options rather than the slot:
+DEFAULTS also accepts keys that shape the options rather than the slot:
 `:group' overrides the customization group (default `neomacs-window-animation');
 `:master' names the master option the `enabled' docstring points at
 (default `neomacs-window-animations-enabled'); `:enabled-doc' replaces the
-paragraph that paragraph family keeps about the offscreen composition ring,
-which only applies to slots whose animation reads the previous frame;
-`:slide' non-nil adds the slot's extra `slide-pixels' option, which the
-;; schema publishes for slots that displace; `:scale' non-nil adds the
-;; slot's `scale-from' option the same way. Both are optional because the
-;; window-animation slots publish neither.
-schema publishes for slots that displace while they fade."
+paragraph about the offscreen composition ring, which only applies to slots
+whose animation reads the previous frame; `:slide' non-nil adds the slot's
+`slide-pixels' option; `:scale' non-nil adds the slot's `scale-from' option.
+A slot that does not pass those keys does not publish them."
   (let* ((name (symbol-name slot))
          (sym (lambda (property) (intern (format "neomacs-%s-%s" name property))))
          ;; A quoted value in the caller's plist arrives here as
@@ -287,30 +286,6 @@ overshoot past the settled size is the point." summary)
                        (set-default symbol value)
                        (neomacs-effects--set ',slot :scale-from value)))))))))
 
-(neomacs-effects--defslot window-open
-  "a window appearing"
-  "a new window is simply there on the next frame"
-  :kind 'easing :duration 0.15 :easing 'ease-out-expo)
-
-(neomacs-effects--defslot window-close
-  "a window going away"
-  "a deleted window vanishes on the next frame"
-  ;; Off by default.  A departing pane's ground is being taken by the neighbour
-  ;; growing across it, and the old picture is drawn over the new one, so fading
-  ;; it shows the deleted window and its replacement half-visible at once.
-  ;; Uncovering it as the neighbour arrives reads better, and is what happens
-  ;; when this is nil.
-  :enabled nil :kind 'easing :duration 0.15 :easing 'ease-out-quad)
-
-(neomacs-effects--defslot window-resize
-  "a window whose size changes"
-  "a resized window snaps to its new size")
-
-(neomacs-effects--defslot window-movement
-  "a window that moves without changing size"
-  "a moved window snaps to its new position")
-
-
 ;;;; Child frames
 
 (defgroup neomacs-child-frame nil
@@ -320,16 +295,16 @@ A child frame — a posframe, a Corfu or company popup — floats over its paren
 frame instead of tiling with other windows, so its four slots are about the
 frame's own lifecycle rather than about a layout: one for a popup appearing,
 one for one being dismissed, one for one whose anchor moved, one for one whose
-size changes.  They share the shape of the `neomacs-window-animation' slots —
-one curve, spring or easing — but no geometry is shared with other panes, so
-each child frame runs its own clock freely.
+size changes.  Each slot is one curve, spring or easing.  No geometry is
+shared with other panes, so each child frame runs its own clock freely.
+Window layout is a different event: one spring, and the pictures stay opaque.
 
 `open' and `close' are on when the master is on, but
 `neomacs-child-frame-animations-enabled' ships nil, so all four slots are
 dormant by default.  A popup fading in costs nothing beyond drawing the popup across
 its own animation, and a dismissed popup's ground was always the parent frame
-showing through — a deleted *window*'s fade shows the window that replaces it
-half-transparent underneath, but a popup has no successor.
+showing through.  A deleted window is uncovered by its neighbour rather than
+faded, and a popup has no such neighbour.
 
 `movement' and `resize' ship off, deliberately.  Both animate toward where
 Emacs says the popup *will* be while it is not there yet, and a tooltip whose
@@ -382,9 +357,9 @@ does it."
 (defcustom neomacs-window-animations-enabled t
   "Whether window-layout animations run.
 
-When t, the default, the four slots run at their own defaults: open,
-resize and movement on, close off.  When nil, a layout change is instant
-and the offscreen texture ring is not kept.
+When t, the default, a layout change moves the window boxes on one spring.
+The pictures stay opaque and are clipped by the moving edges.  When nil, a
+layout change is instant and the offscreen texture ring is not kept.
 
 `neomacs-window-animations-mode' toggles this.  `setq' stores the value but
 does not push it to the renderer.  Use the mode command, `setopt', or
@@ -393,8 +368,7 @@ Customize.
 Animating a layout change requires the frame as it was before the change, so
 while this is t every frame is composed through an offscreen ring — two
 full-frame textures and one extra blit per frame, whether or not anything is
-moving.  Turning one slot off does not reclaim that ring, because the other
-slots still need the previous picture."
+moving."
   :type 'boolean
   :group 'neomacs-window-animation
   :set (lambda (symbol value)
@@ -411,8 +385,8 @@ slots still need the previous picture."
 (define-minor-mode neomacs-window-animations-mode
   "Animate window layout changes.
 
-When on, the default, open, resize, and movement run.  The close slot
-stays off.  When off, layout changes are instant.
+When on, the default, the window boxes move on one spring and the pictures
+stay opaque.  When off, layout changes are instant.
 
 The boolean is `neomacs-window-animations-enabled'."
   :global t
@@ -423,20 +397,48 @@ The boolean is `neomacs-window-animations-enabled'."
                         neomacs-window-animations-enabled))
 
 (defcustom neomacs-window-animations-slowdown 1.0
-  "Multiplier on the length of every window animation.
+  "Multiplier on the length of the window-layout spring.
 
 1.0 is normal speed; 20.0 makes a third-of-a-second motion take about seven
 seconds.  Clamped to 0.05-20.0.
 
-This exists mainly so an animation can be watched.  A screenshot cannot sample
-a 337ms motion, and two of the four slots are springs with no duration to
-lengthen by hand, so before this the only way to see one was to rebuild with a
-probe."
+This exists so the spring can be watched.  It has no duration to lengthen
+by hand, and a screenshot cannot sample a motion of about a third of a
+second.  It does not change the feel: stiffness and damping do that."
   :type 'number
   :group 'neomacs-window-animation
   :set (lambda (symbol value)
          (set-default symbol value)
          (neomacs-effects--set 'window-animations :slowdown value)))
+
+(defcustom neomacs-window-animations-damping-ratio 1.0
+  "How the window-layout spring arrives.
+
+1.0 settles without bouncing.  Lower values overshoot and ring; higher
+values settle more slowly.  Clamped to 0.1-10.0 when the motion is built.
+
+`setq' stores the value but does not push it to the renderer.  Use
+`setopt' or Customize."
+  :type 'number
+  :group 'neomacs-window-animation
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (neomacs-effects--set 'window-animations :damping-ratio value)))
+
+(defcustom neomacs-window-animations-stiffness 800
+  "How hard the window-layout spring pulls.
+
+With mass fixed at 1, the angular frequency is the square root of this
+value.  800 settles in about a third of a second.  Values below 1 are
+treated as 1.
+
+`setq' stores the value but does not push it to the renderer.  Use
+`setopt' or Customize."
+  :type 'integer
+  :group 'neomacs-window-animation
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (neomacs-effects--set 'window-animations :stiffness value)))
 
 (defcustom neomacs-child-frame-animations-enabled nil
   "Whether child-frame animations run.
@@ -821,14 +823,15 @@ backgrounds.  Each is one option holding that effect's properties."
 ;;;; Keeping the options honest
 
 (defconst neomacs-effects--behavioral-effects
-  '(window-open window-close window-resize
-    window-movement window-animations cursor-blink
+  '(window-animations cursor-blink
     cursor-motion cursor-size-transition
     buffer-transition scroll-transition
     child-frame-open child-frame-close
     child-frame-movement child-frame-resize
     child-frame-animations)
-  "Behavioural effect namespaces whose options follow `neomacs-EFFECT-PROPERTY'.")
+  "Behavioural effect namespaces whose options follow `neomacs-EFFECT-PROPERTY'.
+
+Window layout is the spring on `window-animations'.  It is not four slots.")
 
 (defun neomacs-effects--value-equal (a b)
   "Compare two effect property values A and B.

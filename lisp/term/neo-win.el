@@ -303,6 +303,7 @@ is lost."
 
   ;; Republish any effect options customized before the renderer existed
   ;; (only deltas from the renderer's stock snapshot are pushed).
+  ;; `window-animations' stiffness and damping travel with that sync.
   (when (fboundp 'neomacs-effects-sync)
     (neomacs-effects-sync))
 

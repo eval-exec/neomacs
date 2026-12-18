@@ -2706,85 +2706,55 @@ fn every_effect_in_the_registry_can_report_its_values() {
 }
 
 #[test]
-fn every_window_animation_slot_reaches_the_registry_as_scalars() {
+fn the_window_animation_master_reaches_the_registry_as_scalars() {
     use crate::motion_spec::MotionSpec;
 
     let config = VisualConfig::default();
-    for slot in [
-        "window-open",
-        "window-close",
-        "window-resize",
-        "window-movement",
-    ] {
-        // Sorted, not in declaration order: the registry walks a serde JSON
-        // map, which orders its keys. Which properties exist is the contract;
-        // the order they arrive in is not.
-        let mut values: Vec<String> = config
-            .effect_values(slot)
-            .unwrap_or_else(|_| panic!("{slot} is a registry effect"))
-            .into_iter()
-            .map(|(property, _)| property)
-            .collect();
-        values.sort();
-        assert_eq!(
-            values,
-            vec![
-                "bezier-x1",
-                "bezier-x2",
-                "bezier-y1",
-                "bezier-y2",
-                "damping-ratio",
-                "duration",
-                "easing",
-                "enabled",
-                "kind",
-                "stiffness"
-            ],
-            "{slot} carries every scalar whichever kind it is"
-        );
-    }
-
-    let mut globals: Vec<String> = config
+    // Sorted, not in declaration order: the registry walks a serde JSON
+    // map, which orders its keys. Which properties exist is the contract;
+    // the order they arrive in is not.
+    let mut values: Vec<String> = config
         .effect_values("window-animations")
         .expect("window-animations is a registry effect")
         .into_iter()
         .map(|(property, _)| property)
         .collect();
-    globals.sort();
-    assert_eq!(globals, vec!["enabled", "slowdown"]);
+    values.sort();
+    assert_eq!(
+        values,
+        vec!["damping-ratio", "enabled", "slowdown", "stiffness"]
+    );
 
-    // Every slot carries all six properties whichever `kind` it is, and that is
-    // the registry's requirement rather than a modelling choice: a property key
-    // is validated against the value already stored, so a shape holding only
-    // the active variant's fields would make switching kind unreachable.
     let sprung = config
-        .apply_effects(&[
-            // Pin the master on so the slot's curve is observable. This test
-            // is about the slot's registry shape, not the product default.
-            EffectOperation::set("window-animations", [("enabled", EffectValue::Bool(true))]),
-            EffectOperation::set(
-                "window-open",
-                [
-                    ("kind", EffectValue::Symbol("spring".into())),
-                    ("stiffness", EffectValue::Number(1000.0)),
-                ],
-            ),
-        ])
-        .expect("an easing slot accepts spring properties");
+        .apply_effects(&[EffectOperation::set(
+            "window-animations",
+            [
+                ("stiffness", EffectValue::Number(1000.0)),
+                ("damping-ratio", EffectValue::Number(1.0)),
+            ],
+        )])
+        .expect("window-animations accepts stiffness and damping");
     assert!(matches!(
-        sprung.window_open.motion(sprung.window_animations),
+        sprung.window_animations.motion(),
         MotionSpec::Spring(_)
     ));
-    // And the registry still answers about it. This is the case that would
-    // break if a slot stored a `MotionSpec` directly: every variant but
-    // `Instant` serializes to an object, which the registry cannot represent,
-    // so `neomacs-effect-get` would fail for the slot — and
-    // `neomacs-effects-apply`, which walks every effect, with it.
-    assert!(sprung.effect_values("window-open").is_ok());
+    // The registry still answers. A `MotionSpec` stored directly would
+    // serialize to an object, which the registry cannot represent, and
+    // `neomacs-effect-get` would fail for the master.
+    assert!(sprung.effect_values("window-animations").is_ok());
+
+    let unknown = VisualConfig::default().apply_effects(&[EffectOperation::set(
+        "window-open",
+        [("enabled", EffectValue::Bool(true))],
+    )]);
+    assert!(
+        unknown.is_err(),
+        "window-open is not a layout effect; the picture rule is not a toggle"
+    );
 }
 
 #[test]
-fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
+fn a_disabled_window_animation_master_resolves_to_instant() {
     use crate::motion_spec::MotionSpec;
 
     let off = VisualConfig::default()
@@ -2793,21 +2763,7 @@ fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
             [("enabled", EffectValue::Bool(false))],
         )])
         .expect("window-animations accepts its own properties");
-    assert_eq!(
-        off.window_resize.motion(off.window_animations),
-        MotionSpec::Instant
-    );
-
-    let instant = VisualConfig::default()
-        .apply_effects(&[EffectOperation::set(
-            "window-open",
-            [("duration", EffectValue::Number(0.0))],
-        )])
-        .expect("window-open accepts a zero duration");
-    assert_eq!(
-        instant.window_open.motion(instant.window_animations),
-        MotionSpec::Instant
-    );
+    assert_eq!(off.window_animations.motion(), MotionSpec::Instant);
 }
 
 #[test]
@@ -2855,29 +2811,11 @@ fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
     );
 
     // The flags above are only the control plane; assert the motion the
-    // renderer actually receives. Open, resize, and movement run. Close
-    // stays off. The four child-frame slots stay instant because their
-    // master ships disabled.
-    for (label, motion) in [
-        (
-            "window-open",
-            config.window_open.motion(config.window_animations),
-        ),
-        (
-            "window-resize",
-            config.window_resize.motion(config.window_animations),
-        ),
-        (
-            "window-movement",
-            config.window_movement.motion(config.window_animations),
-        ),
-    ] {
-        assert_ne!(motion, MotionSpec::Instant, "{label} ships animated");
-    }
-    assert_eq!(
-        config.window_close.motion(config.window_animations),
-        MotionSpec::Instant,
-        "window-close stays off"
+    // renderer actually receives. Layout is one spring. The four child-frame
+    // slots stay instant because their master ships disabled.
+    assert!(
+        matches!(config.window_animations.motion(), MotionSpec::Spring(_)),
+        "window layout ships as one spring"
     );
     for (label, motion) in [
         (
@@ -2952,10 +2890,7 @@ fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request()
     assert_eq!(plain.effects.mode_line_separator.style, 0);
     assert_eq!(plain.effects.scroll_bar.width, 9);
     assert_eq!(plain.cursor_blink, blink);
-    assert_eq!(
-        plain.window_resize.motion(plain.window_animations),
-        MotionSpec::Instant
-    );
+    assert_eq!(plain.window_animations.motion(), MotionSpec::Instant);
     assert_eq!(
         plain.child_frame_open.motion(plain.child_frame_animations),
         MotionSpec::Instant
@@ -3042,10 +2977,6 @@ fn every_effect_publishes_a_schema_for_every_property_it_accepts() {
         // way but through `effect_schema!` because their defaults differ per
         // instance. These are the ones a user actually tunes, so a drift here
         // matters more than in the gallery.
-        (
-            "window-resize",
-            crate::window_animation::WindowAnimation::PROPERTIES,
-        ),
         (
             "window-animations",
             crate::window_animation::WindowAnimationsConfig::PROPERTIES,

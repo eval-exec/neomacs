@@ -6,7 +6,8 @@ effects to declare a lower cadence; cursor color cycling defaults to 24 Hz when 
 Everything is configurable from Elisp — see [Configuration](#configuration).
 
 By default cursor motion, cursor blink, the cursor color cycle, window layout
-animation, and buffer switches animate.  The window close slot stays off.
+animation, and buffer switches animate.  A layout change is one spring: the
+boxes move, and the pictures stay clipped and opaque.
 Child-frame animations, scroll transitions, cursor-size transitions, and the
 decorative gallery start off.
 
@@ -114,16 +115,18 @@ is no group named `neomacs-effects`.  The groups under it are
 `neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
 `neomacs-transitions`, and `neomacs-effects-gallery`.
 
-Setting `neomacs-window-animations-enabled` to nil also drops the offscreen
-texture ring (two full-frame textures and one extra blit per frame).
-Clearing one slot's enabled flag does not, because the other slots still
-need the previous picture.  `neomacs-child-frame-animations-enabled` is the
-same kind of switch for popups.  `neomacs-window-animations-mode` and
-`neomacs-child-frame-animations-mode` toggle those options.
+Setting `neomacs-window-animations-enabled` to nil makes layout changes
+instant and drops the offscreen texture ring (two full-frame textures and
+one extra blit per frame).  `neomacs-child-frame-animations-enabled` is the
+same kind of switch for popups, and it ships nil.  `neomacs-window-animations-mode`
+and `neomacs-child-frame-animations-mode` toggle those options.
 
-`neomacs-window-animations-slowdown` and
-`neomacs-child-frame-animations-slowdown` multiply every animation in that
-family.  `1.0` is normal speed.  The renderer clamps the value to 0.05–20.
+`neomacs-window-animations-stiffness` (default 800) and
+`neomacs-window-animations-damping-ratio` (default 1.0, critically damped)
+are the layout spring.  `neomacs-window-animations-slowdown` and
+`neomacs-child-frame-animations-slowdown` multiply the length of that
+family so it can be watched.  `1.0` is normal speed.  The renderer clamps
+the multiplier to 0.05–20.  Slowdown is not a fourth feel control.
 
 Cursor blink follows `blink-cursor-mode`.  `(blink-cursor-mode -1)` turns it
 off.  `neomacs-cursor-blink-enabled` overrides that mirror until
@@ -138,12 +141,14 @@ does not signal.
 ;; On by default. Off disallows them without forgetting the options below.
 (neomacs-visual-effects-mode -1)
 
-;; Window animations ship on.  Open, resize, and movement run; close stays
-;; off.  `neomacs-window-animations-mode' is the same switch.  Nil makes the
-;; layout instant and drops the offscreen texture ring.
-(setopt neomacs-window-animations-enabled t)
+;; Window animations ship on.  One spring moves the boxes; the pictures stay
+;; opaque.  `neomacs-window-animations-mode' is the same switch.  Nil makes
+;; the layout instant and drops the offscreen texture ring.
+(setopt neomacs-window-animations-enabled t
+        neomacs-window-animations-stiffness 800
+        neomacs-window-animations-damping-ratio 1.0)
 
-;; Child-frame (popup) animations are off by default too.
+;; Child-frame (popup) animations ship off.  This opts in.
 ;; `neomacs-child-frame-animations-mode' is the same switch.
 (setopt neomacs-child-frame-animations-enabled t)
 

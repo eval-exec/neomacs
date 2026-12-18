@@ -169,15 +169,14 @@ fn the_base_is_the_destination_and_the_motion_rides_on_top_of_it() {
     // the frame is complete wherever no pane is currently drawn.
     //
     // What makes the motion visible is the `Previous` group over it: the
-    // picture from *before* the change, at `1.0 - content_mix`, opaque on the
-    // first frame and fading to reveal the new layout underneath. That group
-    // is the entire animation, which is why it draws last.
+    // picture from before the change, fitted onto the current rect and drawn
+    // last so it covers the settled mode line. A layout change sets that
+    // weight to 1.
     //
-    // The trap this guards is subtle enough to have been shipped once: basing
-    // the quad on `previous` instead makes the base and the fading group the
-    // same picture, so there is nothing to fade *to* and the frame is static
-    // again — the symptom is identical to having no animation at all, while
-    // every placement in the model interpolates perfectly.
+    // The trap this guards is basing the quad on `previous` instead. The base
+    // and the old picture are then the same texture, the gap a growing pane
+    // opens has nothing new to show, and the frame looks static while every
+    // placement in the model still moves.
     let source = include_str!("../../layout_pass.rs");
     assert!(
         !source.contains("let base_from_previous"),
@@ -217,9 +216,9 @@ fn a_departing_pane_reads_from_the_previous_composition() {
 fn a_departing_pane_is_drawn_over_the_panes_that_replace_it() {
     // A bind group cannot change within a draw call, so the two sources are two
     // draws and their order is fixed by construction. A departing pane rides in
-    // the previous-sourced group, which draws last — so a window being deleted
-    // fades out *over* whatever grows to fill its place, rather than being
-    // covered by it on the first frame and never seen.
+    // the previous-sourced group, which draws last — so a deleted window's
+    // old picture stays over whatever grows into its place until that
+    // neighbour claims the ground, rather than vanishing on the first frame.
     let source = include_str!("../../layout_pass.rs");
     let destination_draw = source
         .find("pass.draw(0..6, 0..1);")

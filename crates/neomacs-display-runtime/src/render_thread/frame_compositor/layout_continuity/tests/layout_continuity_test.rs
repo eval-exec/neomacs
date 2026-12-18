@@ -17,10 +17,9 @@ fn now() -> EventTime {
     neomacs_display_protocol::frame_time::observe_platform_now()
 }
 
-/// Pane motion is off by default (`PaneMotionConfig::default().enabled` is
-/// false) and forced to `Instant` outside full quality, and `try_new` builds no
-/// morph for `Instant`. Every test here therefore enables it explicitly, or it
-/// would observe "no morph" for a reason that has nothing to do with the origin.
+/// These tests pass an explicit tween. `try_new` builds no morph for
+/// `Instant`, so a test that forgot the spec would observe "no morph" for a
+/// reason that has nothing to do with the origin.
 fn tween() -> WindowAnimationSpecs {
     let spec = MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::new(Duration::from_millis(100)).expect("a positive duration"),

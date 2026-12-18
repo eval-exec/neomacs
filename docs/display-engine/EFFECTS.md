@@ -28,6 +28,8 @@ are already on and are tuned in place:
 
 ```elisp
 (setopt neomacs-window-animations-enabled t
+        neomacs-window-animations-stiffness 800
+        neomacs-window-animations-damping-ratio 1.0
         neomacs-child-frame-animations-enabled t
         neomacs-cursor-size-transition-enabled t
         neomacs-buffer-transition-enabled t
@@ -67,17 +69,19 @@ sampled values to 0.05–20.
 ## Defaults
 
 Cursor motion, cursor blink, the cursor color cycle, window layout
-animation, and buffer switches animate by default.  The window close slot
-stays off.  Child-frame animations, scroll transitions, cursor-size
-transitions, and the decorative gallery start off.  Cursor blink
-follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
-`neomacs-cursor-blink-enabled` directly overrides that mirror until
-`blink-cursor-mode` or `blink-cursor-interval` next changes.
+animation, and buffer switches animate by default.  A layout change is one
+spring (`neomacs-window-animations-stiffness` 800,
+`neomacs-window-animations-damping-ratio` 1.0): the boxes move, and the
+pictures stay clipped and opaque.  Child-frame animations, scroll
+transitions, cursor-size transitions, and the decorative gallery start off.
+Cursor blink follows GNU's `blink-cursor-mode` rather than an effect
+default.  Setting `neomacs-cursor-blink-enabled` directly overrides that
+mirror until `blink-cursor-mode` or `blink-cursor-interval` next changes.
 `(blink-cursor-mode -1)` turns blinking off.  Setting
 `neomacs-window-animations-enabled` to nil also frees the offscreen texture
-ring; clearing one window slot does not.  `neomacs-window-animations-mode`
-toggles that option, and `neomacs-child-frame-animations-mode` does the same
-for popups.
+ring.  `neomacs-window-animations-mode` toggles that option, and
+`neomacs-child-frame-animations-mode` does the same for popups.
+`neomacs-window-animations-slowdown` only stretches the same spring.
 
 `neomacs-visual-effects-mode` is a global minor mode and defaults to on.
 Turn it off and no Neomacs-only animation or decorative effect is allowed,

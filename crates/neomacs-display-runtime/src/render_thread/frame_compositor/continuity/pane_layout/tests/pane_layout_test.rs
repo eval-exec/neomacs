@@ -116,9 +116,9 @@ fn departing(sample: &LayoutSample, id: i64) -> PanePlacement {
 
 /// The destination-sourced placement of `window` in `sample`.
 ///
-/// A resizing pane also contributes a fading ghost of its old wrapping; that
-/// one is a picture on its way out rather than "where the pane is", so it is
-/// `all_placed` that sees it.
+/// A resizing pane also contributes the old picture, fitted onto its current
+/// rect. That one is what is drawn; this helper is the underlayer a click
+/// resolves against, so `all_placed` is what sees the visible picture.
 fn placed(sample: &LayoutSample, id: i64) -> PanePlacement {
     *sample
         .panes
@@ -490,17 +490,12 @@ fn a_narrowing_panes_right_edge_chrome_travels_with_the_divider() {
 }
 
 #[test]
-fn a_pane_that_only_shrinks_vertically_still_gets_an_outgoing_picture() {
-    // `C-x 2`: the top window keeps its width and loses half its height. No
-    // line rewraps, so the gate that asks only about width said there was
-    // nothing to fade — and the destination was drawn opaque from the first
-    // frame, mode line already sitting at the middle of the frame.
-    //
-    // Wrapping is not the only thing that changes when a pane shrinks. A
-    // window's rect ends in a mode line, and a height change moves it; a
-    // header line, fringes and margins move with the edges too. The outgoing
-    // picture is what covers them until the pane arrives, and it is needed on
-    // whichever axis gives ground.
+fn a_vertical_split_keeps_the_old_mode_line_on_the_moving_edge() {
+    // `C-x 2`. The first frame is still one window: the new window's gap has
+    // no area, and the old picture covers the whole frame, so no mode line
+    // is parked at the settled middle. As the top window shrinks, its old
+    // picture stays opaque on the current rect, which still reaches past the
+    // settled edge. The new window's bottom stays on the floor.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [
@@ -508,27 +503,153 @@ fn a_pane_that_only_shrinks_vertically_still_gets_an_outgoing_picture() {
         window(2, rect(0.0, 300.0, 800.0, 300.0)),
     ];
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
-    let sample = morph.sample(frame_at(origin, 20), grid());
 
-    let ghost = sample
+    let start = morph.sample(frame_at(origin, 0), grid());
+    assert!(
+        start.panes.iter().all(|pane| pane.window != live(2)),
+        "the new window is not drawn until the gap has area"
+    );
+    let start_cover = start
         .panes
         .iter()
-        .filter(|p| p.window == live(1))
-        .filter(|p| p.source == neomacs_renderer_wgpu::PaneSource::Previous)
-        // The vacated strip starts below what the pane keeps; the outgoing
-        // picture covers the part it keeps.
-        .find(|p| p.bounds.y < 300.0)
-        .expect("a vertically shrinking pane still has an outgoing picture");
+        .filter(|pane| {
+            pane.window == live(1) && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+        })
+        .map(|pane| pane.bounds.y + pane.bounds.height)
+        .fold(0.0, f32::max);
     assert!(
-        ghost.opacity > 0.5,
-        "early in the motion the old picture should still be covering the new \
-         mode line, not at {} opacity",
-        ghost.opacity
+        (start_cover - 600.0).abs() < 1.0,
+        "the first frame is still the full old window, not a top half: {start_cover}"
+    );
+
+    let sample = morph.sample(frame_at(origin, 20), grid());
+    assert!(
+        sample
+            .panes
+            .iter()
+            .all(|pane| (pane.opacity - 1.0).abs() < 1e-6),
+        "neither picture fades"
+    );
+    let cover = sample
+        .panes
+        .iter()
+        .filter(|pane| {
+            pane.window == live(1) && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+        })
+        .map(|pane| pane.bounds.y + pane.bounds.height)
+        .fold(0.0, f32::max);
+    // Progress 0.2 of 600→300 is height 540, past the settled mode line at 300.
+    assert!(
+        cover > 300.0 + 1.0,
+        "the old picture must still cover past the settled middle, not stop at {cover}"
+    );
+    let entering = placed(&sample, 2);
+    assert!(
+        (entering.bounds.y + entering.bounds.height - 600.0).abs() < 1.0,
+        "the new window's bottom stays on the floor, not at {}",
+        entering.bounds.y + entering.bounds.height
     );
     assert!(
-        (ghost.bounds.height - 300.0).abs() < 1.0,
-        "the outgoing picture should cover the area the pane keeps, not {:?}",
-        ghost.bounds
+        entering.bounds.height < 300.0,
+        "the new window is the gap, not the finished half: {:?}",
+        entering.bounds
+    );
+}
+
+fn at_progress(progress: f32) -> RoleSamples {
+    let sample = MotionSample {
+        progress,
+        content_mix: neomacs_display_protocol::motion_spec::UnitInterval::clamp(progress),
+        rate: 0.0,
+        finished: progress >= 1.0,
+    };
+    RoleSamples {
+        geometry: sample,
+        open: sample,
+        close: None,
+    }
+}
+
+#[test]
+fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
+    // The mode line is the bottom border. On the first sample it is still on
+    // the floor of the one window that exists. Partway through, the old one
+    // rides the rising edge and the new one stays on the floor. Neither is
+    // drawn at the settled middle while the box is still tall.
+    let insets = ChromeInsets::for_test(0.0, 20.0, 0.0, 0.0);
+    let shrinking = PaneChange::Persisted {
+        window: live(1),
+        from: rect(0.0, 0.0, 800.0, 600.0),
+        to: rect(0.0, 0.0, 800.0, 300.0),
+        insets,
+    };
+    let entering = PaneChange::Entered {
+        window: live(2),
+        to: rect(0.0, 300.0, 800.0, 300.0),
+        insets,
+    };
+
+    let mut first = Vec::new();
+    place(shrinking, at_progress(0.0), &[], &[], &mut first);
+    let cover = first
+        .iter()
+        .filter(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
+        .map(|pane| pane.bounds.y + pane.bounds.height)
+        .fold(0.0, f32::max);
+    assert!(
+        (cover - 600.0).abs() < 1.0,
+        "frame one still fills the window"
+    );
+    assert!(
+        first
+            .iter()
+            .filter(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
+            .all(|pane| pane.bounds.y + pane.bounds.height > 300.0 || pane.bounds.y >= 300.0),
+        "no old-picture band ends on the settled middle"
+    );
+    let mut born = Vec::new();
+    let full_gap = VacatedStrip {
+        bounds: rect(0.0, 300.0, 800.0, 300.0),
+        axis: StripAxis::Vertical,
+    };
+    place(entering, at_progress(0.0), &[], &[full_gap], &mut born);
+    assert!(born.is_empty(), "a zero-height gap draws nothing");
+
+    // Progress 0.2: the top window is 540px tall, so its mode line is at 520,
+    // not at 280 where it will settle. The gap is the bottom 60px.
+    let mut moving = Vec::new();
+    place(shrinking, at_progress(0.2), &[], &[], &mut moving);
+    let mode_line = moving
+        .iter()
+        .filter(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
+        .find(|pane| (pane.bounds.height - 20.0).abs() < 0.5)
+        .expect("the old mode line is its own patch");
+    assert!(
+        (mode_line.bounds.y - 520.0).abs() < 1.0,
+        "rode to {}",
+        mode_line.bounds.y
+    );
+    assert_eq!(mode_line.opacity, 1.0);
+
+    let strip = VacatedStrip {
+        bounds: rect(0.0, 300.0, 800.0, 240.0),
+        axis: StripAxis::Vertical,
+    };
+    let mut gap = Vec::new();
+    place(entering, at_progress(0.2), &[], &[strip], &mut gap);
+    let new_mode_line = gap
+        .iter()
+        .find(|pane| (pane.bounds.height - 20.0).abs() < 0.5)
+        .expect("the new mode line is its own patch");
+    assert!(
+        (new_mode_line.bounds.y - 580.0).abs() < 1.0,
+        "the new mode line stays on the floor, not at {}",
+        new_mode_line.bounds.y
+    );
+    assert_eq!(new_mode_line.opacity, 1.0);
+    assert!(
+        gap.iter()
+            .all(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Destination)
     );
 }
 
@@ -575,41 +696,39 @@ fn every_placement_lands_on_a_device_pixel_without_opening_the_seam() {
                 }
             }
 
-            // The seam: the shrinking pane's travelling right edge and the
-            // entering pane's left edge are one number, and snapping must not
-            // separate them.
+            // The seam is the shrinking pane's current right edge and the
+            // entering pane's left edge. The old picture covers that whole
+            // current rect; snapping must not open a gap between them.
             let shrinking = placed(&sample, 1);
             let entering = placed(&sample, 2);
-            let strip = sample
-                .panes
-                .iter()
-                .filter(|p| p.source == neomacs_renderer_wgpu::PaneSource::Previous)
-                .find(|p| p.bounds.x > 0.0)
-                .expect("a shrinking pane leaves a strip");
             assert_eq!(
-                strip.bounds.x + strip.bounds.width,
+                shrinking.bounds.x + shrinking.bounds.width,
                 entering.bounds.x,
                 "seam opened at {ms}ms, scale {scale}"
             );
-            assert_eq!(
-                shrinking.painted.x + shrinking.painted.width,
-                strip.bounds.x,
-                "pane and strip separated at {ms}ms, scale {scale}"
+            let cover_right = sample
+                .panes
+                .iter()
+                .filter(|pane| {
+                    pane.window == live(1)
+                        && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+                })
+                .map(|pane| pane.bounds.x + pane.bounds.width)
+                .fold(0.0, f32::max);
+            assert!(
+                (cover_right - entering.bounds.x).abs() < 1e-3,
+                "the old picture stopped short of the seam at {ms}ms, scale {scale}"
             );
         }
     }
 }
 
 #[test]
-fn an_entering_pane_arrives_on_the_divider_it_was_carved_from() {
-    // A window created by a split is carved out of its neighbour, so it has
-    // somewhere to come from after all: the ground that neighbour is giving up.
-    // Its leading edge rides the vacated strip's edge, which is the divider.
-    //
-    // Placed at its destination instead -- which is what "it has nowhere to
-    // come from" used to mean here -- the pane is merely uncovered in place.
-    // Nothing about it moves, so a split reads as "the new buffer was already
-    // there" rather than as a window arriving.
+fn an_entering_pane_grows_in_the_gap_the_divider_opens() {
+    // `C-x 3`. The new window is the gap: its left edge is the divider, its
+    // right edge stays on the frame, and its width grows from nothing. A
+    // full-size rect sliding in would show the finished window before the
+    // divider had moved.
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
@@ -618,41 +737,37 @@ fn an_entering_pane_arrives_on_the_divider_it_was_carved_from() {
     let origin = origin();
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
-    // Window 1 spans 800 - 400t, so the divider is at 800 at the start and 400
-    // at rest; the entering pane's left edge tracks it exactly.
-    for (ms, edge) in [(0, 800.0), (50, 600.0), (100, 400.0)] {
+    let start = morph.sample(frame_at(origin, 0), grid());
+    assert!(
+        start.panes.iter().all(|pane| pane.window != live(2)),
+        "at the first instant the gap has no area"
+    );
+
+    // Window 1 spans 800 - 400t. At 50ms the divider is at 600 and the new
+    // window is 200px wide, flush with the frame's right edge.
+    for (ms, left, width) in [(50, 600.0, 200.0), (100, 400.0, 400.0)] {
         let sample = morph.sample(frame_at(origin, ms), grid());
         let entering = placed(&sample, 2);
         assert!(
-            (entering.bounds.x - edge).abs() < 1.0,
-            "at {ms}ms the entering pane was at {} rather than on the divider at {edge}",
+            (entering.bounds.x - left).abs() < 1.0,
+            "at {ms}ms the entering pane was at {} rather than on the divider at {left}",
             entering.bounds.x
         );
-        // Its size never changes -- only a constant-size pane may carry its
-        // content, and that is what lets it slide rather than be revealed.
-        assert!((entering.bounds.width - 400.0).abs() < 1e-3);
-        assert_eq!(entering.content_origin, (400.0, 0.0));
+        assert!((entering.bounds.width - width).abs() < 1.0);
+        assert!(
+            (entering.bounds.x + entering.bounds.width - 800.0).abs() < 1.0,
+            "the stable edge left the frame's right side"
+        );
+        assert_eq!(entering.opacity, 1.0);
     }
 
-    // And it rides the GEOMETRY motion, not its own: two clocks either side of
-    // a moving seam is exactly what tears one. At 50ms the shrinking pane's
-    // right edge and the entering pane's left edge must be the same number.
     let sample = morph.sample(frame_at(origin, 50), grid());
     let shrinking = placed(&sample, 1);
     let entering = placed(&sample, 2);
-    let strip = sample
-        .panes
-        .iter()
-        .filter(|p| p.source == neomacs_renderer_wgpu::PaneSource::Previous)
-        .find(|p| p.bounds.x > 0.0)
-        .expect("the shrinking pane leaves a strip");
     assert!(
-        (strip.bounds.x + strip.bounds.width - entering.bounds.x).abs() < 1e-3,
-        "the entering pane separated from the divider: strip ends at {}, pane starts at {}",
-        strip.bounds.x + strip.bounds.width,
-        entering.bounds.x
+        (shrinking.bounds.x + shrinking.bounds.width - entering.bounds.x).abs() < 1e-3,
+        "two clocks tore the seam"
     );
-    assert!((shrinking.painted.x + shrinking.painted.width - strip.bounds.x).abs() < 1e-3);
 }
 
 // =======================================================================
@@ -717,10 +832,9 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
         &[],
         &mut grew,
     );
-    // Its reflow ghost is legitimate -- the pane's width IS changing, so its
-    // old wrapping crossfades over the area it keeps. What must not exist is
-    // old picture drawn PAST the destination, which is what a vacated strip is
-    // and what a growing pane never earns.
+    // The old picture is fitted onto the current rect. What must not exist is
+    // old picture drawn past the destination: a growing pane never earns a
+    // vacated strip.
     for placement in &grew {
         if placement.source != neomacs_renderer_wgpu::PaneSource::Previous {
             continue;
@@ -765,16 +879,15 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
 
 #[test]
 fn a_click_on_the_area_a_pane_has_not_given_up_does_not_resolve_off_the_frame() {
-    // The pane draws only what it owns: `layout_pass` clamps its quad to
-    // its own rect, so a shrinking pane paints its destination content at
-    // its destination size and the vacated strip beside it shows the old
-    // picture. The projection was built from the *unclamped* rect, so it
-    // claimed the strip too -- and translated a click there by the pane's
-    // whole travel, off the end of the frame.
+    // The visible picture over the ground not yet given up is the old one,
+    // and a click there does not name a place in the destination. The
+    // projection is built from the destination underlayer only. Including
+    // the old picture would translate a click by the pane's whole travel
+    // and land it off the frame.
     //
-    // 800x600 at x=0 becoming 400x600 at x=400: a pane that shrinks *and*
-    // moves, which is the only shape that separates the two rects. Halfway,
-    // the pane draws [200, 600) and the strip covers [600, 800).
+    // 800x600 at x=0 becoming 400x600 at x=400. Halfway the box is
+    // [200, 800). The destination underlayer paints [200, 600); a click at
+    // 700 is over the old picture and maps by identity.
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [window(1, rect(400.0, 0.0, 400.0, 600.0))];
     let origin = origin();
@@ -889,10 +1002,9 @@ fn a_split_installs_a_morph_that_settles_and_is_dropped() {
             grid(),
         )
         .blits;
-    // Four, not two: window 1 narrows from 800 to 400, so alongside the two
-    // destination panes it contributes its old wrapping (crossfading) and the
-    // area it has not yet vacated (held opaque).
-    assert_eq!(blits.len(), 4);
+    // Three: the old picture fitted onto window 1's current rect, window 1's
+    // destination underlayer, and window 2 sized to the gap. No crossfade band.
+    assert_eq!(blits.len(), 3);
     assert!(render.compositor.layout.wants_frames(), "still travelling");
 
     // The last frame still draws the panes — at their destination — and only
@@ -1226,8 +1338,7 @@ fn resize_wins_a_mixed_morph_because_the_panes_have_to_share_one_curve() {
     // progress and adjacent panes tile, so two panes on two clocks would
     // disagree about where their shared edge is. In an edge-to-edge tiling the
     // mixed morph is the common case -- moving one pane's edge resizes its
-    // neighbour -- and resize is the change the vacated strip and the reflow
-    // crossfade are built for.
+    // neighbour -- and resize is the clock the vacated strip follows.
     let origin = origin();
     let before = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
@@ -1266,9 +1377,10 @@ fn resize_wins_a_mixed_morph_because_the_panes_have_to_share_one_curve() {
 }
 
 #[test]
-fn an_entering_pane_fades_on_its_own_curve_and_holds_the_morph_open() {
-    // Opacity may be per-role precisely because it cannot move a seam: an
-    // entering pane is placed at its destination unconditionally.
+fn an_entering_pane_stays_opaque_and_the_morph_ends_with_the_boxes() {
+    // The open curve is not started. A 200ms fade must not hold the morph
+    // open after the 100ms geometry clock has arrived, and the new window
+    // does not fade in while its rect grows.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [
@@ -1278,32 +1390,28 @@ fn an_entering_pane_fades_on_its_own_curve_and_holds_the_morph_open() {
     let morph = PaneLayoutMorph::try_new(&before, &after, distinguishable_roles(), origin)
         .expect("a morph");
 
-    // 100ms in: geometry (100ms resize) has arrived, the 200ms open curve is
-    // halfway. Reading the geometry curve here would report a fully opaque pane.
-    let sample = morph.sample(frame_at(origin, 100), grid());
-    let entering = placed(&sample, 2);
+    let early = placed(&morph.sample(frame_at(origin, 10), grid()), 2);
+    let late = placed(&morph.sample(frame_at(origin, 90), grid()), 2);
+    assert_eq!(early.opacity, 1.0);
+    assert_eq!(late.opacity, 1.0);
     assert!(
-        (entering.opacity - 0.5).abs() < 1e-2,
-        "an entering pane read the wrong curve: opacity {}",
-        entering.opacity
+        late.bounds.width > early.bounds.width,
+        "the new window grows in the gap: {} then {}",
+        early.bounds.width,
+        late.bounds.width
     );
 
-    // And the morph is not over while that fade is still running, or it would
-    // be cut off partway.
+    let arrived = morph.sample(frame_at(origin, 100), grid());
     assert!(
-        !sample.motion.finished(),
-        "the morph ended while the open fade was still running"
-    );
-    assert!(
-        morph
-            .sample(frame_at(origin, 200), grid())
-            .motion
-            .finished()
+        arrived.motion.finished(),
+        "the open curve held the morph open after the boxes arrived"
     );
 }
 
 #[test]
-fn the_close_slot_decides_whether_a_departing_pane_fades_at_all() {
+fn a_departing_pane_stays_opaque_even_when_close_is_a_tween() {
+    // Close is not a layout picture. A tween in that spec must not fade the
+    // deleted window: it stays solid and shrinks as the survivor claims ground.
     let origin = origin();
     let before = [
         window(1, rect(0.0, 0.0, 400.0, 600.0)),
@@ -1311,24 +1419,16 @@ fn the_close_slot_decides_whether_a_departing_pane_fades_at_all() {
     ];
     let after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
 
-    // Disabled -- the shipped default. The departing pane holds the ground it
-    // has not given up at full opacity and is uncovered by the pane growing
-    // across it. Sampling a disabled slot as "arrived" would instead read as
-    // opacity zero and delete the window instantly, which is the jump the
-    // morph exists to remove.
-    let mut specs = linear_100ms();
-    specs.close = MotionSpec::Instant;
-    let morph = PaneLayoutMorph::try_new(&before, &after, specs, origin).expect("a morph");
-    let leaving = departing(&morph.sample(frame_at(origin, 50), grid()), 2);
-    assert_eq!(leaving.opacity, 1.0, "a disabled close must not fade");
-
-    // Enabled -- it fades on its own curve, independent of the geometry.
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
-    let early = departing(&morph.sample(frame_at(origin, 10), grid()), 2).opacity;
-    let late = departing(&morph.sample(frame_at(origin, 90), grid()), 2).opacity;
+    let early = departing(&morph.sample(frame_at(origin, 10), grid()), 2);
+    let late = departing(&morph.sample(frame_at(origin, 90), grid()), 2);
+    assert_eq!(early.opacity, 1.0);
+    assert_eq!(late.opacity, 1.0);
     assert!(
-        early > late && early < 1.0 && late > 0.0,
-        "an enabled close fades out: {early} then {late}"
+        late.bounds.width < early.bounds.width,
+        "uncovered rather than faded: {} then {}",
+        early.bounds.width,
+        late.bounds.width
     );
 }
 
@@ -1370,10 +1470,9 @@ fn deleting_a_window_leaves_the_old_picture_standing_where_the_survivor_has_not_
 }
 
 #[test]
-fn an_entering_pane_fades_in_and_a_leaving_one_is_uncovered_rather_than_faded() {
-    // An entering pane fades: appearing at full opacity is indistinguishable
-    // from the frame simply being redrawn, which is the jump the morph exists
-    // to remove.
+fn an_entering_pane_grows_and_a_leaving_one_is_uncovered() {
+    // Both pictures stay opaque. The new window grows in the gap. The deleted
+    // window shrinks as its replacement claims ground.
     let origin = origin();
     let split_before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let split_after = [
@@ -1382,21 +1481,12 @@ fn an_entering_pane_fades_in_and_a_leaving_one_is_uncovered_rather_than_faded() 
     ];
     let entering = PaneLayoutMorph::try_new(&split_before, &split_after, linear_100ms(), origin)
         .expect("a morph");
-    let early = placed(&entering.sample(frame_at(origin, 10), grid()), 2).opacity;
-    let late = placed(&entering.sample(frame_at(origin, 90), grid()), 2).opacity;
-    assert!(
-        early < late,
-        "an entering pane fades in: {early} then {late}"
-    );
+    let early = placed(&entering.sample(frame_at(origin, 10), grid()), 2);
+    let late = placed(&entering.sample(frame_at(origin, 90), grid()), 2);
+    assert_eq!(early.opacity, 1.0);
+    assert_eq!(late.opacity, 1.0);
+    assert!(late.bounds.width > early.bounds.width);
 
-    // A leaving pane does not fade. It is the old picture, and the old picture
-    // is opaque until something takes the ground it stands on -- so it shrinks
-    // as its replacement grows and is gone when that replacement arrives.
-    //
-    // Fading it looks like the same double exposure a crossfaded vacated strip
-    // produces: the deleted window and the pane replacing it both half-visible
-    // for the length of the motion, over a destination backdrop that already
-    // shows the settled layout.
     let delete_after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let leaving = PaneLayoutMorph::try_new(&split_after, &delete_after, close_disabled(), origin)
         .expect("a morph");
@@ -1406,16 +1496,17 @@ fn an_entering_pane_fades_in_and_a_leaving_one_is_uncovered_rather_than_faded() 
     assert_eq!(late.opacity, 1.0);
     assert!(
         late.bounds.width < early.bounds.width,
-        "and uncovered rather than faded: {} then {}",
+        "uncovered rather than faded: {} then {}",
         early.bounds.width,
         late.bounds.width
     );
 }
 
 #[test]
-fn a_persisted_pane_is_always_fully_opaque_and_reads_the_destination() {
-    // Only the lifecycle changes are translucent. Fading a pane that merely
-    // moved would show the frame through the text it is carrying.
+fn a_persisted_pane_stays_opaque_and_shows_its_old_picture_while_it_moves() {
+    // The destination underlayer stays opaque so a click still resolves. The
+    // picture on screen during the motion is the old one, also opaque, and
+    // it covers the current rect rather than the settled one.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
@@ -1425,6 +1516,17 @@ fn a_persisted_pane_is_always_fully_opaque_and_reads_the_destination() {
         assert_eq!(pane.opacity, 1.0);
         assert_eq!(pane.source, neomacs_renderer_wgpu::PaneSource::Destination);
     }
+    let mid = all_placed(&morph.sample(frame_at(origin, 50), grid()), 1);
+    let cover = mid
+        .iter()
+        .find(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
+        .expect("the old picture is what is drawn");
+    assert_eq!(cover.opacity, 1.0);
+    assert!(
+        (cover.bounds.width - 600.0).abs() < 1.0,
+        "the old picture covers the current rect, not the settled 400: {:?}",
+        cover.bounds
+    );
 }
 
 // =======================================================================
@@ -1443,54 +1545,44 @@ fn all_placed(sample: &LayoutSample, id: i64) -> Vec<PanePlacement> {
 
 #[test]
 fn a_pane_whose_width_changed_shows_its_old_wrapping_while_it_is_still_the_old_shape() {
-    // The destination picture holds the NEW line breaks. Drawing only that
-    // means the text rewraps on the very first frame while the geometry spends
-    // the whole motion catching up — the pane is 800px wide showing text
-    // wrapped for 400.
+    // The destination picture holds the new line breaks. Drawing only that
+    // would rewrap the text on the first frame while the box is still wide.
+    // The old picture is clipped to the current rect, opaque, and the new
+    // wrap snaps in when the motion ends. There is no crossfade.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [window(1, rect(0.0, 0.0, 400.0, 600.0))];
     let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
 
     let placements = all_placed(&morph.sample(frame_at(origin, 50), grid()), 1);
-    assert_eq!(
-        placements.len(),
-        3,
-        "the old wrapping, the area not yet vacated, and the new one"
-    );
-    assert_eq!(
-        placements[0].source,
-        neomacs_renderer_wgpu::PaneSource::Previous,
-        "the outgoing wrapping is drawn first, under the destination"
-    );
-    assert_eq!(
-        placements[2].source,
-        neomacs_renderer_wgpu::PaneSource::Destination
-    );
     assert!(
-        placements[0].opacity < 1.0 && placements[0].opacity > 0.0,
-        "mid-crossfade"
+        placements
+            .iter()
+            .all(|pane| (pane.opacity - 1.0).abs() < 1e-6),
+        "the old wrapping does not fade"
     );
-    // The crossfade covers only what the pane keeps. Beyond that it is not
-    // rewrapping, it is vacating, and that area is the strip below.
-    assert_eq!(placements[0].bounds.width, 400.0);
-
-    // The strip: the area the pane still covers but will not keep, held at
-    // full opacity. Fading it would leave the old text and the pane that
-    // replaces it both half-visible for the length of the motion, which reads
-    // as a dissolve rather than as a divider sweeping across.
-    let strip = placements[1];
-    assert_eq!(strip.source, neomacs_renderer_wgpu::PaneSource::Previous);
-    assert_eq!(strip.opacity, 1.0, "held, not faded");
-    assert_eq!(strip.bounds.x, 400.0, "starts where the pane will end");
-    assert_eq!(
-        strip.bounds.width,
-        placements[2].bounds.width - 400.0,
-        "and runs to the pane's travelling edge"
-    );
-    assert_eq!(
-        strip.content_origin.0, 400.0,
-        "showing the old picture from the columns it covered"
+    let previous: Vec<_> = placements
+        .iter()
+        .filter(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Previous)
+        .collect();
+    let destination: Vec<_> = placements
+        .iter()
+        .filter(|pane| pane.source == neomacs_renderer_wgpu::PaneSource::Destination)
+        .collect();
+    assert!(!previous.is_empty(), "the old wrapping is still on screen");
+    assert_eq!(destination.len(), 1, "one destination underlayer");
+    let left = previous
+        .iter()
+        .map(|pane| pane.bounds.x)
+        .fold(f32::MAX, f32::min);
+    let right = previous
+        .iter()
+        .map(|pane| pane.bounds.x + pane.bounds.width)
+        .fold(0.0, f32::max);
+    assert!((left - 0.0).abs() < 1e-3);
+    assert!(
+        (right - 600.0).abs() < 1.0,
+        "the old picture covers the current 600px, not the settled 400: {right}"
     );
 }
 

@@ -9,10 +9,7 @@ use crate::child_frame_animation::{
     ChildFrameAnimation, ChildFrameAnimationsConfig, default_child_frame_close,
     default_child_frame_movement, default_child_frame_open, default_child_frame_resize,
 };
-use crate::window_animation::{
-    WindowAnimation, WindowAnimationsConfig, default_window_close, default_window_movement,
-    default_window_open, default_window_resize,
-};
+use crate::window_animation::WindowAnimationsConfig;
 use crate::{
     CursorAnimStyle, EffectsConfig, TransitionAxisPreference, TransitionDirection,
     TransitionEasing, TransitionEffect,
@@ -164,21 +161,9 @@ pub struct VisualConfig {
     pub cursor_size_transition: CursorSizeTransitionConfig,
     pub buffer_transition: BufferTransitionConfig,
     pub scroll_transition: ScrollTransitionConfig,
-    /// Global controls over every window-animation slot below.
+    /// The layout spring. One clock for every box; pictures stay opaque.
     #[serde(default)]
     pub window_animations: WindowAnimationsConfig,
-    /// A window appearing: `split-window` and anything else that adds one.
-    #[serde(default = "default_window_open")]
-    pub window_open: WindowAnimation,
-    /// A window going away: `delete-window`, `delete-other-windows`.
-    #[serde(default = "default_window_close")]
-    pub window_close: WindowAnimation,
-    /// A surviving window whose *size* changes. Drives geometry.
-    #[serde(default = "default_window_resize")]
-    pub window_resize: WindowAnimation,
-    /// A surviving window that only moves. Drives geometry.
-    #[serde(default = "default_window_movement")]
-    pub window_movement: WindowAnimation,
     /// Global controls over every child-frame-animation slot below.
     #[serde(default)]
     pub child_frame_animations: ChildFrameAnimationsConfig,
@@ -202,13 +187,10 @@ pub struct VisualConfig {
     pub visual_effects: VisualEffectsConfig,
 }
 
-/// Written out rather than derived, because the four window-animation slots do
-/// not share a default: opening and closing are easings, resizing and moving
-/// are springs, and closing ships disabled. The master ships enabled, so
-/// open, resize, and movement run; close stays off until its own option is
-/// set. A `#[derive(Default)]` would give all four the same value and
-/// silently ignore the `#[serde(default = ...)]` attributes above, which
-/// only apply to deserialization.
+/// Written out rather than derived. The child-frame slots do not share a
+/// default, and a `#[derive(Default)]` would give them one value and silently
+/// ignore the `#[serde(default = ...)]` attributes above, which only apply to
+/// deserialization. Window layout is the one spring on `window_animations`.
 impl Default for VisualConfig {
     fn default() -> Self {
         Self {
@@ -219,10 +201,6 @@ impl Default for VisualConfig {
             buffer_transition: BufferTransitionConfig::default(),
             scroll_transition: ScrollTransitionConfig::default(),
             window_animations: WindowAnimationsConfig::default(),
-            window_open: default_window_open(),
-            window_close: default_window_close(),
-            window_resize: default_window_resize(),
-            window_movement: default_window_movement(),
             child_frame_animations: ChildFrameAnimationsConfig::default(),
             child_frame_open: default_child_frame_open(),
             child_frame_close: default_child_frame_close(),
@@ -278,10 +256,6 @@ impl VisualConfig {
             "buffer-transition".to_owned(),
             "scroll-transition".to_owned(),
             "window-animations".to_owned(),
-            "window-open".to_owned(),
-            "window-close".to_owned(),
-            "window-resize".to_owned(),
-            "window-movement".to_owned(),
             "child-frame-animations".to_owned(),
             "child-frame-open".to_owned(),
             "child-frame-close".to_owned(),
@@ -330,22 +304,6 @@ impl VisualConfig {
                     ),
                     "window_animations" => apply_record_properties(
                         &mut self.window_animations,
-                        effect.as_str(),
-                        properties,
-                    ),
-                    "window_open" => {
-                        apply_record_properties(&mut self.window_open, effect.as_str(), properties)
-                    }
-                    "window_close" => {
-                        apply_record_properties(&mut self.window_close, effect.as_str(), properties)
-                    }
-                    "window_resize" => apply_record_properties(
-                        &mut self.window_resize,
-                        effect.as_str(),
-                        properties,
-                    ),
-                    "window_movement" => apply_record_properties(
-                        &mut self.window_movement,
                         effect.as_str(),
                         properties,
                     ),
@@ -408,22 +366,6 @@ impl VisualConfig {
                         self.window_animations = WindowAnimationsConfig::default();
                         Ok(())
                     }
-                    "window_open" => {
-                        self.window_open = default_window_open();
-                        Ok(())
-                    }
-                    "window_close" => {
-                        self.window_close = default_window_close();
-                        Ok(())
-                    }
-                    "window_resize" => {
-                        self.window_resize = default_window_resize();
-                        Ok(())
-                    }
-                    "window_movement" => {
-                        self.window_movement = default_window_movement();
-                        Ok(())
-                    }
                     "child_frame_animations" => {
                         self.child_frame_animations = ChildFrameAnimationsConfig::default();
                         Ok(())
@@ -467,10 +409,6 @@ impl VisualConfig {
             "buffer_transition" => Ok(self.buffer_transition.get_effect_values()),
             "scroll_transition" => Ok(self.scroll_transition.get_effect_values()),
             "window_animations" => Ok(self.window_animations.get_effect_values()),
-            "window_open" => Ok(self.window_open.get_effect_values()),
-            "window_close" => Ok(self.window_close.get_effect_values()),
-            "window_resize" => Ok(self.window_resize.get_effect_values()),
-            "window_movement" => Ok(self.window_movement.get_effect_values()),
             "child_frame_animations" => Ok(self.child_frame_animations.get_effect_values()),
             "child_frame_open" => Ok(self.child_frame_open.get_effect_values()),
             "child_frame_close" => Ok(self.child_frame_close.get_effect_values()),

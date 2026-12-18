@@ -153,30 +153,48 @@ fn a_commit_that_moves_nothing_does_not_restart_a_motion_in_flight() {
         );
     }
 
-    // Halfway through a 100ms tween the pane must be halfway, not back at the
-    // start. 800 -> 400 means it still covers 600 at the midpoint.
+    // Halfway through a 100ms tween the shared edge is halfway. 800 -> 400
+    // means the seam is still at 600. A restart would put it back near 800;
+    // cancelling the morph would snap it to 400.
+    //
+    // The old picture is fitted onto the shrinking pane's current rect, so
+    // the right edge of that cover is the seam. The new window starts on the
+    // same edge and keeps its far side on the frame. Both stay opaque: a
+    // layout change is a resize, and a fade would not say where the edge is.
     let (_, composition) = driver.on_frame(presentation(), frame_at(origin, 50), grid());
-
-    // Measured from the vacated strip, not from the pane's own quad. A blit
-    // carries the rect it *paints*, and a shrinking pane paints its
-    // destination size (400) from the first frame onward — the travel shows up
-    // as the strip beside it, which is exactly the area it has not yet given
-    // up. So the strip's width is what says how far along the motion is, and a
-    // restart would collapse it toward zero.
-    // A shrinking pane contributes two `Previous` placements: the reflow ghost,
-    // which starts at the pane's own origin, and the strip, which starts where
-    // the pane will end. Only the second one travels.
-    let strip = composition
+    assert!(
+        composition.blits.iter().all(|blit| blit.opacity == 1.0),
+        "a layout change does not fade: {:?}",
+        composition.blits
+    );
+    let cover_right = composition
         .blits
         .iter()
         .filter(|blit| blit.source == neomacs_renderer_wgpu::PaneSource::Previous)
-        .find(|blit| blit.bounds.x > 0.0)
-        .expect("a shrinking pane leaves a strip while it travels");
-    let travelling_edge = strip.bounds.x + strip.bounds.width;
+        .map(|blit| blit.bounds.x + blit.bounds.width)
+        .fold(0.0_f32, f32::max);
+    let entering = composition
+        .blits
+        .iter()
+        .filter(|blit| {
+            blit.source == neomacs_renderer_wgpu::PaneSource::Destination && blit.bounds.x > 0.0
+        })
+        .min_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x))
+        .expect("the new window occupies the gap beside the shrinking pane");
     assert!(
-        (travelling_edge - 600.0).abs() < 5.0,
-        "the motion was restarted by commits that moved nothing: the pane still \
-         reaches {travelling_edge} at the midpoint, expected 600"
+        (cover_right - 600.0).abs() < 1.0,
+        "the motion was restarted by commits that moved nothing: the old picture \
+         still reaches {cover_right} at the midpoint, expected 600"
+    );
+    assert!(
+        (entering.bounds.x - cover_right).abs() < 1e-3,
+        "the seam tore: the old picture ends at {cover_right} and the new window \
+         starts at {}",
+        entering.bounds.x
+    );
+    assert!(
+        (entering.bounds.x + entering.bounds.width - 800.0).abs() < 1.0,
+        "the new window's stable edge left the frame"
     );
 }
 

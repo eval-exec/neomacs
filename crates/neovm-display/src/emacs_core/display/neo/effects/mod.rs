@@ -90,13 +90,11 @@ fn get(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// Returns one entry per property, `(:PROPERTY KIND . ALLOWED)`, where ALLOWED
 /// is present only for a symbol-valued property:
 ///
-///     (neomacs-effect-schema 'window-resize)
+///     (neomacs-effect-schema 'window-animations)
 ///     => ((:enabled boolean)
-///         (:kind symbol easing spring)
-///         (:duration seconds)
-///         (:stiffness integer)
+///         (:slowdown number)
 ///         (:damping-ratio number)
-///         ...)
+///         (:stiffness integer))
 ///
 /// This exists so Lisp can build a real customization widget. `effect-get`
 /// answers with values, from which only the current shape can be guessed — a
