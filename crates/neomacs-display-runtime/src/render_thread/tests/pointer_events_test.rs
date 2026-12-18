@@ -282,3 +282,220 @@ fn pinch_gesture_dispatches_positioned_pinch_with_modifiers_and_cumulative_scale
     assert_eq!(pinches[2].2, CONTINUATION_DX);
     assert!((pinches[2].4 - 1.25).abs() < 1e-12);
 }
+
+#[test]
+fn pinch_gesture_preserves_state_across_pointer_leave_and_resets_on_focus_loss() {
+    use crate::render_thread::pinch_input::CONTINUATION_DX;
+    use crate::thread_comm::{InputEvent, PointerAction, ThreadComms};
+    use std::sync::{Arc, Mutex};
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{PointerKind, TouchPhase, WindowEvent},
+        window::WindowId,
+    };
+
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = WindowId::from_raw(11);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PointerEntered {
+            device_id: None,
+            position: PhysicalPosition::new(80.0, 90.0),
+            primary: true,
+            kind: PointerKind::Mouse,
+        },
+    )
+    .expect("PointerEntered is handled");
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.10,
+            phase: TouchPhase::Started,
+        },
+    )
+    .expect("PinchGesture Started is handled");
+
+    // Pointer leaving the window mid-gesture must not reset active pinch state.
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PointerLeft {
+            device_id: None,
+            position: None,
+            primary: true,
+            kind: PointerKind::Mouse,
+        },
+    )
+    .expect("PointerLeft is handled");
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.15,
+            phase: TouchPhase::Moved,
+        },
+    )
+    .expect("PinchGesture Moved after PointerLeft is handled");
+
+    // Focus loss cancels pointer interaction and resets active pinch state.
+    app.frame_windows
+        .get_by_winit_mut(window_id)
+        .unwrap()
+        .render
+        .cancel_pointer_interaction();
+
+    // Ended after focus-loss reset is ignored.
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.0,
+            phase: TouchPhase::Ended,
+        },
+    )
+    .expect("PinchGesture Ended after focus loss is handled");
+
+    // A subsequent Moved starts a brand new gesture from 1.0 + delta with dx = 0.0.
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.20,
+            phase: TouchPhase::Moved,
+        },
+    )
+    .expect("PinchGesture Moved after focus loss starts fresh");
+
+    let mut pinches = Vec::new();
+    while let Ok(event) = emacs.input_rx.try_recv() {
+        let inner = match event {
+            InputEvent::Tracked { event, .. } => *event,
+            other => other,
+        };
+        let inner = match inner {
+            InputEvent::Observed { event, .. } => *event,
+            other => other,
+        };
+        if let InputEvent::PositionedPointer(pointer) = inner
+            && let PointerAction::Pinch { dx, scale, .. } = pointer.action
+        {
+            pinches.push((dx, scale));
+        }
+    }
+
+    assert_eq!(pinches.len(), 3);
+    assert_eq!(pinches[0].0, 0.0);
+    assert!((pinches[0].1 - 1.10).abs() < 1e-12);
+    assert_eq!(pinches[1].0, CONTINUATION_DX);
+    assert!((pinches[1].1 - 1.25).abs() < 1e-12);
+    assert_eq!(pinches[2].0, 0.0);
+    assert!((pinches[2].1 - 1.20).abs() < 1e-12);
+}
+
+#[test]
+fn pinch_gesture_moved_continuation_is_non_blocking_under_backpressure() {
+    use crate::render_thread::pinch_input::CONTINUATION_DX;
+    use crate::thread_comm::{InputEvent, PointerAction, ThreadComms};
+    use std::sync::{Arc, Mutex};
+    use winit::{
+        event::{TouchPhase, WindowEvent},
+        window::WindowId,
+    };
+
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = WindowId::from_raw(12);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.10,
+            phase: TouchPhase::Started,
+        },
+    )
+    .expect("PinchGesture Started is handled");
+
+    // Fill the bounded input channel to capacity.
+    while app
+        .comms
+        .input_tx
+        .try_send(InputEvent::DisplayReset)
+        .is_ok()
+    {}
+
+    // Continuation Moved must not block when the channel is full, yet must still
+    // update the cumulative scale so the terminal Ended event delivers it.
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.25,
+            phase: TouchPhase::Moved,
+        },
+    )
+    .expect("PinchGesture Moved under backpressure returns without blocking");
+
+    // Drain the channel, keeping only Pinch events.
+    let mut pinches = Vec::new();
+    while let Ok(event) = emacs.input_rx.try_recv() {
+        if let InputEvent::PositionedPointer(pointer) = event
+            && let PointerAction::Pinch { dx, scale, .. } = pointer.action
+        {
+            pinches.push((dx, scale));
+        }
+    }
+
+    // Now send Ended and verify the cumulative scale includes the dropped Moved.
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.05,
+            phase: TouchPhase::Ended,
+        },
+    )
+    .expect("PinchGesture Ended is handled");
+
+    while let Ok(event) = emacs.input_rx.try_recv() {
+        if let InputEvent::PositionedPointer(pointer) = event
+            && let PointerAction::Pinch { dx, scale, .. } = pointer.action
+        {
+            pinches.push((dx, scale));
+        }
+    }
+
+    assert_eq!(pinches.len(), 2);
+    assert_eq!(pinches[0].0, 0.0);
+    assert!((pinches[0].1 - 1.10).abs() < 1e-12);
+    assert_eq!(pinches[1].0, CONTINUATION_DX);
+    assert!((pinches[1].1 - 1.40).abs() < 1e-12);
+}

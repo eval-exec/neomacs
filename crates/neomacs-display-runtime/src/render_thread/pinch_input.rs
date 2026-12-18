@@ -14,7 +14,8 @@
 //!   Lisp `(log scale text-scale-mode-step)` never overflows or signals
 //!   `range-error`.
 
-use winit::event::TouchPhase;
+use std::collections::HashMap;
+use winit::event::{DeviceId, TouchPhase};
 
 /// Small positive floor for cumulative pinch scale so `(log scale ...)` in
 /// Lisp (`text-scale-pinch`) always receives a finite positive float.
@@ -23,6 +24,10 @@ pub(super) const MIN_PINCH_SCALE: f64 = 0.01;
 /// Non-zero `dx` marker emitted for continuation events, matching GNU Emacs
 /// `src/nsterm.m:8159` (`make_float (0.01)`).
 pub(super) const CONTINUATION_DX: f64 = 0.01;
+
+fn accumulate_scale(base: f64, delta: f64) -> f64 {
+    (base + delta).clamp(MIN_PINCH_SCALE, f64::MAX)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PinchOutput {
@@ -34,18 +39,24 @@ pub(super) struct PinchOutput {
 
 #[derive(Debug, Default)]
 pub(super) struct PinchInput {
-    scale: Option<f64>,
+    scales: HashMap<Option<DeviceId>, f64>,
 }
 
 impl PinchInput {
-    pub(super) fn convert(&mut self, delta: f64, phase: TouchPhase) -> Option<PinchOutput> {
+    pub(super) fn convert(
+        &mut self,
+        device: Option<DeviceId>,
+        delta: f64,
+        phase: TouchPhase,
+    ) -> Option<PinchOutput> {
         if !delta.is_finite() {
+            tracing::debug!(?device, delta, ?phase, "dropping non-finite pinch delta");
             return None;
         }
         match phase {
             TouchPhase::Started => {
-                let scale = (1.0 + delta).max(MIN_PINCH_SCALE);
-                self.scale = Some(scale);
+                let scale = accumulate_scale(1.0, delta);
+                self.scales.insert(device, scale);
                 Some(PinchOutput {
                     dx: 0.0,
                     dy: 0.0,
@@ -53,10 +64,10 @@ impl PinchInput {
                     angle: 0.0,
                 })
             }
-            TouchPhase::Moved => match self.scale {
+            TouchPhase::Moved => match self.scales.get(&device).copied() {
                 Some(prev) => {
-                    let scale = (prev + delta).max(MIN_PINCH_SCALE);
-                    self.scale = Some(scale);
+                    let scale = accumulate_scale(prev, delta);
+                    self.scales.insert(device, scale);
                     Some(PinchOutput {
                         dx: CONTINUATION_DX,
                         dy: 0.0,
@@ -65,8 +76,8 @@ impl PinchInput {
                     })
                 }
                 None => {
-                    let scale = (1.0 + delta).max(MIN_PINCH_SCALE);
-                    self.scale = Some(scale);
+                    let scale = accumulate_scale(1.0, delta);
+                    self.scales.insert(device, scale);
                     Some(PinchOutput {
                         dx: 0.0,
                         dy: 0.0,
@@ -76,8 +87,8 @@ impl PinchInput {
                 }
             },
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let prev = self.scale.take()?;
-                let scale = (prev + delta).max(MIN_PINCH_SCALE);
+                let prev = self.scales.remove(&device)?;
+                let scale = accumulate_scale(prev, delta);
                 Some(PinchOutput {
                     dx: CONTINUATION_DX,
                     dy: 0.0,
@@ -88,8 +99,12 @@ impl PinchInput {
         }
     }
 
+    pub(super) fn reset_device(&mut self, device: Option<DeviceId>) {
+        self.scales.remove(&device);
+    }
+
     pub(super) fn reset(&mut self) {
-        self.scale = None;
+        self.scales.clear();
     }
 }
 
