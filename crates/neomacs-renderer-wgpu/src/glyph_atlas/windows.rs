@@ -15,9 +15,10 @@
 //! [`GlyphCoverageBlend::DirectWrite`] so `glyph_coverage.wgsl` performs the
 //! foreground-dependent gamma-1.4 / contrast / thin-font blend.
 
+use super::variations::extract_swash_variation_axes;
 use super::windows_mask::{
-    DWriteVariationAxis, checked_dwrite_bounds_size, is_thin_font_family,
-    pack_dwrite_alpha_texture, resolve_dwrite_variation_coords,
+    checked_dwrite_bounds_size, is_thin_font_family, pack_dwrite_alpha_texture,
+    resolve_dwrite_variation_coords,
 };
 use super::{GlyphRenderMode, RasterGlyphImage};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
@@ -153,14 +154,7 @@ impl NativeRasterizer {
             return Err(DWriteRasterError::InvalidSize);
         }
 
-        let font_axes: Vec<DWriteVariationAxis> = swash_face
-            .variations()
-            .map(|axis| DWriteVariationAxis {
-                tag: axis.tag(),
-                min_value: axis.min_value(),
-                max_value: axis.max_value(),
-            })
-            .collect();
+        let font_axes = extract_swash_variation_axes(swash_face);
         let variations =
             resolve_dwrite_variation_coords(&font_axes, explicit_variations, key.font_weight.0);
         let oblique = key.flags.contains(CacheKeyFlags::FAKE_ITALIC);

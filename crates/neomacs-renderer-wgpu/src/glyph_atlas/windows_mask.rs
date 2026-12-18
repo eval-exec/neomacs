@@ -26,70 +26,25 @@ pub(super) const GNU_DWRITE_GAMMA: f32 = 1.4;
 
 /// A variable axis reported by a font's `fvar` table.
 #[cfg(any(target_os = "windows", test))]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct DWriteVariationAxis {
-    /// OpenType big-endian tag (e.g. `u32::from_be_bytes(*b"wght")`).
-    pub(super) tag: u32,
-    pub(super) min_value: f32,
-    pub(super) max_value: f32,
-}
+pub(super) type DWriteVariationAxis = super::variations::VariationAxis;
 
 /// Resolve canonical `(be_tag, value_bits)` variation coordinates for a
-/// DirectWrite variable face, matching Swash and `color_variation_settings`:
-/// - Static fonts (`font_axes.is_empty()`) return an empty `Vec` (zero alloc).
-/// - When layout supplies explicit variation coordinates, those take precedence
-///   for every matching finite axis, clamped to `[min_value, max_value]`.
-/// - Otherwise, when the font exposes a `wght` axis, `font_weight` drives it
-///   (clamped to `[min_value, max_value]`).
-/// Results are sorted and deduplicated by tag so equivalent requests share one
-/// cached `IDWriteFontFace`.
+/// DirectWrite variable face, delegating to the shared
+/// [`super::variations::resolve_variation_coords`] helper.
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn resolve_dwrite_variation_coords(
     font_axes: &[DWriteVariationAxis],
     explicit_coords: &[FontVariationCoord],
     font_weight: u16,
 ) -> Vec<(u32, u32)> {
-    if font_axes.is_empty() {
-        return Vec::new();
-    }
-    let mut resolved = Vec::new();
-    if !explicit_coords.is_empty() {
-        for coord in explicit_coords {
-            let value = coord.value();
-            if !value.is_finite() {
-                continue;
-            }
-            let Some(axis) = font_axes.iter().find(|axis| axis.tag == coord.tag()) else {
-                continue;
-            };
-            let clamped = value.clamp(axis.min_value, axis.max_value);
-            let bits = canonical_axis_bits(clamped);
-            if let Some((_, existing_bits)) = resolved.iter_mut().find(|(tag, _)| *tag == axis.tag)
-            {
-                *existing_bits = bits;
-            } else {
-                resolved.push((axis.tag, bits));
-            }
-        }
-    } else {
-        let wght_tag = u32::from_be_bytes(*b"wght");
-        if let Some(axis) = font_axes.iter().find(|axis| axis.tag == wght_tag) {
-            let clamped = f32::from(font_weight).clamp(axis.min_value, axis.max_value);
-            resolved.push((wght_tag, canonical_axis_bits(clamped)));
-        }
-    }
-    resolved.sort_unstable_by_key(|&(tag, _)| tag);
-    resolved
-}
-
-#[cfg(any(target_os = "windows", test))]
-#[inline]
-fn canonical_axis_bits(value: f32) -> u32 {
-    if value == 0.0 {
-        0.0f32.to_bits()
-    } else {
-        value.to_bits()
-    }
+    super::variations::resolve_variation_coords(
+        font_axes,
+        explicit_coords,
+        super::variations::WeightFallback::Allow(font_weight),
+    )
+    .into_iter()
+    .map(|coord| (coord.tag(), coord.value_bits()))
+    .collect()
 }
 
 /// Additional contrast boost DirectWrite applies internally to thin typewriter
