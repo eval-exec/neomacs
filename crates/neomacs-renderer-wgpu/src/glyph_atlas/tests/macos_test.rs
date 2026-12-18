@@ -34,7 +34,7 @@ fn macos_native_masks_preserve_baseline_scale_and_grayscale() {
     for size in [16.0, 32.0] {
         for ch in ['t', 'H', 'm', 'i', '0', '9', 'g'] {
             let mask = native
-                .rasterize(&font, &name, key(&font, ch, size))
+                .rasterize(&font, &name, key(&font, ch, size), &[], FontSynthesis::None)
                 .unwrap();
             assert_eq!(mask.content, RasterContent::Mask);
             assert_eq!(mask.data.len(), (mask.width * mask.height) as usize);
@@ -54,10 +54,22 @@ fn macos_native_masks_preserve_baseline_scale_and_grayscale() {
     }
     assert_eq!(native.fonts.len(), 2, "reuse native fonts across glyphs");
     let small = native
-        .rasterize(&font, &name, key(&font, 'H', 16.0))
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'H', 16.0),
+            &[],
+            FontSynthesis::None,
+        )
         .unwrap();
     let large = native
-        .rasterize(&font, &name, key(&font, 'H', 32.0))
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'H', 32.0),
+            &[],
+            FontSynthesis::None,
+        )
         .unwrap();
     assert!((large.top - 2 * small.top).abs() <= 3);
     native.clear();
@@ -106,7 +118,9 @@ fn macos_native_subpixel_placement_matches_swash() {
     ] {
         let mut request = key(&font, 'H', 32.0);
         request.y_bin = bin;
-        let native_image = native.rasterize(&font, &name, request).unwrap();
+        let native_image = native
+            .rasterize(&font, &name, request, &[], FontSynthesis::None)
+            .unwrap();
         let mut scaler = scale_context
             .builder(font.as_swash())
             .size(32.0)
@@ -151,12 +165,24 @@ fn macos_native_shares_one_backing_copy_across_sizes() {
     let file = backing_hash(font.data());
     let mut native = NativeRasterizer::default();
     let small = native
-        .rasterize(&font, &name, key(&font, 'H', 16.0))
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'H', 16.0),
+            &[],
+            FontSynthesis::None,
+        )
         .unwrap();
     assert!(!small.data.is_empty());
     let first = &*native.backing[&file][0] as *const CFData;
     let large = native
-        .rasterize(&font, &name, key(&font, 'H', 32.0))
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 'H', 32.0),
+            &[],
+            FontSynthesis::None,
+        )
         .unwrap();
     assert!(!large.data.is_empty());
     assert_eq!(native.sources.len(), 1, "one exact face per font id");
@@ -178,20 +204,51 @@ fn macos_native_replay_never_substitutes_a_different_font() {
     assert_eq!(unsafe { opened.post_script_name() }.to_string(), name);
     let mut native = NativeRasterizer::default();
     let space = native
-        .rasterize(&font, &name, key(&font, ' ', 16.0))
+        .rasterize(
+            &font,
+            &name,
+            key(&font, ' ', 16.0),
+            &[],
+            FontSynthesis::None,
+        )
         .unwrap();
     assert!(space.data.is_empty());
     for size in [16.0, 32.0] {
         let mask = native
-            .rasterize(&font, &name, key(&font, 't', size))
+            .rasterize(
+                &font,
+                &name,
+                key(&font, 't', size),
+                &[],
+                FontSynthesis::None,
+            )
             .unwrap();
         assert!(mask.data.iter().any(|&coverage| coverage > 0));
-        let sized = &native.fonts[&(font.id(), size.to_bits())];
+        let sized = &native.fonts[&CoreTextFontKey {
+            font_id: font.id(),
+            font_size_bits: size.to_bits(),
+            variations: Vec::new(),
+        }];
         assert_eq!(unsafe { sized.post_script_name() }.to_string(), name);
     }
+    let upright = native
+        .rasterize(
+            &font,
+            &name,
+            key(&font, 't', 16.0),
+            &[],
+            FontSynthesis::None,
+        )
+        .unwrap();
     let mut synthetic = key(&font, 't', 16.0);
     synthetic.flags = CacheKeyFlags::FAKE_ITALIC;
-    assert!(native.rasterize(&font, &name, synthetic).is_none());
+    let oblique = native
+        .rasterize(&font, &name, synthetic, &[], FontSynthesis::None)
+        .expect("FAKE_ITALIC must rasterize natively via CoreGraphics shear");
+    assert_ne!(
+        oblique.data, upright.data,
+        "FAKE_ITALIC must shear the glyph rather than returning the upright mask"
+    );
 }
 
 #[test]
@@ -210,7 +267,13 @@ fn macos_native_shares_backing_across_separately_pinned_collection_faces() {
         let name = system.db().face(id).unwrap().post_script_name.clone();
         let font = system.get_font(id, fontdb::Weight::NORMAL).unwrap();
         let mask = native
-            .rasterize(&font, &name, key(&font, 'H', 16.0))
+            .rasterize(
+                &font,
+                &name,
+                key(&font, 'H', 16.0),
+                &[],
+                FontSynthesis::None,
+            )
             .unwrap();
         assert!(mask.data.iter().any(|&p| p > 0));
         assert_eq!(
@@ -279,7 +342,9 @@ fn macos_native_visual_probe() {
         for ch in "Monaco Regular 16: t H m i 0123456789 gyp".chars() {
             let request = key(&font, ch, 32.0);
             let mask = if row % 2 == 1 {
-                native.rasterize(&font, &name, request).unwrap()
+                native
+                    .rasterize(&font, &name, request, &[], FontSynthesis::None)
+                    .unwrap()
             } else {
                 let mut scaler = swash.builder(font.as_swash()).size(32.0).hint(true).build();
                 let Some(mask) = swash::scale::Render::new(&[swash::scale::Source::Outline])
@@ -361,14 +426,21 @@ fn macos_native_masks_use_dark_on_light_smoothing() {
         for ch in text.chars().filter(|ch| *ch != '\n') {
             let request = key(&font, ch, size);
             default_ink += native
-                .rasterize(&font, &name, request)
+                .rasterize(&font, &name, request, &[], FontSynthesis::None)
                 .expect("Monaco covers the comparison text")
                 .data
                 .iter()
                 .map(|&coverage| u64::from(coverage))
                 .sum::<u64>();
             light_on_dark_ink += native
-                .rasterize_with_polarity(&font, &name, request, MaskPolarity::LightOnDark)
+                .rasterize_with_polarity(
+                    &font,
+                    &name,
+                    request,
+                    &[],
+                    FontSynthesis::None,
+                    MaskPolarity::LightOnDark,
+                )
                 .expect("Monaco covers the comparison text")
                 .data
                 .iter()
@@ -382,4 +454,198 @@ fn macos_native_masks_use_dark_on_light_smoothing() {
              smoothing gamma must not be inverted"
         );
     }
+}
+
+#[test]
+fn macos_native_rasterizes_variable_font_weights_and_synthetic_styles() {
+    let mut system = FontSystem::new();
+    let mut files = neomacs_font_materializer::FontFileCache::new();
+    let pin = [
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Skia.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| files.pin_exact_face(&mut system, path, 0).ok())
+    .expect("macOS supplies a variable font (SFNSMono / SFNS / Skia)");
+    let var_id = pin.fontdb_id();
+    let var_name = system.db().face(var_id).unwrap().post_script_name.clone();
+    let var_font = system.get_font(var_id, fontdb::Weight::NORMAL).unwrap();
+    assert!(
+        var_font
+            .as_swash()
+            .variations()
+            .find_by_tag(u32::from_be_bytes(*b"wght"))
+            .is_some(),
+        "pinned macOS variable font must declare a wght axis"
+    );
+
+    let mut native = NativeRasterizer::default();
+    let ink = |mask: &RasterGlyphImage| -> u64 { mask.data.iter().map(|&p| u64::from(p)).sum() };
+
+    let regular_key = key(&var_font, 'H', 24.0);
+    let mut bold_key = regular_key;
+    bold_key.font_weight = fontdb::Weight::BOLD;
+    let mut oblique_key = regular_key;
+    oblique_key.flags |= CacheKeyFlags::FAKE_ITALIC;
+
+    let regular = native
+        .rasterize(&var_font, &var_name, regular_key, &[], FontSynthesis::None)
+        .expect("variable font regular must rasterize natively via CoreText");
+    let bold = native
+        .rasterize(&var_font, &var_name, bold_key, &[], FontSynthesis::None)
+        .expect("variable font bold must rasterize natively via CoreText");
+    let explicit_bold = native
+        .rasterize(
+            &var_font,
+            &var_name,
+            regular_key,
+            &[FontVariationCoord::try_new(u32::from_be_bytes(*b"wght"), 700.0).unwrap()],
+            FontSynthesis::None,
+        )
+        .expect("explicit wght=700 must rasterize natively via CoreText");
+    let oblique = native
+        .rasterize(&var_font, &var_name, oblique_key, &[], FontSynthesis::None)
+        .expect("variable font FAKE_ITALIC must rasterize natively via CoreText");
+
+    assert!(
+        ink(&bold) > ink(&regular),
+        "wght=700 ink ({}) must exceed wght=400 ({})",
+        ink(&bold),
+        ink(&regular)
+    );
+    assert_eq!(
+        explicit_bold.data, bold.data,
+        "explicit wght=700 must match CacheKey font_weight=BOLD"
+    );
+    assert_ne!(
+        oblique.data, regular.data,
+        "FAKE_ITALIC must shear the variable glyph"
+    );
+    assert!(
+        oblique.width > regular.width,
+        "oblique width ({}) must exceed upright ({})",
+        oblique.width,
+        regular.width
+    );
+    assert_eq!(
+        native.fonts.len(),
+        2,
+        "regular (shared by oblique) and bold (shared by explicit wght=700) cache 2 CTFont instances"
+    );
+
+    // Synthetic bold on a variable face must suppress wght fallback so the base
+    // master is stroked rather than double-bolded.
+    let synth_bold_normal = native
+        .rasterize(&var_font, &var_name, regular_key, &[], FontSynthesis::Bold)
+        .expect("variable font synthetic bold at normal weight");
+    let synth_bold_heavy = native
+        .rasterize(&var_font, &var_name, bold_key, &[], FontSynthesis::Bold)
+        .expect("variable font synthetic bold at bold weight");
+    assert_eq!(
+        synth_bold_normal.data, synth_bold_heavy.data,
+        "FontSynthesis::Bold must not also move wght via CacheKey::font_weight"
+    );
+
+    // Static Monaco synthetic italic, bold, bold-italic, and descender shear.
+    let (monaco_font, monaco_name) = monaco();
+    let upright_key = key(&monaco_font, 'H', 24.0);
+    let mut fake_italic_key = upright_key;
+    fake_italic_key.flags |= CacheKeyFlags::FAKE_ITALIC;
+
+    let upright = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            upright_key,
+            &[],
+            FontSynthesis::None,
+        )
+        .expect("Monaco upright");
+    let fake_italic = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            fake_italic_key,
+            &[],
+            FontSynthesis::None,
+        )
+        .expect("Monaco FAKE_ITALIC");
+    let synth_italic = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            upright_key,
+            &[],
+            FontSynthesis::Italic,
+        )
+        .expect("Monaco FontSynthesis::Italic");
+    let synth_bold = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            upright_key,
+            &[],
+            FontSynthesis::Bold,
+        )
+        .expect("Monaco FontSynthesis::Bold");
+    let synth_bold_italic = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            upright_key,
+            &[],
+            FontSynthesis::BoldItalic,
+        )
+        .expect("Monaco FontSynthesis::BoldItalic");
+
+    assert_eq!(
+        fake_italic.data, synth_italic.data,
+        "FAKE_ITALIC and FontSynthesis::Italic must produce identical oblique masks"
+    );
+    assert!(
+        synth_italic.width > upright.width,
+        "Monaco oblique width ({}) must exceed upright ({})",
+        synth_italic.width,
+        upright.width
+    );
+    assert!(
+        ink(&synth_bold) > ink(&upright),
+        "kCGTextFillStroke bold ink ({}) must exceed upright ({})",
+        ink(&synth_bold),
+        ink(&upright)
+    );
+    assert!(
+        ink(&synth_bold_italic) > ink(&synth_italic),
+        "BoldItalic ink ({}) must exceed Italic ({})",
+        ink(&synth_bold_italic),
+        ink(&synth_italic)
+    );
+    assert_ne!(synth_bold_italic.data, synth_bold.data);
+
+    // Descender ('g') under oblique shear must not clip its left-shifted tail.
+    let desc_upright = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            key(&monaco_font, 'g', 24.0),
+            &[],
+            FontSynthesis::None,
+        )
+        .expect("Monaco 'g' upright");
+    let desc_oblique = native
+        .rasterize(
+            &monaco_font,
+            &monaco_name,
+            key(&monaco_font, 'g', 24.0),
+            &[],
+            FontSynthesis::Italic,
+        )
+        .expect("Monaco 'g' oblique");
+    assert!(
+        desc_oblique.left <= desc_upright.left,
+        "oblique descender left ({}) must extend at least as far left as upright ({})",
+        desc_oblique.left,
+        desc_upright.left
+    );
 }
