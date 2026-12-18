@@ -12782,3 +12782,135 @@ fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
         "JIT inline setcdr (fixnum) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
     );
 }
+
+#[test]
+fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let buf_id = eval
+        .buffer_manager_view_mut()
+        .create_buffer("*neo-ws-check*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("neo-ws-check", 800, 600, buf_id);
+    eval.frame_manager_mut().select_frame(frame_id);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.set_parameter(Value::symbol("display-type"), Value::symbol("color"));
+    }
+
+    let tmp_dir = tempfile::tempdir().expect("tempdir for bitmap probe");
+    std::fs::write(tmp_dir.path().join("probe.xbm"), "").expect("dummy bitmap");
+    let dir_str = tmp_dir.path().to_string_lossy().replace('\\', "\\\\");
+
+    let form = format!(
+        r#"
+        (progn
+          (require 'cl-lib)
+          (require 'cus-edit)
+          (require 'icons)
+          (require 'eww)
+          (require 'select)
+          (let* ((f (selected-frame))
+                 (check-gui-face
+                  (lambda (face)
+                    (let* ((spec (get face 'face-defface-spec))
+                           (matching (cl-find-if
+                                      (lambda (entry)
+                                        (and (listp (car entry))
+                                             (assq 'type (car entry))
+                                             (face-spec-set-match-display (car entry) f)))
+                                      spec)))
+                      (and matching (plist-get (cdr matching) :box) t))))
+                 (check-mono-fallback
+                  (lambda (face)
+                    (let ((spec (get face 'face-defface-spec)))
+                      (cl-every
+                       (lambda (entry)
+                         (let ((disp (car entry)))
+                           (or (not (and (listp disp) (assq 'type disp)))
+                               (and (memq 'neo (cdr (assq 'type disp))) t))))
+                       spec))))
+                 (widget-has-neo
+                  (let* ((type-def (get 'custom-display 'widget-type))
+                         (walk nil))
+                    (setq walk
+                          (lambda (node)
+                            (cond
+                             ((eq node 'neo) t)
+                             ((consp node) (or (funcall walk (car node))
+                                               (funcall walk (cdr node))))
+                             (t nil))))
+                    (funcall walk type-def)))
+                 (mule-entry (cdr (assq 'set-terminal-coding-system set-coding-system-map)))
+                 (mule-enable-form (plist-get (nthcdr 3 mule-entry) :enable))
+                 (mule-enabled-neo (let ((initial-window-system 'neo))
+                                     (eval mule-enable-form)))
+                 (mule-enabled-tty (let ((initial-window-system nil))
+                                     (eval mule-enable-form)))
+                 (stipple-neo (let ((x-bitmap-file-path (list "{dir_str}")))
+                                (and (cl-some (lambda (pair)
+                                                (string-suffix-p "probe.xbm" (car pair)))
+                                              (face-valid-attribute-values :stipple f))
+                                     t)))
+                 (probe-select
+                  (lambda (sys req-override)
+                    (let ((window-system 'neo)
+                          (system-type sys)
+                          (x-select-request-type req-override)
+                          (gui-last-cut-in-clipboard nil)
+                          (reqs nil))
+                      (cl-letf (((symbol-function 'gui-get-selection)
+                                 (lambda (_type data-type)
+                                   (push data-type reqs)
+                                   nil)))
+                        (gui--selection-value-internal 'CLIPBOARD))
+                      (nreverse reqs))))
+                 (probe-yank-media
+                  (lambda (sys)
+                    (let ((window-system 'neo)
+                          (system-type sys))
+                      (makunbound 'yank-media-preferred-types)
+                      (load "yank-media" nil t)
+                      (and (cl-some (lambda (item)
+                                      (and (functionp item)
+                                           (funcall item '(x-special/gnome-copied-files))))
+                                    yank-media-preferred-types)
+                           t)))))
+            (list
+             (cons 'custom-button (and (funcall check-gui-face 'custom-button)
+                                       (funcall check-mono-fallback 'custom-button)))
+             (cons 'custom-button-mouse (and (funcall check-gui-face 'custom-button-mouse)
+                                             (funcall check-mono-fallback 'custom-button-mouse)))
+             (cons 'custom-button-pressed (and (funcall check-gui-face 'custom-button-pressed)
+                                               (funcall check-mono-fallback 'custom-button-pressed)))
+             (cons 'custom-face-edit-widget widget-has-neo)
+             (cons 'icon-button (funcall check-gui-face 'icon-button))
+             (cons 'eww-form-submit (funcall check-gui-face 'eww-form-submit))
+             (cons 'eww-form-file (funcall check-gui-face 'eww-form-file))
+             (cons 'eww-form-checkbox (funcall check-gui-face 'eww-form-checkbox))
+             (cons 'eww-form-select (funcall check-gui-face 'eww-form-select))
+             (cons 'mule-enabled-neo mule-enabled-neo)
+             (cons 'mule-enabled-tty mule-enabled-tty)
+             (cons 'stipple-neo stipple-neo)
+             (cons 'select-linux (funcall probe-select 'gnu/linux nil))
+             (cons 'select-linux-override (funcall probe-select 'gnu/linux 'UTF8_STRING))
+             (cons 'select-darwin (funcall probe-select 'darwin nil))
+             (cons 'select-windows (funcall probe-select 'windows-nt nil))
+             (cons 'yank-media-linux (funcall probe-yank-media 'gnu/linux))
+             (cons 'yank-media-darwin (funcall probe-yank-media 'darwin))
+             (cons 'yank-media-windows (funcall probe-yank-media 'windows-nt)))))
+        "#
+    );
+
+    let rendered = eval
+        .eval_str(&form)
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        rendered,
+        "((custom-button . t) (custom-button-mouse . t) (custom-button-pressed . t) (custom-face-edit-widget . t) (icon-button . t) (eww-form-submit . t) (eww-form-file . t) (eww-form-checkbox . t) (eww-form-select . t) (mule-enabled-neo) (mule-enabled-tty . t) (stipple-neo . t) (select-linux UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-linux-override UTF8_STRING) (select-darwin UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-windows STRING) (yank-media-linux . t) (yank-media-darwin) (yank-media-windows))"
+    );
+}
