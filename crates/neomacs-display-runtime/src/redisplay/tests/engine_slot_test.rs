@@ -149,6 +149,7 @@ fn take_engine_counts_only_foreign_holders_inside_a_watch() {
         owner: std::thread::spawn(|| std::thread::current().id())
             .join()
             .unwrap(),
+        nested_depth: 0,
     };
     {
         let watch = runtime.begin_busy_watch();
@@ -194,4 +195,99 @@ fn release_observation_certificates_preserves_reentrant_query_engine_and_reports
             Err(DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)
         );
     }
+}
+
+#[test]
+fn same_thread_nested_engine_lease_reuses_pool_and_preserves_outer_in_pass() {
+    use neovm_core::emacs_core::eval::RedisplayPassReentry;
+
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    let watch = runtime.begin_busy_watch();
+
+    let outer = runtime.with_engine(|_| {
+        // Un-released same-thread re-entry stays blocked (PrimaryOnly).
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::PrimaryOnly)
+                .is_none()
+        );
+
+        // Authorized same-thread nested pass acquires a nested engine, supports
+        // multi-level nesting, and recycles cleanly on normal return and panic.
+        let inner = runtime.with_engine_with_reentry(
+            RedisplayPassReentry::AllowSameThreadNested,
+            |_nested_1| {
+                let inner_2 = runtime.with_engine_with_reentry(
+                    RedisplayPassReentry::AllowSameThreadNested,
+                    |_nested_2| 42usize,
+                );
+                assert_eq!(inner_2, Some(42));
+                // Panic inside a nested lease must restore nested_depth cleanly
+                // without disturbing the outer InPass slot.
+                let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = runtime.with_engine_with_reentry(
+                        RedisplayPassReentry::AllowSameThreadNested,
+                        |_| panic!("nested pass unwind"),
+                    );
+                }));
+                assert!(panicked.is_err());
+                assert!(runtime.redisplaying_p());
+                7usize
+            },
+        );
+        assert_eq!(inner, Some(7));
+        assert!(runtime.redisplaying_p());
+        assert!(
+            !runtime.nested_engines.borrow().is_empty(),
+            "recycled nested engine stays pooled for subsequent keystrokes"
+        );
+        assert!(
+            runtime.nested_engines.borrow().len() <= MAX_POOLED_NESTED_ENGINES,
+            "nested engine pool stays bounded"
+        );
+    });
+    assert!(outer.is_some());
+    assert!(!watch.saw_refusal());
+    assert!(!runtime.redisplaying_p());
+
+    // Same-thread synchronous query borrow: PrimaryOnly is refused (Busy),
+    // while AllowSameThreadNested succeeds without recording a refusal.
+    {
+        let _slot = runtime.engine.borrow_mut();
+        let _query_owner = QueryOwnerGuard::enter(&runtime);
+        let q_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::PrimaryOnly)
+                .is_none()
+        );
+        assert!(q_watch.saw_refusal());
+
+        let nested_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::AllowSameThreadNested)
+                .is_some()
+        );
+        assert!(!nested_watch.saw_refusal());
+    }
+
+    // Foreign-thread InPass is STILL refused even with AllowSameThreadNested.
+    *runtime.engine.borrow_mut() = EngineSlot::InPass {
+        owner: std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap(),
+        nested_depth: 0,
+    };
+    {
+        let foreign_watch = runtime.begin_busy_watch();
+        assert!(
+            runtime
+                .take_engine_with_reentry(RedisplayPassReentry::AllowSameThreadNested)
+                .is_none()
+        );
+        assert!(foreign_watch.saw_refusal());
+    }
+    *runtime.engine.borrow_mut() =
+        EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
 }

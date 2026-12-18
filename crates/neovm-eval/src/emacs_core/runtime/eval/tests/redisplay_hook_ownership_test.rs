@@ -25,16 +25,15 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
     }));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = eval.with_redisplay_transaction(|tx| {
-            tx.callback = tx.eval.redisplay_fn.take();
-            tx.eval.set_redisplay_callback_in_progress(true);
-            tx.callback_active = true;
-            panic!("simulated frontend unwind");
+            tx.eval.with_redisplay_callback_scope(|_| {
+                panic!("simulated frontend unwind");
+            })
         });
     }));
     assert!(outcome.is_err());
     assert!(!eval.gnu_redisplay_hooks.active.is_active());
     assert!(!eval.redisplay_callback_in_progress());
-    let mut callback = eval.redisplay_fn.take().expect("restored frontend");
+    let callback = eval.redisplay_fn.clone().expect("restored frontend");
     callback(&mut eval);
     assert!(restored.get());
 }

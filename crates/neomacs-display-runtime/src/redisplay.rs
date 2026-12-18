@@ -114,13 +114,13 @@ impl std::ops::Deref for PreparedFrameDisplay {
 }
 
 /// One presentation engine, owned either by the idle runtime or by exactly one
-/// in-progress pass. Taking the `Box` out for the whole pass is what lets a
-/// Lisp callback park without leaving an authority borrow live: the engine sits
-/// on the running owner's stack, unreachable to another owner's committed
-/// queries.
+/// in-progress primary pass. Taking the `Box` out for the whole pass is what
+/// lets a Lisp callback park without leaving an authority borrow live: the
+/// engine sits on the running owner's stack, unreachable to another owner's
+/// committed queries.
 enum EngineSlot {
     Idle(Box<LayoutEngine>),
-    InPass { owner: ThreadId },
+    InPass { owner: ThreadId, nested_depth: u32 },
 }
 
 impl EngineSlot {
@@ -129,26 +129,102 @@ impl EngineSlot {
     }
 }
 
-/// Whole-pass lease. Restores the presentation engine on normal return, on a
-/// Flow that unwinds out of the attempt, and on panic/owner abandon. The
-/// process's existing abort policy still applies to panics; the lease exists
-/// so an abandoned pass cannot leave the authority permanently `InPass`.
-struct EngineLease<'a> {
-    runtime: &'a RedisplayRuntime,
-    engine: Option<Box<LayoutEngine>>,
+/// Upper bound on idle nested `LayoutEngine` instances retained for reuse
+/// across repeated keystrokes inside a nested `recursive-edit` / debugger pass.
+const MAX_POOLED_NESTED_ENGINES: usize = 2;
+
+/// Whole-pass lease. Restores the presentation engine (or recycles a nested
+/// same-thread engine) on normal return, on a `Flow` unwind, and on panic.
+/// Separating `Primary` and `Nested` as enum variants makes it impossible for
+/// a nested pass to overwrite `EngineSlot::Idle`.
+enum EngineLease<'a> {
+    Primary {
+        runtime: &'a RedisplayRuntime,
+        engine: Option<Box<LayoutEngine>>,
+    },
+    Nested {
+        runtime: &'a RedisplayRuntime,
+        engine: Option<Box<LayoutEngine>>,
+        /// True when taken while `EngineSlot::InPass` was held by this thread;
+        /// false when taken while a same-thread synchronous query borrowed
+        /// `self.engine`.
+        over_in_pass: bool,
+    },
+}
+
+impl EngineLease<'_> {
+    fn engine_mut(&mut self) -> &mut LayoutEngine {
+        match self {
+            Self::Primary { engine, .. } | Self::Nested { engine, .. } => {
+                engine.as_mut().expect("the lease owns its engine")
+            }
+        }
+    }
 }
 
 impl Drop for EngineLease<'_> {
     fn drop(&mut self) {
-        let Some(engine) = self.engine.take() else {
-            return;
-        };
-        let mut slot = self.runtime.engine.borrow_mut();
-        debug_assert!(
-            slot.in_pass(),
-            "the engine lease must restore over its own InPass slot"
-        );
-        *slot = EngineSlot::Idle(engine);
+        match self {
+            Self::Primary { runtime, engine } => {
+                let Some(engine) = engine.take() else {
+                    return;
+                };
+                let mut slot = runtime.engine.borrow_mut();
+                debug_assert!(
+                    matches!(
+                        *slot,
+                        EngineSlot::InPass {
+                            nested_depth: 0,
+                            ..
+                        }
+                    ),
+                    "primary engine lease must restore over its own InPass slot with nested_depth == 0"
+                );
+                *slot = EngineSlot::Idle(engine);
+            }
+            Self::Nested {
+                runtime,
+                engine,
+                over_in_pass,
+            } => {
+                if let Some(engine) = engine.take() {
+                    runtime.recycle_nested_engine(engine);
+                }
+                if *over_in_pass {
+                    let mut slot = runtime.engine.borrow_mut();
+                    if let EngineSlot::InPass { nested_depth, .. } = &mut *slot {
+                        debug_assert!(
+                            *nested_depth > 0,
+                            "nested engine lease drop underflowed nested_depth"
+                        );
+                        *nested_depth = nested_depth.saturating_sub(1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// RAII guard recording which OS thread currently holds a synchronous layout
+/// query borrow on `RedisplayRuntime::engine`.
+#[must_use]
+struct QueryOwnerGuard<'a> {
+    runtime: &'a RedisplayRuntime,
+    previous: Option<ThreadId>,
+}
+
+impl<'a> QueryOwnerGuard<'a> {
+    fn enter(runtime: &'a RedisplayRuntime) -> Self {
+        let previous = runtime
+            .query_owner
+            .replace(Some(std::thread::current().id()));
+        Self { runtime, previous }
+    }
+}
+
+impl Drop for QueryOwnerGuard<'_> {
+    fn drop(&mut self) {
+        self.runtime.query_owner.set(self.previous);
     }
 }
 
@@ -161,6 +237,12 @@ impl Drop for EngineLease<'_> {
 /// borrows retained presentation state.
 pub struct RedisplayRuntime {
     engine: RefCell<EngineSlot>,
+    /// OS thread currently holding a synchronous query borrow of `engine`.
+    query_owner: Cell<Option<ThreadId>>,
+    /// Bounded pool of nested `LayoutEngine` instances used only when a
+    /// same-thread `recursive_edit_1` / `call_debugger` pass re-enters
+    /// redisplay while the primary engine is held on the outer call stack.
+    nested_engines: RefCell<Vec<Box<LayoutEngine>>>,
     /// Reentrant, renderer-inert row producer used only while the presentation
     /// engine is inside a GNU redisplay callback. Keeping this ownership
     /// disjoint is what makes display queries ordinary nested operations
@@ -296,36 +378,100 @@ impl RedisplayRuntime {
     /// second attempt while InPass returns `None` (GNU's no-op redisplay), and
     /// so does an attempt while the slot is borrowed by an idle query whose
     /// Lisp callback re-entered redisplay (never a borrow panic).
+    #[cfg(test)]
     fn take_engine(&self) -> Option<EngineLease<'_>> {
+        self.take_engine_with_reentry(
+            neovm_core::emacs_core::eval::RedisplayPassReentry::PrimaryOnly,
+        )
+    }
+
+    fn take_engine_with_reentry(
+        &self,
+        reentry: neovm_core::emacs_core::eval::RedisplayPassReentry,
+    ) -> Option<EngineLease<'_>> {
+        use neovm_core::emacs_core::eval::RedisplayPassReentry;
+        let here = std::thread::current().id();
         let Ok(mut slot) = self.engine.try_borrow_mut() else {
-            // A query (this owner's or a parked one's) holds the engine.
+            // A synchronous query holds the primary engine. Only an explicit
+            // same-thread recursive_edit_1 / call_debugger release may lease a
+            // nested engine; any other re-entry or foreign thread is Busy.
+            if reentry == RedisplayPassReentry::AllowSameThreadNested
+                && self.query_owner.get() == Some(here)
+            {
+                return Some(EngineLease::Nested {
+                    runtime: self,
+                    engine: Some(self.acquire_nested_engine()),
+                    over_in_pass: false,
+                });
+            }
             self.note_busy_refusal();
             return None;
         };
         match &mut *slot {
-            EngineSlot::InPass { owner } => {
-                // Another owner's pass, parked in a callback, holds it. The
-                // same thread's own nested attempt is not a busy display.
-                if *owner != std::thread::current().id() {
+            EngineSlot::InPass {
+                owner,
+                nested_depth,
+            } => {
+                if *owner != here {
+                    // Another owner's pass, parked in a callback, holds it.
                     self.note_busy_refusal();
+                    return None;
                 }
-                None
+                match reentry {
+                    RedisplayPassReentry::PrimaryOnly => None,
+                    RedisplayPassReentry::AllowSameThreadNested => {
+                        *nested_depth = nested_depth.saturating_add(1);
+                        drop(slot);
+                        Some(EngineLease::Nested {
+                            runtime: self,
+                            engine: Some(self.acquire_nested_engine()),
+                            over_in_pass: true,
+                        })
+                    }
+                }
             }
             EngineSlot::Idle(_) => {
                 let engine = match std::mem::replace(
                     &mut *slot,
                     EngineSlot::InPass {
-                        owner: std::thread::current().id(),
+                        owner: here,
+                        nested_depth: 0,
                     },
                 ) {
                     EngineSlot::Idle(engine) => engine,
                     EngineSlot::InPass { .. } => unreachable!("checked Idle above"),
                 };
-                Some(EngineLease {
+                Some(EngineLease::Primary {
                     runtime: self,
                     engine: Some(engine),
                 })
             }
+        }
+    }
+
+    fn acquire_nested_engine(&self) -> Box<LayoutEngine> {
+        if let Ok(mut pool) = self.nested_engines.try_borrow_mut()
+            && let Some(engine) = pool.pop()
+        {
+            return engine;
+        }
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        if let Some(identity) = self.display_identity.borrow().as_ref() {
+            engine.set_display_identity(identity.clone());
+        }
+        if self.cosmic_metrics_enabled.get() {
+            engine.enable_cosmic_metrics();
+        }
+        engine.set_font_sizing(self.font_sizing.get());
+        Box::new(engine)
+    }
+
+    fn recycle_nested_engine(&self, mut engine: Box<LayoutEngine>) {
+        engine.release_observation_certificates();
+        if let Ok(mut pool) = self.nested_engines.try_borrow_mut()
+            && pool.len() < MAX_POOLED_NESTED_ENGINES
+        {
+            pool.push(engine);
         }
     }
 
@@ -373,13 +519,11 @@ impl RedisplayRuntime {
     fn with_engine_inner<R>(
         &self,
         publish: bool,
+        reentry: neovm_core::emacs_core::eval::RedisplayPassReentry,
         run: impl FnOnce(&mut LayoutEngine) -> R,
     ) -> Option<R> {
-        let mut lease = self.take_engine()?;
-        let engine = lease
-            .engine
-            .as_mut()
-            .expect("the lease owns the taken engine");
+        let mut lease = self.take_engine_with_reentry(reentry)?;
+        let engine = lease.engine_mut();
         let result = run(engine);
         if publish {
             let seed = engine.window_layout_query_seed();
@@ -403,8 +547,21 @@ impl RedisplayRuntime {
         Some(result)
     }
 
+    #[cfg(test)]
     fn with_engine<R>(&self, run: impl FnOnce(&mut LayoutEngine) -> R) -> Option<R> {
-        self.with_engine_inner(true, run)
+        self.with_engine_inner(
+            true,
+            neovm_core::emacs_core::eval::RedisplayPassReentry::PrimaryOnly,
+            run,
+        )
+    }
+
+    fn with_engine_with_reentry<R>(
+        &self,
+        reentry: neovm_core::emacs_core::eval::RedisplayPassReentry,
+        run: impl FnOnce(&mut LayoutEngine) -> R,
+    ) -> Option<R> {
+        self.with_engine_inner(true, reentry, run)
     }
 
     pub fn resolved_scroll_preview(
@@ -537,10 +694,17 @@ impl RedisplayRuntime {
             .reentrant_query_engine
             .try_borrow_mut()
             .map_err(|_| DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)?;
+        let mut nested_pool = self
+            .nested_engines
+            .try_borrow_mut()
+            .map_err(|_| DisplayAuthorityCertificateReleaseError::EngineBusy)?;
 
         engine.release_observation_certificates();
         if let Some(query_engine) = reentrant.as_mut() {
             query_engine.release_observation_certificates();
+        }
+        for nested in nested_pool.iter_mut() {
+            nested.release_observation_certificates();
         }
         Ok(())
     }
@@ -552,6 +716,8 @@ impl RedisplayRuntime {
         let query_seed = engine.window_layout_query_seed();
         Self {
             engine: RefCell::new(EngineSlot::Idle(Box::new(engine))),
+            query_owner: Cell::new(None),
+            nested_engines: RefCell::new(Vec::new()),
             reentrant_query_engine: RefCell::new(None),
             reentrant_query_seed_stale: Cell::new(false),
             busy_refusals: RefCell::new(Vec::new()),
@@ -582,6 +748,9 @@ impl RedisplayRuntime {
         if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
             engine.set_display_identity(identity.clone());
         }
+        for nested in self.nested_engines.borrow_mut().iter_mut() {
+            nested.set_display_identity(identity.clone());
+        }
         *self.display_identity.borrow_mut() = Some(identity);
     }
 
@@ -609,6 +778,13 @@ impl RedisplayRuntime {
         engine.enable_cosmic_metrics();
         engine.set_font_sizing(self.font_sizing.get());
         engine.synchronize(self.query_seed.borrow().clone());
+        for nested in self.nested_engines.borrow_mut().iter_mut() {
+            if let Some(identity) = self.display_identity.borrow().as_ref() {
+                nested.set_display_identity(identity.clone());
+            }
+            nested.enable_cosmic_metrics();
+            nested.set_font_sizing(self.font_sizing.get());
+        }
     }
 
     pub fn disable_cosmic_metrics(&self) {
@@ -625,6 +801,9 @@ impl RedisplayRuntime {
         if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
             engine.disable_cosmic_metrics();
         }
+        for nested in self.nested_engines.borrow_mut().iter_mut() {
+            nested.disable_cosmic_metrics();
+        }
     }
 
     pub fn set_font_sizing(&self, font_sizing: FontSizing) {
@@ -640,6 +819,9 @@ impl RedisplayRuntime {
         self.font_sizing.set(font_sizing);
         if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
             engine.set_font_sizing(font_sizing);
+        }
+        for nested in self.nested_engines.borrow_mut().iter_mut() {
+            nested.set_font_sizing(font_sizing);
         }
     }
 
@@ -754,19 +936,26 @@ impl RedisplayRuntime {
         // The whole attempt owns the engine by value; the authority publishes
         // only the completed seed/statistics. A second attempt while InPass
         // returns None (GNU's redisplaying_p no-op).
-        let (attempt, selected_window_chrome_generated) = self.with_engine(|engine| {
-            let attempt = match purpose {
-                FrameLayoutPurpose::Redisplay => {
-                    engine.redisplay_frame_attempt(evaluator, frame_id)
-                }
-                FrameLayoutPurpose::Snapshot => engine.snapshot_frame_attempt(evaluator, frame_id),
-            };
-            let selected_chrome = evaluator
-                .frame_manager()
-                .get(frame_id)
-                .is_some_and(|frame| engine.last_pass_generated_chrome_for(frame.selected_window));
-            (attempt, selected_chrome)
-        })?;
+        let reentry = evaluator.redisplay_pass_reentry();
+        let (attempt, selected_window_chrome_generated) =
+            self.with_engine_with_reentry(reentry, |engine| {
+                let attempt = match purpose {
+                    FrameLayoutPurpose::Redisplay => {
+                        engine.redisplay_frame_attempt(evaluator, frame_id)
+                    }
+                    FrameLayoutPurpose::Snapshot => {
+                        engine.snapshot_frame_attempt(evaluator, frame_id)
+                    }
+                };
+                let selected_chrome =
+                    evaluator
+                        .frame_manager()
+                        .get(frame_id)
+                        .is_some_and(|frame| {
+                            engine.last_pass_generated_chrome_for(frame.selected_window)
+                        });
+                (attempt, selected_chrome)
+            })?;
 
         match attempt {
             FrameLayoutAttempt::Prepared(state) => Some(PreparedFrameDisplay {
@@ -810,14 +999,17 @@ impl RedisplayRuntime {
         // error and must not start a second preparatory walk.
         // A taller message remains a known divergence (N-mini-taller-message):
         // GNU grows the mini window synchronously. This answer does not.
-        let nested = match self.engine.try_borrow() {
-            Err(_) => true,
-            Ok(slot) => slot.in_pass(),
-        };
-        if nested {
-            return Self::retain_committed_minibuffer_geometry();
+        let reentry = evaluator.redisplay_pass_reentry();
+        if reentry == neovm_core::emacs_core::eval::RedisplayPassReentry::PrimaryOnly {
+            let nested = match self.engine.try_borrow() {
+                Err(_) => true,
+                Ok(slot) => slot.in_pass(),
+            };
+            if nested {
+                return Self::retain_committed_minibuffer_geometry();
+            }
         }
-        match self.with_engine_inner(false, |engine| {
+        match self.with_engine_inner(false, reentry, |engine| {
             engine.prepare_minibuffer_geometry(evaluator, request)
         }) {
             Some(result) => result,
@@ -877,6 +1069,7 @@ impl RedisplayRuntime {
         // explicitly disjoint committed path below.
         if let Ok(mut slot) = self.engine.try_borrow_mut() {
             if let EngineSlot::Idle(engine) = &mut *slot {
+                let _query_owner = QueryOwnerGuard::enter(self);
                 return match engine
                     .query_window_layout_with_policy(evaluator, frame_id, window_id, scope, policy)
                 {

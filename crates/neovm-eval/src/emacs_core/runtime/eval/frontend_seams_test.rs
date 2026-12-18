@@ -181,7 +181,7 @@ fn install_counting_frontend(context: &mut Context) {
 /// Run this owner's `redisplay_fn` the way `Context::redisplay` does: take
 /// the field for the call and put it back.
 fn redisplay_once(context: &mut Context) {
-    let mut callback = context.redisplay_fn.take().expect("a redisplay seam");
+    let callback = context.redisplay_fn.take().expect("a redisplay seam");
     callback(context);
     context.redisplay_fn = Some(callback);
 }
@@ -370,7 +370,7 @@ fn a_seam_comes_back_after_its_call_unwinds() {
             panic!("first redisplay unwinds");
         }
     });
-    let mut callback = main.redisplay_fn.take().unwrap();
+    let callback = main.redisplay_fn.take().unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| callback(&mut main))).is_err());
     main.redisplay_fn = Some(callback);
     // The loan's drop put the seam back: the second call runs it.
@@ -539,4 +539,61 @@ fn the_host_service_marker_belongs_to_the_thread_that_drives_the_turn() {
     drop(held);
     assert!(!main.in_host_service_turn());
     assert!(!crate::emacs_core::eval::host_service_turn_active_here());
+}
+
+#[test]
+fn callback_state_and_nested_release_scope_transitions_are_exact() {
+    let mut main = green();
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    assert!(!main.redisplay_callback_in_progress());
+    assert!(!main.redisplay_callback_blocks_current_owner());
+
+    main.with_redisplay_callback_scope(|eval| {
+        assert!(eval.redisplay_callback_in_progress());
+        assert!(eval.redisplay_callback_blocks_current_owner());
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::PrimaryOnly
+        );
+
+        // `recursive_edit_1` / `call_debugger` release unblocks same-owner
+        // nested passes and authorizes nested same-thread engine leasing.
+        eval.with_nested_redisplay_release_scope(|eval| {
+            assert!(!eval.redisplay_callback_in_progress());
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+            assert_eq!(
+                eval.redisplay_pass_reentry(),
+                RedisplayPassReentry::AllowSameThreadNested
+            );
+
+            // Inner callback re-arms `Active` at depth 2 while preserving
+            // `AllowSameThreadNested` for its engine lease, then restores
+            // `ReleasedForNested` at depth 1 on normal exit or panic.
+            eval.with_redisplay_callback_scope(|eval| {
+                assert!(eval.redisplay_callback_in_progress());
+                assert!(eval.redisplay_callback_blocks_current_owner());
+                assert_eq!(
+                    eval.redisplay_pass_reentry(),
+                    RedisplayPassReentry::AllowSameThreadNested
+                );
+            });
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+
+            let panicked = catch_unwind(AssertUnwindSafe(|| {
+                eval.with_redisplay_callback_scope(|_| panic!("inner callback unwind"));
+            }));
+            assert!(panicked.is_err());
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+        });
+    });
+
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    assert!(!main.redisplay_callback_in_progress());
+    assert!(!main.redisplay_callback_blocks_current_owner());
 }

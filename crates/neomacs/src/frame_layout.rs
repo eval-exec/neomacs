@@ -1030,7 +1030,7 @@ pub fn install_tty_redisplay_callback(evaluator: &mut Context, startup: &Startup
     install_tty_redisplay_callback_with_popup_redraw(evaluator, startup, None, None);
 }
 
-pub(crate) type TryRenderSelectedTerminal = Box<dyn FnMut(&mut Context) -> bool>;
+pub(crate) type TryRenderSelectedTerminal = Box<dyn Fn(&mut Context) -> bool>;
 
 /// Redisplay for a session that has no primary terminal.
 ///
@@ -1040,7 +1040,7 @@ pub(crate) type TryRenderSelectedTerminal = Box<dyn FnMut(&mut Context) -> bool>
 /// Call this only once a daemon is serving clients or an auxiliary TTY has opened.
 pub(crate) fn install_headless_tty_redisplay(
     evaluator: &mut Context,
-    mut try_render_selected_auxiliary: Option<TryRenderSelectedTerminal>,
+    try_render_selected_auxiliary: Option<TryRenderSelectedTerminal>,
 ) {
     // No primary terminal exists. Explicit/attached TTYs own their renderers
     // and are the only valid destination for this redisplay.
@@ -1052,7 +1052,7 @@ pub(crate) fn install_headless_tty_redisplay(
             return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
         frontend_redisplay_outcome(eval, |eval| {
-            if let Some(render) = try_render_selected_auxiliary.as_mut() {
+            if let Some(render) = try_render_selected_auxiliary.as_ref() {
                 render(eval);
             }
         })
@@ -1062,11 +1062,19 @@ pub(crate) fn install_headless_tty_redisplay(
     install_font_driver(evaluator);
 }
 
+/// Output-only TTY state borrowed strictly outside Lisp/layout callbacks so
+/// nested `recursive_edit_1` / `call_debugger` redisplays can paint the
+/// terminal without conflicting with an outer layout pass on the stack.
+struct TtyOutputState {
+    last_pty_size: (usize, usize),
+    tty_rif: TtyRif,
+}
+
 pub fn install_tty_redisplay_callback_with_popup_redraw(
     evaluator: &mut Context,
     startup: &StartupOptions,
     force_full_redraw: Option<Arc<AtomicBool>>,
-    mut try_render_selected_auxiliary: Option<TryRenderSelectedTerminal>,
+    try_render_selected_auxiliary: Option<TryRenderSelectedTerminal>,
 ) {
     if startup.daemon.is_some() {
         install_headless_tty_redisplay(evaluator, try_render_selected_auxiliary);
@@ -1083,15 +1091,18 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
         tty_init::query_terminal_size_cells_with(&terminal_size_query).unwrap_or_else(|| {
             TerminalCellSize::new(TerminalColumns::from(80_u32), TerminalRows::from(25_u32))
         });
-    let mut last_pty_size = (
+    let initial_pty_size = (
         u32::from(size.columns()) as usize,
         u32::from(size.rows()) as usize,
     );
-    let mut tty_rif = TtyRif::new_with_caps(
-        last_pty_size.0,
-        last_pty_size.1,
-        super::tty_init::detect_term_caps(),
-    );
+    let tty_output = std::cell::RefCell::new(TtyOutputState {
+        last_pty_size: initial_pty_size,
+        tty_rif: TtyRif::new_with_caps(
+            initial_pty_size.0,
+            initial_pty_size.1,
+            super::tty_init::detect_term_caps(),
+        ),
+    });
     // TTY frames use 1x1 character cell metrics (GNU Emacs
     // frame.c:1184-1185). Drop the layout engine's cosmic-text
     // FontMetricsService so char_advance,
@@ -1111,7 +1122,7 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
             // first opportunity and touch the primary stdout terminal only when
             // the selected frame belongs there.
             if try_render_selected_auxiliary
-                .as_mut()
+                .as_ref()
                 .is_some_and(|render| render(eval))
             {
                 return;
@@ -1119,23 +1130,33 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
             if !tty_init::is_primary_tty_active() {
                 return;
             }
-            let mut pty_resized = false;
-            if let Some(size) = tty_init::query_terminal_size_cells_with(&terminal_size_query) {
-                let pty_size = (
-                    u32::from(size.columns()) as usize,
-                    u32::from(size.rows()) as usize,
-                );
-                if pty_size != last_pty_size {
-                    last_pty_size = pty_size;
-                    pty_resized = true;
+            let pty_size =
+                tty_init::query_terminal_size_cells_with(&terminal_size_query).map(|size| {
+                    (
+                        u32::from(size.columns()) as usize,
+                        u32::from(size.rows()) as usize,
+                    )
+                });
+            let (pty_resized, current_pty_size) = {
+                let mut output = tty_output.borrow_mut();
+                let mut resized = false;
+                if let Some(size) = pty_size
+                    && size != output.last_pty_size
+                {
+                    output.last_pty_size = size;
+                    resized = true;
                 }
-            }
-            if force_full_redraw
-                .as_ref()
-                .is_some_and(|force| force.swap(false, Ordering::AcqRel))
-            {
-                tty_rif.force_redraw();
-            }
+                if force_full_redraw
+                    .as_ref()
+                    .is_some_and(|force| force.swap(false, Ordering::AcqRel))
+                {
+                    output.tty_rif.force_redraw();
+                }
+                (resized, output.last_pty_size)
+            };
+            // `tty_output` borrow is dropped before layout/fontification runs,
+            // so a nested `recursive_edit_1` / `call_debugger` redisplay inside
+            // `fontification-functions` can borrow and paint the terminal.
             if let Some((root, children)) = run_tty_layout_tree_with_auto_hscroll(eval) {
                 let root_id = FrameId(root.frame_placement.frame().get());
                 // Mirror GNU `FrameCols(tty)` / `FrameRows(tty)` (`src/frame.c:1053,1088`):
@@ -1143,16 +1164,15 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                 // device grid independently of the kernel PTY size until a real
                 // physical terminal resize arrives.
                 let (target_cols, target_rows) = if pty_resized {
-                    last_pty_size
+                    current_pty_size
                 } else {
                     eval.frame_manager()
                         .get(root_id)
                         .and_then(|frame| frame.tty_device_size)
-                        .map_or(last_pty_size, |dev| (dev.cols as usize, dev.rows as usize))
+                        .map_or(current_pty_size, |dev| {
+                            (dev.cols as usize, dev.rows as usize)
+                        })
                 };
-                if tty_rif.width() != target_cols || tty_rif.height() != target_rows {
-                    tty_rif.resize(target_cols, target_rows);
-                }
                 // Consume only physically prepared frames, after layout and just
                 // before repaint. Pending requests for unrendered devices remain
                 // Context-owned; no new frontend Lisp cache or TLS is introduced.
@@ -1161,11 +1181,15 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
                     full_redraw |= eval
                         .gnu_take_tty_frame_redraw(FrameId(child.frame_placement.frame().get()));
                 }
-                if full_redraw {
-                    tty_rif.force_redraw();
-                }
                 let very_visible = very_visible_cursor(eval);
-                run_tty_rif_redisplay(&mut tty_rif, &root, &children, very_visible);
+                let mut output = tty_output.borrow_mut();
+                if output.tty_rif.width() != target_cols || output.tty_rif.height() != target_rows {
+                    output.tty_rif.resize(target_cols, target_rows);
+                }
+                if full_redraw {
+                    output.tty_rif.force_redraw();
+                }
+                run_tty_rif_redisplay(&mut output.tty_rif, &root, &children, very_visible);
             }
         })
     });

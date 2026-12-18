@@ -179,7 +179,11 @@ impl CommandLoopHost for Context {
                 });
             }
 
-            let result = self.command_loop_inner();
+            let result = if catches_exit {
+                self.with_nested_redisplay_release_scope(|ctx| ctx.command_loop_inner())
+            } else {
+                self.command_loop_inner()
+            };
 
             if catches_exit {
                 self.pop_condition_frame();
