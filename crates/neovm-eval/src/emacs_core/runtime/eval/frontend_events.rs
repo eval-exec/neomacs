@@ -111,17 +111,94 @@ impl FrontendEventQueue {
     }
 
     #[doc(hidden)]
-    pub fn push_back(&mut self, event: InputEvent) {
-        if let InputEvent::MouseMove {
-            x,
-            y,
-            target_frame_id,
-            ..
-        } = &event
-        {
-            self.coalesce_trailing_mouse_move(*x, *y, *target_frame_id);
+    pub fn push_back(&mut self, mut event: InputEvent) {
+        match &mut event {
+            InputEvent::MouseMove {
+                x,
+                y,
+                target_frame_id,
+                ..
+            } => {
+                self.coalesce_trailing_mouse_move(*x, *y, *target_frame_id);
+            }
+            InputEvent::Pinch {
+                dx,
+                dy,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+                ..
+            } => {
+                self.coalesce_trailing_pinch(dx, dy, angle, *x, *y, *modifiers, *target_frame_id);
+            }
+            _ => {}
         }
         self.events.push_back(event);
+    }
+
+    /// Collapse consecutive continuation `Pinch` events (and their paired
+    /// `PresentedRegion` observations) on the same frame with identical
+    /// modifiers, mirroring GNU `kbd_buffer_get_event` (`src/keyboard.c:4394-4443`).
+    /// Sums `dx`, `dy`, and `angle % 360.0` (C `fmod`), keeps the latest
+    /// `scale` and coordinates, and never coalesces across gesture starts
+    /// (`dx == 0.0 && dy == 0.0 && angle == 0.0`), modifier/frame changes,
+    /// or intervening non-pinch events.
+    #[allow(clippy::too_many_arguments)]
+    fn coalesce_trailing_pinch(
+        &mut self,
+        cur_dx: &mut f64,
+        cur_dy: &mut f64,
+        cur_angle: &mut f64,
+        cur_x: f32,
+        cur_y: f32,
+        cur_modifiers: super::keyboard::Modifiers,
+        cur_frame_id: u64,
+    ) {
+        if !is_pinch_continuation(*cur_dx, *cur_dy, *cur_angle) {
+            return;
+        }
+        let cur_presented = self
+            .events
+            .back()
+            .is_some_and(|tail| is_matching_presented_region(tail, cur_x, cur_y, cur_frame_id))
+            .then(|| self.events.pop_back().expect("tail checked"));
+
+        let replaced_prev = match self.events.back() {
+            Some(InputEvent::Pinch {
+                dx,
+                dy,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+                ..
+            }) if *target_frame_id == cur_frame_id
+                && *modifiers == cur_modifiers
+                && is_pinch_continuation(*dx, *dy, *angle) =>
+            {
+                Some((*dx, *dy, *angle, *x, *y, *target_frame_id))
+            }
+            _ => None,
+        };
+
+        if let Some((prev_dx, prev_dy, prev_angle, prev_x, prev_y, prev_frame_id)) = replaced_prev {
+            self.events.pop_back();
+            if self.events.back().is_some_and(|tail| {
+                is_matching_presented_region(tail, prev_x, prev_y, prev_frame_id)
+            }) {
+                self.events.pop_back();
+            }
+            *cur_dx += prev_dx;
+            *cur_dy += prev_dy;
+            *cur_angle = (prev_angle + *cur_angle) % 360.0;
+        }
+
+        if let Some(presented) = cur_presented {
+            self.events.push_back(presented);
+        }
     }
 
     /// Collapse consecutive plain `MouseMove` events (and their paired
@@ -404,6 +481,10 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
 
 pub(crate) fn is_internal(event: &InputEvent) -> bool {
     matches!(semantics(event), FrontendEventSemantics::Internal(_))
+}
+
+fn is_pinch_continuation(dx: f64, dy: f64, angle: f64) -> bool {
+    dx != 0.0 || dy != 0.0 || angle != 0.0
 }
 
 fn is_matching_presented_region(event: &InputEvent, x: f32, y: f32, target_frame_id: u64) -> bool {

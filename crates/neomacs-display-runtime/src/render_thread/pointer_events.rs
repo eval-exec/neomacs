@@ -1781,12 +1781,14 @@ impl RenderApp {
             // Update per-device pinch accumulation before target lookup so a
             // transient target failure never drops a finite delta or leaves
             // terminal/started gesture state out of sync.
-            let Some(pinch) = window_state
+            let pinch = match window_state
                 .render
                 .pinch_input
                 .convert(device, delta, phase)
-            else {
-                return;
+            {
+                super::pinch_input::PinchConversion::Emit(pinch) => pinch,
+                super::pinch_input::PinchConversion::IgnoredNonFinite
+                | super::pinch_input::PinchConversion::NoActiveGesture => return,
             };
             let target = match Self::positioned_pointer_target(
                 &window_state.render,
@@ -1818,16 +1820,12 @@ impl RenderApp {
                 angle: pinch.angle,
                 modifiers: self.modifiers,
             };
-            let input = InputEvent::PositionedPointer(PositionedPointerInput {
-                position,
-                target,
-                action,
-            });
-            if phase == TouchPhase::Moved && pinch.dx != 0.0 {
-                self.comms.send_lossy_input(input);
-            } else {
-                self.comms.send_input(input);
-            }
+            self.comms
+                .send_input(InputEvent::PositionedPointer(PositionedPointerInput {
+                    position,
+                    target,
+                    action,
+                }));
             self.record_idle_dim_activity(window_id);
         }
     }

@@ -38,6 +38,13 @@ pub(super) struct PinchOutput {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum PinchConversion {
+    Emit(PinchOutput),
+    IgnoredNonFinite,
+    NoActiveGesture,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct DevicePinchState {
     scale: f64,
     start_delivered: bool,
@@ -54,13 +61,13 @@ impl PinchInput {
         device: Option<DeviceId>,
         delta: f64,
         phase: TouchPhase,
-    ) -> Option<PinchOutput> {
+    ) -> PinchConversion {
         if !delta.is_finite() {
             if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 self.scales.remove(&device);
             }
             tracing::debug!(?device, delta, ?phase, "dropping non-finite pinch delta");
-            return None;
+            return PinchConversion::IgnoredNonFinite;
         }
         match phase {
             TouchPhase::Started => {
@@ -72,7 +79,7 @@ impl PinchInput {
                         start_delivered: true,
                     },
                 );
-                Some(PinchOutput {
+                PinchConversion::Emit(PinchOutput {
                     dx: 0.0,
                     dy: 0.0,
                     scale,
@@ -94,7 +101,7 @@ impl PinchInput {
                             start_delivered: true,
                         },
                     );
-                    Some(PinchOutput {
+                    PinchConversion::Emit(PinchOutput {
                         dx,
                         dy: 0.0,
                         scale,
@@ -110,7 +117,7 @@ impl PinchInput {
                             start_delivered: true,
                         },
                     );
-                    Some(PinchOutput {
+                    PinchConversion::Emit(PinchOutput {
                         dx: 0.0,
                         dy: 0.0,
                         scale,
@@ -119,14 +126,16 @@ impl PinchInput {
                 }
             },
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let prev = self.scales.remove(&device)?;
+                let Some(prev) = self.scales.remove(&device) else {
+                    return PinchConversion::NoActiveGesture;
+                };
                 let scale = accumulate_scale(prev.scale, delta);
                 let dx = if prev.start_delivered {
                     CONTINUATION_DX
                 } else {
                     0.0
                 };
-                Some(PinchOutput {
+                PinchConversion::Emit(PinchOutput {
                     dx,
                     dy: 0.0,
                     scale,

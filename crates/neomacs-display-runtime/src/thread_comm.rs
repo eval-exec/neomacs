@@ -1648,47 +1648,12 @@ impl RenderComms {
         }
     }
 
-    fn try_send_lossy_input(
-        &self,
-        event: InputEvent,
-        event_name: &'static str,
-        log_delivery: bool,
-    ) {
-        match self.input_tx.try_send(event) {
-            Ok(()) => {
-                if log_delivery {
-                    tracing::debug!("send_input: queued {}", event_name);
-                }
-            }
-            Err(TrySendError::Full(event)) => {
-                tracing::debug!(
-                    "send_input: dropped lossy {} because the input queue is full",
-                    Self::event_name(&event)
-                );
-            }
-            Err(TrySendError::Disconnected(event)) => {
-                tracing::warn!(
-                    "send_input: dropped {} because the input queue is disconnected",
-                    Self::event_name(&event)
-                );
-            }
-        }
-    }
-
     /// Queue a display input event for the input bridge.
     ///
     /// After converting the display event, the bridge owns notifying the
     /// evaluator's wait backend.
     pub fn send_input(&self, event: InputEvent) {
         let _ = self.send_input_with_receipt(event);
-    }
-
-    /// Queue a lossy display input event without blocking the render thread
-    /// when the input channel is full.
-    pub fn send_lossy_input(&self, event: InputEvent) {
-        let log_delivery = Self::should_log_delivery(&event);
-        let event_name = Self::event_name(&event);
-        self.try_send_lossy_input(event, event_name, log_delivery);
     }
 
     pub fn send_input_with_receipt(
@@ -1730,7 +1695,25 @@ impl RenderComms {
         let log_delivery = Self::should_log_delivery(&event);
         let event_name = Self::event_name(&event);
         if Self::is_lossy_input_event(&event) {
-            self.try_send_lossy_input(event, event_name, log_delivery);
+            match self.input_tx.try_send(event) {
+                Ok(()) => {
+                    if log_delivery {
+                        tracing::debug!("send_input: queued {}", event_name);
+                    }
+                }
+                Err(TrySendError::Full(event)) => {
+                    tracing::debug!(
+                        "send_input: dropped lossy {} because the input queue is full",
+                        Self::event_name(&event)
+                    );
+                }
+                Err(TrySendError::Disconnected(event)) => {
+                    tracing::warn!(
+                        "send_input: dropped {} because the input queue is disconnected",
+                        Self::event_name(&event)
+                    );
+                }
+            }
             return (observer, token);
         }
 
