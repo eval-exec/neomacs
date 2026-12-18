@@ -23,7 +23,7 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
-    CGTextDrawingMode,
+    CGLineJoin, CGTextDrawingMode,
 };
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromData, CTFontOrientation,
@@ -416,6 +416,10 @@ fn rasterize(
     if matches!(plan.bold, BoldSynthesis::Stroke) {
         CGContext::set_text_drawing_mode(Some(&context), CGTextDrawingMode::FillStroke);
         CGContext::set_line_width(Some(&context), stroke_width);
+        // Round joins cap every corner's outward stroke reach at `stroke_width * 0.5`,
+        // matching `stroke_pad` (and GNU `src/macfont.m:1327-1332`'s `CGRectInset`)
+        // so sharp glyph apexes cannot shoot a 10x miter spike past the bitmap edge.
+        CGContext::set_line_join(Some(&context), CGLineJoin::Round);
         CGContext::set_rgb_stroke_color(Some(&context), ink_rgb, ink_rgb, ink_rgb, 1.0);
     }
     // Match GNU macfont's ordinary-outline drawing operation. The font size

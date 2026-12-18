@@ -1774,10 +1774,10 @@ impl WgpuGlyphAtlas {
         let font = self
             .font_system
             .get_font(cache_key.font_id, cache_key.font_weight)?;
-        // Windows DirectWrite currently draws the real face only for
-        // FontSynthesis::Bold; Linux FreeType and macOS CoreText handle
-        // variable axes and synthetic oblique/bold directly so native hinting
-        // and font smoothing stay active.
+        // Windows DirectWrite currently requires `FontSynthesis::None` (synthesized
+        // styles fall through to Swash until DirectWrite font simulations are wired);
+        // Linux FreeType and macOS CoreText handle variable axes and synthetic
+        // oblique/bold directly so native hinting and font smoothing stay active.
         #[cfg(target_os = "windows")]
         let native_allowed = synthesis == FontSynthesis::None;
 
