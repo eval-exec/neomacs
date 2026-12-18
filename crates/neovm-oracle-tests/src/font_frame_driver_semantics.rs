@@ -28,3 +28,19 @@ fn oracle_font_primitives_on_a_frame_without_font_drivers() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU records `font-parameter` only through a window frame's `font`
+/// parameter or default face (`src/frame.c:5241-5245`,
+/// `src/xfaces.c:3956-3982`); the batch initial frame never has one.
+#[test]
+fn oracle_terminal_frame_has_no_font_parameter() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(list (assq 'font-parameter (frame-parameters))
+      (frame-parameter nil 'font-parameter))
+"#;
+
+    let expect = expect_test::expect![[r#""OK (nil nil)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

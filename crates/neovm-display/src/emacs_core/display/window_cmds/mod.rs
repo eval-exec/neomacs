@@ -9146,7 +9146,7 @@ pub fn builtin_x_create_frame(
             && eval.frame_manager().get(frame_id).is_some_and(|frame| {
                 frame.parent_frame.is_nil()
                     && frame
-                        .parameter("font-parameter")
+                        .frame_font
                         .is_some_and(|font| super::font::is_font_object(&font))
             })
         {
@@ -9155,7 +9155,7 @@ pub fn builtin_x_create_frame(
             // the startup terminal's synthetic "default" family/height here.
             // This seeds only the frame-local face: Lisp's subsequent global
             // merge still applies the user's early-init new-frame overrides.
-            super::font::seed_live_frame_default_face_from_font_parameter(eval, frame_id);
+            super::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
             eval.initialize_display_faces_for_frame(frame_id);
         }
         // GNU init_frame_faces realizes the default face while x-create-frame

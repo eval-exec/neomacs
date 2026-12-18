@@ -1609,7 +1609,7 @@ pub(crate) fn publish_face_attribute_to_frame_parameter(
 /// GNU keeps the defface for `default` empty and realizes the actual frame
 /// font through the face subsystem in C.  Redisplay later derives the runtime
 /// face table from this frame-local specification.
-pub fn seed_live_frame_default_face_from_font_parameter(
+pub fn seed_live_frame_default_face_from_frame_font(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
 ) {

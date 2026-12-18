@@ -8367,7 +8367,8 @@ fn bootstrap_buffers_with_font(
     // computes specifications, but the opening host frame's font and geometry
     // remain the startup policy inputs until normal user configuration runs.
     let (bootstrap_font, bootstrap_font_name) = match font {
-        startup_font::BootstrapFont::Tty => (Value::NIL, Value::string("fixed")),
+        // A terminal frame has no `FRAME_FONT`.
+        startup_font::BootstrapFont::Tty => (None, Value::string("fixed")),
         startup_font::BootstrapFont::Gui(font) => {
             let selected = (*font).into_selected();
             let mut face = neovm_core::face::Face::new("default");
@@ -8383,15 +8384,18 @@ fn bootstrap_buffers_with_font(
             let opened =
                 neovm_core::emacs_core::font::opened_font_from_resolved_match(&face, &matched);
             let name = neovm_core::emacs_core::font::public_frame_font_parameter_value(opened);
-            (opened, name)
+            (Some(opened), name)
         }
     };
-    let bootstrap_font_snapshot = bootstrap_font
-        .as_vector_data()
-        .map(|items| Value::vector(items.to_vec()))
-        .unwrap_or(bootstrap_font);
+    let bootstrap_font_snapshot = bootstrap_font.map(|font| {
+        font.as_vector_data()
+            .map(|items| Value::vector(items.to_vec()))
+            .unwrap_or(font)
+    });
     let bootstrap_root_scope = neovm_core::emacs_core::eval::save_scratch_gc_roots();
-    neovm_core::emacs_core::eval::push_scratch_gc_root(bootstrap_font_snapshot);
+    if let Some(snapshot) = bootstrap_font_snapshot {
+        neovm_core::emacs_core::eval::push_scratch_gc_root(snapshot);
+    }
     neovm_core::emacs_core::eval::push_scratch_gc_root(bootstrap_font_name);
     if display.frontend() == FrontendKind::Tty {
         // GNU `make_initial_frame` resets its dedicated `tty_frame_count` and
@@ -8442,7 +8446,9 @@ fn bootstrap_buffers_with_font(
             frame.remove_parameter(Value::symbol("background-mode"));
         }
         frame.set_known_parameter(FrameParam::Font, bootstrap_font_name);
-        frame.set_parameter(Value::symbol("font-parameter"), bootstrap_font);
+        // `FRAME_FONT`: no user requested this font, so `font-parameter`
+        // stays unset (src/frame.c:5241-5245).
+        frame.frame_font = bootstrap_font;
         // GNU frame.c: initial frame title is NULL (unset). The %F
         // mode-line construct falls through to frame->name ("F1") when
         // title is unset. Don't set a title here — let %F show the
@@ -8513,14 +8519,12 @@ fn bootstrap_buffers_with_font(
     if display.window_system_symbol().is_some() {
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.set_known_parameter(FrameParam::Font, bootstrap_font_name);
-            frame.set_parameter(Value::symbol("font-parameter"), bootstrap_font_snapshot);
+            frame.frame_font = bootstrap_font_snapshot;
             frame.font_pixel_size = frame_metrics.font_pixel_size;
             frame.char_width = frame_metrics.char_width;
             frame.char_height = frame_metrics.char_height;
         }
-        neovm_core::emacs_core::font::seed_live_frame_default_face_from_font_parameter(
-            eval, frame_id,
-        );
+        neovm_core::emacs_core::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
         // Bootstrap callers inspect the default face and establish initial
         // geometry before the normal redisplay callback exists.  Materialize
         // the newly seeded specification once for those consumers.
