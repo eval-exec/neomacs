@@ -3863,7 +3863,7 @@ impl GuiFrameWindowManager {
                     let winit_id = window.id();
                     // Publish this frame's X11 window ids (if any) before the
                     // window moves into the lifecycle state.
-                    crate::thread_comm::record_native_window_ids(
+                    crate::native_window_id::record_native_window_ids(
                         &comms.native_window_ids,
                         req.emacs_frame_id,
                         window.as_ref(),

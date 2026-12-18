@@ -50,6 +50,7 @@ fn effect_capability_path(words: &[String]) -> Option<EffectCapability> {
             | "build_render_event_loop"
             | "build_render_event_loop_any_thread"
             | "open_gui_connection_host"
+            | "open_gui_connection_host_any_thread"
             | "take_gui_event_loop" => {
                 return Some(EffectCapability::NativeEventLoop);
             }
@@ -110,6 +111,7 @@ fn owner_allows(path: &str, owner: NativeOwner) -> bool {
                     "tooltips.rs",
                     "window_icon.rs",
                     "window_identity.rs",
+                    "native_window_id.rs",
                     "display_identity.rs",
                     "display_scale.rs",
                     "wayland_toplevel_icon.rs",
@@ -272,6 +274,9 @@ fn native_path(words: &[String]) -> Option<NativeOwner> {
             || (words.iter().any(|word| word == "window") && last == "Window"))
     {
         return Some(NativeOwner::Platform);
+    }
+    if words.iter().any(|word| word == "NSPasteboard") {
+        return Some(NativeOwner::Selection);
     }
     if words.first().is_some_and(|word| {
         matches!(
