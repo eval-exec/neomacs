@@ -41,7 +41,7 @@ use crate::emacs_core::terminal::pure::{
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity, SelectionOwner};
 use neovm_eval::emacs_core::eval::{
     DisplayHost, GraphicalConnectionEstablisher, GuiFrameHostRequest, OpenedGraphicalConnection,
-    PopupMenuRequest, reset_graphical_connection_establisher, set_graphical_connection_establisher,
+    PopupMenuRequest,
 };
 use neovm_value::error::EvalError;
 use neovm_value::intern::resolve_sym;
@@ -1148,21 +1148,24 @@ impl GraphicalConnectionEstablisher for XOpenConnectionEstablisher {
                     identity: Some(install_identity),
                     state: Arc::clone(&state),
                 }));
+                Ok(())
             }),
         }))
     }
 }
 
-/// Install an establisher and no display host, which is what a daemon runs
-/// with: it sits at `HostRouteTier::NoHost` until a connection arrives.
+/// Install an establisher on `eval` with no display host, which is what a
+/// daemon runs with: it sits at `HostRouteTier::NoHost` until a connection
+/// arrives.
 fn install_late_connection_establisher(
+    eval: &mut Context,
     late: GraphicalDisplayIdentity,
 ) -> Arc<Mutex<XOpenConnectionHostState>> {
     let state = Arc::new(Mutex::new(XOpenConnectionHostState {
         events: Vec::new(),
         resources: "original resources".to_owned(),
     }));
-    set_graphical_connection_establisher(Box::new(XOpenConnectionEstablisher {
+    eval.set_graphical_connection_establisher(Box::new(XOpenConnectionEstablisher {
         identity: late,
         state: Arc::clone(&state),
     }));
@@ -1549,9 +1552,6 @@ fn x_open_connection_x11_empty_name_is_not_host_default() {
 // seam, never a native display connection or daemon process startup.
 fn x_open_connection_daemon_test_context() -> Context {
     reset_terminal_thread_locals();
-    // The establisher is process-global, so a test that installs one must not
-    // leak it into the next test on this thread.
-    reset_graphical_connection_establisher();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     eval.configure_daemon(None, None);
     assert!(eval.daemon().is_some());
@@ -1896,7 +1896,7 @@ fn daemon_admits_a_display_that_appears_after_startup() {
     };
     // A daemon runs unhosted until a connection arrives, so only the
     // establisher is installed; the admission path has no host to ask.
-    let state = install_late_connection_establisher(late);
+    let state = install_late_connection_establisher(&mut eval, late);
     assert!(!eval.has_hosted_display_session());
 
     let request = || Some(Value::string("wayland-ewm-headless"));
@@ -1927,6 +1927,85 @@ fn daemon_admits_a_display_that_appears_after_startup() {
             XOpenConnectionHostEvent::Admission(Some("wayland-ewm-headless".to_owned())),
         ]
     );
+}
+
+#[test]
+fn late_establisher_rejects_noop_install_and_allows_retry_after_refused_display() {
+    crate::test_utils::init_test_tracing();
+
+    // 1. An establisher whose install callback fails to install a DisplayHost
+    //    must error and exhaust the slot rather than admitting without a host.
+    let mut eval = x_open_connection_daemon_test_context();
+    struct NoopInstallEstablisher {
+        identity: GraphicalDisplayIdentity,
+    }
+    impl GraphicalConnectionEstablisher for NoopInstallEstablisher {
+        fn open(
+            &mut self,
+            _display: Option<&str>,
+        ) -> Result<Option<OpenedGraphicalConnection>, String> {
+            Ok(Some(OpenedGraphicalConnection {
+                identity: self.identity.clone(),
+                install: Box::new(|_eval| Ok(())),
+            }))
+        }
+    }
+    let late = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-noop").unwrap();
+    eval.set_graphical_connection_establisher(Box::new(NoopInstallEstablisher {
+        identity: late.clone(),
+    }));
+    let err = ensure_daemon_graphical_connection(&mut eval, Some(Value::string("wayland-noop")));
+    assert!(err.is_err(), "noop install must not admit a connection");
+    assert!(!eval.has_hosted_display_session());
+    drop(eval);
+
+    // 2. A refused display name keeps the establisher Available so a later
+    //    valid request succeeds without losing the slot.
+    let mut eval = x_open_connection_daemon_test_context();
+    struct ValidatingEstablisher {
+        identity: GraphicalDisplayIdentity,
+        state: Arc<Mutex<XOpenConnectionHostState>>,
+    }
+    impl GraphicalConnectionEstablisher for ValidatingEstablisher {
+        fn open(
+            &mut self,
+            display: Option<&str>,
+        ) -> Result<Option<OpenedGraphicalConnection>, String> {
+            if display != Some("wayland-real") {
+                return Err(format!("mismatched display {display:?}"));
+            }
+            let identity = self.identity.clone();
+            let install_identity = self.identity.clone();
+            let state = Arc::clone(&self.state);
+            Ok(Some(OpenedGraphicalConnection {
+                identity,
+                install: Box::new(move |eval| {
+                    eval.set_display_host(Box::new(XOpenConnectionDisplayHost {
+                        identity: Some(install_identity),
+                        state: Arc::clone(&state),
+                    }));
+                    Ok(())
+                }),
+            }))
+        }
+    }
+    let real = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-real").unwrap();
+    let state = Arc::new(Mutex::new(XOpenConnectionHostState {
+        events: Vec::new(),
+        resources: "original resources".to_owned(),
+    }));
+    eval.set_graphical_connection_establisher(Box::new(ValidatingEstablisher {
+        identity: real,
+        state,
+    }));
+    assert!(
+        ensure_daemon_graphical_connection(&mut eval, Some(Value::string("wayland-99"))).is_err()
+    );
+    assert!(!eval.has_hosted_display_session());
+    assert!(
+        ensure_daemon_graphical_connection(&mut eval, Some(Value::string("wayland-real"))).is_ok()
+    );
+    assert!(eval.has_hosted_display_session());
 }
 
 #[test]

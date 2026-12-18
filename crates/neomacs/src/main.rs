@@ -196,9 +196,7 @@ use neomacs_webview::{
     BrowsingRelationship, NavigationTarget, ScriptRequest, ScriptRequestId, ScriptWorld,
     StoragePartition, WebContentSize, WebProfileId, WebViewCommand, WebViewCreate, WebViewPolicy,
 };
-use neovm_core::emacs_core::eval::{
-    GraphicalConnectionEstablisher, OpenedGraphicalConnection, set_graphical_connection_establisher,
-};
+use neovm_core::emacs_core::eval::{GraphicalConnectionEstablisher, OpenedGraphicalConnection};
 
 use neovm_core::buffer::{BufferId, EmacsBytePos, LispCharPos1};
 use neovm_core::emacs_core::Value;
@@ -1664,10 +1662,6 @@ struct GuiStartupParameters {
     #[allow(dead_code)]
     initial_window: startup_frame::InitialWindowOwner,
     publisher: startup_frame::InitialWindowPublisher,
-    /// Set when the connection's render loop has exited. Only a connection a
-    /// daemon opens later sets it: at startup the render loop's exit ends the
-    /// process.
-    connection_closed: Arc<std::sync::atomic::AtomicBool>,
     primary_frame: Arc<Mutex<Option<FrameId>>>,
     pending_request: Option<GuiFrameHostRequest>,
     /// Outer position requested for the adopted frame before its window is
@@ -2145,10 +2139,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             return Ok(None);
         };
         // A frame admitted here would publish into a channel nobody reads.
-        if startup
-            .connection_closed
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if self.image_catalog.render_state().renderer_exited() {
             return Err("graphical connection closed".to_owned());
         }
         if let Some(display) = display
@@ -2640,7 +2631,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.primary_frame.is_awaiting()
     }
 
-    fn wait_for_initial_window_ready(&self) {
+    fn wait_for_initial_window_ready(&self, map_timeout: std::time::Duration) {
         if self.primary_frame.is_awaiting_or_claimed() {
             return;
         }
@@ -2651,19 +2642,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         {
             return;
         }
-        // A window the compositor has not mapped within GNU's default
-        // `pgtk-wait-for-event-timeout` counts as unmapped, and the resize that
-        // asked stays queued for the renderer; see
-        // `wait_until_renderer_ready_once_mapped`.
+        // A window the compositor has not mapped within `map_timeout` (from
+        // GNU's `x-wait-for-event-timeout` / `pgtk-wait-for-event-timeout`)
+        // counts as unmapped, and the resize that asked stays queued for the
+        // renderer; see `wait_until_renderer_ready_once_mapped`.
         let phase = self
             .image_catalog
             .render_state()
-            .wait_until_renderer_ready_once_mapped(
-                std::time::Duration::from_millis(100),
-                std::time::Duration::from_secs(5),
-            );
-        if phase == neomacs_display_runtime::render_thread::RendererPhase::NotStarted {
+            .wait_until_renderer_ready_once_mapped(map_timeout, std::time::Duration::from_secs(5));
+        if !phase.is_ready_or_exited() {
             tracing::info!(
+                ?phase,
                 "renderer not ready (window unmapped or GPU still starting); frame-size request stays queued"
             );
         }
@@ -5739,7 +5728,47 @@ struct LateGuiHandoff {
     emacs_comms: EmacsComms,
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: SharedImageRenderState,
+    shared_monitors: SharedMonitorInfo,
     startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
+}
+
+/// Owned shutdown handle for a late graphical connection opened by an unhosted
+/// daemon. Held on `run()`'s stack so daemon shutdown cleanly stops and joins
+/// the off-main-thread render loop instead of leaving it detached.
+#[derive(Clone, Default)]
+struct LateGuiConnectionHandle {
+    inner: Arc<Mutex<Option<ActiveLateGuiConnection>>>,
+}
+
+struct ActiveLateGuiConnection {
+    cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
+    render_waker: GuiEventLoopWaker,
+    render_thread: std::thread::JoinHandle<()>,
+}
+
+impl LateGuiConnectionHandle {
+    fn install(&self, active: ActiveLateGuiConnection) {
+        let mut slot = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some(active);
+    }
+
+    fn shutdown_and_join(&self) {
+        let active = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(active) = active {
+            let _ = active
+                .cmd_tx
+                .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
+            active.render_waker.wake();
+            let _ = active.render_thread.join();
+        }
+    }
 }
 
 /// Open a connection and split it into the half that runs the loop and the half
@@ -5747,12 +5776,15 @@ struct LateGuiHandoff {
 fn open_late_gui_connection(
     system_name: &str,
     interactivity: Interactivity,
+    explicit_display: Option<&neomacs_display_runtime::display_identity::ExplicitDisplayRequest>,
 ) -> Result<(LateGuiHandoff, LateGuiRenderSide), String> {
     // The loop cannot leave this thread, so the builder has to allow an
     // off-main-thread one; the Lisp thread asking for the frame is inside
     // Emacs's outer command loop and cannot host it.
-    let host =
-        neomacs_display_runtime::render_thread::open_gui_connection_host_any_thread(system_name)?;
+    let host = neomacs_display_runtime::render_thread::open_gui_connection_host_any_thread(
+        system_name,
+        explicit_display,
+    )?;
     let setup = finish_gui_connection(interactivity, &host)?;
     let BootstrapDisplayKind::Gui { identity, .. } = &setup.display.kind else {
         return Err("late graphical connection requires a graphical display".to_owned());
@@ -5780,6 +5812,7 @@ fn open_late_gui_connection(
             emacs_comms,
             image_decode_client,
             gui_image_metadata: Arc::clone(&gui_image_metadata),
+            shared_monitors: Arc::clone(&shared_monitors),
             startup_reply,
         },
         LateGuiRenderSide {
@@ -5814,28 +5847,34 @@ struct LateGraphicalConnectionEstablisher {
     /// a connection installs replaces the daemon's boot redisplay, so it has to
     /// keep rendering these terminals itself.
     secondary_ttys: secondary_tty::SecondaryTtyRegistry,
+    /// Owned handle populated once the late render loop is installed so daemon
+    /// shutdown stops and joins the render thread cleanly.
+    connection_handle: LateGuiConnectionHandle,
 }
 
 impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
-    /// The connection opens on the display the process environment names, as
-    /// the startup path's does. `display` does not pick one: winit reads
-    /// WAYLAND_DISPLAY and DISPLAY, and the environment cannot be changed
-    /// safely once threads are running.
-    fn open(
-        &mut self,
-        _display: Option<&str>,
-    ) -> Result<Option<OpenedGraphicalConnection>, String> {
-        // Ask the startup question again before building the event loop:
-        // winit allows one per process, so a probe of a compositor that has
-        // not started yet would cost the daemon every later attempt.
-        if !neomacs_display_runtime::display_identity::should_open_daemon_gui_host() {
-            return Ok(None);
-        }
+    /// Validate `display` against the reachable process-environment displays
+    /// *before* building winit's one-shot event loop so mismatched or missing
+    /// display names never spend the event loop or disagree with post-install
+    /// admission.
+    fn open(&mut self, display: Option<&str>) -> Result<Option<OpenedGraphicalConnection>, String> {
+        let explicit_display =
+            match neomacs_display_runtime::display_identity::plan_late_daemon_display_from_env(
+                display,
+            ) {
+                neomacs_display_runtime::display_identity::LateDaemonDisplayPlan::Ready(
+                    explicit,
+                ) => explicit,
+                neomacs_display_runtime::display_identity::LateDaemonDisplayPlan::NoDisplayAvailable => {
+                    return Ok(None);
+                }
+                neomacs_display_runtime::display_identity::LateDaemonDisplayPlan::MismatchedDisplay(
+                    reason,
+                ) => return Err(reason),
+            };
         tracing::info!("opening a late graphical connection");
         let system_name = graphical_system_name();
         let interactivity = self.interactivity;
-        let connection_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let render_closed = Arc::clone(&connection_closed);
         // The installation parks the native settings owner here; the
         // connection thread's handle drops it when that thread exits.
         let font_observer_owner: Arc<
@@ -5843,17 +5882,20 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         > = Arc::default();
         let render_font_observer_owner = Arc::clone(&font_observer_owner);
         let (handoff_tx, handoff_rx) = crossbeam_channel::bounded(1);
-        std::thread::Builder::new()
+        let render_thread = std::thread::Builder::new()
             .name("gui-connection".to_owned())
             .spawn(move || {
-                let (handoff, render_side) =
-                    match open_late_gui_connection(&system_name, interactivity) {
-                        Ok(parts) => parts,
-                        Err(error) => {
-                            let _ = handoff_tx.send(Err(error));
-                            return;
-                        }
-                    };
+                let (handoff, render_side) = match open_late_gui_connection(
+                    &system_name,
+                    interactivity,
+                    explicit_display.as_ref(),
+                ) {
+                    Ok(parts) => parts,
+                    Err(error) => {
+                        let _ = handoff_tx.send(Err(error));
+                        return;
+                    }
+                };
                 if handoff_tx.send(Ok(handoff)).is_err() {
                     // The Lisp thread went away before the connection was ready.
                     return;
@@ -5865,6 +5907,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     gui_image_metadata,
                     shared_monitors,
                 } = render_side;
+                let render_exit_state = Arc::clone(&gui_image_metadata);
                 let result = neomacs_display_runtime::render_thread::run_render_loop_current_thread(
                     event_loop,
                     render_comms,
@@ -5873,7 +5916,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     gui_image_metadata,
                     shared_monitors,
                 );
-                render_closed.store(true, std::sync::atomic::Ordering::Release);
+                render_exit_state.mark_renderer_exited();
                 drop(render_font_observer_owner);
                 if let Err(error) = result {
                     tracing::error!(%error, "late graphical render loop exited with error");
@@ -5887,10 +5930,12 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         let handoff = match handoff_rx.recv() {
             Ok(Ok(handoff)) => handoff,
             Ok(Err(error)) => {
+                let _ = render_thread.join();
                 tracing::warn!(%error, "daemon continuing without graphical hosting");
                 return Ok(None);
             }
             Err(_) => {
+                let _ = render_thread.join();
                 tracing::warn!("the GUI connection thread exited before reporting");
                 return Ok(None);
             }
@@ -5903,11 +5948,13 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
             emacs_comms,
             image_decode_client,
             gui_image_metadata,
+            shared_monitors,
             startup_reply,
         } = handoff;
         let startup = self.startup.clone();
         let host_input = self.input.clone();
         let secondary_ttys = self.secondary_ttys.clone();
+        let connection_handle = self.connection_handle.clone();
         #[cfg(feature = "neo-term")]
         let terminals = new_shared_terminals();
         #[cfg(not(feature = "neo-term"))]
@@ -5915,7 +5962,10 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         Ok(Some(OpenedGraphicalConnection {
             identity,
             install: Box::new(move |eval: &mut Context| {
-                let (input_publisher, input, font_display) = install_gui_host(
+                // Build host & spawn the input bridge BEFORE committing the
+                // display host onto `eval` so a thread-spawn failure never
+                // leaves a half-installed GUI host behind.
+                let (host, input_publisher, input, font_display) = prepare_gui_host(
                     eval,
                     &startup,
                     &display,
@@ -5925,14 +5975,34 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     image_decode_client,
                     &gui_image_metadata,
                     terminals,
-                    GuiHostInstall::Late {
-                        input: host_input,
-                        connection_closed,
-                    },
+                    GuiHostInstall::Late { input: host_input },
                 );
+                let mut font_observer = font_observer;
+                if let Err(error) = spawn_gui_input_bridge(
+                    emacs_comms.input_rx,
+                    input_publisher,
+                    &mut font_observer,
+                    emacs_comms.cmd_tx.clone(),
+                    render_waker.clone(),
+                    font_display,
+                ) {
+                    // Disconnect first-window handshake and stop the render
+                    // thread cleanly before reporting failure.
+                    drop(host);
+                    let _ = emacs_comms
+                        .cmd_tx
+                        .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
+                    render_waker.wake();
+                    let _ = render_thread.join();
+                    return Err(error);
+                }
                 // The daemon's own terminals hold the same publisher, so this
                 // handle is free to drop.
                 drop(input);
+                eval.set_display_host(host);
+                eval.set_native_menu_bar_refresh_handler(
+                    neovm_core::emacs_core::menu::native_menu_bar::build_deep_snapshot,
+                );
                 install_gui_redisplay(
                     eval,
                     &display,
@@ -5947,16 +6017,16 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     &emacs_comms.auxiliary_scroll_coverage,
                     Some(&render_waker),
                 );
-                let mut font_observer = font_observer;
-                spawn_gui_input_bridge(
-                    emacs_comms.input_rx,
-                    input_publisher,
-                    &mut font_observer,
-                    emacs_comms.cmd_tx.clone(),
+                prime_initial_monitor_snapshot(&shared_monitors);
+                *font_observer_owner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(font_observer);
+                connection_handle.install(ActiveLateGuiConnection {
+                    cmd_tx: emacs_comms.cmd_tx,
                     render_waker,
-                    font_display,
-                );
-                *font_observer_owner.lock().unwrap() = Some(font_observer);
+                    render_thread,
+                });
+                Ok(())
             }),
         }))
     }
@@ -5977,8 +6047,6 @@ enum GuiHostInstall {
         /// replace the connection the outer command loop reads, and that loop
         /// returns the moment it is replaced.
         input: neovm_core::host_input::HostInputPublisher,
-        /// Set by the connection's render thread when its loop exits.
-        connection_closed: Arc<std::sync::atomic::AtomicBool>,
     },
 }
 
@@ -5988,14 +6056,11 @@ type GuiTerminals = SharedTerminals;
 #[cfg(not(feature = "neo-term"))]
 type GuiTerminals = ();
 
-/// Install the GUI display host into `evaluator`. Returns the input publisher,
-/// the host input publisher the bridge thread drains, and the display identity
-/// the command loop reports font and raster changes against.
-///
-/// The process-global terminal resets stay with the caller: they belong to a
-/// fresh launch, not to a connection opened later.
+/// Prepare the GUI display host and its paired input publisher without yet
+/// committing `DisplayHost` onto `evaluator`, so callers can spawn the input
+/// bridge before mutating `evaluator.display_host`.
 #[allow(clippy::too_many_arguments)]
-fn install_gui_host(
+fn prepare_gui_host(
     evaluator: &mut Context,
     startup: &StartupOptions,
     bootstrap_display: &BootstrapDisplayConfig,
@@ -6007,6 +6072,7 @@ fn install_gui_host(
     terminals: GuiTerminals,
     install: GuiHostInstall,
 ) -> (
+    Box<PrimaryWindowDisplayHost>,
     InputPublisher,
     neovm_core::host_input::HostInputPublisher,
     neomacs_display_protocol::GraphicalDisplayIdentity,
@@ -6084,15 +6150,9 @@ fn install_gui_host(
 
     // Created before the display host: the image catalog resolves geometry
     // off-thread and must be able to ask for the redisplay that publishes it.
-    let (input, connection_closed) = match install {
-        GuiHostInstall::Startup => (
-            neovm_core::host_input::HostInputPublisher::install(evaluator),
-            Arc::default(),
-        ),
-        GuiHostInstall::Late {
-            input,
-            connection_closed,
-        } => (input, connection_closed),
+    let input = match install {
+        GuiHostInstall::Startup => neovm_core::host_input::HostInputPublisher::install(evaluator),
+        GuiHostInstall::Late { input } => input,
     };
     let input_publisher = InputPublisher::new(
         input.clone(),
@@ -6103,7 +6163,7 @@ fn install_gui_host(
     let image_redisplay_waker = RedisplayWaker::new(input.clone());
     #[cfg(feature = "neo-term")]
     let terminal_state = TerminalHostState::new(terminals);
-    evaluator.set_display_host(Box::new(PrimaryWindowDisplayHost {
+    let host = Box::new(PrimaryWindowDisplayHost {
         resources,
         system_fonts: bootstrap_display.font_defaults.system_fonts(),
         tooltip_client: neomacs_display_protocol::tooltip::TooltipClient::new(
@@ -6117,7 +6177,6 @@ fn install_gui_host(
             display: bootstrap_display.clone(),
             preferred_font,
             initial_window: native_startup,
-            connection_closed,
             publisher: initial_window_publisher,
             primary_frame: Arc::clone(&primary_frame),
             pending_request: None,
@@ -6156,7 +6215,43 @@ fn install_gui_host(
         terminal_state,
         #[cfg(target_os = "linux")]
         x11_monitor_tracker,
-    }));
+    });
+    (host, input_publisher, input, font_display)
+}
+
+/// Install the GUI display host into `evaluator`. Returns the input publisher,
+/// the host input publisher the bridge thread drains, and the display identity
+/// the command loop reports font and raster changes against.
+#[allow(clippy::too_many_arguments)]
+fn install_gui_host(
+    evaluator: &mut Context,
+    startup: &StartupOptions,
+    bootstrap_display: &BootstrapDisplayConfig,
+    startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
+    emacs_comms: &EmacsComms,
+    render_waker: &GuiEventLoopWaker,
+    image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
+    gui_image_metadata: &SharedImageRenderState,
+    terminals: GuiTerminals,
+    install: GuiHostInstall,
+) -> (
+    InputPublisher,
+    neovm_core::host_input::HostInputPublisher,
+    neomacs_display_protocol::GraphicalDisplayIdentity,
+) {
+    let (host, input_publisher, input, font_display) = prepare_gui_host(
+        evaluator,
+        startup,
+        bootstrap_display,
+        startup_reply,
+        emacs_comms,
+        render_waker,
+        image_decode_client,
+        gui_image_metadata,
+        terminals,
+        install,
+    );
+    evaluator.set_display_host(host);
     evaluator.set_native_menu_bar_refresh_handler(
         neovm_core::emacs_core::menu::native_menu_bar::build_deep_snapshot,
     );
@@ -6178,7 +6273,7 @@ fn spawn_gui_input_bridge(
     cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
     render_waker: GuiEventLoopWaker,
     font_display: neomacs_display_protocol::GraphicalDisplayIdentity,
-) {
+) -> Result<(), String> {
     let mut font_changes = font_observer.take_changes();
     #[cfg(target_os = "linux")]
     let mut font_render_changes = font_observer.take_raster_changes();
@@ -6306,7 +6401,8 @@ fn spawn_gui_input_bridge(
                 }
             }
         })
-        .expect("Failed to spawn input bridge thread");
+        .map_err(|error| format!("Failed to spawn input bridge thread: {error}"))?;
+    Ok(())
 }
 
 /// Install the redisplay that sends frames to one graphical connection's
@@ -6465,7 +6561,8 @@ fn run_gui_evaluator_worker(
         emacs_comms.cmd_tx.clone(),
         render_waker.clone(),
         font_display,
-    );
+    )
+    .expect("Failed to spawn input bridge thread");
 
     evaluator.init_input_system();
     evaluator.set_tty_frame_host_factory(Box::new(secondary_tty::SecondaryTtyFactory::new(
@@ -6518,6 +6615,10 @@ fn run_gui_evaluator_worker(
     }
 
     tracing::info!("GUI evaluator shutting down render loop...");
+    // Drop PrimaryWindowDisplayHost (and its InitialWindowOwner) before
+    // `leak_evaluator_for_process_exit`, so a daemon exiting before opening
+    // its first GUI frame disconnects the handshake cleanly.
+    evaluator.clear_display_host();
     let _ = emacs_comms
         .cmd_tx
         .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
@@ -7267,6 +7368,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // the first graphical frame can open the connection that was missing at
     // startup. `should_open_daemon_gui_host` already covers the case where a
     // display was inherited; this covers the one where it appears later.
+    let late_gui_connection = LateGuiConnectionHandle::default();
     if startup.daemon.is_some()
         && neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later()
         && let Some(input) = late_gui_input
@@ -7278,12 +7380,15 @@ pub unsafe fn run(mode: RuntimeMode) {
         // ever opened. Nothing here needs a display: it provides `neomacs' and
         // loads two Lisp libraries.
         load_neomacs_gui_term_layer(&mut evaluator);
-        set_graphical_connection_establisher(Box::new(LateGraphicalConnectionEstablisher {
-            startup: startup.clone(),
-            interactivity,
-            input,
-            secondary_ttys: secondary_ttys.clone(),
-        }));
+        evaluator.set_graphical_connection_establisher(Box::new(
+            LateGraphicalConnectionEstablisher {
+                startup: startup.clone(),
+                interactivity,
+                input,
+                secondary_ttys: secondary_ttys.clone(),
+                connection_handle: late_gui_connection.clone(),
+            },
+        ));
     }
 
     // GNU --batch installs no primary keyboard receiver. Interactive daemon
@@ -7380,6 +7485,10 @@ pub unsafe fn run(mode: RuntimeMode) {
             "tty-mode-reset-strings",
         )
     });
+    // Drop any installed late GUI host (disconnecting InitialWindowOwner) and
+    // cleanly stop/join the late render loop before process exit.
+    evaluator.clear_display_host();
+    late_gui_connection.shutdown_and_join();
     let _ = emacs_comms.cmd_tx.try_send(
         neomacs_display_runtime::thread_comm::RenderCommand::Lifecycle(LifecycleCommand::Shutdown),
     );

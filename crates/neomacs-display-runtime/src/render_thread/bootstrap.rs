@@ -720,6 +720,14 @@ pub(crate) fn build_render_event_loop_any_thread() -> Result<super::RenderEventL
     build_render_event_loop_impl(true, None).map(super::RenderEventLoop)
 }
 
+/// Build a render event loop for a non-main thread with an optional explicit
+/// display target.
+pub(crate) fn build_render_event_loop_any_thread_with_display(
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<super::RenderEventLoop, String> {
+    build_render_event_loop_impl(true, explicit_display).map(super::RenderEventLoop)
+}
+
 /// Run the render loop with an already-created event loop.
 pub(crate) fn run_render_loop_with_event_loop(
     event_loop: super::RenderEventLoop,

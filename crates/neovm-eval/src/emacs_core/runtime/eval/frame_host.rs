@@ -200,8 +200,8 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::OpeningFramePending => {
             return FrameHostReply::Pending(host.opening_gui_frame_pending());
         }
-        FrameHostRequest::WaitForInitialWindowReady => {
-            host.wait_for_initial_window_ready();
+        FrameHostRequest::WaitForInitialWindowReady { map_timeout } => {
+            host.wait_for_initial_window_ready(map_timeout);
             Ok(())
         }
         FrameHostRequest::PrimaryWindowSize => {
@@ -896,12 +896,15 @@ impl Context {
 
     /// Wait until the host's one-time initial GUI window / GPU startup has
     /// finished, wherever the host is; no-op without a host.
-    pub fn wait_for_initial_window_ready_where_hosted(&mut self) -> Result<(), Flow> {
+    pub fn wait_for_initial_window_ready_where_hosted(
+        &mut self,
+        map_timeout: std::time::Duration,
+    ) -> Result<(), Flow> {
         match self.host_route_tier() {
             HostRouteTier::LocalMain => {
                 self.with_reclaim_suspended_for_display_host(
                     "frame_host::wait_for_initial_window_ready",
-                    |host| host.wait_for_initial_window_ready(),
+                    |host| host.wait_for_initial_window_ready(map_timeout),
                 )
                 .expect("LocalMain has host");
                 return Ok(());
@@ -909,7 +912,7 @@ impl Context {
             HostRouteTier::NoHost => return Ok(()),
             HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
-        match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady)? {
+        match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady { map_timeout })? {
             FrameHostReply::Done => Ok(()),
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))

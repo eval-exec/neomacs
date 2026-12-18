@@ -440,7 +440,7 @@ fn f6_backpressure_drains_while_main_sits_in_wait_for_initial_window_ready() {
             Ok(())
         }
 
-        fn wait_for_initial_window_ready(&self) {
+        fn wait_for_initial_window_ready(&self, _map_timeout: Duration) {
             let (lock, cv) = &*self.release;
             let mut ready = lock.lock().unwrap();
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -507,7 +507,7 @@ fn f6_backpressure_drains_while_main_sits_in_wait_for_initial_window_ready() {
         cv.notify_all();
     });
 
-    ctx.wait_for_initial_window_ready_where_hosted()
+    ctx.wait_for_initial_window_ready_where_hosted(Duration::from_millis(100))
         .expect("wait_for_initial_window_ready_where_hosted must succeed");
     owner.join().unwrap();
 

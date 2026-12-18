@@ -20,9 +20,8 @@ use self::keymap_lookup::{list_keymap_define, list_keymap_set_parent, make_spars
 use self::protocol::tty_host::TtyFrameHostFactory;
 pub use self::protocol::{
     CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
-    GraphicalConnectionEstablisher, OpenedGraphicalConnection, OpeningGuiFrameClaim,
-    OpeningGuiFrameToken, SymbolFontPolicyInputs, reset_graphical_connection_establisher,
-    set_graphical_connection_establisher,
+    GraphicalConnectionEstablisher, GraphicalConnectionEstablisherSlot, OpenedGraphicalConnection,
+    OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
     DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
@@ -4440,6 +4439,9 @@ pub struct Context {
     /// methods suspend and restore the enclosing reader state here instead of
     /// sharing `KBoard::current_key_sequence`.
     pub(crate) key_reader_scopes: crate::emacs_core::eval::data::command_loop::KeyReaderScopeStack,
+    /// Optional late graphical-connection establisher for unhosted daemons.
+    /// Appended after the pinned layout so every earlier `Context` offset stays put.
+    pub(crate) graphical_connection_establisher: protocol::GraphicalConnectionEstablisherSlot,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].

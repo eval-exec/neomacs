@@ -128,34 +128,38 @@ pub struct ImageRenderState {
     renderer_phase: std::sync::atomic::AtomicU8,
     renderer_phase_lock: Mutex<()>,
     renderer_phase_changed: Condvar,
-    /// Set once the compositor has configured the primary native window and
-    /// `create_window` has returned it, which is before the GPU is ready.
-    primary_window_mapped: std::sync::atomic::AtomicBool,
 }
 
 /// Lifecycle of the renderer that owns the image cache.
 ///
-/// A synchronous cache read must know whether there is a renderer that can
-/// retain images at all (before the GPU exists it cannot, and waiting for a
-/// publish would deadlock early init against first-frame readiness) and
-/// whether it has exited (a queued acknowledgement can never arrive).
+/// Monotonic state machine:
+/// `NotStarted -> PrimaryWindowMapped -> Ready -> Exited`.
+///
+/// Waiters inspect this to decide whether an image read can block on the
+/// renderer (before `Ready`, a synchronous cache-size publish would deadlock
+/// early init against first-frame readiness), whether the compositor has
+/// configured the primary window (`PrimaryWindowMapped`), and whether the
+/// renderer has exited (`Exited`, so no further acknowledgement can arrive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum RendererPhase {
-    /// No GPU is installed: the renderer owns no image bytes yet, so a cache
-    /// read is answered from the catalog's own snapshot.
+    /// No primary window is mapped and no GPU is installed yet.
     NotStarted = 0,
+    /// The compositor has configured the primary native window (`create_window`
+    /// returned), while GPU startup is still finishing.
+    PrimaryWindowMapped = 1,
     /// The renderer can process image commands and publish cache usage.
-    Ready = 1,
+    Ready = 2,
     /// The renderer exited (or is exiting); no further acknowledgement will
     /// come.
-    Exited = 2,
+    Exited = 3,
 }
 
 impl RendererPhase {
     fn from_byte(byte: u8) -> Self {
         match byte {
             byte if byte == Self::NotStarted as u8 => Self::NotStarted,
+            byte if byte == Self::PrimaryWindowMapped as u8 => Self::PrimaryWindowMapped,
             byte if byte == Self::Ready as u8 => Self::Ready,
             byte if byte == Self::Exited as u8 => Self::Exited,
             other => {
@@ -165,6 +169,20 @@ impl RendererPhase {
                 Self::Exited
             }
         }
+    }
+
+    /// True once the compositor has mapped the primary window (or the renderer
+    /// has already reached `Ready` / `Exited`).
+    #[must_use]
+    pub const fn is_mapped_or_past(self) -> bool {
+        matches!(self, Self::PrimaryWindowMapped | Self::Ready | Self::Exited)
+    }
+
+    /// True once the renderer has finished startup (`Ready`) or terminated
+    /// (`Exited`).
+    #[must_use]
+    pub const fn is_ready_or_exited(self) -> bool {
+        matches!(self, Self::Ready | Self::Exited)
     }
 }
 
@@ -177,7 +195,6 @@ impl Default for ImageRenderState {
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
             renderer_phase_lock: Mutex::new(()),
             renderer_phase_changed: Condvar::new(),
-            primary_window_mapped: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -327,12 +344,13 @@ impl ImageRenderState {
             .renderer_phase_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _ = self.renderer_phase.compare_exchange(
-            RendererPhase::NotStarted as u8,
-            RendererPhase::Ready as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        if matches!(
+            self.renderer_phase(),
+            RendererPhase::NotStarted | RendererPhase::PrimaryWindowMapped
+        ) {
+            self.renderer_phase
+                .store(RendererPhase::Ready as u8, Ordering::Release);
+        }
         self.renderer_phase_changed.notify_all();
     }
 
@@ -349,23 +367,27 @@ impl ImageRenderState {
         self.renderer_phase_changed.notify_all();
     }
 
-    /// Wait until the renderer leaves `RendererPhase::NotStarted` (reaching
-    /// `Ready` or `Exited`) or `timeout` elapses.
+    /// Wait until the renderer reaches `Ready` or `Exited`, or `timeout`
+    /// elapses.
     #[must_use]
     pub fn wait_until_renderer_ready(&self, timeout: std::time::Duration) -> RendererPhase {
-        self.wait_for_phase_change(timeout, || {
-            self.renderer_phase() != RendererPhase::NotStarted
-        });
+        self.wait_for_phase_change(timeout, || self.renderer_phase().is_ready_or_exited());
         self.renderer_phase()
     }
 
     /// Record that the compositor configured the primary native window.
+    /// Monotonic: never regresses from `Ready` or `Exited`.
     pub fn mark_primary_window_mapped(&self) {
         let _guard = self
             .renderer_phase_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.primary_window_mapped.store(true, Ordering::Release);
+        let _ = self.renderer_phase.compare_exchange(
+            RendererPhase::NotStarted as u8,
+            RendererPhase::PrimaryWindowMapped as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
         self.renderer_phase_changed.notify_all();
     }
 
@@ -385,10 +407,8 @@ impl ImageRenderState {
         ready_timeout: std::time::Duration,
     ) -> RendererPhase {
         let start = std::time::Instant::now();
-        let mapped = self.wait_for_phase_change(map_timeout, || {
-            self.primary_window_mapped.load(Ordering::Acquire)
-                || self.renderer_phase() != RendererPhase::NotStarted
-        });
+        let mapped =
+            self.wait_for_phase_change(map_timeout, || self.renderer_phase().is_mapped_or_past());
         if !mapped {
             return self.renderer_phase();
         }

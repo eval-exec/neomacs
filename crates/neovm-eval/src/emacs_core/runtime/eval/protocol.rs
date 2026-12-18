@@ -544,14 +544,15 @@ pub struct FontResolveRequest {
 /// A graphical connection opened after startup.
 ///
 /// `install` runs on the Lisp thread with the evaluator the connection is for,
-/// and installs the host that owns it.
+/// and installs the host that owns it. Returning `Err` aborts installation
+/// without committing a partial host.
 ///
 /// The installation is a callback because it belongs to the frontend. The GUI
 /// host type and the Lisp it needs sit above this crate's dependents, so the
 /// admission path can ask for a connection but cannot finish installing one.
 pub struct OpenedGraphicalConnection {
     pub identity: neomacs_display_protocol::GraphicalDisplayIdentity,
-    pub install: Box<dyn FnOnce(&mut crate::emacs_core::eval::Context)>,
+    pub install: Box<dyn FnOnce(&mut crate::emacs_core::eval::Context) -> Result<(), String>>,
 }
 
 /// Opens a graphical connection for a frontend that starts without one.
@@ -561,46 +562,34 @@ pub struct OpenedGraphicalConnection {
 /// nothing establishes a connection through it. A compositor hosted in the same
 /// process inverts that: Emacs starts on a TTY and boots the compositor
 /// afterwards, so the display exists only once the first graphical frame is
-/// asked for. Such a frontend installs an establisher, and the admission path
-/// asks it on `NoConnection`/`NoHost`.
-///
-/// This is a Lisp-thread-local installer rather than a `DisplayHost` method
-/// because the case that needs it is precisely the one with no host: a daemon
-/// runs at `HostRouteTier::NoHost` until a connection installs one, so the
-/// admission path never reaches a host to ask. `set_terminal_host` is the same
-/// shape for the same reason. Once the installation has set a display host,
-/// admission goes through that host and the establisher is not asked again.
+/// asked for. Such a frontend installs an establisher on [`Context`], and the
+/// admission path asks it on `NoConnection`/`NoHost`.
 pub trait GraphicalConnectionEstablisher {
     /// `Ok(None)` keeps the refusal, which is what a frontend that cannot reach
     /// a display at all reports.
     fn open(&mut self, display: Option<&str>) -> Result<Option<OpenedGraphicalConnection>, String>;
 }
 
-thread_local! {
-    static GRAPHICAL_CONNECTION_ESTABLISHER: std::cell::RefCell<
-        Option<Box<dyn GraphicalConnectionEstablisher>>,
-    > = const { std::cell::RefCell::new(None) };
-}
-
-/// Install the establisher for the calling Lisp thread.
-pub fn set_graphical_connection_establisher(establisher: Box<dyn GraphicalConnectionEstablisher>) {
-    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| *slot.borrow_mut() = Some(establisher));
-}
-
-pub fn reset_graphical_connection_establisher() {
-    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| *slot.borrow_mut() = None);
-}
-
-/// Run `open` with this thread's establisher, or return `None` without one.
-/// The establisher stays in its slot, so a panic in `open` cannot lose it.
-pub(crate) fn with_graphical_connection_establisher<R>(
-    open: impl FnOnce(&mut dyn GraphicalConnectionEstablisher) -> R,
-) -> Option<R> {
-    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let establisher = slot.as_mut()?;
-        Some(open(establisher.as_mut()))
-    })
+/// Typed ownership slot for a late graphical-connection establisher on
+/// [`Context`].
+///
+/// Enforces single-open and re-entrancy safety via the type system without
+/// `thread_local!` or `RefCell` borrows across `open()`.
+#[derive(Default)]
+pub enum GraphicalConnectionEstablisherSlot {
+    /// No late establisher installed (ordinary GUI/TTY/batch sessions).
+    #[default]
+    Unconfigured,
+    /// Ready to attempt opening a late graphical connection.
+    Available(Box<dyn GraphicalConnectionEstablisher>),
+    /// Currently inside `GraphicalConnectionEstablisher::open`; re-entrant
+    /// calls refuse instead of opening a second event loop.
+    InProgress,
+    /// A late graphical connection was opened and installed; subsequent
+    /// admissions go through `Context::display_host`.
+    Established,
+    /// Post-open installation failed; do not attempt to open again.
+    Exhausted,
 }
 
 pub trait DisplayHost {
@@ -1000,7 +989,11 @@ pub trait DisplayHost {
     /// Wait until one-time initial GUI window / GPU startup finishes so a
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
-    fn wait_for_initial_window_ready(&self) {}
+    ///
+    /// `map_timeout` bounds how long to wait for an unmapped primary window to
+    /// be configured by the compositor (matching GNU's
+    /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
+    fn wait_for_initial_window_ready(&self, _map_timeout: std::time::Duration) {}
 
     /// Native X11 window ids `(window-id, outer-window-id)` for `frame_id`.
     ///

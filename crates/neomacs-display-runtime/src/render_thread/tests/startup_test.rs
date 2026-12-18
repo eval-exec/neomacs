@@ -146,3 +146,31 @@ fn a_mapped_window_waits_for_the_renderer_past_the_map_timeout() {
     marker.join().unwrap();
     assert_eq!(phase, crate::render_thread::RendererPhase::Ready);
 }
+
+#[test]
+fn renderer_phase_transitions_are_monotonic() {
+    use crate::render_thread::{ImageRenderState, RendererPhase};
+
+    let state = ImageRenderState::default();
+    assert_eq!(state.renderer_phase(), RendererPhase::NotStarted);
+    assert!(!state.renderer_phase().is_mapped_or_past());
+    assert!(!state.renderer_phase().is_ready_or_exited());
+
+    state.mark_primary_window_mapped();
+    assert_eq!(state.renderer_phase(), RendererPhase::PrimaryWindowMapped);
+    assert!(state.renderer_phase().is_mapped_or_past());
+    assert!(!state.renderer_phase().is_ready_or_exited());
+
+    state.mark_renderer_ready();
+    assert_eq!(state.renderer_phase(), RendererPhase::Ready);
+    // Repeated mapped signal cannot regress Ready.
+    state.mark_primary_window_mapped();
+    assert_eq!(state.renderer_phase(), RendererPhase::Ready);
+
+    state.mark_renderer_exited();
+    assert_eq!(state.renderer_phase(), RendererPhase::Exited);
+    // Neither mapped nor ready can regress Exited.
+    state.mark_primary_window_mapped();
+    state.mark_renderer_ready();
+    assert_eq!(state.renderer_phase(), RendererPhase::Exited);
+}

@@ -4216,12 +4216,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         // that completes it. Without an establisher this keeps the refusal.
         ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
             match eval.open_graphical_connection(display.as_deref()) {
-                Ok(Some(opened)) => {
-                    // The frontend owns the installation: the GUI host type
-                    // lives above this crate, so it arrives as a callback.
-                    (opened.install)(eval);
-                    opened.identity
-                }
+                Ok(Some(identity)) => identity,
                 Ok(None) => return Err(refusal()),
                 Err(message) => return Err(signal("error", vec![Value::string(message)])),
             }

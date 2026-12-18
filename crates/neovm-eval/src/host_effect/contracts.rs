@@ -499,7 +499,9 @@ pub enum FrameHostRequest {
     OpeningFramePending,
     /// Wait until the initial native window / renderer startup has finished
     /// before starting a bounded `x-wait-for-event-timeout` resize wait.
-    WaitForInitialWindowReady,
+    WaitForInitialWindowReady {
+        map_timeout: std::time::Duration,
+    },
     /// The host's primary window size, if it has one.
     PrimaryWindowSize,
     /// `neomacs--effect-set` / `neomacs--effects-apply`: publish the updated
@@ -565,7 +567,7 @@ impl FrameHostRequest {
             | Self::PrepareInitialGuiFrame { .. }
             | Self::ReleaseOpeningGuiFrameClaim { .. }
             | Self::OpeningFramePending
-            | Self::WaitForInitialWindowReady
+            | Self::WaitForInitialWindowReady { .. }
             | Self::PrimaryWindowSize
             | Self::SetVisualConfig(_)
             | Self::SetScrollIndicators(_)

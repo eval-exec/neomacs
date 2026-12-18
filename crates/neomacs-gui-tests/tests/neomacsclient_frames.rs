@@ -1850,16 +1850,29 @@ fn late_wayland_frame_does_not_wait_for_a_compositor_that_waits_for_lisp() {
         "t"
     );
 
-    // From here the compositor configures nothing until a filter resumes it.
-    let stop = |signal| {
-        // SAFETY: kill(2) on the owned weston child's pid has no memory effects.
-        unsafe { libc::kill(weston_pid as libc::pid_t, signal) }
-    };
-    assert_eq!(stop(libc::SIGSTOP), 0, "stop weston");
+    // From here the compositor configures nothing until the Lisp filter
+    // resumes it. Ensure SIGCONT is always sent on teardown/panic without
+    // hiding a broken Lisp filter on the passing path.
+    struct ResumeWestonOnDrop(libc::pid_t);
+    impl Drop for ResumeWestonOnDrop {
+        fn drop(&mut self) {
+            // SAFETY: kill(2) on the owned weston child's pid has no memory effects.
+            let _ = unsafe { libc::kill(self.0, libc::SIGCONT) };
+        }
+    }
+    let _resume_guard = ResumeWestonOnDrop(weston_pid as libc::pid_t);
+    // SAFETY: kill(2) on the owned weston child's pid has no memory effects.
+    assert_eq!(
+        unsafe { libc::kill(weston_pid as libc::pid_t, libc::SIGSTOP) },
+        0,
+        "stop weston"
+    );
     let placed = fixture.evaluate(&format!(
-        "(progn (make-process :name \"placement\" :noquery t \
+        "(progn (setq placed-resumed nil) \
+                (make-process :name \"placement\" :noquery t \
                               :command '(\"printf\" \"placed\") \
                               :filter (lambda (_process _output) \
+                                        (setq placed-resumed t) \
                                         (signal-process {weston_pid} 'SIGCONT))) \
            (let ((start (float-time))) \
              (setq placed-frame (make-frame '((visibility . t) \
@@ -1867,8 +1880,6 @@ fn late_wayland_frame_does_not_wait_for_a_compositor_that_waits_for_lisp() {
              (set-frame-size placed-frame 80 24) \
              (- (float-time) start)))"
     ));
-    // Whatever happened, leave weston running for the session's teardown.
-    stop(libc::SIGCONT);
     let seconds: f64 = placed.parse().expect("elapsed seconds");
     // 3.5s, not 2s: the regression is 5.15s and a pass is about 1s, so this
     // still separates them with room for the parallel CI job's load. A tighter
@@ -1880,7 +1891,106 @@ fn late_wayland_frame_does_not_wait_for_a_compositor_that_waits_for_lisp() {
          for Lisp; artifacts: {}",
         fixture.artifacts.display()
     );
-    fixture.wait_for("the placed frame to become visible", |fixture| {
-        fixture.evaluate(FIND_VISIBLE_GUI) == "t"
+    // Require the Lisp filter itself (not our drop guard) to resume weston and
+    // make the placed frame visible.
+    fixture.wait_for("the Lisp filter to resume weston and show the placed frame", |fixture| {
+        fixture.evaluate("(and placed-resumed (if (cl-some (lambda (f) (and (eq (framep f) 'neo) (frame-visible-p f))) (frame-list)) t nil))")
+            == "t"
     });
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// Covers four lifecycle invariants of late Wayland daemon hosting:
+// 1. A stale Unix socket file left on disk at WAYLAND_DISPLAY during daemon
+//    startup must not burn winit's one-shot event loop (`UnixStream::connect`
+//    rejects it).
+// 2. Once Weston is live, `(x-open-connection "wayland-wrong")` must be
+//    refused before building winit's event loop so the daemon can still open
+//    its real display afterwards.
+// 3. Opening the late connection primes initial monitor metadata so
+//    `(display-monitor-attributes-list)` is immediately non-nil.
+// 4. `(kill-emacs)` on a daemon that opened a late GUI connection without ever
+//    creating a GUI frame exits cleanly without hanging on the first-window
+//    handshake or render thread.
+fn late_wayland_daemon_rejects_stale_socket_and_mismatched_display_and_exits_cleanly() {
+    let artifacts = identity_artifacts("late-wayland-lifecycle");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-life-").unwrap();
+    let stale_socket = isolation.path().join("wayland-stale");
+    // Leave an unlistening Unix socket file on disk before daemon startup.
+    let dead_listener =
+        std::os::unix::net::UnixListener::bind(&stale_socket).expect("bind stale socket");
+    drop(dead_listener);
+    assert!(stale_socket.exists(), "stale socket remains on disk");
+    let display_name = stale_socket.to_str().expect("UTF-8 socket path").to_owned();
+
+    let no_display = DisplaySession::current_desktop();
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), display_name.clone())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[],
+    );
+    fixture.wait_for_socket();
+    fixture.assert_boot_identity();
+
+    // Start real Weston and replace the stale socket file with its live socket.
+    let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    fs::remove_file(&stale_socket).expect("remove stale socket file");
+    std::os::unix::fs::symlink(&weston_socket, &stale_socket)
+        .expect("publish live compositor socket at WAYLAND_DISPLAY");
+
+    // 1. Mismatched explicit display name is refused without opening winit.
+    assert_eq!(
+        fixture.evaluate(
+            "(condition-case _ (progn (x-open-connection \"wayland-wrong\") 'opened) (error 'refused))"
+        ),
+        "refused"
+    );
+    let log_before = fs::read_to_string(fixture.artifacts.join("daemon.log")).unwrap();
+    assert_eq!(
+        log_before
+            .matches("opening a late graphical connection")
+            .count(),
+        0,
+        "mismatched display must be refused before opening winit; artifacts: {}",
+        fixture.artifacts.display()
+    );
+
+    // 2. Real display still opens (winit was not burned) and primes monitors.
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (x-open-connection \"{display_name}\") \
+                    (if (consp (display-monitor-attributes-list)) t nil))"
+        )),
+        "t"
+    );
+
+    // 3. Shutting down via (kill-emacs) with no GUI frame ever created exits
+    //    cleanly instead of hanging on InitialWindowOwner or render thread.
+    let mut kill_cmd = fixture.client_command();
+    let _ = kill_cmd
+        .args(["-w", "5", "-e", "(kill-emacs)"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let exit_cap = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    let status = fixture.daemon.wait_until(
+        "daemon clean exit after late x-open-connection",
+        &fixture.artifacts,
+        &exit_cap,
+    );
+    assert!(
+        status.success(),
+        "daemon must exit cleanly after late x-open-connection, got {status}; artifacts: {}",
+        fixture.artifacts.display()
+    );
 }

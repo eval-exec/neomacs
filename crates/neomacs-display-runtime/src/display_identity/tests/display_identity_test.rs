@@ -1,9 +1,9 @@
 #[cfg(target_os = "linux")]
-use super::wayland_display_socket_exists;
+use super::wayland_display_socket_reachable;
 use super::{
-    ExplicitDisplayRequest, LinuxDisplayBackend, LinuxDisplayEnv, LinuxEventLoopPlan,
-    ResolvedLinuxBackend, classify_explicit_display, is_x11_display_name, plan_linux_event_loop,
-    resolve_linux_event_loop_backend,
+    ExplicitDisplayRequest, LateDaemonDisplayPlan, LinuxDisplayBackend, LinuxDisplayEnv,
+    LinuxEventLoopPlan, ResolvedLinuxBackend, classify_explicit_display, is_x11_display_name,
+    plan_late_daemon_display, plan_linux_event_loop, resolve_linux_event_loop_backend,
 };
 
 #[test]
@@ -291,24 +291,102 @@ fn mark_wayland_socket_cloexec_sets_flag_on_open_unix_socket() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn wayland_display_socket_exists_resolves_names_and_paths() {
+fn wayland_display_socket_reachable_distinguishes_missing_live_and_stale_sockets() {
     let runtime = tempfile::tempdir().expect("runtime dir");
     let socket = runtime.path().join("wayland-late");
     let runtime_dir = Some(runtime.path().as_os_str());
     // Neither form names a socket before the compositor creates it.
-    assert!(!wayland_display_socket_exists("wayland-late", runtime_dir));
-    assert!(!wayland_display_socket_exists(
+    assert!(!wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(!wayland_display_socket_reachable(
         socket.to_str().unwrap(),
         None
     ));
 
-    let _listener =
+    let listener =
         std::os::unix::net::UnixListener::bind(&socket).expect("bind the compositor socket");
-    assert!(wayland_display_socket_exists("wayland-late", runtime_dir));
-    assert!(wayland_display_socket_exists(
+    assert!(wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(wayland_display_socket_reachable(
         socket.to_str().unwrap(),
         None
     ));
     // A relative name needs XDG_RUNTIME_DIR to resolve against.
-    assert!(!wayland_display_socket_exists("wayland-late", None));
+    assert!(!wayland_display_socket_reachable("wayland-late", None));
+
+    // Once the compositor exits, the stale socket file still exists on disk
+    // but must NOT be treated as reachable.
+    drop(listener);
+    assert!(socket.exists(), "stale socket file remains on disk");
+    assert!(!wayland_display_socket_reachable(
+        "wayland-late",
+        runtime_dir
+    ));
+    assert!(!wayland_display_socket_reachable(
+        socket.to_str().unwrap(),
+        None
+    ));
+}
+
+#[test]
+fn plan_late_daemon_display_validates_explicit_names_before_opening_winit() {
+    let wl_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: None,
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_late_daemon_display(None, &wl_env, false),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+    assert_eq!(
+        plan_late_daemon_display(Some("wayland-99"), &wl_env, false),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+    assert_eq!(
+        plan_late_daemon_display(None, &wl_env, true),
+        LateDaemonDisplayPlan::Ready(None)
+    );
+    assert_eq!(
+        plan_late_daemon_display(Some("wayland-late"), &wl_env, true),
+        LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+            backend: LinuxDisplayBackend::Wayland,
+            display: "wayland-late".to_owned(),
+        }))
+    );
+    assert!(matches!(
+        plan_late_daemon_display(Some("wayland-99"), &wl_env, true),
+        LateDaemonDisplayPlan::MismatchedDisplay(_)
+    ));
+    assert!(matches!(
+        plan_late_daemon_display(Some(""), &wl_env, true),
+        LateDaemonDisplayPlan::MismatchedDisplay(_)
+    ));
+
+    let dual_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: None,
+        x11_display: Some(":42".to_owned()),
+    };
+    assert_eq!(
+        plan_late_daemon_display(Some(":42"), &dual_env, true),
+        LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+            backend: LinuxDisplayBackend::X11,
+            display: ":42".to_owned(),
+        }))
+    );
+
+    let inherited_socket = LinuxDisplayEnv {
+        wayland_display: Some("wayland-late".to_owned()),
+        wayland_socket: Some("7".to_owned()),
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_late_daemon_display(None, &inherited_socket, true),
+        LateDaemonDisplayPlan::NoDisplayAvailable
+    );
 }
