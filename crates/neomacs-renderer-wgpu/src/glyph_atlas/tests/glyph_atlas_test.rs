@@ -1809,3 +1809,60 @@ fn color_variation_settings_prefer_resolved_coordinates() {
         vec![(tag(b"EDPT"), 42.5)]
     );
 }
+
+#[test]
+fn outline_variation_coords_ignore_reverse_map_for_shaped_fallback() {
+    use neomacs_display_protocol::font::{
+        FontBackendKind, FontSlantKind, FontVariationCoord, FontVariationSet,
+    };
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let wdth = FontVariationCoord::try_new(u32::from_be_bytes(*b"wdth"), 75.0).unwrap();
+    let condensed = FontVariationSet::new(vec![wdth]);
+    let resolved_id = ResolvedFontId(9001);
+    let identity = ResolvedFontIdentity::from_native_with_variations(
+        FontBackendKind::DirectWrite,
+        "directWrite:test:condensed-fixture".to_owned(),
+        0,
+        Some("Fixture".to_owned()),
+        vec![wdth],
+    );
+    let font = ResolvedFont {
+        id: resolved_id,
+        identity,
+        replay: FontReplay::Swash {
+            asset: FontOutlineAsset::File(
+                FontFileAsset::new("/nonexistent/fixture.ttf".to_owned(), 0).unwrap(),
+            ),
+        },
+        family: "Fixture".to_owned(),
+        full_name: Some("Fixture".to_owned()),
+        postscript_name: Some("Fixture".to_owned()),
+        weight: 400,
+        slant: FontSlantKind::Normal,
+        width: 5,
+        pixel_size: 16.0,
+        ascent_px: 12.0,
+        descent_px: 4.0,
+        space_advance_px: 8.0,
+        glyph_advance: Default::default(),
+        spacing: None,
+    };
+    let synthetic_db_id = fontdb::ID::dummy();
+    atlas.frame_fonts.insert(resolved_id, font);
+    atlas
+        .resolved_fonts_by_fontdb
+        .insert(synthetic_db_id, resolved_id);
+
+    assert_eq!(
+        atlas.outline_variation_coords(Some(resolved_id)),
+        condensed,
+        "layout-resolved outline glyphs must use their resolved instance coordinates"
+    );
+    assert!(
+        atlas.outline_variation_coords(None).as_slice().is_empty(),
+        "shaped fallback glyphs (resolved == None) must not inherit another run's reverse-mapped variation coordinates"
+    );
+}

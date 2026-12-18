@@ -1859,7 +1859,7 @@ impl WgpuGlyphAtlas {
             cache_key.y_bin,
             resolved,
         );
-        let variation_coords = self.resolved_variation_coords(cache_key.font_id, resolved);
+        let variation_coords = self.outline_variation_coords(resolved);
         match color {
             Ok(Some(image)) => Ok(image),
             Ok(None) => self
@@ -1879,24 +1879,20 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    fn resolved_variation_coords(
+    /// Explicit variation coordinates for outline rasterization.
+    ///
+    /// Only a glyph backed by a layout-resolved instance carries explicit
+    /// variation coordinates. Shaped fallback runs (`resolved == None`) must
+    /// not consult `resolved_fonts_by_fontdb`, because multiple instances of
+    /// one font file share a single `fontdb::ID` and a fallback face must keep
+    /// its own default axes (with `cache_key.font_weight` driving `wght`).
+    fn outline_variation_coords(
         &self,
-        fontdb_id: fontdb::ID,
         resolved: Option<ResolvedFontId>,
     ) -> neomacs_display_protocol::font::FontVariationSet {
-        // The caller's resolved instance comes first: two file-backed
-        // instances of the same face share one fontdb id, so the reverse map
-        // cannot tell them apart. It remains the fallback for callers that
-        // only have the id (the reverse map keeps the latest binding).
         resolved
             .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
             .map(|font| font.identity.variation_coords.clone())
-            .or_else(|| {
-                self.resolved_fonts_by_fontdb
-                    .get(&fontdb_id)
-                    .and_then(|resolved_id| self.frame_fonts.get(resolved_id))
-                    .map(|font| font.identity.variation_coords.clone())
-            })
             .unwrap_or_default()
     }
 
@@ -1966,7 +1962,20 @@ impl WgpuGlyphAtlas {
             })
             .unwrap_or([0, 0, 0, 255]);
         let weight = face.map(|face| face.font_weight).unwrap_or(400);
-        let coordinates = self.resolved_variation_coords(fontdb_id, resolved);
+        // The caller's resolved instance comes first: two file-backed
+        // instances of the same face share one fontdb id, so the reverse map
+        // cannot tell them apart.  It remains the fallback for callers that
+        // only have the id (the reverse map keeps the latest binding).
+        let coordinates = resolved
+            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
+            .map(|font| font.identity.variation_coords.clone())
+            .or_else(|| {
+                self.resolved_fonts_by_fontdb
+                    .get(&fontdb_id)
+                    .and_then(|resolved_id| self.frame_fonts.get(resolved_id))
+                    .map(|font| font.identity.variation_coords.clone())
+            })
+            .unwrap_or_default();
         let variations = color_variation_settings(&coordinates, weight);
         let request = ColorGlyphRequest {
             glyph_id,
