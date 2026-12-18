@@ -807,14 +807,14 @@ fn write_bounded_symbol_name<W: fmt::Write + ?Sized>(
     if writer.is_truncated() {
         return Ok(EmitControl::Stop);
     }
+    let remaining = writer.remaining_bytes();
+    if remaining == 0 {
+        return writer.truncate_now();
+    }
     let name_view = resolve_lisp_visible_symbol_name(symbol);
     let name = name_view.text();
     if name.is_empty() {
         return writer.write_str_bounded("##");
-    }
-    let remaining = writer.remaining_bytes();
-    if remaining == 0 {
-        return writer.truncate_now();
     }
 
     let bytes = name.as_bytes();
