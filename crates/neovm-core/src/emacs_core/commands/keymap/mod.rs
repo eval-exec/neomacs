@@ -230,44 +230,7 @@ pub fn parse_single_key(token: &str) -> Result<KeyEvent, String> {
 /// Format a key event back to a human-readable description string.
 pub fn format_key_event(event: &KeyEvent) -> String {
     let mut parts = String::new();
-    let (ctrl, meta, shift, super_, hyper, alt) = match event {
-        KeyEvent::Char {
-            ctrl,
-            meta,
-            shift,
-            super_,
-            hyper,
-            alt,
-            ..
-        } => (*ctrl, *meta, *shift, *super_, *hyper, *alt),
-        KeyEvent::Function {
-            ctrl,
-            meta,
-            shift,
-            super_,
-            hyper,
-            alt,
-            ..
-        } => (*ctrl, *meta, *shift, *super_, *hyper, *alt),
-    };
-    if alt {
-        parts.push_str("A-");
-    }
-    if ctrl {
-        parts.push_str("C-");
-    }
-    if hyper {
-        parts.push_str("H-");
-    }
-    if meta {
-        parts.push_str("M-");
-    }
-    if shift {
-        parts.push_str("S-");
-    }
-    if super_ {
-        parts.push_str("s-");
-    }
+    event.modifiers().push_prefix(&mut parts);
     match event {
         KeyEvent::Char { code: ' ', .. } => {
             parts.push_str("SPC");
