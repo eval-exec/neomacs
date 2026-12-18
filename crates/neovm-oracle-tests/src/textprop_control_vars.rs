@@ -219,3 +219,92 @@ fn oracle_prop_defvaralias_base_let_over_buffer_local() {
     let expect = expect_test::expect![[r#""OK (t void-variable letval letval)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(list
+  ;; 1. Dense unrelated face overlays + text props, absent target prop
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (dotimes (i 10)
+      (let ((ov (make-overlay (+ 1 (* i 2)) (+ 3 (* i 2)))))
+        (overlay-put ov 'face 'bold))
+      (put-text-property (+ 1 (* i 2)) (+ 2 (* i 2)) 'face 'italic))
+    (list
+      (next-single-char-property-change 1 'cursor-sensor-functions)
+      (next-single-char-property-change 1 'cursor-sensor-functions nil 12)
+      (previous-single-char-property-change 21 'cursor-sensor-functions)
+      (previous-single-char-property-change 21 'cursor-sensor-functions nil 8)))
+  ;; 2. Target overlay at byte 0 (pos 1) and mid-buffer amidst unrelated face overlays + zero-length overlay
+  (with-temp-buffer
+    (insert "αβγδεζηθικλμνξοπ")
+    (let ((ov0 (make-overlay 1 4))
+          (ov-face (make-overlay 2 12))
+          (ov-zero (make-overlay 7 7))
+          (ov-mid (make-overlay 10 13)))
+      (overlay-put ov0 'cursor-sensor-functions 's0)
+      (overlay-put ov-face 'face 'highlight)
+      (overlay-put ov-zero 'cursor-sensor-functions 'zero)
+      (overlay-put ov-mid 'cursor-sensor-functions 's1)
+      (list
+        (next-single-char-property-change 1 'cursor-sensor-functions)
+        (next-single-char-property-change 4 'cursor-sensor-functions)
+        (next-single-char-property-change 10 'cursor-sensor-functions)
+        (previous-single-char-property-change 17 'cursor-sensor-functions)
+        (previous-single-char-property-change 13 'cursor-sensor-functions)
+        (previous-single-char-property-change 10 'cursor-sensor-functions)
+        (previous-single-char-property-change 4 'cursor-sensor-functions))))
+  ;; 3. Category indirection + char-property-alias-alist + default-text-properties + narrowing
+  (with-temp-buffer
+    (put 'b914-cat 'cursor-sensor-functions 'from-cat)
+    (setq-local char-property-alias-alist '((cursor-sensor-functions my-sensor)))
+    (setq-local default-text-properties '(cursor-sensor-functions from-default))
+    (insert "0123456789abcdefghij")
+    (let ((ov-cat (make-overlay 3 6))
+          (ov-alias (make-overlay 11 14))
+          (ov-face (make-overlay 1 20)))
+      (overlay-put ov-cat 'category 'b914-cat)
+      (overlay-put ov-alias 'my-sensor 'from-alias)
+      (overlay-put ov-face 'face 'bold)
+      (put-text-property 7 9 'my-sensor 'tp-alias)
+      (list
+        (next-single-char-property-change 1 'cursor-sensor-functions)
+        (next-single-char-property-change 3 'cursor-sensor-functions)
+        (next-single-char-property-change 6 'cursor-sensor-functions)
+        (next-single-char-property-change 7 'cursor-sensor-functions)
+        (next-single-char-property-change 9 'cursor-sensor-functions)
+        (next-single-char-property-change 11 'cursor-sensor-functions)
+        (previous-single-char-property-change 21 'cursor-sensor-functions)
+        (previous-single-char-property-change 14 'cursor-sensor-functions)
+        (previous-single-char-property-change 11 'cursor-sensor-functions)
+        (previous-single-char-property-change 9 'cursor-sensor-functions)
+        (previous-single-char-property-change 7 'cursor-sensor-functions)
+        (previous-single-char-property-change 6 'cursor-sensor-functions)
+        (previous-single-char-property-change 3 'cursor-sensor-functions)
+        (save-restriction
+          (narrow-to-region 4 13)
+          (list
+            (next-single-char-property-change 4 'cursor-sensor-functions)
+            (next-single-char-property-change 9 'cursor-sensor-functions)
+            (previous-single-char-property-change 13 'cursor-sensor-functions)
+            (previous-single-char-property-change 11 'cursor-sensor-functions))))))
+  ;; 4. Overlay masking a text-property boundary when stepping backward from the text-prop end
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (put-text-property 5 11 'cursor-sensor-functions 'tp-val)
+    (let ((ov-mask (make-overlay 8 15)))
+      (overlay-put ov-mask 'cursor-sensor-functions 'ov-val)
+      (list
+        (previous-single-char-property-change 15 'cursor-sensor-functions)
+        (previous-single-char-property-change 11 'cursor-sensor-functions)
+        (previous-single-char-property-change 8 'cursor-sensor-functions)
+        (next-single-char-property-change 5 'cursor-sensor-functions)
+        (next-single-char-property-change 8 'cursor-sensor-functions)))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

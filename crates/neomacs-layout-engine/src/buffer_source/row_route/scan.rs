@@ -197,7 +197,43 @@ pub(super) fn routed_line_scan(
                 line_end: RoutedRowLineEnd::OverflowHandoff,
             })
         };
+    let ascii_fast_path = replacements.is_empty()
+        && overlay_strings.is_empty()
+        && tty_glyphless.has_no_ascii_entries();
     while idx < text.len() {
+        if ascii_fast_path {
+            let b = text[idx];
+            if b == b'\n' {
+                if char_len > 0 && x_px >= fit.right_edge_px {
+                    return Err(RouteRefusal::ScanExactFill);
+                }
+                return Ok(RoutedLineScan {
+                    byte_len: idx - byte_idx,
+                    char_len,
+                    has_tab,
+                    has_wide,
+                    composed,
+                    line_end: RoutedRowLineEnd::Newline,
+                });
+            }
+            if matches!(b, 0x20..=0x7E) {
+                // Printable ASCII with no active replacements, overlay-string
+                // anchors, or ASCII glyphless entries: every byte is a
+                // standalone 1-col Simple char (never composes with any
+                // routable tail since ZWJ/RI/complex-script tails are refused).
+                let next_x = x_px + fit.char_width_px;
+                if next_x > fit.right_edge_px {
+                    return overflow_prefix(idx, char_len, has_tab, has_wide, composed);
+                }
+                x_px = next_x;
+                col += 1;
+                tail = Some((b as char, false));
+                merge_target = RoutedScanMergeTarget::Simple;
+                char_len += 1;
+                idx += 1;
+                continue;
+            }
+        }
         // A replacement-covered span (increment 2i rung 2): the pen advances
         // by the REPLACEMENT string's predicted columns, not the covered
         // chars', and the covered chars are consumed without classification
@@ -619,11 +655,14 @@ fn inspect_category_symbol_plist<B: LayoutBufferView + ?Sized>(
     Some(affects_face)
 }
 
-/// The overlay facts of a candidate row: whether any overlay intersects it
-/// and the overlay start/end CHAR boundaries strictly inside the line.
+/// The overlay facts of a candidate row: whether any overlay intersects it,
+/// the overlay start/end CHAR boundaries strictly inside the line, and the
+/// overlapping `(overlay, start_byte, end_byte)` entries reused by segment
+/// face probing so routed rows never re-walk the overlay B+ tree per segment.
 pub(super) struct RoutedRowOverlayScan {
     pub(super) has_overlay: bool,
     pub(super) boundaries: Vec<usize>,
+    pub(super) line_overlays: Vec<(Value, usize, usize)>,
 }
 
 /// One overlay-string ANCHOR inside a routed row: the CHAR offset where the
@@ -678,6 +717,7 @@ impl RoutedRowOverlayStrings {
 /// [`routed_row_line_overlay_scan`] so the classifier walks the overlay
 /// interval tree and each overlay's plist ONCE per row instead of twice.
 pub(super) struct RoutedLineOverlayEntry {
+    overlay: Value,
     ov_start: usize,
     ov_end: usize,
     affects_face: bool,
@@ -704,6 +744,7 @@ impl RoutedLineOverlayScan {
         let mut scan = RoutedRowOverlayScan {
             has_overlay: false,
             boundaries: Vec::new(),
+            line_overlays: Vec::new(),
         };
         for entry in &self.entries {
             if entry.ov_start > coverage_end_byte || entry.ov_end < start_byte {
@@ -712,6 +753,8 @@ impl RoutedLineOverlayScan {
             if entry.refused {
                 return None;
             }
+            scan.line_overlays
+                .push((entry.overlay, entry.ov_start, entry.ov_end));
             if entry.affects_face {
                 scan.has_overlay = true;
             }
@@ -754,19 +797,14 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
     let aliases = OverlayAliasPolicy::from_buffer(buffer);
     let mut entries = Vec::new();
     let mut anchor_bytes: Vec<usize> = Vec::new();
-    for overlay in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
-        let (Some(ov_start), Some(ov_end)) = (
-            overlays.overlay_start_emacs_byte_pos(overlay),
-            overlays.overlay_end_emacs_byte_pos(overlay),
-        ) else {
-            continue;
-        };
-        let (ov_start, ov_end) = (ov_start.get(), ov_end.get());
+    for (overlay, range) in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
+        let (ov_start, ov_end) = (range.start().get(), range.end().get());
         if ov_start > line_end_byte || ov_end < start_byte {
             continue;
         }
         let Some(plist) = overlays.overlay_plist(overlay) else {
             entries.push(RoutedLineOverlayEntry {
+                overlay,
                 ov_start,
                 ov_end,
                 affects_face: false,
@@ -824,6 +862,7 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
             anchor_bytes.push(ov_end);
         }
         entries.push(RoutedLineOverlayEntry {
+            overlay,
             ov_start,
             ov_end,
             affects_face,
@@ -956,16 +995,16 @@ fn overlays_possibly_intersecting(
     overlays: crate::neovm_bridge::LayoutOverlays<'_>,
     start_byte: usize,
     end_byte: usize,
-) -> Vec<Value> {
+) -> Vec<(Value, EmacsByteRange)> {
     let scan_range = EmacsByteRange::new(
         EmacsBytePos::new(start_byte.saturating_sub(1)),
         EmacsBytePos::new(end_byte.saturating_add(1)),
     );
-    let mut ids = overlays.overlays_in_emacs_byte_range(scan_range);
+    let mut entries = overlays.overlays_with_ranges_in_emacs_byte_range(scan_range);
     // Deduplicate by object identity (`eq`), not `Value::eq` (Lisp `equal`).
-    ids.sort_by_key(|v| v.bits());
-    ids.dedup_by_key(|v| v.bits());
-    ids
+    entries.sort_by_key(|(v, _)| v.bits());
+    entries.dedup_by_key(|(v, _)| v.bits());
+    entries
 }
 
 /// Scan the line `[start_byte, line_end_byte]` for `display` text properties
@@ -1319,6 +1358,20 @@ pub(super) fn routed_row_elision_scan<B: LayoutBufferView>(
     row_charpos: i64,
     newline_charpos: i64,
 ) -> Option<Vec<(usize, usize)>> {
+    // Overlay-sourced invisibility cannot reach this scan: any intersecting
+    // overlay carrying `invisible` (or `category`) already refused through the
+    // overlay allow-list in `line_overlays.finish_for_coverage`. When neither
+    // text properties nor `default-text-properties` can supply `invisible`
+    // anywhere in the buffer, no character on this row can be elided — skip
+    // `check_invisible` and `next_invisible_boundary`'s overlay tree walk.
+    let invisible_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+        buffer,
+        Value::symbol(WellKnown::Invisible),
+    );
+    if !invisible_lookup.text_props_may_carry(buffer) && invisible_lookup.default_value().is_none()
+    {
+        return Some(Vec::new());
+    }
     let text_props = crate::neovm_bridge::RustTextPropAccess::new(buffer);
     let mut elided = Vec::new();
     let mut pos = row_charpos;

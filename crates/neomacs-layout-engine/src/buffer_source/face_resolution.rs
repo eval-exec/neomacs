@@ -118,16 +118,20 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         self.buffer
     }
 
-    pub(crate) fn resolve_routed_position_face_with_next_check(
+    pub(crate) fn resolve_routed_position_face_with_line_overlays(
         &self,
         face_ids: &mut FrameFaceAttempt,
         pos: neovm_core::buffer::CharPos0,
+        line_overlays: &[(neovm_core::emacs_core::Value, usize, usize)],
+        line_end_byte: usize,
     ) -> (FaceId, ResolvedFace, usize) {
-        crate::buffer_source::row_route::resolve_routed_position_face_with_next_check(
+        crate::buffer_source::row_route::resolve_routed_position_face_with_line_overlays(
             self.buffer,
             self.face_resolver,
             face_ids,
             pos,
+            line_overlays,
+            line_end_byte,
         )
     }
 

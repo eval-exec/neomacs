@@ -2609,10 +2609,33 @@ impl BufferText {
         pos: EmacsBytePos,
         keys: &[Value],
     ) -> Option<EmacsBytePos> {
+        let cap = self.emacs_byte_end_pos();
+        self.next_watched_property_state_change_after_emacs_byte_pos_bounded(pos, cap, keys)
+    }
+
+    /// Bounded variant of
+    /// [`Self::next_watched_property_state_change_after_emacs_byte_pos`] that
+    /// stops at `limit` (returning `None` when none of `keys` changes strictly
+    /// before `limit`).
+    pub fn next_watched_property_state_change_after_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        if pos >= limit || self.text_props_property_names_are_absent(keys) {
+            return None;
+        }
+        let clamped_limit = limit.min(self.emacs_byte_end_pos());
+        if pos >= clamped_limit {
+            return None;
+        }
         let char_pos = self
             .byte_range_to_char_range(EmacsByteRange::new(pos, pos))
             .start();
-        let cap = CharPos0::ZERO.add_len(self.char_count());
+        let cap = self
+            .byte_range_to_char_range(EmacsByteRange::new(clamped_limit, clamped_limit))
+            .start();
         let next = self
             .storage
             .borrow()
@@ -2627,13 +2650,35 @@ impl BufferText {
         pos: EmacsBytePos,
         keys: &[Value],
     ) -> Option<EmacsBytePos> {
+        self.previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+            pos,
+            EmacsBytePos::ZERO,
+            keys,
+        )
+    }
+
+    /// Bounded variant of
+    /// [`Self::previous_watched_property_state_change_before_emacs_byte_pos`]
+    /// that stops once the scan reaches or passes `limit`.
+    pub fn previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        if self.text_props_property_names_are_absent(keys) {
+            return None;
+        }
         let char_pos = self
             .byte_range_to_char_range(EmacsByteRange::new(pos, pos))
+            .start();
+        let floor = self
+            .byte_range_to_char_range(EmacsByteRange::new(limit, limit))
             .start();
         self.storage
             .borrow()
             .text_props
-            .previous_watched_property_state_change_before_char_pos(char_pos, keys)
+            .previous_watched_property_state_change_before_char_pos_bounded(char_pos, floor, keys)
             .map(|previous| self.char_pos_to_emacs_byte_pos(previous))
     }
 

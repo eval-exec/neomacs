@@ -403,10 +403,12 @@ pub(crate) struct RowRouteFit<'a> {
 pub(crate) struct PlainRowPlan {
     line_byte_len: usize,
     line_char_len: usize,
+    routed_end_byte: usize,
     has_tab: bool,
     has_wide: bool,
     has_overlay: bool,
     face_boundaries: Vec<usize>,
+    line_overlays: Vec<(Value, usize, usize)>,
     elided: Vec<(usize, usize)>,
     composed: Vec<usize>,
     replacements: Vec<RoutedRowReplacement>,

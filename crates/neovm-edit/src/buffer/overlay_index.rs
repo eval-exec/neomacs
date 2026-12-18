@@ -441,6 +441,54 @@ impl OrderedTreeQuery<EndpointRecord> for DirectEndpointRangeQuery {
     }
 }
 
+/// Property-filtered endpoint range query for `[start, end)`: includes
+/// endpoints at `start` (including byte 0) while excluding `end`. Used by
+/// backward property-change scans (`previous_before_filtered`).
+#[derive(Clone, Copy)]
+struct InclusiveStartEndpointRangeQuery {
+    bounds: EmacsByteRange,
+    property_filter: OverlayPropertyFilter,
+}
+
+impl OrderedTreeQuery<EndpointRecord> for InclusiveStartEndpointRangeQuery {
+    #[inline]
+    fn subtree_may_match(
+        self,
+        minimum: EmacsBytePos,
+        maximum: EmacsBytePos,
+        _maximum_end: EmacsBytePos,
+    ) -> bool {
+        minimum < self.bounds.end() && maximum >= self.bounds.start()
+    }
+
+    #[inline]
+    fn record_matches(self, record: EndpointRecord) -> bool {
+        self.bounds.start() <= record.key.position
+            && record.key.position < self.bounds.end()
+            && self.property_filter.record_may_match(record.property_mask)
+    }
+
+    #[inline]
+    fn subtree_filter_may_match(self, filter_mask: OrderedFilterMask) -> bool {
+        self.property_filter.subtree_may_match(filter_mask)
+    }
+
+    #[inline]
+    fn maximum_end_is_too_small(self, maximum_end: EmacsBytePos) -> bool {
+        maximum_end < self.bounds.start()
+    }
+
+    #[inline]
+    fn minimum_start_is_too_large(self, minimum_start: EmacsBytePos) -> bool {
+        minimum_start >= self.bounds.end()
+    }
+
+    #[cfg(test)]
+    fn record_subtree_visit(self) {
+        super::overlay::record_endpoint_search_node_visit();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LiveEndpointRangeQuery {
     bounds: EmacsByteRange,
@@ -821,6 +869,25 @@ impl EndpointBPlusTree {
         self.records.previous_position_before(position, limit)
     }
 
+    fn previous_before_filtered(
+        &self,
+        position: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        if position <= limit {
+            return None;
+        }
+        let bounds = EmacsByteRange::new(limit, position);
+        self.records
+            .matches_reverse(InclusiveStartEndpointRangeQuery {
+                bounds,
+                property_filter,
+            })
+            .next()
+            .map(|record| record.key.position)
+    }
+
     fn shift_at_or_after(
         &mut self,
         position: EmacsBytePos,
@@ -1194,6 +1261,28 @@ impl LiveOverlayIndex {
                 accessible_end,
             },
             |record| overlays.push(record.overlay()),
+        );
+        drop(intervals);
+        super::overlay::note_overlay_live_records_visited(overlays.len());
+        overlays
+    }
+
+    pub(super) fn overlays_with_ranges_in_region(
+        &self,
+        range: EmacsByteRange,
+        accessible_end: EmacsBytePos,
+        stale: &Cell<bool>,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        let Some(intervals) = self.lock_intervals_if_fresh(stale) else {
+            return Vec::new();
+        };
+        let mut overlays = Vec::new();
+        intervals.records().for_each_match(
+            IntervalBPlusQuery::Region {
+                range,
+                accessible_end,
+            },
+            |record| overlays.push((record.overlay(), record.range())),
         );
         drop(intervals);
         super::overlay::note_overlay_live_records_visited(overlays.len());
@@ -2537,6 +2626,23 @@ impl OverlayIndex {
         overlays
     }
 
+    pub(super) fn overlays_with_ranges_in_region(
+        &self,
+        range: EmacsByteRange,
+        accessible_end: EmacsBytePos,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        let intervals = self.intervals.read();
+        let mut overlays = Vec::new();
+        intervals.records().for_each_match(
+            IntervalBPlusQuery::Region {
+                range,
+                accessible_end,
+            },
+            |record| overlays.push((record.overlay(), record.range())),
+        );
+        overlays
+    }
+
     pub(super) fn all_ascending(&self) -> Vec<Value> {
         let mut overlays = Vec::with_capacity(self.len());
         self.intervals.read().all_ascending(&mut overlays);
@@ -2713,6 +2819,56 @@ impl OverlayIndex {
             }
         }
         self.next_boundary_after_no_alloc(pos, limit)
+    }
+
+    /// Publish the lazy endpoint index if needed, then find the next overlay
+    /// boundary in `(pos, limit]` whose property mask may match
+    /// `property_filter` in O(log N), skipping non-carrier subtrees.
+    pub(super) fn next_boundary_after_matching_published(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        if pos >= limit {
+            return None;
+        }
+        publish_endpoints_for(
+            &self.intervals,
+            &self.core,
+            None,
+            #[cfg(test)]
+            Some(&self.cold_intervals_probe),
+        );
+        let core = self.core.read();
+        core.endpoints
+            .get()
+            .and_then(|endpoints| endpoints.next_after_filtered(pos, limit, property_filter))
+    }
+
+    /// Publish the lazy endpoint index if needed, then find the previous
+    /// overlay boundary in `[limit, pos)` whose property mask may match
+    /// `property_filter` in O(log N), skipping non-carrier subtrees.
+    pub(super) fn previous_boundary_before_matching_published(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        if pos <= limit {
+            return None;
+        }
+        publish_endpoints_for(
+            &self.intervals,
+            &self.core,
+            None,
+            #[cfg(test)]
+            Some(&self.cold_intervals_probe),
+        );
+        let core = self.core.read();
+        core.endpoints
+            .get()
+            .and_then(|endpoints| endpoints.previous_before_filtered(pos, limit, property_filter))
     }
 
     pub(super) fn next_boundary_after(

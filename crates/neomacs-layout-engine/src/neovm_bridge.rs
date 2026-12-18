@@ -284,10 +284,22 @@ impl<'a> LayoutOverlays<'a> {
             Self::Live(live) => OverlayRead::overlays_at_emacs_byte_pos(live, pos),
         }
     }
+    #[cfg(test)]
     pub(crate) fn overlays_in_emacs_byte_range(self, range: EmacsByteRange) -> Vec<Value> {
         match self {
             Self::Snapshot(list) => OverlayRead::overlays_in_emacs_byte_range(list, range),
             Self::Live(live) => OverlayRead::overlays_in_emacs_byte_range(live, range),
+        }
+    }
+    pub(crate) fn overlays_with_ranges_in_emacs_byte_range(
+        self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        match self {
+            Self::Snapshot(list) => {
+                OverlayRead::overlays_with_ranges_in_emacs_byte_range(list, range)
+            }
+            Self::Live(live) => OverlayRead::overlays_with_ranges_in_emacs_byte_range(live, range),
         }
     }
     pub(crate) fn next_boundary_after_emacs_byte_pos(
@@ -1959,6 +1971,12 @@ impl TtyGlyphlessCharDisplay {
     /// covered by the character-table revision.
     pub(crate) fn table_bits(self) -> Option<usize> {
         self.table.map(Value::bits)
+    }
+
+    /// True when no ASCII code point `< 128` has a glyphless display entry.
+    #[inline]
+    pub(crate) const fn has_no_ascii_entries(self) -> bool {
+        self.ascii_non_none_mask == 0
     }
 
     pub(crate) fn capture<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
@@ -3675,11 +3693,31 @@ impl LayoutCharPropertyLookup {
         }
     }
 
+    #[inline]
+    pub(crate) fn default_value(&self) -> Option<Value> {
+        self.default
+    }
+
+    /// True when the buffer's text properties can possibly supply a value for
+    /// this lookup (directly, through `category`, or via configured aliases).
+    #[inline]
+    pub(crate) fn text_props_may_carry<B: LayoutBufferView + ?Sized>(&self, buffer: &B) -> bool {
+        let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
+        buffer.layout_text_prop_present_anywhere(canonical)
+            || buffer.layout_text_prop_present_anywhere(Value::symbol(&OVERLAY_CATEGORY_PROPERTY))
+            || aliases
+                .iter()
+                .any(|&alias| buffer.layout_text_prop_present_anywhere(alias))
+    }
+
     pub(crate) fn text_value_at<B: LayoutBufferView + ?Sized>(
         &self,
         buffer: &B,
         bytepos: EmacsBytePos,
     ) -> Option<Value> {
+        if !self.text_props_may_carry(buffer) {
+            return self.default;
+        }
         let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
         resolve_effective_char_property(
             DirectCharProperties::from_getter(
@@ -3952,6 +3990,19 @@ impl LayoutCharPropertyLookup {
         )
     }
 
+    /// O(1) conservative check whether this property (direct, alias, category,
+    /// or `default-text-properties`) can possibly be non-nil at `bytepos`.
+    #[inline]
+    pub(crate) fn may_exist_at<B: LayoutBufferView + ?Sized>(
+        &self,
+        buffer: &B,
+        bytepos: EmacsBytePos,
+    ) -> bool {
+        self.default.is_some()
+            || self.text_props_may_carry(buffer)
+            || self.overlays_may_carry_property_at(buffer.layout_overlays(), bytepos)
+    }
+
     /// The winning value AND where it came from.
     ///
     /// Which overlay won is not bookkeeping: GNU's `display` handling bounds an
@@ -4005,12 +4056,57 @@ impl LayoutCharPropertyLookup {
             };
         }
         let overlay_ids = overlays.overlays_at_emacs_byte_pos(bytepos);
-        if overlay_ids.is_empty() {
+        self.overlay_faces_from_ids(
+            buffer,
+            overlays,
+            overlay_ids.into_iter(),
+            bytepos,
+            current_window_id,
+        )
+    }
+
+    /// Same semantics as [`Self::overlay_faces_at`], reusing a pre-fetched
+    /// line overlay slice (`(overlay, start_byte, end_byte)`) covering the
+    /// enclosing line so routed rows never re-walk the overlay B+ tree per
+    /// segment.
+    pub(crate) fn overlay_faces_at_from_line_overlays<B: LayoutBufferView + ?Sized>(
+        &self,
+        buffer: &B,
+        bytepos: EmacsBytePos,
+        current_window_id: Option<u64>,
+        line_overlays: &[(Value, usize, usize)],
+    ) -> OverlayFacesAtPosition {
+        let overlays = buffer.layout_overlays();
+        overlays.note_query_at_emacs_byte_pos(bytepos);
+        if line_overlays.is_empty() || overlays.is_empty() {
             return OverlayFacesAtPosition {
                 faces: Vec::new(),
                 presence: OverlayPresence::Absent,
             };
         }
+        let pos = bytepos.get();
+        let covering = line_overlays
+            .iter()
+            .filter_map(|&(overlay, ov_start, ov_end)| {
+                (ov_start <= pos && pos < ov_end).then_some(overlay)
+            });
+        self.overlay_faces_from_ids(buffer, overlays, covering, bytepos, current_window_id)
+    }
+
+    fn overlay_faces_from_ids<B: LayoutBufferView + ?Sized>(
+        &self,
+        buffer: &B,
+        overlays: LayoutOverlays<'_>,
+        mut overlay_ids: impl Iterator<Item = Value>,
+        bytepos: EmacsBytePos,
+        current_window_id: Option<u64>,
+    ) -> OverlayFacesAtPosition {
+        let Some(first_overlay) = overlay_ids.next() else {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence: OverlayPresence::Absent,
+            };
+        };
         let presence = OverlayPresence::Present;
         if !self.overlays_may_carry_property_at(overlays, bytepos) {
             return OverlayFacesAtPosition {
@@ -4021,7 +4117,7 @@ impl LayoutCharPropertyLookup {
         let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
         let mut first_match: Option<(Value, Value)> = None;
         let mut multi_matches: Vec<(Value, Value)> = Vec::new();
-        for overlay in overlay_ids {
+        for overlay in std::iter::once(first_overlay).chain(overlay_ids) {
             if !overlays.overlay_applies_to_window(overlay, current_window_id) {
                 continue;
             }
@@ -4604,28 +4700,17 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
         // the position.  Zero-length completion overlays sit at point/EOB and
         // carry their displayed candidates in `before-string', so `overlays_at'
         // would miss exactly the strings redisplay must show.
-        let mut overlay_ids = overlays.overlays_in_emacs_byte_range(scan_range);
+        let mut overlay_ranges = overlays.overlays_with_ranges_in_emacs_byte_range(scan_range);
         // Deduplicate by object identity (`eq`), NOT `Value::eq` (Lisp `equal`):
         // two distinct overlays at the same endpoints with equal-text
         // `before-string`s (e.g. `" "` carrying different `display` fringe specs)
         // compare `equal` because Lisp `equal` ignores string text properties.
-        overlay_ids.sort_by_key(|v| v.bits());
-        overlay_ids.dedup_by_key(|v| v.bits());
+        overlay_ranges.sort_by_key(|(v, _)| v.bits());
+        overlay_ranges.dedup_by_key(|(v, _)| v.bits());
 
-        for oid in overlay_ids {
-            if !self.overlay_applies_to_window(oid) {
-                continue;
-            }
-            let overlay_start_byte = self
-                .buffer
-                .layout_overlays()
-                .overlay_start_emacs_byte_pos(oid);
-            let starts_here = overlay_start_byte == Some(bytepos);
-            let ends_here = self
-                .buffer
-                .layout_overlays()
-                .overlay_end_emacs_byte_pos(oid)
-                == Some(bytepos);
+        for (oid, range) in overlay_ranges {
+            let starts_here = range.start() == bytepos;
+            let ends_here = range.end() == bytepos;
             // "Skip this overlay if it doesn't start or end at IT's current
             // position" (xdisp.c:7152-7155). The scan range is a window AROUND
             // the position, so most of what it returns anchors nothing and must
@@ -4633,12 +4718,12 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
             if !starts_here && !ends_here {
                 continue;
             }
-            let priority = overlay_string_priority(oid);
-            let Some(overlay_start_charpos) = overlay_start_byte
-                .map(|start| self.buffer.layout_emacs_byte_pos_to_char_pos(start))
-            else {
+            if !self.overlay_applies_to_window(oid) {
                 continue;
-            };
+            }
+            let priority = overlay_string_priority(oid);
+            let overlay_start_charpos =
+                self.buffer.layout_emacs_byte_pos_to_char_pos(range.start());
             // GNU: "If the text ``under'' the overlay is invisible, both before-
             // and after-strings from this overlay are visible; start and end
             // position are indistinguishable" (xdisp.c:7157-7173). The iterator
@@ -8499,6 +8584,32 @@ impl FaceResolver {
         charpos: usize,
         next_check: &mut usize,
     ) -> ResolvedFace {
+        self.face_at_pos_impl(buffer, charpos, next_check, None)
+    }
+
+    pub(crate) fn face_at_pos_with_line_overlays<B: LayoutBufferView>(
+        &self,
+        buffer: &B,
+        charpos: usize,
+        next_check: &mut usize,
+        line_overlays: &[(Value, usize, usize)],
+        line_end_byte: usize,
+    ) -> ResolvedFace {
+        self.face_at_pos_impl(
+            buffer,
+            charpos,
+            next_check,
+            Some((line_overlays, line_end_byte)),
+        )
+    }
+
+    fn face_at_pos_impl<B: LayoutBufferView>(
+        &self,
+        buffer: &B,
+        charpos: usize,
+        next_check: &mut usize,
+        line_overlay_context: Option<(&[(Value, usize, usize)], usize)>,
+    ) -> ResolvedFace {
         let bytepos = buffer_charpos_to_emacs_byte_pos(buffer, CharPos0::new(charpos));
         let mut min_next = buffer.layout_point_max_char_pos().get();
         let base = self.resolve_buffer_default_face(buffer);
@@ -8517,9 +8628,17 @@ impl FaceResolver {
         }
 
         // Overlay faces are collected once by the shared resolver (ascending
-        //    priority, windowed overlays filtered to this window). Merge each in
-        //    order; higher priority wins by being applied last.
-        let overlays = face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get());
+        // priority, windowed overlays filtered to this window). Merge each in
+        // order; higher priority wins by being applied last.
+        let overlays = match line_overlay_context {
+            Some((line_overlays, _)) => face_lookup.overlay_faces_at_from_line_overlays(
+                buffer,
+                bytepos,
+                self.current_window_id.get(),
+                line_overlays,
+            ),
+            None => face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get()),
+        };
         let sources = overlays.into_sources(face_prop);
         let mut resolved = self
             .resolve_buffer_face_sources_over(buffer, &base, &sources)
@@ -8528,22 +8647,48 @@ impl FaceResolver {
         // read `Fget_char_property (pos, Qcharset, Qnil)` (buffer overlays
         // without window filtering, then text properties + category + aliases
         // + default-text-properties) and remap via `font-encoding-charset-alist`.
-        resolved.preferred_charset =
-            LayoutCharPropertyLookup::new(buffer, Value::symbol(CHARSET_PROPERTY))
-                .overlay_or_text_value_at(buffer, bytepos, None)
-                .and_then(|prop| {
-                    self.resolve_preferred_charset_prop(
-                        buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
-                        prop,
-                    )
-                });
+        resolved.preferred_charset = {
+            let charset_lookup =
+                LayoutCharPropertyLookup::new(buffer, Value::symbol(CHARSET_PROPERTY));
+            if charset_lookup.may_exist_at(buffer, bytepos) {
+                charset_lookup
+                    .overlay_or_text_value_at(buffer, bytepos, None)
+                    .and_then(|prop| {
+                        self.resolve_preferred_charset_prop(
+                            buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
+                            prop,
+                        )
+                    })
+            } else {
+                None
+            }
+        };
 
         // Also consider overlay boundaries so next_check doesn't skip past
-        // positions where an overlay starts or ends.
-        if let Some(nb) = buffer
-            .layout_overlays()
-            .next_boundary_after_emacs_byte_pos(bytepos)
-        {
+        // positions where an overlay starts or ends. When a pre-fetched line
+        // overlay slice is provided, any boundary in `(bytepos, line_end_byte]`
+        // is already in that slice and gives the exact next overlay boundary
+        // without re-walking the overlay endpoint B+ tree.
+        let next_overlay_byte = match line_overlay_context {
+            Some((line_overlays, line_end_byte)) => {
+                let pos = bytepos.get();
+                let in_line = line_overlays
+                    .iter()
+                    .flat_map(|&(_, ov_start, ov_end)| [ov_start, ov_end])
+                    .filter(|&b| b > pos && b <= line_end_byte)
+                    .min()
+                    .map(EmacsBytePos::new);
+                in_line.or_else(|| {
+                    buffer
+                        .layout_overlays()
+                        .next_boundary_after_emacs_byte_pos(bytepos)
+                })
+            }
+            None => buffer
+                .layout_overlays()
+                .next_boundary_after_emacs_byte_pos(bytepos),
+        };
+        if let Some(nb) = next_overlay_byte {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nb));
         }
 

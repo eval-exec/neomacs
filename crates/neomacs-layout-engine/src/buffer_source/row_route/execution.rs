@@ -407,17 +407,17 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             start: CharPos0,
             end: CharPos0,
             kind: RoutedRowPartKind<'plan>,
-            active: crate::display_row::face_state::DisplayRowActiveFaceState,
+            face_id: FaceId,
+            active: Option<crate::display_row::face_state::DisplayRowActiveFaceState>,
             next_check: usize,
         }
         let part_count = parts.len();
         let mut probed: Vec<ProbedSegment> = Vec::with_capacity(part_count);
-        let mut carried_active: Option<crate::display_row::face_state::DisplayRowActiveFaceState> =
-            None;
         let initial_next_check = *self.face_scan.next_check_mut();
         for (index, part) in parts.into_iter().enumerate() {
             let (seg_start, seg_end) = (&part.start, &part.end);
-            let (active, next_check) = if let RoutedRowPartKind::OverlayStrings(anchor) = part.kind
+            let (face_id, active, next_check) = if let RoutedRowPartKind::OverlayStrings(anchor) =
+                part.kind
             {
                 // An overlay insertion resolves its OWN base face per string
                 // (GNU `face_for_overlay_string` ignores the overlay's own
@@ -440,12 +440,12 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         kind,
                     };
                     let base_face = face_resolution_context.resolve_display_string_base_face(
-                        origin,
-                        origin.default_base_face_policy(),
-                        None,
-                        crate::display_source_resolver::DisplayDefaultFaceInstallPolicy::ReuseInstalledDefaultFace,
-                        self.face_ids,
-                    );
+                            origin,
+                            origin.default_base_face_policy(),
+                            None,
+                            crate::display_source_resolver::DisplayDefaultFaceInstallPolicy::ReuseInstalledDefaultFace,
+                            self.face_ids,
+                        );
                     if base_face.face().box_type != 0 {
                         note_route_refusal(RouteRefusal::ProbeBoxFace);
                         self.source_render
@@ -453,17 +453,19 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         return PlainRowRouteOutcome::NotRouted;
                     }
                 }
-                (
-                    carried_active
-                        .clone()
-                        .unwrap_or_else(|| active_face_state.clone()),
-                    initial_next_check,
-                )
+                (active_face_state.face_id(), None, initial_next_check)
             } else if index == 0 {
-                (active_face_state.clone(), initial_next_check)
+                // Segment 0 uses `active_face_state` already installed by
+                // the loop checkpoint (and already proven box-free above).
+                (active_face_state.face_id(), None, initial_next_check)
             } else {
                 let (_, mut resolved, next_check) = face_resolution_context
-                    .resolve_routed_position_face_with_next_check(self.face_ids, *seg_start);
+                    .resolve_routed_position_face_with_line_overlays(
+                        self.face_ids,
+                        *seg_start,
+                        &plan.line_overlays,
+                        plan.routed_end_byte,
+                    );
                 if !self
                     .source_render
                     .realize_cached_face_for_display(&mut resolved)
@@ -482,17 +484,18 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     face_id,
                     resolved,
                 );
-                (active, next_check)
+                // Keep every fast-route segment box-free.  A later segment
+                // can acquire a boxed face even when the row-start face was
+                // plain; the canonical cursor must own that row's source
+                // topology too.
+                if active.resolved_face().box_type != 0 {
+                    note_route_refusal(RouteRefusal::ProbeBoxFace);
+                    self.source_render
+                        .rewind_face_cache_speculation(face_cache_mark);
+                    return PlainRowRouteOutcome::NotRouted;
+                }
+                (active.face_id(), Some(active), next_check)
             };
-            // Keep every fast-route segment box-free.  A later segment can
-            // acquire a boxed face even when the row-start face was plain;
-            // the canonical cursor must own that row's source topology too.
-            if active.resolved_face().box_type != 0 {
-                note_route_refusal(RouteRefusal::ProbeBoxFace);
-                self.source_render
-                    .rewind_face_cache_speculation(face_cache_mark);
-                return PlainRowRouteOutcome::NotRouted;
-            }
             // The pipeline stamps glyphs with the PER-RUN face chain; refuse
             // the row if it ever diverges from the checkpoint chain.  Both
             // share one buffer-aware resolver (including inherited default
@@ -504,11 +507,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 && self.source_render.with_cached_face_realizer(|realize| {
                     face_resolution_context
                         .with_face_realizer(realize)
-                        .routed_segment_item_face_diverges(
-                            self.face_ids,
-                            *seg_start,
-                            active.face_id(),
-                        )
+                        .routed_segment_item_face_diverges(self.face_ids, *seg_start, face_id)
                 })
             {
                 note_route_refusal(RouteRefusal::ProbeFaceDiverges);
@@ -516,11 +515,11 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     .rewind_face_cache_speculation(face_cache_mark);
                 return PlainRowRouteOutcome::NotRouted;
             }
-            carried_active = Some(active.clone());
             probed.push(ProbedSegment {
                 start: *seg_start,
                 end: *seg_end,
                 kind: part.kind,
+                face_id,
                 active,
                 next_check,
             });
@@ -624,20 +623,21 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     continue;
                 }
 
-                if index > 0 {
-                    if self.face_scan.should_resolve_at(segment.start.get()) {
-                        face_resolution_context.install_probed_active_face_at_checkpoint(
-                            &mut self.source_render.reborrow(),
-                            self.face_scan,
-                            active_face_state,
-                            self.row_build.row_geometry,
-                            self.row_build.row_extend,
-                            self.row_build.box_face,
-                            render_position.x_px(),
-                            segment.active.clone(),
-                            segment.next_check,
-                        );
-                    }
+                if index > 0
+                    && self.face_scan.should_resolve_at(segment.start.get())
+                    && let Some(active) = segment.active
+                {
+                    face_resolution_context.install_probed_active_face_at_checkpoint(
+                        &mut self.source_render.reborrow(),
+                        self.face_scan,
+                        active_face_state,
+                        self.row_build.row_geometry,
+                        self.row_build.row_extend,
+                        self.row_build.box_face,
+                        render_position.x_px(),
+                        active,
+                        segment.next_check,
+                    );
                 }
 
                 // A replacement part (increment 2i): render through the
@@ -951,7 +951,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     buffer,
                     segment.start,
                     segment.end,
-                    RenderFaceRef::FaceId(segment.active.face_id()),
+                    RenderFaceRef::FaceId(segment.face_id),
                 );
                 let append_context = BufferSourceRowAppendContext::from_active_face_row(
                     buffer,

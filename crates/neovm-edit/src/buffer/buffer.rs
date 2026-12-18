@@ -4230,6 +4230,17 @@ impl Buffer {
             .next_watched_property_state_change_after_emacs_byte_pos(pos, keys)
     }
 
+    /// See [`buffer_text::BufferText::next_watched_property_state_change_after_emacs_byte_pos_bounded`].
+    pub(crate) fn next_watched_property_state_change_after_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .next_watched_property_state_change_after_emacs_byte_pos_bounded(pos, limit, keys)
+    }
+
     /// See [`buffer_text::BufferText::previous_watched_property_state_change_before_emacs_byte_pos`].
     pub fn previous_watched_property_state_change_before_emacs_byte_pos(
         &self,
@@ -4238,6 +4249,17 @@ impl Buffer {
     ) -> Option<EmacsBytePos> {
         self.text
             .previous_watched_property_state_change_before_emacs_byte_pos(pos, keys)
+    }
+
+    /// See [`buffer_text::BufferText::previous_watched_property_state_change_before_emacs_byte_pos_bounded`].
+    pub(crate) fn previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        keys: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .previous_watched_property_state_change_before_emacs_byte_pos_bounded(pos, limit, keys)
     }
 
     /// See [`text_props::TextPropertyTable::syntax_prop_free_run_end`].

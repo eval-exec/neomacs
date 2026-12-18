@@ -299,21 +299,30 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // face-segment boundaries. The row may be multibyte, so boundary BYTE
     // positions convert to CHAR offsets through the buffer's own mapping.
     let mut face_boundaries = Vec::new();
+    let check_hazard: [bool; ROUTE_HAZARD_TEXT_PROPS.len()] = std::array::from_fn(|i| {
+        buffer.layout_text_prop_present_anywhere(Value::symbol(ROUTE_HAZARD_TEXT_PROPS[i]))
+    });
+    let check_any_hazard = check_hazard.iter().any(|&present| present);
+    let check_composition =
+        buffer.layout_text_prop_present_anywhere(Value::symbol(crate::fixed_symbols::COMPOSITION));
     let mut probe_byte = start_byte;
     loop {
         let probe = EmacsBytePos::new(probe_byte);
-        for prop in ROUTE_HAZARD_TEXT_PROPS {
-            if buffer
-                .layout_text_prop_at_emacs_byte_pos(probe, Value::symbol(prop))
-                .is_some()
-            {
-                return Err(RouteRefusal::HazardProp);
+        if check_any_hazard {
+            for (i, prop) in ROUTE_HAZARD_TEXT_PROPS.iter().enumerate() {
+                if check_hazard[i]
+                    && buffer
+                        .layout_text_prop_at_emacs_byte_pos(probe, Value::symbol(*prop))
+                        .is_some()
+                {
+                    return Err(RouteRefusal::HazardProp);
+                }
             }
         }
         // Static composition: refuse exactly when the pipeline's replacement
         // predicate would fire (an inert prop still segments below, like any
         // other property change).
-        if routed_composition_prop_replaces(buffer, probe) {
+        if check_composition && routed_composition_prop_replaces(buffer, probe) {
             return Err(RouteRefusal::HazardProp);
         }
         let Some(change) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(probe) else {
@@ -388,10 +397,12 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     Ok(PlainRowPlan {
         line_byte_len: scan.byte_len,
         line_char_len: scan.char_len,
+        routed_end_byte,
         has_tab: scan.has_tab,
         has_wide: scan.has_wide,
         has_overlay: overlay_scan.has_overlay,
         face_boundaries,
+        line_overlays: overlay_scan.line_overlays,
         elided,
         composed: scan.composed,
         replacements,
@@ -417,6 +428,29 @@ pub(crate) fn resolve_routed_position_face_with_next_check<B: LayoutBufferView>(
         Some(buffer),
         &DisplayOrigin::BufferText { charpos: pos },
         &mut next_check,
+    );
+    let face_id = stable_face_id_for_resolved(face_ids, &resolved);
+    (face_id, resolved, next_check)
+}
+
+/// Same as [`resolve_routed_position_face_with_next_check`], reusing the
+/// pre-fetched `line_overlays` slice from `PlainRowPlan` so routed segment
+/// probing does not re-walk the overlay interval and endpoint B+ trees.
+pub(crate) fn resolve_routed_position_face_with_line_overlays<B: LayoutBufferView>(
+    buffer: &B,
+    face_resolver: &FaceResolver,
+    face_ids: &mut FrameFaceAttempt,
+    pos: CharPos0,
+    line_overlays: &[(Value, usize, usize)],
+    line_end_byte: usize,
+) -> (FaceId, ResolvedFace, usize) {
+    let mut next_check = 0usize;
+    let resolved = face_resolver.face_at_pos_with_line_overlays(
+        buffer,
+        pos.get(),
+        &mut next_check,
+        line_overlays,
+        line_end_byte,
     );
     let face_id = stable_face_id_for_resolved(face_ids, &resolved);
     (face_id, resolved, next_check)

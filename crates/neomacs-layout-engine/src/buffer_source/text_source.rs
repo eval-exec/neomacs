@@ -759,9 +759,12 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .overlay_faces_at(self.buffer, bytepos, self.window_id)
             .into_sources(text_face);
         let face = context.resolve_face_sources(self.base_face, &sources);
-        let charset_prop =
+        let charset_prop = if self.charset_property.may_exist_at(self.buffer, bytepos) {
             self.charset_property
-                .overlay_or_text_value_at(self.buffer, bytepos, None);
+                .overlay_or_text_value_at(self.buffer, bytepos, None)
+        } else {
+            None
+        };
         context.resolve_charset_property_ref(face, charset_prop)
     }
 
@@ -1241,15 +1244,28 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                     },
                 ));
             }
-            let property_end = self
-                .next_property_change(start)
-                .max(start.add_len(CharLen::new(1)))
-                .min(self.end);
+            let start_byte = self.byte_pos(start);
+            let plain_newline = source_char == EmacsChar::from_char('\n')
+                && dpvec_index == 0
+                && !self.display_property.may_exist_at(self.buffer, start_byte)
+                && !self.mouse_faces.may_exist_at(start_byte);
+            let property_end = if plain_newline {
+                start.add_len(CharLen::new(1)).min(self.end)
+            } else {
+                self.next_property_change(start)
+                    .max(start.add_len(CharLen::new(1)))
+                    .min(self.end)
+            };
             let face = self.face_at(start, context);
-            let pointer_appearance = self.pointer_appearance_at(start, property_end, face, context);
+            let pointer_appearance = if plain_newline {
+                None
+            } else {
+                self.pointer_appearance_at(start, property_end, face, context)
+            };
             let span = self.span(start, property_end);
 
             if dpvec_index == 0
+                && !plain_newline
                 && let Some(display_source) = self.display_prop_source_at(start)
             {
                 let display_prop = display_source.value;

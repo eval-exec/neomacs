@@ -1404,3 +1404,143 @@ fn next_property_boundary_skips_non_carriers_without_publishing_endpoints() {
         "second snapshot_in_range reusing memoized copies must not invalidate prior CollectionReads"
     );
 }
+
+#[test]
+fn indexed_filtered_property_boundary_forward_and_backward_and_ranges() {
+    crate::test_utils::init_test_tracing();
+    let mut list = OverlayList::new();
+    let face = Value::symbol("face");
+    let sensor = Value::symbol("cursor-sensor-functions");
+    let category = Value::symbol("category");
+    let watch = [sensor, category];
+
+    for i in 0..200 {
+        let start = i * 20;
+        list.insert_overlay(overlay_with_plist(
+            start,
+            start + 15,
+            Value::list(vec![face, Value::symbol("highlight")]),
+        ));
+    }
+
+    // Absent watched properties short-circuit in O(1) to None in both directions.
+    assert_eq!(
+        list.next_property_boundary_after_until_emacs_byte_pos_indexed(
+            emacs_byte_pos(0),
+            emacs_byte_pos(10_000),
+            &watch,
+        ),
+        None
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(10_000),
+            emacs_byte_pos(0),
+            &watch,
+        ),
+        None
+    );
+
+    // Add sparse watched overlays, including one starting at byte 0.
+    list.insert_overlay(overlay_with_plist(
+        0,
+        35,
+        Value::list(vec![sensor, Value::symbol("s0")]),
+    ));
+    list.insert_overlay(overlay_with_plist(
+        1_000,
+        1_250,
+        Value::list(vec![category, Value::symbol("c1")]),
+    ));
+
+    assert_eq!(
+        list.next_property_boundary_after_until_emacs_byte_pos_indexed(
+            emacs_byte_pos(0),
+            emacs_byte_pos(5_000),
+            &watch,
+        ),
+        Some(emacs_byte_pos(35))
+    );
+    assert_eq!(
+        list.next_property_boundary_after_until_emacs_byte_pos_indexed(
+            emacs_byte_pos(35),
+            emacs_byte_pos(5_000),
+            &watch,
+        ),
+        Some(emacs_byte_pos(1_000))
+    );
+    assert_eq!(
+        list.next_property_boundary_after_until_emacs_byte_pos_indexed(
+            emacs_byte_pos(1_000),
+            emacs_byte_pos(5_000),
+            &watch,
+        ),
+        Some(emacs_byte_pos(1_250))
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(5_000),
+            emacs_byte_pos(0),
+            &watch,
+        ),
+        Some(emacs_byte_pos(1_250))
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(1_250),
+            emacs_byte_pos(0),
+            &watch,
+        ),
+        Some(emacs_byte_pos(1_000))
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(1_000),
+            emacs_byte_pos(0),
+            &watch,
+        ),
+        Some(emacs_byte_pos(35))
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(35),
+            emacs_byte_pos(0),
+            &watch,
+        ),
+        Some(emacs_byte_pos(0))
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(35),
+            emacs_byte_pos(10),
+            &watch,
+        ),
+        None
+    );
+
+    // Verify overlays_with_ranges_in_emacs_byte_range matches individual range lookups
+    // on both OverlayList and LiveOverlayView.
+    let query_range = emacs_byte_range(990, 1_300);
+    let expected: Vec<(Value, EmacsByteRange)> = list
+        .overlays_in_emacs_byte_range(query_range)
+        .into_iter()
+        .map(|ov| {
+            (
+                ov,
+                EmacsByteRange::new(
+                    list.overlay_start_emacs_byte_pos(ov).unwrap(),
+                    list.overlay_end_emacs_byte_pos(ov).unwrap(),
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(
+        list.overlays_with_ranges_in_emacs_byte_range(query_range),
+        expected
+    );
+    let live = list.live_view();
+    assert_eq!(
+        live.overlays_with_ranges_in_emacs_byte_range(query_range),
+        expected
+    );
+}

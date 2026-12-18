@@ -5840,7 +5840,7 @@ impl TextPropertyTable {
         cap: CharPos0,
         keys: &[Value],
     ) -> CharPos0 {
-        if cap <= pos {
+        if cap <= pos || self.property_names_are_absent(keys) {
             return cap;
         }
         let mut cursor = self.intervals.cursor_at(pos);
@@ -7015,7 +7015,27 @@ impl TextPropertyTable {
         pos: CharPos0,
         keys: &[Value],
     ) -> Option<CharPos0> {
-        let (current_plist, mut boundary, seat) = match self.intervals.find_id(pos) {
+        self.previous_watched_property_state_change_before_char_pos_bounded(
+            pos,
+            CharPos0::ZERO,
+            keys,
+        )
+    }
+
+    /// Bounded variant of
+    /// [`Self::previous_watched_property_state_change_before_char_pos`] that
+    /// stops once the scan reaches or passes `floor`.
+    pub fn previous_watched_property_state_change_before_char_pos_bounded(
+        &self,
+        pos: CharPos0,
+        floor: CharPos0,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        if pos <= floor || pos == CharPos0::ZERO || self.property_names_are_absent(keys) {
+            return None;
+        }
+        let scan_pos = pos.saturating_sub_len(CharLen::new(1));
+        let (current_plist, mut boundary, seat) = match self.intervals.find_id(scan_pos) {
             Some((start, id)) => {
                 let current = self.intervals.nodes[id].plist;
                 let seat = self.intervals.prev_id(id).map(|prev| {
@@ -7031,25 +7051,16 @@ impl TextPropertyTable {
                 (Value::NIL, tree_len, Some(last))
             }
         };
-        let mut cursor = self.intervals.reverse_cursor_from(seat);
-        loop {
-            if boundary == CharPos0::ZERO {
-                return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
-                    .then_some(CharPos0::ZERO);
+        for (start, _, node) in self.intervals.reverse_cursor_from(seat) {
+            if boundary <= floor {
+                return None;
             }
-            match cursor.next() {
-                Some((start, _, node)) => {
-                    if !watched_keys_state_equal_eq_plist(current_plist, node.plist, keys) {
-                        return Some(boundary);
-                    }
-                    boundary = start;
-                }
-                None => {
-                    return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
-                        .then_some(CharPos0::ZERO);
-                }
+            if !watched_keys_state_equal_eq_plist(current_plist, node.plist, keys) {
+                return Some(boundary);
             }
+            boundary = start;
         }
+        None
     }
 
     fn previous_property_change_raw(&self, pos: CharPos0) -> Option<CharPos0> {
