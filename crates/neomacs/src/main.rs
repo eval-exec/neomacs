@@ -5753,6 +5753,77 @@ struct LateGuiHandoff {
     startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
 }
 
+/// Result of waiting for a [`BoundedWorkerHandle`] to complete and join within
+/// a deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoundedJoinOutcome {
+    Joined,
+    TimedOut,
+}
+
+/// Worker thread handle whose completion signal fires strictly *after* the
+/// worker closure and every resource it captures have finished dropping (on
+/// both normal return and panic unwind), and whose bounded join never blocks
+/// past its deadline even if teardown or thread exit stalls.
+pub(crate) struct BoundedWorkerHandle {
+    done_rx: crossbeam_channel::Receiver<()>,
+    join_handle: std::thread::JoinHandle<()>,
+}
+
+impl BoundedWorkerHandle {
+    pub(crate) fn spawn<F>(name: &str, body: F) -> std::io::Result<Self>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(1);
+        let join_handle = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                struct CompletionSignal(Option<crossbeam_channel::Sender<()>>);
+                impl Drop for CompletionSignal {
+                    fn drop(&mut self) {
+                        if let Some(tx) = self.0.take() {
+                            let _ = tx.send(());
+                        }
+                    }
+                }
+                // `_signal` lives in this outer frame while `body` is moved
+                // by value into `run_body`, so every resource captured by
+                // `body` finishes dropping (on both normal exit and panic
+                // unwind) before `_signal` drops and wakes the waiter.
+                let _signal = CompletionSignal(Some(done_tx));
+                fn run_body<F: FnOnce()>(body: F) {
+                    body();
+                }
+                run_body(body);
+            })?;
+        Ok(Self {
+            done_rx,
+            join_handle,
+        })
+    }
+
+    pub(crate) fn join_bounded(self, timeout: Duration) -> BoundedJoinOutcome {
+        let deadline = Instant::now() + timeout;
+        if let Err(crossbeam_channel::RecvTimeoutError::Timeout) =
+            self.done_rx.recv_deadline(deadline)
+        {
+            return BoundedJoinOutcome::TimedOut;
+        }
+        // `done_rx` only fires after `body` and all its captures have finished
+        // dropping, even on panic unwind. Wait within the same deadline for
+        // OS/TLS thread exit so `join()` itself cannot block.
+        while !self.join_handle.is_finished() {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return BoundedJoinOutcome::TimedOut;
+            };
+            std::thread::sleep(remaining.min(Duration::from_millis(2)));
+        }
+        let _ = self.join_handle.join();
+        BoundedJoinOutcome::Joined
+    }
+}
+
 /// Owned shutdown handle for a late graphical connection opened by an unhosted
 /// daemon. Held on `run()`'s stack so daemon shutdown cleanly stops and joins
 /// the off-main-thread render loop instead of leaving it detached.
@@ -5765,11 +5836,7 @@ struct ActiveLateGuiConnection {
     cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
     render_waker: GuiEventLoopWaker,
     render_state: SharedImageRenderState,
-    /// Signals only once the `gui-connection` thread has finished ALL native
-    /// and GPU teardown (via drop of its `Sender` at thread exit), never
-    /// before teardown like `RendererPhase::Exited`.
-    thread_done_rx: crossbeam_channel::Receiver<()>,
-    render_thread: std::thread::JoinHandle<()>,
+    render_thread: BoundedWorkerHandle,
 }
 
 impl ActiveLateGuiConnection {
@@ -5780,16 +5847,11 @@ impl ActiveLateGuiConnection {
             .cmd_tx
             .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
         self.render_waker.wake();
-        match self.thread_done_rx.recv_timeout(timeout) {
-            Ok(()) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                let _ = self.render_thread.join();
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                tracing::warn!(
-                    ?timeout,
-                    "late graphical render thread did not finish teardown within bound; continuing shutdown"
-                );
-            }
+        if self.render_thread.join_bounded(timeout) == BoundedJoinOutcome::TimedOut {
+            tracing::warn!(
+                ?timeout,
+                "late graphical render thread did not finish teardown within bound; continuing shutdown"
+            );
         }
     }
 }
@@ -5926,51 +5988,51 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         > = Arc::default();
         let render_font_observer_owner = Arc::clone(&font_observer_owner);
         let (handoff_tx, handoff_rx) = crossbeam_channel::bounded(1);
-        // Kept alive as the outermost binding of the worker closure so its
-        // drop signals only after all native/GPU teardown has completed.
-        let (thread_done_tx, thread_done_rx) = crossbeam_channel::bounded::<()>(0);
-        let render_thread = std::thread::Builder::new()
-            .name("gui-connection".to_owned())
-            .spawn(move || {
-                let _thread_done_guard = thread_done_tx;
-                let (handoff, render_side) = match open_late_gui_connection(
-                    &system_name,
-                    interactivity,
-                    explicit_display.as_ref(),
-                ) {
-                    Ok(parts) => parts,
-                    Err(error) => {
-                        let _ = handoff_tx.send(Err(error));
-                        return;
-                    }
-                };
-                if handoff_tx.send(Ok(handoff)).is_err() {
-                    // The Lisp thread went away before the connection was ready.
+        let render_thread = BoundedWorkerHandle::spawn("gui-connection", move || {
+            let (handoff, render_side) = match open_late_gui_connection(
+                &system_name,
+                interactivity,
+                explicit_display.as_ref(),
+            ) {
+                Ok(parts) => parts,
+                Err(error) => {
+                    let _ = handoff_tx.send(Err(error));
                     return;
                 }
-                let LateGuiRenderSide {
-                    event_loop,
-                    render_comms,
-                    startup_ready,
-                    gui_image_metadata,
-                    shared_monitors,
-                } = render_side;
-                let render_exit_state = Arc::clone(&gui_image_metadata);
-                let result = neomacs_display_runtime::render_thread::run_render_loop_current_thread(
-                    event_loop,
-                    render_comms,
-                    startup_ready,
-                    "Neomacs".to_owned(),
-                    gui_image_metadata,
-                    shared_monitors,
-                );
-                render_exit_state.mark_renderer_exited();
-                drop(render_font_observer_owner);
-                if let Err(error) = result {
-                    tracing::error!(%error, "late graphical render loop exited with error");
+            };
+            if handoff_tx.send(Ok(handoff)).is_err() {
+                // The Lisp thread went away before the connection was ready.
+                return;
+            }
+            let LateGuiRenderSide {
+                event_loop,
+                render_comms,
+                startup_ready,
+                gui_image_metadata,
+                shared_monitors,
+            } = render_side;
+            struct MarkRendererExitedOnDrop(SharedImageRenderState);
+            impl Drop for MarkRendererExitedOnDrop {
+                fn drop(&mut self) {
+                    self.0.mark_renderer_exited();
                 }
-            })
-            .map_err(|error| format!("failed to start the GUI connection thread: {error}"))?;
+            }
+            let _mark_exited = MarkRendererExitedOnDrop(Arc::clone(&gui_image_metadata));
+            let result = neomacs_display_runtime::render_thread::run_render_loop_current_thread(
+                event_loop,
+                render_comms,
+                startup_ready,
+                "Neomacs".to_owned(),
+                gui_image_metadata,
+                shared_monitors,
+            );
+            drop(_mark_exited);
+            drop(render_font_observer_owner);
+            if let Err(error) = result {
+                tracing::error!(%error, "late graphical render loop exited with error");
+            }
+        })
+        .map_err(|error| format!("failed to start the GUI connection thread: {error}"))?;
 
         // A daemon whose compositor has not come up must keep the ordinary
         // refusal rather than report a launch failure, which is what the
@@ -5981,22 +6043,12 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         let handoff = match handoff_rx.recv_timeout(LATE_HANDOFF_TIMEOUT) {
             Ok(Ok(handoff)) => handoff,
             Ok(Err(error)) => {
-                if !matches!(
-                    thread_done_rx.recv_timeout(Duration::from_secs(2)),
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
-                ) {
-                    let _ = render_thread.join();
-                }
+                let _ = render_thread.join_bounded(Duration::from_secs(2));
                 tracing::warn!(%error, "daemon continuing without graphical hosting");
                 return Ok(None);
             }
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                if !matches!(
-                    thread_done_rx.recv_timeout(Duration::from_secs(2)),
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
-                ) {
-                    let _ = render_thread.join();
-                }
+                let _ = render_thread.join_bounded(Duration::from_secs(2));
                 tracing::warn!("the GUI connection thread exited before reporting");
                 return Ok(None);
             }
@@ -6067,7 +6119,6 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                         cmd_tx: emacs_comms.cmd_tx,
                         render_waker,
                         render_state: gui_image_metadata,
-                        thread_done_rx,
                         render_thread,
                     };
                     eval.with_reclaim_suspended_for_os_wait(
@@ -6109,7 +6160,6 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     cmd_tx: emacs_comms.cmd_tx,
                     render_waker,
                     render_state: gui_image_metadata,
-                    thread_done_rx,
                     render_thread,
                 });
                 Ok(())

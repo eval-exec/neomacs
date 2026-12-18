@@ -5913,6 +5913,105 @@ fn late_gui_redisplay_still_renders_a_selected_secondary_tty() {
 }
 
 #[test]
+fn bounded_worker_handle_bounds_join_when_captured_teardown_stalls_on_panic_unwind() {
+    use super::super::{BoundedJoinOutcome, BoundedWorkerHandle};
+
+    struct BlockingDropGuard {
+        drop_entered_tx: Option<crossbeam_channel::Sender<()>>,
+        release_rx: crossbeam_channel::Receiver<()>,
+        drop_finished_tx: Option<crossbeam_channel::Sender<()>>,
+    }
+
+    impl Drop for BlockingDropGuard {
+        fn drop(&mut self) {
+            if let Some(tx) = self.drop_entered_tx.take() {
+                let _ = tx.send(());
+            }
+            let _ = self.release_rx.recv_timeout(Duration::from_secs(5));
+            if let Some(tx) = self.drop_finished_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    let (drop_entered_tx, drop_entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    let (drop_finished_tx, drop_finished_rx) = crossbeam_channel::bounded(1);
+    let captured_guard = BlockingDropGuard {
+        drop_entered_tx: Some(drop_entered_tx),
+        release_rx,
+        drop_finished_tx: Some(drop_finished_tx),
+    };
+
+    let worker = BoundedWorkerHandle::spawn("test-stalled-unwind", move || {
+        // Mirror `render_font_observer_owner`: captured by the closure and
+        // dropped only during unwind when the render loop panics.
+        let _keep_capture = &captured_guard;
+        panic!("simulated render loop panic before explicit teardown");
+    })
+    .expect("spawn bounded worker");
+
+    drop_entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("captured teardown drop should begin during panic unwind");
+
+    let started = std::time::Instant::now();
+    let outcome = worker.join_bounded(Duration::from_millis(60));
+    let elapsed = started.elapsed();
+    assert_eq!(
+        outcome,
+        BoundedJoinOutcome::TimedOut,
+        "join_bounded must time out rather than block indefinitely when captured teardown stalls during unwind"
+    );
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "join_bounded should return promptly after its bound, took {elapsed:?}"
+    );
+
+    let _ = release_tx.send(());
+    drop_finished_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("captured teardown finishes cleanly once released");
+}
+
+#[test]
+fn bounded_worker_handle_joins_after_normal_and_panic_teardown() {
+    use super::super::{BoundedJoinOutcome, BoundedWorkerHandle};
+
+    struct FlagOnDrop(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for FlagOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    let normal_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard = FlagOnDrop(Arc::clone(&normal_dropped));
+    let worker = BoundedWorkerHandle::spawn("test-normal-exit", move || {
+        let _keep = &guard;
+    })
+    .expect("spawn normal worker");
+    assert_eq!(
+        worker.join_bounded(Duration::from_secs(2)),
+        BoundedJoinOutcome::Joined
+    );
+    assert!(normal_dropped.load(std::sync::atomic::Ordering::Acquire));
+
+    let panic_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard = FlagOnDrop(Arc::clone(&panic_dropped));
+    let worker = BoundedWorkerHandle::spawn("test-panic-exit", move || {
+        let _keep = &guard;
+        panic!("simulated worker panic with fast teardown");
+    })
+    .expect("spawn panicking worker");
+    assert_eq!(
+        worker.join_bounded(Duration::from_secs(2)),
+        BoundedJoinOutcome::Joined
+    );
+    assert!(panic_dropped.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
 fn publish_gui_frame_sends_every_visible_top_level_frame_tree() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
