@@ -13,8 +13,11 @@
 ;; Animation defaults: window and child-frame animations are off, buffer,
 ;; scroll and cursor-size transitions are off, and the decorative gallery is
 ;; off.  Cursor motion and the cursor color cycle stay on, and cursor blink
-;; follows GNU's `blink-cursor-mode'.  The master switches below are the
-;; one-line way to opt back into layout and popup animation.
+;; follows GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
+;; global minor mode that allows every Neomacs-only animation and decorative
+;; effect.  It ships on.  Turn it off and none of them are allowed.  The slot
+;; masters below are the one-line way to opt back into
+;; layout and popup animation.
 ;;
 ;; The properties themselves are defined in Rust and published by
 ;; `neomacs-effect-schema', which reports each property's kind, its bounds and,
@@ -71,6 +74,35 @@ Silently does nothing in batch mode or before the renderer exists, so that
 loading a configuration file cannot fail for want of a display."
   (when (fboundp 'neomacs--effect-set)
     (ignore-errors (neomacs--effect-set effect property value))))
+
+(define-minor-mode neomacs-visual-effects-mode
+  "Allow Neomacs-only animations and decorative effects.
+
+When on, the default, each effect uses its own option.  Cursor motion and
+the cursor color cycle are on.  Window and child-frame animations, buffer
+and scroll transitions, cursor-size transitions, and the decorative gallery
+stay at their own defaults.
+
+When off, none of those are allowed, including a buffer-local
+`neomacs-cursor-effect' and an installed frame shader.  The individual
+options keep the values you set.  Turning the mode back on allows them
+again.  Cursor blinking is GNU behavior and still follows
+`blink-cursor-mode'.
+
+Per-face `:box' border styles, such as `animated-rainbow', and an image
+spec's own `:animation' property are left as you set them.  Smooth
+touchpad scrolling is `pixel-scroll-precision-mode', which GNU Emacs also
+has, and this mode does not change it.
+
+This is a global minor mode.  The variable of the same name is the
+boolean, and there is no separate option.  Call this command, or use
+`setopt' or Customize, to change it."
+  :global t
+  :init-value t
+  :lighter nil
+  :group 'neomacs
+  (neomacs-effects--set 'visual-effects :enabled
+                        neomacs-visual-effects-mode))
 
 (defmacro neomacs-effects--defslot (slot summary occasion &rest defaults)
   "Define the ten options of window-animation SLOT.

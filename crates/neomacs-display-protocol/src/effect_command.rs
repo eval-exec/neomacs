@@ -223,6 +223,31 @@ impl EffectsConfig {
             .apply_effects(&disable)
             .expect("cursor profile baseline is generated from the effect registry")
     }
+
+    /// Catalog with every `enabled` flag cleared.
+    ///
+    /// Two effects have no `enabled` flag and paint from a style code instead.
+    /// Style `0` is their off state. Scroll-bar thickness is not one of them:
+    /// GNU paints a scroll bar, and a width is not an animation.
+    #[must_use]
+    pub fn with_catalog_disabled(&self) -> Self {
+        let disable = self
+            .effect_names()
+            .into_iter()
+            .filter(|name| {
+                self.effect_values(name).is_ok_and(|properties| {
+                    properties.iter().any(|(property, _)| property == "enabled")
+                })
+            })
+            .map(|name| EffectOperation::set(name, [("enabled", EffectValue::Bool(false))]))
+            .collect::<Vec<_>>();
+        let mut updated = self.apply_effects(&disable).expect(
+            "effect registry must be able to disable every effect that has an enabled flag",
+        );
+        updated.bg_pattern.style = 0;
+        updated.mode_line_separator.style = 0;
+        updated
+    }
 }
 
 impl VisualConfig {

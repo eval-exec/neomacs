@@ -78,3 +78,62 @@ fn full_policy_preserves_requested_features() {
         NonZeroU16::new(144)
     );
 }
+
+#[test]
+fn hardware_visual_effects_off_strips_extras_and_refuses_their_frame_plan() {
+    let mut requested = VisualConfig::default();
+    requested.visual_effects.enabled = false;
+    requested.cursor_motion.enabled = true;
+    requested.cursor_size_transition.enabled = true;
+    requested.buffer_transition.enabled = true;
+    requested.scroll_transition.enabled = true;
+    requested.window_animations.off = false;
+    requested.child_frame_animations.off = false;
+    requested.effects.cursor_glow.enabled = true;
+    requested.effects.cursor_color_cycle.enabled = true;
+    requested.effects.bg_pattern.style = 1;
+    requested.effects.scroll_bar.width = 12;
+    let blink = requested.cursor_blink.clone();
+
+    let policy = RenderQualityPolicy::negotiate(RenderBackendProfile::hardware(), &requested);
+
+    assert_eq!(policy.mode(), QualityMode::Full);
+    assert!(requested.cursor_motion.enabled);
+    assert!(requested.effects.cursor_glow.enabled);
+    assert_eq!(requested.effects.scroll_bar.width, 12);
+    let effective = policy.effective_visual_config();
+    assert!(!effective.visual_effects.enabled);
+    assert!(!effective.cursor_motion.enabled);
+    assert!(!effective.cursor_size_transition.enabled);
+    assert!(!effective.buffer_transition.enabled);
+    assert!(!effective.scroll_transition.enabled);
+    assert!(effective.window_animations.off);
+    assert!(effective.child_frame_animations.off);
+    assert!(!effective.effects.cursor_glow.enabled);
+    assert!(!effective.effects.cursor_color_cycle.enabled);
+    assert_eq!(effective.effects.bg_pattern.style, 0);
+    assert_eq!(
+        effective.effects.scroll_bar.width, 12,
+        "scroll-bar thickness is not an animation"
+    );
+    assert_eq!(effective.cursor_blink, blink);
+    assert!(policy.pane_motion().resize.is_instant());
+    assert!(policy.pane_motion().movement.is_instant());
+    assert!(policy.pane_motion().open.is_instant());
+    assert!(policy.pane_motion().close.is_instant());
+    assert!(policy.child_frame_motion().open.is_instant());
+    assert!(policy.child_frame_motion().close.is_instant());
+    assert!(policy.child_frame_motion().movement.is_instant());
+    assert!(policy.child_frame_motion().resize.is_instant());
+    assert_eq!(
+        policy.plan_frame(true, true),
+        RenderFeaturePlan {
+            compose_offscreen: false,
+            accept_transition_hints: false,
+            accept_derived_effects: false,
+            accept_cursor_effects: false,
+            apply_frame_post: false,
+        }
+    );
+    assert!(!policy.frame_post_scheduler_active(true, true));
+}

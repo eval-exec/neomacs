@@ -2817,6 +2817,10 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
     // The exceptions: cursor motion, the cursor color cycle, and GNU's own
     // cursor blink (which follows `blink-cursor-mode' rather than an effect
     // default). Decorative and layout animations all ship off.
+    assert!(
+        config.visual_effects.enabled,
+        "neomacs-visual-effects-mode ships on"
+    );
     assert!(config.cursor_motion.enabled, "cursor motion stays on");
     assert!(
         config.cursor_blink.enabled,
@@ -2892,6 +2896,77 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
     ] {
         assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
     }
+}
+
+#[test]
+fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request() {
+    use crate::motion_spec::MotionSpec;
+
+    let mut requested = VisualConfig::default();
+    requested.cursor_motion.enabled = true;
+    requested.buffer_transition.enabled = true;
+    requested.scroll_transition.enabled = true;
+    requested.window_animations.off = false;
+    requested.child_frame_animations.off = false;
+    requested.effects.cursor_glow.enabled = true;
+    requested.effects.bg_pattern.style = 2;
+    requested.effects.mode_line_separator.style = 1;
+    requested.effects.scroll_bar.width = 9;
+    let blink = requested.cursor_blink.clone();
+
+    let disabled = requested
+        .apply_effects(&[EffectOperation::set(
+            "visual-effects",
+            [("enabled", EffectValue::Bool(false))],
+        )])
+        .expect("visual-effects is a registry effect");
+    assert!(!disabled.visual_effects.enabled);
+    assert!(
+        disabled.cursor_motion.enabled,
+        "the switch stores a flag; it does not erase the other options"
+    );
+    assert!(disabled.effects.cursor_glow.enabled);
+
+    let plain = disabled.without_visual_effects();
+    assert!(!plain.visual_effects.enabled);
+    assert!(!plain.cursor_motion.enabled);
+    assert!(!plain.cursor_size_transition.enabled);
+    assert!(!plain.buffer_transition.enabled);
+    assert!(!plain.scroll_transition.enabled);
+    assert!(plain.window_animations.off);
+    assert!(plain.child_frame_animations.off);
+    assert!(!plain.effects.cursor_color_cycle.enabled);
+    assert!(!plain.effects.cursor_glow.enabled);
+    assert_eq!(plain.effects.bg_pattern.style, 0);
+    assert_eq!(plain.effects.mode_line_separator.style, 0);
+    assert_eq!(plain.effects.scroll_bar.width, 9);
+    assert_eq!(plain.cursor_blink, blink);
+    assert_eq!(
+        plain.window_resize.motion(plain.window_animations),
+        MotionSpec::Instant
+    );
+    assert_eq!(
+        plain.child_frame_open.motion(plain.child_frame_animations),
+        MotionSpec::Instant
+    );
+    assert!(
+        disabled.cursor_motion.enabled && disabled.effects.cursor_glow.enabled,
+        "projecting the plain snapshot must not mutate the stored request"
+    );
+
+    let restored = disabled
+        .apply_effects(&[EffectOperation::reset("visual-effects")])
+        .expect("reset restores the default");
+    assert!(restored.visual_effects.enabled);
+    assert!(restored.effects.cursor_glow.enabled);
+
+    let mut value = serde_json::to_value(&VisualConfig::default()).unwrap();
+    value.as_object_mut().unwrap().remove("visual_effects");
+    let legacy: VisualConfig = serde_json::from_value(value).unwrap();
+    assert!(
+        legacy.visual_effects.enabled,
+        "a snapshot from before the switch existed stays enabled"
+    );
 }
 
 #[test]
