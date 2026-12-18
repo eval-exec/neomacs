@@ -3420,10 +3420,25 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
 fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
     let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
     buf.scroll_input_policy.x11_delta_factor = 0.25;
+    buf.scroll_input_policy.ns_delta_factor = 0.5;
+    buf.scroll_input_policy.ns_use_mwheel_momentum = false;
     let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
     assert_eq!(
         state.materialize().scroll_input_policy,
         buf.scroll_input_policy
+    );
+    let mut partial_json = serde_json::to_value(&state).unwrap();
+    let policy_obj = partial_json["scroll_input_policy"].as_object_mut().unwrap();
+    policy_obj.remove("ns_delta_factor");
+    policy_obj.remove("ns_use_mwheel_momentum");
+    let partial_restored: super::FrameDisplayState = serde_json::from_value(partial_json).unwrap();
+    assert_eq!(
+        partial_restored.scroll_input_policy,
+        crate::ScrollInputPolicy {
+            x11_delta_factor: 0.25,
+            ns_delta_factor: 1.0,
+            ns_use_mwheel_momentum: true,
+        }
     );
     let mut json = serde_json::to_value(&state).unwrap();
     json.as_object_mut().unwrap().remove("scroll_input_policy");

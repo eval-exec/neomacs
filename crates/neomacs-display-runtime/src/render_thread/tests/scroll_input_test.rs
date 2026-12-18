@@ -9,6 +9,7 @@ fn target() -> ScrollTarget {
         height: 64.0,
         scale: 2.0,
         x11_factor: 1.0,
+        ns_factor: 1.0,
         modifiers: 0,
         device: Some(DeviceId::from_raw(4)),
     }
@@ -112,6 +113,9 @@ fn fractional_debt_cannot_leak_across_input_targets() {
     let mut t = original;
     t.height = 100.0;
     changed.push(t);
+    let mut t = original;
+    t.ns_factor = 0.5;
+    changed.push(t);
     for new_target in changed {
         let mut input = ScrollInput::default();
         let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.4));
@@ -171,4 +175,92 @@ fn pixel_reversals_conserve_net_displacement() {
         }
     }
     assert_eq!(actual, 0.0);
+}
+
+#[test]
+fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
+    let mut input = ScrollInput::default();
+    let mut t = target();
+
+    // Custom scaling: 0.5 and 2.0 on PixelDelta (scale = 2.0).
+    t.ns_factor = 0.5;
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+            t,
+            TouchPhase::Moved
+        ),
+        Some(ScrollDelta::Pixels { x: 1.0, y: -2.0 })
+    );
+
+    t.ns_factor = 2.0;
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(2.0, -4.0)),
+            t,
+            TouchPhase::Moved
+        ),
+        Some(ScrollDelta::Pixels { x: 2.0, y: -4.0 })
+    );
+
+    // Zero factor suppresses pixel scrolling (GNU nsterm.m:7911-7915).
+    t.ns_factor = 0.0;
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+            t,
+            TouchPhase::Moved
+        ),
+        None
+    );
+
+    // Negative factor reverses direction per GNU nsterm.m:7911-7915.
+    t.ns_factor = -0.5;
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+            t,
+            TouchPhase::Moved
+        ),
+        Some(ScrollDelta::Pixels { x: -1.0, y: 2.0 })
+    );
+
+    // Non-finite factor resets and drops rather than producing NaN/Inf.
+    t.ns_factor = f64::NAN;
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -8.0)),
+            t,
+            TouchPhase::Moved
+        ),
+        None
+    );
+
+    // LineDelta and ContinuousLineDelta are unaffected by ns_factor.
+    t.ns_factor = 0.5;
+    assert_eq!(
+        input.convert(MouseScrollDelta::LineDelta(0.0, -2.0), t, TouchPhase::Moved),
+        Some(ScrollDelta::Lines { x: 0.0, y: -2.0 })
+    );
+    assert_eq!(
+        input.convert(
+            MouseScrollDelta::ContinuousLineDelta(0.0, -1.0),
+            t,
+            TouchPhase::Moved
+        ),
+        Some(ScrollDelta::Pixels { x: 0.0, y: -16.0 })
+    );
+
+    // Fractional conservation still holds under ns_factor = 0.5.
+    let mut sum = 0.0;
+    for _ in 0..80 {
+        if let Some(ScrollDelta::Pixels { y, .. }) = input.convert(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.5)),
+            t,
+            TouchPhase::Moved,
+        ) {
+            sum += y;
+        }
+    }
+    assert_eq!(sum, 10.0);
 }
