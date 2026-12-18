@@ -442,14 +442,15 @@ fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
     };
 
     cache.insert(any_key.clone(), Arc::from([]));
-    for idx in 0..super::MAX_CANDIDATE_CACHE_ENTRIES {
+    for idx in 0..super::super::candidate_cache::MAX_CANDIDATE_CACHE_ENTRIES {
         let ch = char::from_u32(0x4E00 + idx as u32).expect("valid CJK scalar");
         cache.insert(char_key(ch), Arc::from([]));
     }
     // Touch the oldest character key so `\u{4E01}` becomes the LRU victim.
     assert!(cache.get(&char_key('\u{4E00}')).is_some());
     let overflow_ch =
-        char::from_u32(0x4E00 + super::MAX_CANDIDATE_CACHE_ENTRIES as u32).expect("valid scalar");
+        char::from_u32(0x4E00 + super::super::candidate_cache::MAX_CANDIDATE_CACHE_ENTRIES as u32)
+            .expect("valid scalar");
     cache.insert(char_key(overflow_ch), Arc::from([]));
 
     assert_eq!(cache.any.len(), 1);
@@ -466,15 +467,21 @@ fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
         any_of_chars: None,
         languages: vec![format!("en-x-{idx}")],
     };
-    for idx in 0..super::MAX_ANY_CANDIDATE_CACHE_ENTRIES {
+    for idx in 0..super::super::candidate_cache::MAX_ANY_CANDIDATE_CACHE_ENTRIES {
         cache.insert(lang_any_key(idx), Arc::from([]));
     }
-    assert_eq!(cache.any.len(), super::MAX_ANY_CANDIDATE_CACHE_ENTRIES);
+    assert_eq!(
+        cache.any.len(),
+        super::super::candidate_cache::MAX_ANY_CANDIDATE_CACHE_ENTRIES
+    );
     assert!(
         cache.get(&any_key).is_none(),
         "Any partition must evict LRU entries once MAX_ANY_CANDIDATE_CACHE_ENTRIES is exceeded"
     );
-    assert_eq!(cache.specific.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
+    assert_eq!(
+        cache.specific.len(),
+        super::super::candidate_cache::MAX_CANDIDATE_CACHE_ENTRIES
+    );
     assert!(
         cache.get(&char_key('\u{4E00}')).is_some(),
         "recently accessed character entry must survive LRU eviction"

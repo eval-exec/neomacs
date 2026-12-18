@@ -17,6 +17,8 @@ use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
 
+#[cfg(any(target_os = "macos", windows))]
+mod candidate_cache;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -1055,6 +1057,47 @@ impl QueryOpening {
     }
 }
 
+/// A face a font listing publishes.
+///
+/// GNU drivers list entities from catalog descriptors and open nothing
+/// until `font_open_entity` (`macfont_list`, `ftfont_list`). Finalization
+/// that only checks a file locator stays eager, so a listed entity is one the
+/// backend can open; work that materializes the font itself waits until the
+/// face is first opened, measured, or queried for coverage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListedFace {
+    Finalized(PlatformFontMatch),
+    /// The native asset is materialized on first use.
+    Deferred(PlatformFontCandidate),
+}
+
+impl ListedFace {
+    pub fn identity(&self) -> &ResolvedFontIdentity {
+        match self {
+            Self::Finalized(matched) => &matched.identity,
+            Self::Deferred(candidate) => &candidate.identity,
+        }
+    }
+
+    pub fn metadata(&self) -> &PlatformFontMetadata {
+        match self {
+            Self::Finalized(matched) => &matched.metadata,
+            Self::Deferred(candidate) => &candidate.metadata,
+        }
+    }
+
+    pub fn family(&self) -> &str {
+        &self.metadata().family
+    }
+
+    pub(crate) fn set_metadata(&mut self, metadata: PlatformFontMetadata) {
+        match self {
+            Self::Finalized(matched) => matched.metadata = metadata,
+            Self::Deferred(candidate) => candidate.metadata = metadata,
+        }
+    }
+}
+
 /// A driver-selected entity must not pass through the list operation's
 /// style filters again. Backends using shared selection provide candidates
 /// instead, preserving their platform-specific enumeration policy.
@@ -1244,6 +1287,14 @@ pub trait FontBackend: Send {
     /// win or be promoted).
     fn catalog_known_uncovered_char(&self, _ch: char) -> bool {
         false
+    }
+
+    /// Finalize a candidate that a font listing publishes.
+    ///
+    /// The default finalizes now. A backend whose finalization materializes
+    /// the font itself defers that work to first use (see [`ListedFace`]).
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<ListedFace> {
+        self.finalize_match(matched).map(ListedFace::Finalized)
     }
 
     /// Enrich the selected candidate into an exact renderer identity.

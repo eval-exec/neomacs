@@ -1447,7 +1447,22 @@ fn core_font_entity_match(
         &entity.matched.metadata,
         entity.registry.as_deref(),
         entity.driver,
-        catalog.intern(entity.matched.clone()),
+        catalog.intern(neomacs_layout_engine::font_backend::ListedFace::Finalized(
+            entity.matched.clone(),
+        )),
+    )
+}
+
+fn core_listed_font_entity_match(
+    catalog: &mut FontEntityCatalog,
+    entity: neomacs_layout_engine::font::resolver::ListedEntity,
+) -> ResolvedFontSpecMatch {
+    core_font_entity_metadata_match(
+        entity.face.identity(),
+        entity.face.metadata(),
+        entity.registry.as_deref(),
+        entity.driver,
+        catalog.intern(entity.face.clone()),
     )
 }
 
@@ -1500,10 +1515,10 @@ fn core_visit_listed_font_entities(
             maximum,
             Some(&mut accepts),
             &mut |entity| {
-                let size = entity.matched.metadata.size;
+                let size = entity.face.metadata().size;
                 result.push(neovm_core::emacs_core::eval::ListedFontEntity {
                     average_width: (size == PlatformFontSize::Scalable).then_some(0),
-                    font: core_font_entity_match(catalog, entity),
+                    font: core_listed_font_entity_match(catalog, entity),
                 });
                 std::ops::ControlFlow::Continue(())
             },
@@ -1515,32 +1530,52 @@ fn core_visit_listed_font_entities(
 /// Entity selections survive ordinary cache invalidation. Repeated selections
 /// share a handle; retained assets keep native-memory faces alive. Indices are
 /// never reused, so an old Lisp entity cannot silently become a different face.
+///
+/// A listed face may still be [`ListedFace::Deferred`]; it is materialized
+/// once, on its first use, and the result replaces the entry.
 #[derive(Default)]
 struct FontEntityCatalog {
     handles: HashMap<neomacs_display_protocol::font::ResolvedFontIdentity, FontEntityHandle>,
-    entries: Vec<neomacs_layout_engine::font_backend::PlatformFontMatch>,
+    entries: Vec<neomacs_layout_engine::font_backend::ListedFace>,
 }
 
 impl FontEntityCatalog {
     fn intern(
         &mut self,
-        font: neomacs_layout_engine::font_backend::PlatformFontMatch,
+        face: neomacs_layout_engine::font_backend::ListedFace,
     ) -> Option<FontEntityHandle> {
-        if let Some(handle) = self.handles.get(&font.identity) {
+        if let Some(handle) = self.handles.get(face.identity()) {
+            // A finalized face supersedes a deferred entry for the same face.
+            if let neomacs_layout_engine::font_backend::ListedFace::Finalized(_) = &face
+                && let Some(entry) = self.entries.get_mut((handle.get() - 1) as usize)
+            {
+                *entry = face;
+            }
             return Some(*handle);
         }
         let handle =
             FontEntityHandle::new(u32::try_from(self.entries.len()).ok()?.checked_add(1)?)?;
-        self.handles.insert(font.identity.clone(), handle);
-        self.entries.push(font);
+        self.handles.insert(face.identity().clone(), handle);
+        self.entries.push(face);
         Some(handle)
     }
 
-    fn get(
-        &self,
+    /// The exact face `handle` names, materialized on first use.
+    fn resolve(
+        &mut self,
         handle: FontEntityHandle,
-    ) -> Option<&neomacs_layout_engine::font_backend::PlatformFontMatch> {
-        self.entries.get((handle.get() - 1) as usize)
+        service: &FontMetricsService,
+    ) -> Option<neomacs_layout_engine::font_backend::PlatformFontMatch> {
+        use neomacs_layout_engine::font_backend::ListedFace;
+        let entry = self.entries.get_mut((handle.get() - 1) as usize)?;
+        match entry {
+            ListedFace::Finalized(matched) => Some(matched.clone()),
+            ListedFace::Deferred(_) => {
+                let matched = service.finalize_listed_face(entry.clone())?;
+                *entry = ListedFace::Finalized(matched.clone());
+                Some(matched)
+            }
+        }
     }
 }
 
@@ -1863,6 +1898,16 @@ fn record_primary_window_resize(shared: &SharedPrimaryWindowSize, event: &Displa
 }
 
 impl PrimaryWindowDisplayHost {
+    /// The exact face a Lisp font entity names, materialized on first use.
+    fn font_entity(
+        &mut self,
+        handle: FontEntityHandle,
+    ) -> Option<neomacs_layout_engine::font_backend::PlatformFontMatch> {
+        let _ = self.synchronized_font_metrics();
+        let service = self.font_metrics.as_ref()?;
+        self.font_entities.resolve(handle, service)
+    }
+
     fn synchronized_font_metrics(&mut self) -> &mut FontMetricsService {
         let binding = &self.display_identity;
         let dpi = self.font_sizing.layout_dpi();
@@ -3462,7 +3507,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let coverage = match request.target {
             FontCoverageTarget::Entity(handle) => {
-                let Some(font) = self.font_entities.get(handle).cloned() else {
+                let Some(font) = self.font_entity(handle) else {
                     return Ok(FontCoverage::NeedsOpening);
                 };
                 self.synchronized_font_metrics()
@@ -3544,7 +3589,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(handle) = request.handle else {
             return Ok(None);
         };
-        let Some(matched) = self.font_entities.get(handle).cloned() else {
+        let Some(matched) = self.font_entity(handle) else {
             return Ok(None);
         };
         let opening = self.font_sizing.font_opening_size(request.size);
@@ -3591,10 +3636,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     ) -> Result<Option<ResolvedFontEntityMetrics>, String> {
         let opening = self.font_sizing.font_opening_size(request.size);
         let fallback_weight = request.weight.map(|weight| weight.css_weight());
-        if let Some(matched) = request
-            .handle
-            .and_then(|handle| self.font_entities.get(handle).cloned())
-        {
+        if let Some(matched) = request.handle.and_then(|handle| self.font_entity(handle)) {
             let Some(query_opening) = self
                 .synchronized_font_metrics()
                 .query_opening(&matched, opening)

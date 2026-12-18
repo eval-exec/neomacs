@@ -1,10 +1,18 @@
 use super::*;
 use std::sync::Mutex;
 
+/// Whether the mock finalizes listed faces now or on their first use.
+#[derive(Clone, Copy)]
+enum ListingFinalization {
+    Eager,
+    DeferredToUse,
+}
+
 struct AcceptedListingBackend {
     candidates: Vec<FontCandidate>,
     enumerations: Arc<AtomicUsize>,
     finalized: Arc<Mutex<Vec<String>>>,
+    finalization: ListingFinalization,
 }
 
 impl FontBackend for AcceptedListingBackend {
@@ -31,6 +39,12 @@ impl FontBackend for AcceptedListingBackend {
             .push(candidate.family().to_owned());
         candidate.into_file_match()
     }
+    fn finalize_listed(&self, candidate: PlatformFontCandidate) -> Option<ListedFace> {
+        match self.finalization {
+            ListingFinalization::Eager => self.finalize_match(candidate).map(ListedFace::Finalized),
+            ListingFinalization::DeferredToUse => Some(ListedFace::Deferred(candidate)),
+        }
+    }
     fn advance_catalog_generation(&mut self) {}
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
         crate::font::catalog::FontCatalogChange::Unchanged
@@ -40,12 +54,20 @@ impl FontBackend for AcceptedListingBackend {
 fn resolver(
     candidates: Vec<FontCandidate>,
 ) -> (FontResolver, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
+    resolver_with(candidates, ListingFinalization::Eager)
+}
+
+fn resolver_with(
+    candidates: Vec<FontCandidate>,
+    finalization: ListingFinalization,
+) -> (FontResolver, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
     let enumerations = Arc::new(AtomicUsize::new(0));
     let finalized = Arc::new(Mutex::new(Vec::new()));
     let resolver = FontResolver::new(Box::new(AcceptedListingBackend {
         candidates,
         enumerations: Arc::clone(&enumerations),
         finalized: Arc::clone(&finalized),
+        finalization,
     }));
     (resolver, enumerations, finalized)
 }
@@ -145,7 +167,7 @@ fn accepted_listing_filters_metadata_before_finalizing_and_stops_at_accepted_max
                 Ok(listed.candidate.family() != "Rejected")
             }),
             &mut |entity| {
-                visited.push(entity.matched.family().to_owned());
+                visited.push(entity.face.family().to_owned());
                 std::ops::ControlFlow::Continue(())
             },
         )
@@ -197,7 +219,7 @@ fn accepted_listing_preference_ranks_only_survivors_and_finalizes_only_selected(
                 Ok(listed.candidate.family() != "Rejected Bold")
             }),
             &mut |entity| {
-                visited.push(entity.matched.family().to_owned());
+                visited.push(entity.face.family().to_owned());
                 std::ops::ControlFlow::Continue(())
             },
         )
@@ -251,11 +273,54 @@ fn accepted_listing_failed_finalization_does_not_consume_the_result_limit() {
             Some(1),
             Some(&mut |_| Ok(true)),
             &mut |entity| {
-                visited.push(entity.matched.identity);
+                visited.push(entity.face.identity().clone());
                 std::ops::ControlFlow::Continue(())
             },
         )
         .unwrap();
     assert_eq!(visited, [identity]);
     assert_eq!(*finalized.lock().unwrap(), ["Unavailable", "Exact"]);
+}
+
+/// GNU drivers list entities from catalog descriptors and open nothing
+/// until `font_open_entity`; a backend whose finalization materializes the
+/// font defers it, so listing every face costs no font copies.
+#[test]
+fn deferred_listing_materializes_a_face_only_on_its_first_use() {
+    let (resolver, _, finalized) = resolver_with(
+        ["First", "Second", "Third"]
+            .into_iter()
+            .map(|name| candidate(name, 400, FontSlant::Normal, 100))
+            .collect(),
+        ListingFinalization::DeferredToUse,
+    );
+    let mut listed = Vec::new();
+    resolver
+        .try_visit_entities::<()>(
+            &FontEntityQuery::default(),
+            &FontEntityListConstraints::default(),
+            None,
+            Some(2),
+            None,
+            &mut |entity| {
+                listed.push(entity.face);
+                std::ops::ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+    assert!(
+        finalized.lock().unwrap().is_empty(),
+        "listing opened a face"
+    );
+    assert_eq!(
+        listed.iter().map(ListedFace::family).collect::<Vec<_>>(),
+        ["First", "Second"],
+        "deferred faces still count toward MAXIMUM"
+    );
+    let metadata = listed[1].metadata().clone();
+    let matched = resolver
+        .finalize_listed_face(listed[1].clone())
+        .expect("a deferred face materializes on use");
+    assert_eq!(*finalized.lock().unwrap(), ["Second"]);
+    assert_eq!(matched.metadata, metadata, "listing metadata is kept");
 }

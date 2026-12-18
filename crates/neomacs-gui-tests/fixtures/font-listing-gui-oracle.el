@@ -94,7 +94,18 @@ synthesized styles (`src/xfaces.c:1699-1784', `src/font.c:4404-4440')."
       (list-num-1 . ,(funcall styles (list-fonts spec nil 1)))
       (list-num-0 . ,(neomacs-font-listing-oracle--vector (list-fonts spec nil 0)))
       (list-prefer-bold
-       . ,(funcall styles (list-fonts spec nil nil (font-spec :weight 'bold)))))))
+       . ,(funcall styles (list-fonts spec nil nil (font-spec :weight 'bold))))
+      ;; A listed face that CoreText knows only by PostScript name opens and
+      ;; reports like GNU after listing (Neomacs materializes it lazily).
+      (listed-face-opened
+       . ,(let ((entity (car (list-fonts (font-spec :family "PingFang MO"
+                                                    :weight 'thin)))))
+            (if entity
+                (vector (neomacs-font-listing-oracle--opened-object
+                         (open-font entity 14))
+                        (neomacs-font-listing-oracle--opened-info
+                         (font-info entity)))
+              :json-null))))))
 
 (defun neomacs-font-listing-oracle--run ()
   (condition-case err

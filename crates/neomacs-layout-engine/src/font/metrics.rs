@@ -2592,12 +2592,18 @@ impl FontMetricsService {
         filter: Option<
             &mut dyn FnMut(&crate::font::resolver::ListedFontCandidate) -> Result<bool, E>,
         >,
-        visitor: &mut dyn FnMut(
-            crate::font::resolver::ResolvedFontEntity,
-        ) -> std::ops::ControlFlow<()>,
+        visitor: &mut dyn FnMut(crate::font::resolver::ListedEntity) -> std::ops::ControlFlow<()>,
     ) -> Result<(), E> {
         self.font_resolver
             .try_visit_entities(query, constraints, prefer, maximum, filter, visitor)
+    }
+
+    /// Materialize a listed face on its first use.
+    pub fn finalize_listed_face(
+        &self,
+        face: crate::font_backend::ListedFace,
+    ) -> Option<crate::font_backend::PlatformFontMatch> {
+        self.font_resolver.finalize_listed_face(face)
     }
 
     /// Inspect the exact selected face without fontset or family fallback.
