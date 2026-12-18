@@ -199,7 +199,7 @@ fn first_graphical_frame_uses_opened_host_font_instead_of_terminal_cells() {
         (requests.borrow()[0].width, requests.borrow()[0].height),
         (745, 680)
     );
-    assert!(!frame.parameter("font-parameter").unwrap().is_nil());
+    assert!(frame.frame_font.is_some_and(|font| font.is_font_object()));
 }
 
 #[test]

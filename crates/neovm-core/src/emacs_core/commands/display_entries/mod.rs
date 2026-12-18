@@ -265,7 +265,7 @@ pub(crate) fn builtin_reconsider_frame_fonts(
             vec![Value::string("Window system frame should be used")],
         ));
     }
-    crate::emacs_core::font::seed_live_frame_default_face_from_font_parameter(eval, frame_id);
+    crate::emacs_core::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
     Ok(Value::NIL)
 }
 
