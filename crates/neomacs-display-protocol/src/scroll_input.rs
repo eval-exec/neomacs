@@ -160,6 +160,8 @@ impl<'de> serde::Deserialize<'de> for ScrollInputPolicy {
                                 ns_delta_factor.unwrap_or(1.0),
                                 ns_use_mwheel_momentum.unwrap_or(true),
                             ))
+                        } else if cfg!(target_os = "windows") {
+                            Ok(Self::generic())
                         } else {
                             Ok(Self::x11(x11_delta_factor))
                         }

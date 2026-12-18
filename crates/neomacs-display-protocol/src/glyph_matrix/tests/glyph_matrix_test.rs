@@ -3487,6 +3487,8 @@ fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
     let restored_both: super::FrameDisplayState = serde_json::from_value(legacy_both).unwrap();
     let expected_both = if cfg!(target_os = "macos") {
         crate::ScrollInputPolicy::ns(0.5, true)
+    } else if cfg!(target_os = "windows") {
+        crate::ScrollInputPolicy::generic()
     } else {
         crate::ScrollInputPolicy::x11(0.25)
     };
