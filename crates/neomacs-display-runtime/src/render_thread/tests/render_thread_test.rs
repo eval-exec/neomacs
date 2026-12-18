@@ -985,6 +985,7 @@ fn set_frame_appearance_and_transparent_titlebar_update_primary_and_pending_wind
             height_inc: 16,
         },
         visibility: crate::thread_comm::WindowVisibility::Visible,
+        override_redirect: false,
     });
     app.handle_window(WindowCommand::SetFrameAppearance {
         frame: FrameRef::Frame(0x42),
