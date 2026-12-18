@@ -484,7 +484,7 @@ pub(crate) fn check(options: &FreshBuildOptions) -> Result<RebuildCheck> {
 
 /// Evaluate the conditionally generated Lisp layers with the pipeline's own
 /// prerequisites and predicates.
-fn generated_report(paths: &PipelinePaths) -> Result<GeneratedReport> {
+pub(crate) fn generated_report(paths: &PipelinePaths) -> Result<GeneratedReport> {
     let mut leim = Vec::new();
     let mut leim_total = 0usize;
     for rule in LEIM_GENERATION_RULES {

@@ -305,8 +305,18 @@ impl BytecodePlan {
         forced_preloaded.contains(&key)
     }
 
+    /// Whether any preloaded Lisp library source was force-marked for
+    /// recompilation by content drift.
+    pub(crate) fn has_forced_preloaded(&self) -> bool {
+        matches!(
+            self,
+            Self::Scoped {
+                forced_preloaded, ..
+            } if !forced_preloaded.is_empty()
+        )
+    }
+
     /// Exact set of domains invalidated by this plan.
-    #[cfg(test)]
     pub(crate) fn invalidated_domains(&self) -> bootstrap_inputs::InvalidationSet {
         match self {
             Self::Scoped { domains, .. } => *domains,

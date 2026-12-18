@@ -77,6 +77,47 @@ pub(crate) fn run_unidata_awk_generation(
     Ok(())
 }
 
+/// Whether `run_unidata_lisp_generation` would perform any work for this run.
+pub(crate) fn unidata_lisp_needs_work(
+    paths: &PipelinePaths,
+    bytecode_plan: &BytecodePlan,
+) -> Result<bool> {
+    let force_regenerate = bytecode_plan.invalidates(bootstrap_inputs::InvalidationDomain::Unidata);
+    if force_regenerate {
+        return Ok(true);
+    }
+    let unidata_gen = paths.admin_unidata_root.join("unidata-gen.el");
+    if !unidata_gen.is_file() {
+        return Ok(true);
+    }
+    let unifiles = unidata_generated_lisp_files(paths)?;
+    let unidata_txt = paths.admin_unidata_root.join("unidata.txt");
+    let unifile_deps = vec![
+        unidata_gen.clone(),
+        paths.admin_unidata_root.join("UnicodeData.txt"),
+        paths.admin_unidata_root.join("BidiMirroring.txt"),
+        paths.admin_unidata_root.join("BidiBrackets.txt"),
+        unidata_txt,
+    ];
+    if unifiles
+        .iter()
+        .any(|output| generated_file_needs_rebuild(output, &unifile_deps))
+    {
+        return Ok(true);
+    }
+    let charprop_output = paths.lisp_root.join("international/charprop.el");
+    let mut charprop_deps = Vec::with_capacity(unifiles.len() + 1);
+    charprop_deps.push(unidata_gen.clone());
+    charprop_deps.extend(unifiles);
+    if generated_file_needs_rebuild(&charprop_output, &charprop_deps) {
+        return Ok(true);
+    }
+    let extra_jobs = unidata_extra_lisp_jobs(paths, &unidata_gen)?;
+    Ok(extra_jobs
+        .iter()
+        .any(|job| generated_file_needs_rebuild(&job.output, &job.dependencies)))
+}
+
 pub(crate) fn run_unidata_lisp_generation(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,
