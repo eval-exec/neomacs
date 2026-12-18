@@ -315,6 +315,81 @@ fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
 }
 
 #[test]
+fn pinch_event_uses_canonical_modifier_prefixes() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("pinch-mods-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("pinch-mods-test", 800, 600, buffer);
+
+    let cases = [
+        (
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            "A-pinch",
+            "(pinch alt)",
+        ),
+        (
+            Modifiers {
+                shift: true,
+                hyper: true,
+                ..Modifiers::default()
+            },
+            "H-S-pinch",
+            "(pinch shift hyper)",
+        ),
+        (
+            Modifiers {
+                ctrl: true,
+                meta: true,
+                shift: true,
+                super_: true,
+                hyper: true,
+                alt: true,
+            },
+            "A-C-H-M-S-s-pinch",
+            "(pinch meta control shift hyper super alt)",
+        ),
+    ];
+
+    for (modifiers, expected_head, expected_elements) in cases {
+        let event = eval
+            .handle_read_char_input_event(
+                InputEvent::Pinch {
+                    dx: 0.01,
+                    dy: -0.02,
+                    scale: 1.5,
+                    angle: 0.25,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified pinch event must reach key binding dispatch");
+        let parts = neovm_value::value::list_to_vec(&event).unwrap();
+        let head = parts[0].as_bare_symbol_name().unwrap();
+        assert_eq!(head, expected_head);
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_head} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("pinch")
+        );
+        assert_eq!(
+            eval.eval_str(&format!(
+                "(equal (get '{expected_head} 'event-symbol-elements) '{expected_elements})"
+            ))
+            .unwrap(),
+            Value::T
+        );
+    }
+}
+
+#[test]
 fn help_prefix_echo_faces_semantic_key_bindings() {
     let mut eval = crate::test_utils::new_context();
     eval.assign("help-char", Value::fixnum(8));
