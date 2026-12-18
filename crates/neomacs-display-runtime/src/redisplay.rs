@@ -265,6 +265,11 @@ pub struct RedisplayRuntime {
     /// this disjoint instance shapes without touching that borrow.
     shaping_metrics: RefCell<FontMetricsService>,
     query_seed: RefCell<WindowLayoutQuerySeed>,
+    /// True when a nested presentation committed a newer `query_seed` on a
+    /// separate engine while the primary engine was `InPass` or held by a
+    /// query, so the idle primary engine must synchronize before answering the
+    /// next window layout query.
+    primary_query_seed_stale: Cell<bool>,
     cosmic_metrics_enabled: Cell<bool>,
     font_sizing: Cell<FontSizing>,
     /// One frontend connection shared by presentation, reentrant queries and
@@ -537,6 +542,7 @@ impl RedisplayRuntime {
         run: impl FnOnce(&mut LayoutEngine) -> (R, EnginePublishOutcome),
     ) -> Option<R> {
         let mut lease = self.take_engine_with_reentry(reentry)?;
+        let is_nested = matches!(lease, EngineLease::Nested { .. });
         let engine = lease.engine_mut();
         let (result, publish) = run(engine);
         match publish {
@@ -547,6 +553,7 @@ impl RedisplayRuntime {
             EnginePublishOutcome::SeedAndStats => {
                 let seed = engine.window_layout_query_seed();
                 *self.query_seed.borrow_mut() = seed.clone();
+                self.primary_query_seed_stale.set(is_nested);
                 // An owner parked in a callback of a reentrant query may hold the
                 // query engine across the Baton; never borrow over it.
                 match self.reentrant_query_engine.try_borrow_mut() {
@@ -741,6 +748,7 @@ impl RedisplayRuntime {
             reentrant_query_seed_stale: Cell::new(false),
             busy_refusals: RefCell::new(Vec::new()),
             query_seed: RefCell::new(query_seed),
+            primary_query_seed_stale: Cell::new(false),
             shaping_metrics: RefCell::new(FontMetricsService::new()),
             cosmic_metrics_enabled: Cell::new(false),
             font_sizing: Cell::new(FontSizing::native_gui()),
@@ -1091,6 +1099,9 @@ impl RedisplayRuntime {
         if let Ok(mut slot) = self.engine.try_borrow_mut() {
             if let EngineSlot::Idle(engine) = &mut *slot {
                 let _query_owner = QueryOwnerGuard::enter(self);
+                if self.primary_query_seed_stale.replace(false) {
+                    engine.synchronize_window_layout_query_seed(self.query_seed.borrow().clone());
+                }
                 return match engine
                     .query_window_layout_with_policy(evaluator, frame_id, window_id, scope, policy)
                 {

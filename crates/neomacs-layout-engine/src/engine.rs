@@ -447,10 +447,7 @@ impl WindowLayoutQueryEngine {
     }
 
     pub fn synchronize(&mut self, seed: WindowLayoutQuerySeed) {
-        if self.inner.retained_window_chrome_metrics != seed.retained_window_chrome_metrics {
-            self.inner.query_cache.clear();
-        }
-        self.inner.retained_window_chrome_metrics = seed.retained_window_chrome_metrics;
+        self.inner.synchronize_window_layout_query_seed(seed);
     }
 
     pub fn query_window_layout(
@@ -3185,6 +3182,13 @@ impl LayoutEngine {
         WindowLayoutQuerySeed {
             retained_window_chrome_metrics: self.retained_window_chrome_metrics.clone(),
         }
+    }
+
+    pub fn synchronize_window_layout_query_seed(&mut self, seed: WindowLayoutQuerySeed) {
+        if self.retained_window_chrome_metrics != seed.retained_window_chrome_metrics {
+            self.query_cache.clear();
+        }
+        self.retained_window_chrome_metrics = seed.retained_window_chrome_metrics;
     }
 
     /// Instrumentation from the most recent `layout_frame_rust` pass.

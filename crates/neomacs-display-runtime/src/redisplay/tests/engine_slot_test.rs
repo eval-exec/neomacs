@@ -325,6 +325,18 @@ fn aborted_outer_pass_preserves_nested_query_seed_and_query_stats_stay_consisten
         runtime.reentrant_query_seed_stale.get(),
         "aborted outer pass (StatsOnly) must not overwrite or resync over the nested pass's newer query seed"
     );
+    assert!(
+        runtime.primary_query_seed_stale.get(),
+        "nested SeedAndStats commit followed by aborted outer StatsOnly must mark primary engine stale for subsequent idle queries"
+    );
+    // Synchronizing the idle primary engine clears `primary_query_seed_stale`
+    // (as `query_window_with_policy` does on its idle fast path).
+    if runtime.primary_query_seed_stale.replace(false) {
+        if let EngineSlot::Idle(engine) = &mut *runtime.engine.borrow_mut() {
+            engine.synchronize_window_layout_query_seed(runtime.query_seed.borrow().clone());
+        }
+    }
+    assert!(!runtime.primary_query_seed_stale.get());
 
     // When a nested presentation completes while a synchronous query holds the
     // primary engine, `last_layout_stats()` must report the same published
