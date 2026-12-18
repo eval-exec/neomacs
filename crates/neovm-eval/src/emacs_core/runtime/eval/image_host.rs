@@ -422,7 +422,7 @@ mod tests {
             mask: ImageMaskPolicy::Preserve,
             frame: ImageFrameIndex::new(2),
             animation: ImageAnimationPolicy::enabled(Some(30)),
-            realization: ImageRealization::new(1.5, 2.0, 1.25),
+            realization: ImageRealization::new(1.5, 2.0),
             identity: ImageLoadIdentity::new(
                 ImageFormatName::Png,
                 ImageDiagnosticSubject::Spec("(image :type png)".to_owned()),

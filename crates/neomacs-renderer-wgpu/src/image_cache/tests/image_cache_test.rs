@@ -53,7 +53,7 @@ fn decode_toolbar_pixels(data: &[u8]) -> Vec<u8> {
         &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
         &neomacs_display_protocol::PlatformColorMap::empty(),
-        ImageRealization::with_device_scale(1.0, 1.0),
+        ImageRealization::new(1.0, 1.0),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -178,7 +178,7 @@ fn decoder_worker_survives_a_panicking_request() {
             source: ImageSource::Panic,
             size: Default::default(),
             rotation: Default::default(),
-            realization: ImageRealization::with_device_scale(1.0, 1.0),
+            realization: ImageRealization::new(1.0, 1.0),
             colors: ImageColorContext::default(),
             font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
@@ -200,7 +200,7 @@ fn decoder_worker_survives_a_panicking_request() {
             },
             size: Default::default(),
             rotation: Default::default(),
-            realization: ImageRealization::with_device_scale(1.0, 1.0),
+            realization: ImageRealization::new(1.0, 1.0),
             colors: ImageColorContext::default(),
             font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
@@ -1338,7 +1338,7 @@ fn hidpi_svg_keeps_logical_layout_extent_and_uses_device_pixel_raster_extent() {
         data,
         ImageSizeSpec::new(AxisSize::Native, AxisSize::AtMost(24)),
         ImageRotation::None,
-        neomacs_display_protocol::ImageRealization::with_device_scale(1.0, 1.75),
+        neomacs_display_protocol::ImageRealization::new(1.0, 1.75),
         ImageColorContext::default(),
         &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
@@ -1403,7 +1403,7 @@ fn resolved_auto_scale_controls_both_svg_layout_and_raster_extents() {
         data,
         ImageSizeSpec::new(AxisSize::Native, AxisSize::AtMost(24)),
         ImageRotation::None,
-        neomacs_display_protocol::ImageRealization::with_device_scale(1.3 / 1.75, 1.75),
+        neomacs_display_protocol::ImageRealization::new(1.3 / 1.75, 1.75),
         ImageColorContext::default(),
         &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
@@ -1452,8 +1452,6 @@ fn hidpi_svg_decode_metadata_stays_logical_while_texture_pixels_are_physical() {
     .expect("SVG decode");
 
     assert_eq!(decoded.metadata.layout.dimensions(), (48, 24));
-    // report_scale=1 when layout already lives in image-pixel space.
-    assert_eq!(decoded.metadata.reported.dimensions(), (48, 24));
     assert_eq!(decoded.geometry.raster().dimensions(), (84, 42));
 }
 
@@ -1478,23 +1476,17 @@ fn splash_svg_native_extent_is_333_by_233() {
         (333, 233),
         "native layout extent"
     );
-    assert_eq!(
-        decoded.metadata.reported.dimensions(),
-        (333, 233),
-        "image-pixel extent matches layout when report_scale=1"
-    );
 }
 
-/// `:scale default` on 1.25× HiDPI: layout shrinks for redisplay; pixel_*
-/// recovers GNU Fimage_size (333×233) via report_scale.
+/// `:scale default` on 1.25× HiDPI keeps logical layout at GNU's `333×233`
+/// while rasterizing the physical texture at `ceil(333*1.25)×ceil(233*1.25)`.
 #[test]
-fn splash_svg_scale_default_hidpi_preserves_gnu_image_pixel_extent() {
+fn splash_svg_scale_default_hidpi_preserves_logical_layout_and_hidpi_raster() {
     let path = neomacs_infra::workspace_root()
         .as_path()
         .join("etc/images/splash.svg");
     let data = std::fs::read(&path).expect("splash.svg");
-    // layout_scale = 1/1.25, report_scale = 1.25 (ImageScalePolicy::Default).
-    let realization = ImageRealization::new(1.0 / 1.25, 1.25, 1.25);
+    let realization = ImageRealization::new(1.0, 1.25);
     let decoded = ImageCache::decode_data_with_metadata_at_full_realization(
         &data,
         ImageSizeSpec::default(),
@@ -1503,21 +1495,12 @@ fn splash_svg_scale_default_hidpi_preserves_gnu_image_pixel_extent() {
         realization,
     )
     .expect("splash.svg HiDPI decode");
-    // scale_image_size ceils: ceil(333*0.8)=267, ceil(233*0.8)=187.
     assert_eq!(
         decoded.metadata.layout.dimensions(),
-        (267, 187),
-        "logical layout for :scale default @ 1.25"
-    );
-    // Pixel extent re-runs compute_image_size at layout×report (=1.0), not
-    // ceil(layout×report), so we recover the true native 333×233.
-    assert_eq!(
-        decoded.metadata.reported.dimensions(),
         (333, 233),
-        "Fimage_size PIXELS recovers native via layout×report scale"
+        "logical layout stays 333x233 at :scale default @ 1.25"
     );
-    // Texture is physical: ceil(267*1.25)=334, ceil(187*1.25)=234.
-    assert_eq!(decoded.geometry.raster().dimensions(), (334, 234));
+    assert_eq!(decoded.geometry.raster().dimensions(), (417, 292));
 }
 
 #[test]
@@ -1860,8 +1843,8 @@ fn header_layout_equals_the_decoded_layout_for_every_probed_format() {
     ];
     let realizations = [
         ImageRealization::default(),
-        ImageRealization::with_device_scale(1.0, 2.0),
-        ImageRealization::new(1.30 / 1.75, 1.75, 1.75),
+        ImageRealization::new(1.0, 2.0),
+        ImageRealization::new(1.30, 1.75),
     ];
 
     for (name, format) in formats {
@@ -2024,7 +2007,7 @@ fn decode_with_bands(
         &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
         &neomacs_display_protocol::PlatformColorMap::empty(),
-        ImageRealization::with_device_scale(scale, scale),
+        ImageRealization::new(scale, scale),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -2212,7 +2195,7 @@ fn every_band_lands_in_the_raster_the_finished_upload_resolves() {
         (0.5, (500, 500)),
     ];
     for (scale, expected) in scales {
-        let realization = ImageRealization::with_device_scale(scale, scale);
+        let realization = ImageRealization::new(scale, scale);
         let mut bands = Vec::new();
         let decoded = ImageCache::decode_data(
             EncodedBytes::copy_of(&data),

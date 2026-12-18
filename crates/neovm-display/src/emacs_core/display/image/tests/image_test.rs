@@ -135,7 +135,6 @@ impl DisplayHost for RecordingImageDisplayHost {
         let (width, height) = self.fixed_size.unwrap_or((40, 30));
         let metadata = ResolvedImageMetadata::from_layout(
             ImageLayoutExtent::new(width, height),
-            request.realization,
             0,
             true,
             self.fixed_mask.unwrap_or(ImageMaskKind::Clipping),
@@ -2243,10 +2242,60 @@ fn image_size_uses_display_host_resolution_in_gui_context() {
     );
 }
 
-/// On HiDPI, decoded metadata is logical; PIXELS=t must report GNU/image
-/// pixels (layout × device_scale, ceil) — e.g. splash 266@1.25 → 333.
+/// Issue #1084: on HiDPI/Retina, `image-size` (PIXELS=t and PIXELS=nil) and
+/// redisplay layout share one logical pixel space; `device_scale` only drives
+/// physical GPU rasterization.
 #[test]
-fn image_size_pixels_t_converts_logical_layout_to_device_pixels() {
+fn image_size_pixels_and_char_units_agree_with_logical_layout_on_hidpi() {
+    struct GeometryResolvingHost {
+        native: (u32, u32),
+    }
+
+    impl ImageCatalog for GeometryResolvingHost {
+        fn lookup(&self, request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+            let geometry = request.realization.resolve_geometry(
+                request.size,
+                neomacs_display_protocol::ImageNativeExtent::new(self.native.0, self.native.1),
+                request.rotation,
+            );
+            ImageLookup::Ready(ReadyImage {
+                load: test_image_load(10),
+                metadata: ResolvedImageMetadata::from_layout(
+                    geometry.layout(),
+                    0,
+                    false,
+                    ImageMaskKind::None,
+                ),
+            })
+        }
+    }
+
+    impl DisplayHost for GeometryResolvingHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resolve_image_sync(
+            &self,
+            request: &ImageResolveRequest,
+            limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
+        ) -> ImageSyncResolution {
+            match self.lookup(request.clone(), limit) {
+                ImageLookup::Ready(ready) => ImageSyncResolution::Ready(ready),
+                _ => unreachable!("test host always returns Ready"),
+            }
+        }
+
+        fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+            Some(self)
+        }
+    }
+
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
@@ -2256,37 +2305,34 @@ fn image_size_pixels_t_converts_logical_layout_to_device_pixels() {
             .get_mut(frame_id)
             .expect("selected frame");
         frame.set_window_system(Some(Value::symbol("neo")));
-        frame.device_scale_factor = 1.25;
-        frame.char_width = 8.0;
-        frame.char_height = 16.0;
+        frame.device_scale_factor = 2.0;
+        frame.char_width = 7.0;
+        frame.char_height = 14.0;
     }
-    // Host returns logical 266×186 (333/1.25, 233/1.25 rounded).
-    eval.set_display_host(Box::new(RecordingImageDisplayHost {
-        requests: Default::default(),
-        invalidations: Default::default(),
-        animation_invalidations: Default::default(),
-        clear_all_calls: Default::default(),
-        fixed_size: Some((266, 186)),
-        fixed_mask: None,
-        fixed_embedded: ImageEmbeddedMetadata::default(),
+    eval.set_display_host(Box::new(GeometryResolvingHost {
+        native: (3400, 4400),
     }));
-    let spec = Value::list(vec![
-        Value::symbol("image"),
-        Value::keyword("type"),
-        Value::symbol("svg"),
-        Value::keyword("file"),
-        Value::string("/nonexistent/splash.svg"),
-        Value::keyword("scale"),
-        Value::symbol("default"),
-    ]);
-    let in_pixels = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
-    assert_eq!(in_pixels.cons_car(), Value::fixnum(333)); // ceil(266*1.25)
-    assert_eq!(in_pixels.cons_cdr(), Value::fixnum(233)); // ceil(186*1.25)
 
-    let in_chars = builtin_image_size_in_context(&mut eval, vec![spec]).unwrap();
-    // Logical ÷ logical cell (not device pixels ÷ device column).
-    assert_eq!(in_chars.cons_car(), Value::make_float(266.0 / 8.0));
-    assert_eq!(in_chars.cons_cdr(), Value::make_float(186.0 / 16.0));
+    for scale_val in [Value::symbol("default"), Value::make_float(1.0)] {
+        let spec = Value::list(vec![
+            Value::symbol("image"),
+            Value::keyword("type"),
+            Value::symbol("png"),
+            Value::keyword("file"),
+            Value::string("/nonexistent/docview-page.png"),
+            Value::keyword("width"),
+            Value::fixnum(400),
+            Value::keyword("scale"),
+            scale_val,
+        ]);
+        let in_pixels = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+        assert_eq!(in_pixels.cons_car(), Value::fixnum(400));
+        assert_eq!(in_pixels.cons_cdr(), Value::fixnum(518));
+
+        let in_chars = builtin_image_size_in_context(&mut eval, vec![spec]).unwrap();
+        assert_eq!(in_chars.cons_car(), Value::make_float(400.0 / 7.0));
+        assert_eq!(in_chars.cons_cdr(), Value::make_float(518.0 / 14.0));
+    }
 }
 
 /// GNU includes 2×(:margin) and |:relief| in Fimage_size pixel extents.

@@ -456,7 +456,6 @@ impl AsyncImageCatalog {
                     load: pending.load(),
                     metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
                         layout: metadata.layout,
-                        reported: metadata.reported,
                         background: metadata.background,
                         background_transparent: metadata.background_transparent,
                         mask: metadata.mask,

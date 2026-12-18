@@ -140,7 +140,7 @@ fn bordered_fractional_image_replay_snaps_to_device_texels_across_scales() {
         // drifts by 1 ULP in f32 at 1.25x and 1.5x scales.
         for (w, h) in [(67u32, 19u32), (16, 16)] {
             let layout = ImageLayoutExtent::new(w, h);
-            let raster = ImageRealization::with_device_scale(1.0, scale_f).raster_extent(layout);
+            let raster = ImageRealization::new(1.0, scale_f).raster_extent(layout);
             let slot_w = (w as f32 + per_edge) + per_edge;
             let slot_h = (h as f32 + per_edge) + per_edge;
             let replayed = Rect::new(

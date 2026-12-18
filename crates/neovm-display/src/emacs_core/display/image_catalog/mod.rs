@@ -13,8 +13,8 @@ pub use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, Ima
 pub use neomacs_display_protocol::{
     AxisSize, ImageColorContext, ImageColorSymbols, ImageEmbeddedMetadata, ImageFrameDelay,
     ImageFrameIndex, ImageHeuristicMask, ImageId, ImageLayoutExtent, ImageLoadAttempt,
-    ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageReportedExtent,
-    ImageRotation, ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
+    ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageRotation,
+    ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
 };
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
@@ -283,35 +283,28 @@ impl ImageScaleEnvironment {
     #[must_use]
     pub fn resolve(self, policy: ImageScalePolicy) -> ResolvedImageRealization {
         let device_scale = self.device_scale.get();
-        // `report_scale` maps logical layout pixels → GNU Fimage_size pixels.
-        // Only `:scale default` divides layout by device_scale; report multiplies
-        // it back. Other policies leave layout already in image-pixel space.
-        let (layout_scale, report_scale) = match policy {
-            ImageScalePolicy::Unspecified => (1.0, 1.0),
-            ImageScalePolicy::Explicit(scale) => (scale.get(), 1.0),
-            ImageScalePolicy::Default => {
-                let device_factor = match self.default_scale {
-                    ImageDefaultScale::Auto => {
-                        // GNU's FRAME_COLUMN_WIDTH is an integer device-pixel
-                        // font metric.  Neomacs stores frame geometry in
-                        // logical pixels, so recover the enclosing device
-                        // column instead of rounding to the nearest pixel:
-                        // the latter turns a 7px cell at 1.75 scale into 12px
-                        // and loses the 13th pixel occupied by the font.
-                        let device_column_width =
-                            (self.frame_column_width.get() * device_scale).ceil();
-                        if device_column_width > 10.0 {
-                            device_column_width / 10.0
-                        } else {
-                            1.0
-                        }
+        let layout_scale = match policy {
+            ImageScalePolicy::Unspecified => 1.0,
+            ImageScalePolicy::Explicit(scale) => scale.get(),
+            ImageScalePolicy::Default => match self.default_scale {
+                ImageDefaultScale::Auto => {
+                    // GNU `image_compute_scale` (`src/image.c:2715-2716`):
+                    // `FRAME_COLUMN_WIDTH (f) > 10 ? FRAME_COLUMN_WIDTH (f) / 10.0f : 1`.
+                    // Frame column width, `image-size`, `image-display-size`,
+                    // and redisplay layout all live in the frame's logical
+                    // pixel space (matching GNU macOS NS and PGTK/Wayland);
+                    // `device_scale` only drives physical GPU rasterization.
+                    let column_width = self.frame_column_width.get().trunc();
+                    if column_width > 10.0 {
+                        column_width / 10.0
+                    } else {
+                        1.0
                     }
-                    ImageDefaultScale::Explicit(scale) => scale.get(),
-                };
-                (device_factor / device_scale, device_scale)
-            }
+                }
+                ImageDefaultScale::Explicit(scale) => scale.get(),
+            },
         };
-        ResolvedImageRealization::new(layout_scale, device_scale, report_scale)
+        ResolvedImageRealization::new(layout_scale, device_scale)
     }
 }
 

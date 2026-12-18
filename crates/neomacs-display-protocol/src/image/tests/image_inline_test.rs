@@ -35,7 +35,7 @@ fn provisional_extent_equals_resolved_geometry_when_both_axes_are_pinned() {
     ];
     for size in sizes {
         for scale in scales {
-            let realization = ImageRealization::new(scale, 1.0, 1.0);
+            let realization = ImageRealization::new(scale, 1.0);
             for rotation in rotations {
                 for native in [(96, 96), (100, 200), (3, 7)] {
                     let provisional = realization.resolve_provisional(size, rotation);
@@ -91,13 +91,12 @@ fn fractional_intrinsic_extent_keeps_the_ratio_through_geometry_resolution() {
     // GNU 31.1 image-size-oracle.el: scaling native dimensions gives
     // 68x23, while :height 17 uses the fractional ratio to give 51x17.
     let intrinsic = ImageIntrinsicExtent::new(52.910000000000004, 17.75).unwrap();
-    let geometry = ImageRealization::with_device_scale(1.3, 2.0).resolve_geometry(
+    let geometry = ImageRealization::new(1.3, 2.0).resolve_geometry(
         ImageSizeSpec::default(),
         intrinsic,
         ImageRotation::Quarter,
     );
     assert_eq!(geometry.layout().dimensions(), (23, 68));
-    assert_eq!(geometry.reported().dimensions(), (23, 68));
     assert_eq!(geometry.raster().dimensions(), (46, 136));
     assert_eq!(
         ImageSizeSpec::new(AxisSize::Native, AxisSize::Exact(17)).desired_intrinsic(intrinsic, 1.0),
@@ -239,25 +238,15 @@ fn targets_are_themselves_scaled() {
 
 #[test]
 fn fractional_realization_has_one_layout_and_raster_rounding_policy() {
-    let realization = ImageRealization::new(1.3 / 1.75, 1.75, 1.75);
+    let realization = ImageRealization::new(1.3, 1.75);
 
-    assert_eq!(realization.layout_dimension(24), 18);
-    assert_eq!(realization.raster_dimension(18), 32);
-    // report recovers GNU image pixels from logical layout.
-    assert_eq!(realization.image_pixel_dimension(18), 32);
+    assert_eq!(realization.layout_dimension(24), 31);
+    assert_eq!(realization.raster_dimension(31), 55);
 }
 
 #[test]
-fn report_scale_one_leaves_layout_as_image_pixels() {
-    let realization = ImageRealization::with_device_scale(1.0, 1.25);
-    assert_eq!(realization.image_pixel_dimension(333), 333);
+fn hidpi_realization_preserves_logical_layout_and_ceils_physical_raster() {
+    let realization = ImageRealization::new(1.0, 1.25);
+    assert_eq!(realization.layout_dimension(333), 333);
     assert_eq!(realization.raster_dimension(333), 417); // ceil(333*1.25)
-}
-
-#[test]
-fn image_pixel_scale_snaps_default_hidpi_product_to_one() {
-    // 1/1.25 × 1.25 is not bit-exact in f32; snap so native 333 stays 333.
-    let realization = ImageRealization::new(1.0 / 1.25, 1.25, 1.25);
-    assert_eq!(realization.image_pixel_scale(), 1.0);
-    assert!((realization.layout_scale() - 0.8).abs() < 1e-6);
 }

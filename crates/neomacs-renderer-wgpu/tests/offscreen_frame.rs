@@ -2856,13 +2856,9 @@ fn a_banded_image_ends_in_the_texture_its_own_filter_defines() {
     // one, and the clamping is part of what this pins.
     let (width, height) = (5000u32, 1000u32);
     let data = banding_png(width, height);
-    let fills = drive_banded_load(
-        &mut h,
-        907,
-        &data,
-        ImageRealization::with_device_scale(1.0, 1.0),
-        |_| false,
-    );
+    let fills = drive_banded_load(&mut h, 907, &data, ImageRealization::new(1.0, 1.0), |_| {
+        false
+    });
     assert!(
         !fills.is_empty(),
         "a five-megapixel PNG is still arriving when the first frame is drained"
@@ -2955,7 +2951,7 @@ fn a_frame_drawn_mid_decode_shows_only_the_rows_that_have_arrived() {
         &mut h,
         908,
         &data,
-        ImageRealization::with_device_scale(1.0, 1.0),
+        ImageRealization::new(1.0, 1.0),
         |filled| (0.2..0.8).contains(&filled.filled_fraction()),
     );
     let filled = *fills
@@ -3046,7 +3042,7 @@ fn a_failed_banded_decode_leaves_no_partial_texture() {
         EncodedBytes::copy_of(data),
         ImageSizeSpec::default(),
         ImageRotation::None,
-        ImageRealization::with_device_scale(1.0, 1.0),
+        ImageRealization::new(1.0, 1.0),
         ImageColorContext::default(),
         neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
@@ -3417,7 +3413,7 @@ fn fractional_scale_inline_svg_keeps_its_device_pixel_stripes() {
         EncodedBytes::copy_of(svg),
         ImageSizeSpec::new(Exact(6), Exact(5)),
         ImageRotation::None,
-        ImageRealization::with_device_scale(1.0, scale),
+        ImageRealization::new(1.0, scale),
         ImageColorContext::default(),
         neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
@@ -3524,7 +3520,7 @@ fn bordered_inline_svg_at_fractional_scale_keeps_exact_border_and_stripes() {
         EncodedBytes::copy_of(svg),
         ImageSizeSpec::new(Exact(6), Exact(6)),
         ImageRotation::None,
-        ImageRealization::with_device_scale(1.0, scale),
+        ImageRealization::new(1.0, scale),
         ImageColorContext::default(),
         neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),

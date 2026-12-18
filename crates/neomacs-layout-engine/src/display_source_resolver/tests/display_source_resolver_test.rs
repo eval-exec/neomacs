@@ -742,7 +742,7 @@ fn alternating_rich_buffer_face_spans_avoid_nested_captures_and_preserve_mutatio
 fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
     use neovm_core::emacs_core::image_catalog::{
@@ -784,7 +784,6 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(17, 17),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,

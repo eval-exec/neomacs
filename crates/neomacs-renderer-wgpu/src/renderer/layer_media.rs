@@ -212,8 +212,7 @@ pub(super) fn inline_image_rect(
     if source != ImageSourceRect::FULL
         || (rect.width - layout.width() as f32).abs() > EXTENT_EPSILON
         || (rect.height - layout.height() as f32).abs() > EXTENT_EPSILON
-        || neomacs_display_protocol::ImageRealization::with_device_scale(1.0, scale)
-            .raster_extent(layout)
+        || neomacs_display_protocol::ImageRealization::new(1.0, scale).raster_extent(layout)
             != raster
     {
         return rect;

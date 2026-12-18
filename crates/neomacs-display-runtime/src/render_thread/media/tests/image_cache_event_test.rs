@@ -11,7 +11,6 @@ fn renderer_eviction_removes_published_residency_metadata() {
         Arc::new(super::super::ImageRenderState::default());
     let metadata = neomacs_renderer_wgpu::ImageMetadata {
         layout: neomacs_display_protocol::ImageLayoutExtent::new(48, 48),
-        reported: neomacs_display_protocol::ImageReportedExtent::new(48, 48),
         background: 0,
         background_transparent: false,
         mask: neomacs_display_protocol::ImageMaskKind::None,

@@ -33,7 +33,7 @@ impl ToolBarIconStyle {
         ToolBarIconKey {
             source,
             style: self,
-            realization: ImageRealization::with_device_scale(1.0, scale.get()),
+            realization: ImageRealization::new(1.0, scale.get()),
         }
     }
 }

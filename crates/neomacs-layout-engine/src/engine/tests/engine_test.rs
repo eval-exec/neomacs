@@ -24693,7 +24693,7 @@ fn layout_frame_rust_places_window_chrome_images_inside_each_window_clip() {
 fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
     use neomacs_display_protocol::{
         ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-        ImageMaskKind, ImageReportedExtent,
+        ImageMaskKind,
     };
     use neovm_core::emacs_core::image_catalog::{ImageSyncResolution, ResolvedImageMetadata};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24713,7 +24713,6 @@ fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
                     load,
                     metadata: ResolvedImageMetadata {
                         layout: extent,
-                        reported: ImageReportedExtent::new(80, 40),
                         background: 0,
                         background_transparent: true,
                         mask: ImageMaskKind::None,
@@ -24760,7 +24759,6 @@ fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
                 load,
                 metadata: ResolvedImageMetadata {
                     layout: extent,
-                    reported: ImageReportedExtent::new(80, 40),
                     background: 0,
                     background_transparent: true,
                     mask: ImageMaskKind::None,

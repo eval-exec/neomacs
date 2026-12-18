@@ -1223,9 +1223,9 @@ mod image_source_rect_tests;
 /// Coordinate space carried by an [`ImageExtent`].
 ///
 /// The marker never exists at runtime. It makes native decoder pixels,
-/// logical layout pixels, GPU raster pixels, and GNU-reported image pixels
-/// incompatible at compile time even though all four use the same integer
-/// representation.
+/// logical layout pixels (GNU's single `img->width`/`img->height` space shared
+/// by redisplay and `Fimage_size`), and physical GPU raster pixels incompatible
+/// at compile time even though all three use the same integer representation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageNativeSpace;
 
@@ -1234,9 +1234,6 @@ pub struct ImageLayoutSpace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageRasterSpace;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ImageReportedSpace;
 
 /// A two-dimensional image extent whose coordinate space is part of its type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1277,7 +1274,6 @@ impl<Space> ImageExtent<Space> {
 pub type ImageNativeExtent = ImageExtent<ImageNativeSpace>;
 pub type ImageLayoutExtent = ImageExtent<ImageLayoutSpace>;
 pub type ImageRasterExtent = ImageExtent<ImageRasterSpace>;
-pub type ImageReportedExtent = ImageExtent<ImageReportedSpace>;
 
 /// Finite, positive source dimensions before conversion to integer pixels.
 ///
@@ -1490,38 +1486,26 @@ mod image_size_limit_tests;
 
 /// All extents derived for one decoded image realization.
 ///
-/// Keeping the spaces in one value gives bitmap and SVG decoders one sizing
-/// operation and one rotation operation. Callers can no longer independently
-/// recompute one of the three output extents with subtly different rounding.
+/// Keeping the two output spaces in one value gives bitmap and SVG decoders
+/// one sizing operation and one rotation operation. `layout` is GNU's single
+/// authoritative `img->width × img->height` extent in frame logical pixels
+/// (shared by redisplay, `window-text-pixel-size`, `image-size`, and
+/// `image-display-size`), while `raster` is the physical GPU texture extent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResolvedImageGeometry {
     layout: ImageLayoutExtent,
-    reported: ImageReportedExtent,
     raster: ImageRasterExtent,
 }
 
 impl ResolvedImageGeometry {
     #[must_use]
-    pub const fn new(
-        layout: ImageLayoutExtent,
-        reported: ImageReportedExtent,
-        raster: ImageRasterExtent,
-    ) -> Self {
-        Self {
-            layout,
-            reported,
-            raster,
-        }
+    pub const fn new(layout: ImageLayoutExtent, raster: ImageRasterExtent) -> Self {
+        Self { layout, raster }
     }
 
     #[must_use]
     pub const fn layout(self) -> ImageLayoutExtent {
         self.layout
-    }
-
-    #[must_use]
-    pub const fn reported(self) -> ImageReportedExtent {
-        self.reported
     }
 
     #[must_use]
@@ -1538,7 +1522,6 @@ impl ResolvedImageGeometry {
     pub fn oriented(self, rotation: ImageRotation) -> Self {
         Self {
             layout: rotation.orient_extent(self.layout),
-            reported: rotation.orient_extent(self.reported),
             raster: rotation.orient_extent(self.raster),
         }
     }
@@ -1546,25 +1529,24 @@ impl ResolvedImageGeometry {
 
 /// One resolved image realization for one frame presentation.
 ///
-/// - `layout_scale` maps native/GNU image pixels into **logical** layout pixels
-///   (same space as `frame-char-width`).
-/// - `device_scale` maps those logical pixels to physical texture pixels.
-/// - `report_scale` maps layout pixels back to **GNU `Fimage_size` / image-pixel**
-///   space (`PIXELS` non-nil). For `:scale default` this is the frame device
-///   scale (layout was divided by it); otherwise it is 1.
+/// - `layout_scale` is GNU's `image_compute_scale` factor (`src/image.c:2695`),
+///   mapping native image pixels into the frame's logical pixel space (shared
+///   by `frame-char-width`, `window-text-pixel-size`, `image-size`, and
+///   redisplay layout).
+/// - `device_scale` maps those logical pixels to physical GPU texture pixels
+///   so SVGs and high-resolution bitmaps render crisp on HiDPI/Retina screens.
 ///
-/// The three factors travel together so pending layout, decoded metadata, and
-/// GPU upload cannot consult different scale-factor snapshots.
+/// Both factors travel together so pending layout, decoded metadata, and GPU
+/// upload cannot consult different scale-factor snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageRealization {
     layout_scale_bits: u32,
     device_scale_bits: u32,
-    report_scale_bits: u32,
 }
 
 impl ImageRealization {
     #[must_use]
-    pub fn new(layout_scale: f32, device_scale: f32, report_scale: f32) -> Self {
+    pub fn new(layout_scale: f32, device_scale: f32) -> Self {
         let layout_scale = if layout_scale.is_finite() && layout_scale >= 0.0 {
             layout_scale
         } else {
@@ -1572,11 +1554,6 @@ impl ImageRealization {
         };
         let device_scale = if device_scale.is_finite() && device_scale > 0.0 {
             device_scale
-        } else {
-            1.0
-        };
-        let report_scale = if report_scale.is_finite() && report_scale > 0.0 {
-            report_scale
         } else {
             1.0
         };
@@ -1589,15 +1566,7 @@ impl ImageRealization {
                 layout_scale.to_bits()
             },
             device_scale_bits: device_scale.to_bits(),
-            report_scale_bits: report_scale.to_bits(),
         }
-    }
-
-    /// Convenience when layout already lives in GNU image-pixel space
-    /// (`report_scale = 1`).
-    #[must_use]
-    pub fn with_device_scale(layout_scale: f32, device_scale: f32) -> Self {
-        Self::new(layout_scale, device_scale, 1.0)
     }
 
     #[must_use]
@@ -1610,20 +1579,10 @@ impl ImageRealization {
         f32::from_bits(self.device_scale_bits)
     }
 
-    #[must_use]
-    pub fn report_scale(self) -> f32 {
-        f32::from_bits(self.report_scale_bits)
-    }
-
-    /// Convert a GNU image dimension to integer logical layout pixels.
+    /// Convert a native image dimension to integer logical layout pixels.
     ///
-    /// Private on purpose. Four coordinate spaces meet here — native/spec, GNU
-    /// image-pixel, logical layout and device/raster — and every conversion
-    /// between them is `u32 -> u32`, so choosing the wrong one is a silent
-    /// one-pixel drift with nothing in the signature to catch it. That is
-    /// exactly how a reservation came to be computed with an image-pixel
-    /// conversion applied to a size-spec value. Callers use the typed
-    /// conversions instead: [`Self::layout_extent`], [`Self::report_extent`],
+    /// Private on purpose: native, logical layout, and physical raster extents
+    /// all use `u32`, so callers go through [`Self::layout_extent`] and
     /// [`Self::raster_extent`].
     fn layout_dimension(self, dimension: u32) -> u32 {
         ((f64::from(dimension) * f64::from(self.layout_scale()))
@@ -1638,16 +1597,6 @@ impl ImageRealization {
             .max(1.0)) as u32
     }
 
-    /// Convert a logical layout extent to GNU `Fimage_size` pixel extent.
-    ///
-    /// Prefer re-running `ImageSizeSpec::desired` at [`Self::image_pixel_scale`]
-    /// when the native size is still known — `ceil` is not invertible.
-    fn image_pixel_dimension(self, layout_dimension: u32) -> u32 {
-        ((f64::from(layout_dimension) * f64::from(self.report_scale()))
-            .ceil()
-            .max(1.0)) as u32
-    }
-
     /// Physical texture extent for a resolved logical layout extent.
     #[must_use]
     pub fn raster_extent(self, layout: ImageLayoutExtent) -> ImageRasterExtent {
@@ -1657,44 +1606,17 @@ impl ImageRealization {
         )
     }
 
-    /// GNU `Fimage_size` extent for a resolved logical layout extent.
+    /// Logical layout extent for an extent in native image-pixel space.
     #[must_use]
-    pub fn report_extent(self, layout: ImageLayoutExtent) -> ImageReportedExtent {
-        ImageReportedExtent::new(
-            self.image_pixel_dimension(layout.width()),
-            self.image_pixel_dimension(layout.height()),
-        )
-    }
-
-    /// Logical layout extent for an extent in GNU's image-pixel space.
-    #[must_use]
-    pub fn layout_extent(self, reported: ImageReportedExtent) -> ImageLayoutExtent {
+    pub fn layout_extent(self, native: ImageNativeExtent) -> ImageLayoutExtent {
         ImageLayoutExtent::new(
-            self.layout_dimension(reported.width()),
-            self.layout_dimension(reported.height()),
+            self.layout_dimension(native.width()),
+            self.layout_dimension(native.height()),
         )
-    }
-
-    /// Scale factor for GNU `compute_image_size` / Fimage_size pixel space.
-    ///
-    /// Equal to `layout_scale × report_scale`, with a near-1.0 snap so that
-    /// `1/1.25 × 1.25` does not become `1.0000001` and ceil native extents
-    /// by an extra pixel.
-    #[must_use]
-    pub fn image_pixel_scale(self) -> f64 {
-        if (self.report_scale() - 1.0).abs() <= f32::EPSILON {
-            return f64::from(self.layout_scale());
-        }
-        let product = f64::from(self.layout_scale()) * f64::from(self.report_scale());
-        if (product - 1.0).abs() < 1e-4 {
-            1.0
-        } else {
-            product
-        }
     }
 
     /// Resolve all image geometry once, then apply GNU's post-sizing rotation
-    /// to every coordinate space together.
+    /// to both output coordinate spaces together.
     #[must_use]
     pub fn resolve_geometry(
         self,
@@ -1705,14 +1627,11 @@ impl ImageRealization {
         let native = native.into();
         let (layout_width, layout_height) =
             size.desired_intrinsic(native, f64::from(self.layout_scale()));
-        let (reported_width, reported_height) =
-            size.desired_intrinsic(native, self.image_pixel_scale());
         let raster_width = self.raster_dimension(layout_width);
         let raster_height = self.raster_dimension(layout_height);
 
         ResolvedImageGeometry::new(
             ImageLayoutExtent::new(layout_width, layout_height),
-            ImageReportedExtent::new(reported_width, reported_height),
             ImageRasterExtent::new(raster_width, raster_height),
         )
         .oriented(rotation)
@@ -1903,7 +1822,7 @@ impl SlotChange {
 
 impl Default for ImageRealization {
     fn default() -> Self {
-        Self::new(1.0, 1.0, 1.0)
+        Self::new(1.0, 1.0)
     }
 }
 

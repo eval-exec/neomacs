@@ -146,15 +146,13 @@ impl ImageCatalogHost {
             neomacs_display_protocol::ImageNativeExtent::new(width, height),
             request.rotation,
         );
-        let mut metadata = ResolvedImageMetadata::from_layout(
+        let metadata = ResolvedImageMetadata::from_layout(
             geometry.layout(),
-            request.realization,
             0x0011_2233,
             false,
             self.state.mask.get(),
         )
         .with_embedded(self.state.embedded.borrow().clone());
-        metadata.reported = geometry.reported();
         Some(metadata)
     }
 }

@@ -15,7 +15,7 @@ use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::FaceId;
-use neomacs_display_protocol::{ImageLayoutExtent, ImageReportedExtent, Rect, VideoId};
+use neomacs_display_protocol::{ImageLayoutExtent, ImageNativeExtent, Rect, VideoId};
 use neovm_core::buffer::{CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::eval::{
     DisplayHost, GuiFrameHostRequest, ResolvedVideo, ResolvedWebKit, VideoResolveRequest,
@@ -2348,16 +2348,16 @@ fn chrome_image_request_carries_the_rows_fractional_frame_realization() {
     assert_eq!(
         requests[0]
             .realization
-            .layout_extent(ImageReportedExtent::new(24, 24))
+            .layout_extent(ImageNativeExtent::new(24, 24))
             .width(),
-        18
+        24
     );
     assert_eq!(
         requests[0]
             .realization
-            .raster_extent(ImageLayoutExtent::new(18, 18))
+            .raster_extent(ImageLayoutExtent::new(24, 24))
             .width(),
-        32
+        42
     );
 }
 
