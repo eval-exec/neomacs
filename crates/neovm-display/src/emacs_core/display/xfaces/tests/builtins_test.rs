@@ -1366,7 +1366,7 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
             .expect("selected frame");
         frame.window_system = Some(Value::symbol("neo"));
         frame.set_parameter(Value::symbol("font"), font_name);
-        frame.set_parameter(Value::symbol("font-parameter"), font_object);
+        frame.frame_font = Some(font_object);
     }
 
     builtin_internal_set_lisp_face_attribute(
@@ -1392,8 +1392,8 @@ fn internal_set_lisp_face_attribute_eval_uses_live_frame_font_parameter_for_defa
     let internal_font = eval
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.parameter("font-parameter"))
-        .expect("internal opened font");
+        .and_then(|frame| frame.frame_font)
+        .expect("FRAME_FONT");
     assert_eq!(public_font, internal_font);
     assert_eq!(
         font_get(vec![internal_font, Value::keyword(":family")])
@@ -1461,7 +1461,7 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
             .get_mut(frame_id)
             .expect("selected frame");
         frame.set_known_parameter(FrameParam::Font, Value::string("Old Mono-11"));
-        frame.set_parameter(Value::symbol("font-parameter"), old_font);
+        frame.frame_font = Some(old_font);
         frame.font_pixel_size = 15.0;
         frame.char_width = 8.0;
         frame.char_height = 19.0;
@@ -1516,7 +1516,7 @@ fn unresolved_live_default_font_request_preserves_opened_font_and_geometry() {
     assert_eq!(vector.as_vector_data().unwrap(), before.as_slice());
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
-    assert_eq!(frame.parameter("font-parameter"), Some(old_font));
+    assert_eq!(frame.frame_font, Some(old_font));
     assert_eq!(
         frame
             .known_parameter(FrameParam::Font)
@@ -1571,10 +1571,10 @@ fn opened_live_default_font_request_applies_its_stored_geometry() {
     .expect("set an already-opened frame font");
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
-    // GNU's gui_set_font does not write the internal `font-parameter`
-    // itself (src/frame.c:5690); a face-provided font clears it
+    // GNU's gui_set_font does not write `font-parameter` itself
+    // (src/frame.c:5690); a face-provided font stores nil there
     // (src/xfaces.c:3976-3979). The default face owns the opened font.
-    assert_eq!(frame.parameter("font-parameter"), None);
+    assert_eq!(frame.parameter("font-parameter"), Some(Value::NIL));
     assert_eq!(frame.font_pixel_size, 23.0);
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);
@@ -1694,7 +1694,7 @@ fn tty_default_face_does_not_expose_transport_font_metadata() {
     eval.frame_manager_mut()
         .get_mut(frame_id)
         .expect("selected TTY frame")
-        .set_parameter(Value::symbol("font-parameter"), transport_font);
+        .frame_font = Some(transport_font);
 
     let result = builtin_internal_get_lisp_face_attribute(
         &mut eval,

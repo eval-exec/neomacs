@@ -1095,7 +1095,7 @@ fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
     eval.frame_manager_mut()
         .get_mut(frame_id)
         .expect("selected frame")
-        .set_parameter(Value::symbol("font-parameter"), opened);
+        .frame_font = Some(opened);
 
     // `iso10646-1` with no encoding alist targets latin. The range has to be
     // in `char-script-table` or `fontset_from_font` refuses to allocate.

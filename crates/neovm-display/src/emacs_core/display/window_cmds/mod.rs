@@ -9635,9 +9635,8 @@ fn x_create_frame_impl_prepared(
             .and_then(|parent_id| frames.get(parent_id))
             .and_then(|parent| {
                 let public_font = parent.known_parameter(FrameParam::Font)?;
-                let font_parameter =
-                    parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter)?;
-                Some((public_font, font_parameter))
+                let frame_font = parent.frame_font.filter(super::font::is_font_object)?;
+                Some((public_font, frame_font))
             })
     };
     let inherited_display_identity = initial_defaults
@@ -9807,11 +9806,12 @@ fn x_create_frame_impl_prepared(
                 FrameParam::Font,
                 super::font::public_frame_font_parameter_value(opened),
             );
-            frame.set_parameter(Value::symbol("font-parameter"), opened);
+            // `FRAME_FONT`, not `font-parameter`: no user requested a font.
+            frame.frame_font = Some(opened);
         }
-        if let Some((public_font, font_parameter)) = inherited_font_state {
+        if let Some((public_font, frame_font)) = inherited_font_state {
             frame.set_known_parameter(FrameParam::Font, public_font);
-            frame.set_parameter(Value::symbol("font-parameter"), font_parameter);
+            frame.frame_font = Some(frame_font);
         }
         for (key, value) in parsed.all {
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);
@@ -9876,6 +9876,9 @@ fn x_create_frame_impl_prepared(
     if let Some(font_value) = explicit_font_value {
         host.sync_explicit_font(frames, fid, font_value);
         if let Some(frame) = frames.get_mut(fid) {
+            // `x_default_font_parameter` sets the `font` it found in PARMS
+            // through `gui_default_parameter`, a user parameter.
+            super::font::FrameFontOrigin::FrameParameter(font_value).record(frame);
             frame.sync_window_area_bounds();
         }
     }

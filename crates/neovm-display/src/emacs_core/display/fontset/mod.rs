@@ -2614,11 +2614,7 @@ fn frame_font_object_for_fontset(
 ) -> Option<Value> {
     eval.frame_manager()
         .get(frame_id)
-        .and_then(|frame| {
-            frame
-                .frame_font
-                .or_else(|| frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter))
-        })
+        .and_then(|frame| frame.frame_font)
         .filter(crate::emacs_core::font::is_font_object)
 }
 

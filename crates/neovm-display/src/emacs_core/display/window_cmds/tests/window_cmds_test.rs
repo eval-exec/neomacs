@@ -3370,7 +3370,7 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
             .expect("parent frame");
         parent.set_window_system(Some(Value::symbol("neo")));
         parent.set_known_parameter(FrameParam::Font, parent_font_name);
-        parent.set_parameter(Value::symbol("font-parameter"), parent_font_object);
+        parent.frame_font = Some(parent_font_object);
         parent.char_width = 7.2;
         parent.char_height = 17.0;
         parent.font_pixel_size = 13.0;
@@ -3397,7 +3397,9 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
         child.known_parameter(FrameParam::Font),
         Some(parent_font_name)
     );
-    assert_eq!(child.parameter("font-parameter"), Some(parent_font_object));
+    assert_eq!(child.frame_font, Some(parent_font_object));
+    // Inheriting the parent's font is not a user `font` request.
+    assert_eq!(child.parameter("font-parameter"), None);
 }
 
 #[test]
@@ -3454,10 +3456,15 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
     let child = ev.frame_manager().get(child_id).expect("child frame");
 
     assert!(
-        child
-            .parameter("font-parameter")
-            .is_some_and(|value| value.is_font_object()),
-        "explicit x-create-frame font must be resolved into internal font-parameter"
+        child.frame_font.is_some_and(|value| value.is_font_object()),
+        "explicit x-create-frame font must be opened into FRAME_FONT"
+    );
+    // GNU `x_default_font_parameter` stores the request itself
+    // (`gui_set_frame_parameters_1`, src/frame.c:5241-5245).
+    assert_eq!(
+        child.parameter("font-parameter"),
+        Some(Value::string("JetBrains Mono-9")),
+        "font-parameter keeps the user's request, not the opened font"
     );
     assert_eq!(child.char_width, 7.0);
     assert_eq!(child.char_height, 17.0);
@@ -3525,11 +3532,16 @@ fn modify_frame_parameters_font_reopens_the_initial_frame_font() {
     assert_eq!(frame.char_height, 31.0);
     assert_eq!(frame.font_pixel_size, 22.0);
     let opened = frame
-        .parameter("font-parameter")
-        .expect("the opened font object is stored on the frame");
+        .frame_font
+        .expect("the opened font object is FRAME_FONT");
     assert!(
         crate::emacs_core::font::is_font_object(&opened),
-        "font-parameter must hold the opened font object, got {opened:?}"
+        "FRAME_FONT must hold the opened font object, got {opened:?}"
+    );
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+        "font-parameter keeps the user's request (src/frame.c:5241-5245)"
     );
     assert_eq!(
         frame.known_parameter(FrameParam::Font),
@@ -3570,6 +3582,54 @@ fn modify_frame_parameters_font_reopens_the_initial_frame_font() {
         default_face.height,
         Some(crate::face::FaceHeight::Absolute(160)),
         "the default face must carry the opened font's height"
+    );
+}
+
+/// GNU `font-parameter` is the user's `(font . VALUE)` request only.  The
+/// default face taking over the font clears it (`set_font_frame_param`,
+/// src/xfaces.c:3975-3980), and `frame-parameters` reports it like any
+/// stored parameter.
+#[test]
+fn a_default_face_font_clears_the_frame_parameter_font_request() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_display_host(Box::new(opened_noto_host()));
+    let fid = gui_frame_for_font_change(&mut ev);
+    ev.eval_str("(fset 'frame-windows-min-size (lambda (&rest _) 1))")
+        .expect("stub the absent window-minimum subr");
+    let out = ev.eval_str_each(
+        r#"(modify-frame-parameters (selected-frame) '((font . "Noto Sans Mono-16")))"#,
+    );
+    assert!(out[0].is_ok(), "font update failed: {:?}", out[0]);
+    assert_eq!(
+        ev.eval_str("(assq 'font-parameter (frame-parameters))")
+            .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+            .expect("frame-parameters"),
+        "(font-parameter . \"Noto Sans Mono-16\")",
+    );
+
+    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+        &mut ev,
+        vec![
+            Value::symbol("default"),
+            Value::keyword("family"),
+            Value::string("Other Family"),
+            Value::make_frame(fid.0),
+        ],
+    )
+    .expect("set the default face family");
+
+    let frame = ev.frame_manager().get(fid).expect("frame");
+    assert!(
+        frame.frame_font.is_some_and(|font| font.is_font_object()),
+        "the face's font is still FRAME_FONT"
+    );
+    assert_eq!(
+        ev.eval_str("(assq 'font-parameter (frame-parameters))")
+            .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+            .expect("frame-parameters"),
+        "(font-parameter)",
+        "the face now specifies the font, so the request is gone"
     );
 }
 
@@ -3628,7 +3688,7 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
         .frame_manager()
         .get(fid)
         .expect("frame")
-        .parameter("font-parameter")
+        .frame_font
         .expect("opened font object");
     let font_attr = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut ev,

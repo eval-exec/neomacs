@@ -2484,12 +2484,6 @@ pub fn builtin_frame_parameters(
         {
             continue;
         }
-        // `font-parameter' is a neomacs-internal frame slot used by the font
-        // resolution machinery (font.rs); GNU has no such frame parameter and
-        // never reports it from `frame-parameters'.  Skip it.
-        if k.as_symbol_name(symbol_mode) == Some("font-parameter") {
-            continue;
-        }
         if k.as_symbol_id(symbol_mode)
             .and_then(FrameParam::from_symbol_id)
             == Some(FrameParam::IconType)
@@ -3261,15 +3255,9 @@ fn modify_frame_parameters_rooted(
                                         fid,
                                         resolution.font_value,
                                     );
-                                    // A user `(font . VALUE)` request is saved
-                                    // verbatim for the dynamic-setting code
-                                    // (`src/frame.c:5243-5248`); the opened object
-                                    // is not what `font-parameter` stores.
                                     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                        frame.set_parameter(
-                                            Value::symbol("font-parameter"),
-                                            pair_cdr,
-                                        );
+                                        super::font::FrameFontOrigin::FrameParameter(pair_cdr)
+                                            .record(frame);
                                     }
                                     adjust_frame_glyph_matrices(eval, fid);
                                 }

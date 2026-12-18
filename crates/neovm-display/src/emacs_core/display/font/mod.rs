@@ -657,11 +657,7 @@ impl LiveFrameFontFacts {
                 || is_font_object(requested),
             current: frame.and_then(|frame| {
                 font_value_matches_frame_font_parameter(frame, requested)
-                    .then(|| {
-                        frame.frame_font.or_else(|| {
-                            frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter)
-                        })
-                    })
+                    .then_some(frame.frame_font)
                     .flatten()
                     .filter(is_font)
             }),
@@ -1367,6 +1363,47 @@ pub(crate) fn sync_live_frame_font_parameter_in_state(
     );
 }
 
+/// What decided a frame's font, which is all GNU's `font-parameter` records.
+///
+/// GNU keeps the opened font in `FRAME_FONT` and the `font` parameter.
+/// `font-parameter` is only the user's own request, kept for the
+/// dynamic-setting code that re-applies it when the desktop font changes
+/// (`reconsider_frame_fonts`, `src/frame.c:7076-7107`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FrameFontOrigin {
+    /// A user `(font . VALUE)` frame parameter, saved verbatim
+    /// (`gui_set_frame_parameters_1`, `src/frame.c:5241-5245`).
+    FrameParameter(Value),
+    /// The `default` face: `set_font_frame_param` clears the request
+    /// "as the font is now being specified by a face"
+    /// (`src/xfaces.c:3975-3980`).
+    DefaultFace,
+}
+
+impl FrameFontOrigin {
+    pub(crate) fn record(self, frame: &mut crate::window::Frame) {
+        let request = match self {
+            Self::FrameParameter(request) => request,
+            Self::DefaultFace => Value::NIL,
+        };
+        frame.set_parameter(Value::symbol("font-parameter"), request);
+    }
+}
+
+/// GNU `set_font_frame_param`'s tail once the default face's font opened:
+/// install it on the frame and forget any frame-parameter request.
+pub(crate) fn install_default_face_frame_font(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    resolution: &LiveFrameFontResolution,
+) -> Result<(), Flow> {
+    sync_live_frame_font_state(eval, frame_id, resolution)?;
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        FrameFontOrigin::DefaultFace.record(frame);
+    }
+    Ok(())
+}
+
 pub(crate) fn default_face_font_attr_affects_frame_font(attr: LFaceAttr) -> bool {
     matches!(
         attr,
@@ -1413,7 +1450,7 @@ pub(crate) fn sync_live_default_face_font_state(
     let font_value = build_frame_font_object_from_resolution(&requested_face, &realized, None);
     let resolution = LiveFrameFontResolution { font_value };
 
-    sync_live_frame_font_state(eval, frame_id, &resolution)?;
+    install_default_face_frame_font(eval, frame_id, &resolution)?;
     // GNU `set_font_frame_param` -> `gui_set_font` -> `recompute_basic_faces`
     // -> `realize_default_face` calls `set_lface_from_font (f, lface,
     // FRAME_FONT, false)`, which always writes `LFACE_FONT_INDEX` ("The
@@ -1579,11 +1616,7 @@ pub fn seed_live_frame_default_face_from_font_parameter(
     let Some(font_value) = eval
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| {
-            frame
-                .frame_font
-                .or_else(|| frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter))
-        })
+        .and_then(|frame| frame.frame_font)
         .filter(is_font_object)
     else {
         return;
@@ -4685,9 +4718,7 @@ pub(crate) fn live_frame_font_attribute_fallback(
         FrameFontRealization::Terminal => return None,
         FrameFontRealization::WindowSystem => {}
     }
-    let font_value = frame
-        .frame_font
-        .or_else(|| frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter))?;
+    let font_value = frame.frame_font?;
     if !is_font(&font_value) {
         return None;
     }
