@@ -31,6 +31,7 @@ impl DisplayHost for CoverageHost {
             width: None,
             spacing: None,
             postscript_name: None,
+            size: None,
         }))
     }
 

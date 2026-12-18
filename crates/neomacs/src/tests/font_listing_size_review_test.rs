@@ -1,18 +1,21 @@
 use super::super::*;
-use neovm_core::emacs_core::display_host::{FontOpeningSize, PositiveFontScalar};
+use neovm_core::emacs_core::display_host::{
+    FontOpeningSize, NonPositivePixelSize, PositiveFontScalar,
+};
 
 #[test]
-fn listing_zero_size_remains_zero_while_font_opening_stays_usable() {
+fn listing_zero_size_remains_zero_while_font_opening_is_left_to_the_driver() {
     let sizing = FontSizing::gnu_x11_fallback();
     assert_eq!(
-        font_listing_pixel_size(sizing, FontOpeningSize::SmallestUsable),
+        font_listing_pixel_size(
+            sizing,
+            FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)
+        ),
         0
     );
     assert_eq!(
-        sizing
-            .font_opening_size_px(FontOpeningSize::SmallestUsable)
-            .get(),
-        1
+        sizing.font_opening_size(FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO)),
+        OpeningPx::DriverChosen(NonPositivePixelSize::ZERO)
     );
 }
 

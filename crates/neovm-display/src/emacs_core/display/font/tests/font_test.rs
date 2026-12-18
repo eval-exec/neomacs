@@ -607,6 +607,7 @@ fn named_font_info_opens_thin_only_family_without_weakening_find_font() {
                 width: Some(crate::face::FontWidth::Normal),
                 spacing: Some(100),
                 postscript_name: Some(LispString::from_utf8("ThinOnlyMono-Thin")),
+                size: None,
             }),
         },
     )));
@@ -682,6 +683,7 @@ impl DisplayHost for CapturingFindFontDisplayHost {
             .matched
             .as_ref()
             .map(|matched| ResolvedFontEntityMetrics {
+                driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(1),
                 metrics: FontPxProbeResult {
                     pixel_size: 1,
                     height: 2,
@@ -745,6 +747,7 @@ fn font_info_opens_a_native_entity_without_a_file() {
     eval.set_display_host(Box::new(NativeFontEntityDisplayHost {
         request: Rc::clone(&request),
         result: ResolvedFontEntityMetrics {
+            driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(1),
             metrics: FontPxProbeResult {
                 pixel_size: 1,
                 height: 2,
@@ -770,6 +773,7 @@ fn font_info_opens_a_native_entity_without_a_file() {
         width: Some(crate::face::FontWidth::Normal),
         spacing: Some(100),
         postscript_name: Some(LispString::from_utf8("Menlo-Regular")),
+        size: None,
     });
 
     let info = font_info(&mut eval, vec![entity]).expect("font-info result");
@@ -815,6 +819,7 @@ fn find_font_eval_requests_exact_registry_match_from_display_host() {
             width: Some(crate::face::FontWidth::Normal),
             spacing: None,
             postscript_name: Some(LispString::from_utf8("NotoSansMonoCJKsc-Regular")),
+            size: None,
         }),
     }));
 
@@ -894,6 +899,7 @@ fn find_font_eval_returns_gnu_canonical_ultra_light_weight_symbol() {
             width: Some(crate::face::FontWidth::Normal),
             spacing: Some(100),
             postscript_name: None,
+            size: None,
         }),
     }));
 
@@ -1198,6 +1204,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
             };
             let px_i32 = px as i32;
             Ok(Some(ResolvedFontEntityMetrics {
+                driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(px),
                 metrics: FontPxProbeResult {
                     pixel_size: px,
                     height: px_i32 + 4,
@@ -1258,6 +1265,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
             width: Some(FontWidth::Normal),
             postscript_name: None,
             spacing: Some(100),
+            size: None,
         }),
     }));
 
@@ -3757,8 +3765,8 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
             width: Some(FontWidth::Normal),
             spacing: Some(100),
             postscript_name: None,
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
         },
-        pixel_size: Some(0),
         average_width: Some(0),
     };
     eval.set_display_host(Box::new(ListingFontDisplayHost {
@@ -3867,8 +3875,8 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
             width: Some(FontWidth::Normal),
             spacing: Some(100),
             postscript_name: None,
+            size: Some(neovm_eval::emacs_core::eval::EntityPixelSize::Scalable),
         },
-        pixel_size: Some(0),
         average_width: Some(0),
     };
     eval.set_display_host(Box::new(ListingFontDisplayHost {
@@ -4589,6 +4597,7 @@ fn font_match_p_applies_otf_only_to_opened_font_objects() {
         width: Some(FontWidth::Normal),
         spacing: None,
         postscript_name: None,
+        size: None,
     });
     let otf_only = font_spec(vec![
         Value::keyword("otf"),
@@ -4720,6 +4729,7 @@ fn named_entity(family: &str, weight: FontWeight, size: i64) -> Value {
         width: Some(FontWidth::Normal),
         spacing: None,
         postscript_name: None,
+        size: None,
     });
     font_put_entity_field(entity, "size", Value::fixnum(size));
     entity
@@ -4934,6 +4944,7 @@ impl DisplayHost for RecordingFaceQueryHost {
             width: request.width.or(Some(FontWidth::Normal)),
             spacing: None,
             postscript_name: None,
+            size: None,
         }))
     }
 }
@@ -5661,7 +5672,12 @@ fn opened_font_objects_expose_backend_driver_type_without_altering_xlfd() {
             glyph_code: Some(65),
         };
         let from_match = opened_font_from_resolved_match(&face, &matched);
-        let from_open = font_object_from_opened(&opened, 13, Some(100));
+        let from_open = font_object_from_opened(
+            &opened,
+            neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(13),
+            13,
+            Some(100),
+        );
         let from_frame = build_frame_font_object_from_resolution(
             &face,
             &neovm_eval::emacs_core::eval::ResolvedFrameFont {
@@ -5719,6 +5735,7 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
         width: Some(FontWidth::Normal),
         spacing: Some(100),
         postscript_name: Some(LispString::from_utf8("Menlo-Regular")),
+        size: None,
     };
     eval.set_display_host(Box::new(CapturingFindFontDisplayHost {
         last_request: last_request.clone(),
@@ -5775,5 +5792,61 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
         last_request.borrow().as_ref().and_then(|req| req.driver),
         Some(intern("ftcrhb")),
         "find-font must forward interned string :type symbol"
+    );
+}
+
+/// GNU w32font renders a size of zero or less at GDI's own height but keeps
+/// the request as `font->pixel_size` (`src/w32font.c:1072-1142`):
+/// `query-font` and the object name report it (`font_unparse_xlfd` writes
+/// `*`), while glyph measurement keeps the strike that was rendered.
+#[test]
+fn an_object_whose_driver_reports_the_request_keeps_its_rendered_strike() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let metrics = FontPxProbeResult {
+        pixel_size: 16,
+        height: 19,
+        ascent: 15,
+        descent: 4,
+        max_width: 9,
+        space_width: 9,
+        average_width: 9,
+    };
+    let opened = neovm_eval::emacs_core::eval::test_resolved_opened_font(
+        "Consolas",
+        None,
+        None,
+        FontWeight::NORMAL,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        Some("Consolas"),
+        metrics,
+        None,
+    );
+    let requested = neovm_eval::emacs_core::eval::NonPositivePixelSize::ZERO;
+    let object = font_object_from_opened(
+        &opened,
+        neovm_eval::emacs_core::eval::DriverPixelSize::AsRequested(requested),
+        0,
+        Some(100),
+    );
+    let data = object.as_font_data().expect("opened font object");
+    assert_eq!(data.metrics.pixel_size, 0, "query-font reports the request");
+    assert_eq!(
+        data.render_pixel_size.get(),
+        16,
+        "the rendered strike stays"
+    );
+    assert_eq!(
+        font_get(vec![object, Value::keyword("size")]).unwrap(),
+        Value::fixnum(0)
+    );
+    let query = query_font(&mut eval, vec![object]).expect("query-font");
+    let query = query.as_vector_data().expect("query-font vector").clone();
+    assert_eq!(query[2], Value::fixnum(0));
+    let name = query[0].as_utf8_str().expect("object name").to_owned();
+    assert!(
+        name.contains("-normal-*-*-*-"),
+        "the XLFD pixel and point fields are `*`: {name}"
     );
 }

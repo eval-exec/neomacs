@@ -2746,6 +2746,7 @@ fn native_font_object_traces_properties_and_capability() {
     let capability_ptr = capability.as_string_ptr().unwrap() as *const u8;
     let font = heap.alloc_font(FontObjectData {
         fields: vec![property].into(),
+        render_pixel_size: std::num::NonZeroU32::MIN,
         metrics: FontObjectMetrics {
             pixel_size: 16,
             height: 19,

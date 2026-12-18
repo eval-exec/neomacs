@@ -81,6 +81,7 @@ fn gdi_cell_height_excludes_external_leading() {
         ascent: 20,
         descent: 6,
         external_leading: 11,
+        internal_leading: 4,
         ave_char_width: 8,
         max_char_width: 14,
     };
@@ -1068,4 +1069,133 @@ fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
 
     backend.advance_catalog_generation();
     assert!(backend.opened_font_has_char(&matched, 'A'));
+}
+
+#[test]
+fn generic_retry_opens_the_first_usable_size_inside_gnu_window() {
+    use super::{DriverChosenOpen, NonPositivePixelSize};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    let size = |pixels| NonPositivePixelSize::new(pixels).expect("non-positive size");
+    // GNU `font_open_entity` tries the request through the request plus 16,
+    // so 1px stays reachable down to -15 and not below.
+    for requested in [0, -1, -15] {
+        let opened = DriverChosenOpen::retry_to_first_usable(size(requested));
+        assert_eq!(opened, DriverChosenOpen::FirstUsable(NonZeroU32::MIN));
+        assert_eq!(opened.render_px(), Some(NonZeroU32::MIN));
+        assert_eq!(
+            opened.reported(),
+            Some(DriverPixelSize::Opened(NonZeroU32::MIN))
+        );
+    }
+    let unopenable = DriverChosenOpen::retry_to_first_usable(size(-16));
+    assert_eq!(unopenable, DriverChosenOpen::Unopenable);
+    assert_eq!(unopenable.render_px(), None);
+    assert_eq!(unopenable.reported(), None);
+}
+
+#[test]
+fn a_driver_that_reports_the_request_renders_its_own_size() {
+    use super::{DriverChosenOpen, NonPositivePixelSize};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    let requested = NonPositivePixelSize::ZERO;
+    let render = NonZeroU32::new(16).unwrap();
+    let opened = DriverChosenOpen::ReportsRequest { render, requested };
+    assert_eq!(opened.render_px(), Some(render));
+    assert_eq!(
+        opened.reported(),
+        Some(DriverPixelSize::AsRequested(requested))
+    );
+    assert_eq!(DriverPixelSize::AsRequested(requested).lisp_value(), 0);
+    assert_eq!(DriverPixelSize::AsRequested(requested).xlfd_pixels(), None);
+}
+
+#[test]
+fn non_positive_pixel_size_admits_only_sizes_up_to_zero() {
+    use super::NonPositivePixelSize;
+    assert_eq!(NonPositivePixelSize::new(1), None);
+    assert_eq!(
+        NonPositivePixelSize::new(0),
+        Some(NonPositivePixelSize::ZERO)
+    );
+    assert_eq!(
+        NonPositivePixelSize::new(-5).map(NonPositivePixelSize::get),
+        Some(-5)
+    );
+    // GNU narrows the operand to C `int`.
+    assert_eq!(
+        NonPositivePixelSize::new(i64::MIN).map(NonPositivePixelSize::get),
+        Some(i32::MIN)
+    );
+}
+
+/// GNU `macfont_open` hands a size of zero or less to CoreText, which opens
+/// its default size; the attested macos-ns oracle shows Menlo at 12 for 0,
+/// -1, -5, -15 and -16 (GH #981).
+#[cfg(target_os = "macos")]
+#[test]
+fn coretext_opens_its_own_default_for_sizes_up_to_zero() {
+    use super::{
+        DriverChosenOpen, FontCandidateQuery, FontCandidateScope, FontFamilyName,
+        NonPositivePixelSize, RequiredFontCoverage, TextDirection,
+    };
+    let backend = super::default_font_backend();
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(FontFamilyName::new("Menlo").unwrap()),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    let candidate = backend
+        .list_candidates(&query)
+        .into_iter()
+        .next()
+        .expect("every macOS install ships Menlo");
+    let matched = backend
+        .finalize_match(candidate.matched)
+        .expect("finalize Menlo");
+    for requested in [0, -1, -16] {
+        let opened =
+            backend.open_driver_chosen(&matched, NonPositivePixelSize::new(requested).unwrap());
+        assert_eq!(
+            opened,
+            DriverChosenOpen::NativeSize(std::num::NonZeroU32::new(12).unwrap()),
+            "CoreText at requested size {requested}"
+        );
+    }
+}
+
+#[test]
+fn gdi_height_follows_w32font_sign_of_the_requested_size() {
+    use super::{GdiLfHeight, GdiPixelSize, GdiTextMetric, NonPositivePixelSize};
+    // `logfont.lfHeight = -size` (`src/w32font.c:1075`).
+    assert_eq!(
+        GdiLfHeight::CharacterEm(GdiPixelSize::from_pixel_size(16.0)).lf_height(),
+        -16
+    );
+    assert_eq!(
+        GdiLfHeight::for_driver_chosen(NonPositivePixelSize::ZERO),
+        GdiLfHeight::MapperDefault
+    );
+    assert_eq!(GdiLfHeight::MapperDefault.lf_height(), 0);
+    let cell = GdiLfHeight::for_driver_chosen(NonPositivePixelSize::new(-19).unwrap());
+    assert_eq!(cell.lf_height(), 19);
+    let widest = GdiLfHeight::for_driver_chosen(NonPositivePixelSize::new(i64::MIN).unwrap());
+    assert_eq!(widest.lf_height(), i32::MAX);
+    // Consolas at 16px: tmHeight 19 = ascent 15 + descent 4, internal 3.
+    let metric = GdiTextMetric {
+        ascent: 15,
+        descent: 4,
+        external_leading: 0,
+        internal_leading: 3,
+        ave_char_width: 9,
+        max_char_width: 9,
+    };
+    assert_eq!(metric.character_em(), std::num::NonZeroU32::new(16));
 }

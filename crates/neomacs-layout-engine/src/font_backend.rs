@@ -10,9 +10,9 @@ use neomacs_display_protocol::font::{
     ResolvedFontIdentity,
 };
 use neomacs_display_protocol::geometry::DeviceScale;
+use neovm_core::emacs_core::display_host::{DriverPixelSize, NonPositivePixelSize};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::fmt::{Display, Formatter};
-#[cfg(any(windows, test))]
 use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
@@ -154,6 +154,41 @@ impl GdiPixelSize {
     /// GNU `w32font_open_internal` sets `logfont.lfHeight = -size` (`src/w32font.c:1075`).
     pub(crate) const fn negated_lf_height(self) -> i32 {
         -(self.0.get() as i32)
+    }
+}
+
+/// GNU `w32font_open_internal`'s `logfont.lfHeight = -size`
+/// (`src/w32font.c:1072-1075`), by the sign of the entity's pixel size.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiLfHeight {
+    /// A positive size: negative `lfHeight`, the character em.
+    CharacterEm(GdiPixelSize),
+    /// Size 0: `lfHeight` 0, which lets GDI's font mapper pick its default
+    /// height.
+    MapperDefault,
+    /// A negative size: positive `lfHeight`, the character-cell height.
+    CellHeight(NonZeroU32),
+}
+
+#[cfg(any(windows, test))]
+impl GdiLfHeight {
+    /// The LOGFONT height w32font asks for when GNU hands it `requested`.
+    pub(crate) fn for_driver_chosen(requested: NonPositivePixelSize) -> Self {
+        match NonZeroU32::new(requested.get().unsigned_abs()) {
+            Some(cell) => Self::CellHeight(cell),
+            None => Self::MapperDefault,
+        }
+    }
+
+    pub(crate) fn lf_height(self) -> i32 {
+        match self {
+            Self::CharacterEm(size) => size.negated_lf_height(),
+            Self::MapperDefault => 0,
+            // `unsigned_abs` of an `i32` fits back into `i32` except for
+            // `i32::MIN`, whose magnitude saturates.
+            Self::CellHeight(cell) => i32::try_from(cell.get()).unwrap_or(i32::MAX),
+        }
     }
 }
 
@@ -338,6 +373,8 @@ pub(crate) struct GdiTextMetric {
     /// `tmExternalLeading`. The cell height does not include this.
     #[cfg_attr(not(test), allow(dead_code))]
     pub external_leading: i32,
+    /// `tmInternalLeading`: the part of `tmHeight` above the character em.
+    pub internal_leading: i32,
     pub ave_char_width: i32,
     pub max_char_width: i32,
 }
@@ -348,6 +385,13 @@ impl GdiTextMetric {
     /// `height = ascent + descent` (the `tmHeight + tmExternalLeading`
     /// assignment is commented out), `max_width = tmMaxCharWidth`, and
     /// `space_width = average_width = tmAveCharWidth`.
+    /// The character em GDI realized: `tmHeight - tmInternalLeading`,
+    /// where `tmHeight = tmAscent + tmDescent`.
+    pub(crate) fn character_em(self) -> Option<NonZeroU32> {
+        let em = self.ascent + self.descent - self.internal_leading;
+        u32::try_from(em).ok().and_then(NonZeroU32::new)
+    }
+
     pub(crate) fn cell(self, pixel_size: u32) -> crate::font::probe::FontPxMetrics {
         let pixel_size = pixel_size.max(1);
         crate::font::probe::FontPxMetrics {
@@ -912,6 +956,94 @@ pub enum CharlessDiscovery {
     Full,
 }
 
+/// GNU `font_open_entity` retries a font with zero metrics at the next
+/// pixel size, giving up once it passes the request plus 15
+/// (`src/font.c:2968-2979`).
+const GNU_FONT_OPEN_RETRY_SPAN: i32 = 15;
+
+/// What a native driver opens when GNU hands it a pixel size of zero or less.
+///
+/// GNU passes such a size to `driver->open_font` unchanged and keeps the
+/// driver's own `font->pixel_size` (`src/font.c:2935-2985`), so the drivers
+/// disagree: CoreText opens its default size, the Cairo driver yields an
+/// unusable font that `font_open_entity` grows to the first usable size, and
+/// w32font renders at GDI's height for `lfHeight = -size` while reporting the
+/// request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+pub enum DriverChosenOpen {
+    /// The driver opened a size of its own and reports it (`macfont_open`).
+    NativeSize(NonZeroU32),
+    /// `font_open_entity`'s retry loop reached this first usable size.
+    FirstUsable(NonZeroU32),
+    /// The driver rendered `render` but reports the request
+    /// (`w32font_open_internal`).
+    ReportsRequest {
+        render: NonZeroU32,
+        requested: NonPositivePixelSize,
+    },
+    /// No size inside GNU's retry window opens; the open returns nil.
+    Unopenable,
+}
+
+impl DriverChosenOpen {
+    /// GNU's generic path for a driver whose fonts at sizes of zero or less
+    /// have no metrics (`ftcrfont_open`, `src/ftcrfont.c:150-152`): the retry
+    /// loop tries the request through the request plus 16 and opens 1px, the
+    /// first usable outline size, if the window reaches it.
+    pub fn retry_to_first_usable(requested: NonPositivePixelSize) -> Self {
+        if requested.get() >= -GNU_FONT_OPEN_RETRY_SPAN {
+            Self::FirstUsable(NonZeroU32::MIN)
+        } else {
+            Self::Unopenable
+        }
+    }
+
+    /// The size to rasterize and measure, or `None` when nothing opens.
+    pub fn render_px(self) -> Option<NonZeroU32> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(size),
+            Self::ReportsRequest { render, .. } => Some(render),
+            Self::Unopenable => None,
+        }
+    }
+
+    /// GNU `font->pixel_size` for the opened font.
+    pub fn reported(self) -> Option<DriverPixelSize> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(DriverPixelSize::Opened(size)),
+            Self::ReportsRequest { requested, .. } => Some(DriverPixelSize::AsRequested(requested)),
+            Self::Unopenable => None,
+        }
+    }
+}
+
+/// The strike a Lisp font query opens, and the pixel size its driver
+/// reports for it (GNU `font->pixel_size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryOpening {
+    pub render: NonZeroU32,
+    pub reported: DriverPixelSize,
+}
+
+impl QueryOpening {
+    /// An exact size opens and reports itself.
+    pub const fn exact(pixels: NonZeroU32) -> Self {
+        Self {
+            render: pixels,
+            reported: DriverPixelSize::Opened(pixels),
+        }
+    }
+
+    /// What a driver opened for a size of zero or less; `None` when nothing
+    /// opens.
+    pub fn driver_chosen(opened: DriverChosenOpen) -> Option<Self> {
+        Some(Self {
+            render: opened.render_px()?,
+            reported: opened.reported()?,
+        })
+    }
+}
+
 /// A driver-selected entity must not pass through the list operation's
 /// style filters again. Backends using shared selection provide candidates
 /// instead, preserving their platform-specific enumeration policy.
@@ -977,6 +1109,20 @@ pub trait FontBackend: Send {
 
     fn match_font_spec(&self, query: &FontCandidateQuery) -> FontDriverMatch {
         FontDriverMatch::Enumerated(self.list_candidates(query))
+    }
+
+    /// Open `matched` at a pixel size of zero or less, as GNU's driver
+    /// `open_font` does when `font_open_entity` passes one on.
+    ///
+    /// The default is GNU's generic path for a driver that, like the Cairo
+    /// driver, yields an unusable font at such a size. Drivers that open a
+    /// usable font of their own choosing (CoreText, w32font) override it.
+    fn open_driver_chosen(
+        &self,
+        _matched: &PlatformFontMatch,
+        requested: NonPositivePixelSize,
+    ) -> DriverChosenOpen {
+        DriverChosenOpen::retry_to_first_usable(requested)
     }
 
     /// Native platform implementation represented by this adapter.

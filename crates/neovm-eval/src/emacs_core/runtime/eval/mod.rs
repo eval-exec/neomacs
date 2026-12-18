@@ -23,8 +23,8 @@ pub use self::protocol::{
     OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
-    FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,
-    TerminalFloatPlacement, TerminalGridSize, TerminalId,
+    DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
+    TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
 use super::advice::VariableWatcherList;
 use super::autoload::AutoloadManager;
@@ -2915,7 +2915,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }
 
@@ -3117,6 +3116,25 @@ impl ResolvedFrameFont {
     }
 }
 
+/// GNU `FONT_SIZE_INDEX` of a font entity a driver lists: 0 for a scalable
+/// face, the strike's pixel size for a fixed one (`src/ftfont.c:269-274`,
+/// `src/w32font.c:1268-1272`, `src/macfont.m:933-937`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityPixelSize {
+    Scalable,
+    Fixed(std::num::NonZeroU32),
+}
+
+impl EntityPixelSize {
+    /// The entity's Lisp-visible `:size`.
+    pub fn lisp_value(self) -> i64 {
+        match self {
+            Self::Scalable => 0,
+            Self::Fixed(pixels) => i64::from(pixels.get()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
@@ -3132,6 +3150,9 @@ pub struct ResolvedFontSpecMatch {
     pub width: Option<FontWidth>,
     pub spacing: Option<i32>,
     pub postscript_name: Option<neovm_value::heap_types::LispString>,
+    /// `None` while discovery has not classified the face as scalable or
+    /// fixed; the entity then carries no `:size`.
+    pub size: Option<EntityPixelSize>,
 }
 
 /// Metrics of a font file probed at an exact pixel size, following GNU
@@ -3172,7 +3193,10 @@ pub struct FontEntityMetricsRequest {
 /// Complete native answer for `font-info` on a font entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontEntityMetrics {
+    /// The strike the host opened and measured.
     pub metrics: FontPxProbeResult,
+    /// GNU `font->pixel_size`, which `font-info` reports and names.
+    pub driver_pixel_size: DriverPixelSize,
     pub file: Option<neovm_value::heap_types::LispString>,
     pub capability: Option<FontOtfCapability>,
 }
@@ -3199,6 +3223,9 @@ pub struct FontOpenEntityRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenedFontEntity {
     pub font: ResolvedOpenedFont,
+    /// GNU `font->pixel_size`, which `query-font` and the object's name
+    /// report; `font` holds the strike the host actually opened.
+    pub driver_pixel_size: DriverPixelSize,
     pub reported_size: i64,
     pub spacing: Option<i32>,
 }
