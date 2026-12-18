@@ -3633,6 +3633,48 @@ fn a_default_face_font_clears_the_frame_parameter_font_request() {
     );
 }
 
+/// `set_font_frame_param` does nothing while the default face names no
+/// font (`src/xfaces.c:3961-3965`), so the user's request survives.
+#[test]
+fn a_default_face_without_a_font_keeps_the_frame_parameter_font_request() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_display_host(Box::new(opened_noto_host()));
+    let fid = gui_frame_for_font_change(&mut ev);
+    ev.eval_str("(fset 'frame-windows-min-size (lambda (&rest _) 1))")
+        .expect("stub the absent window-minimum subr");
+    let out = ev.eval_str_each(
+        r#"(modify-frame-parameters (selected-frame) '((font . "Noto Sans Mono-16")))"#,
+    );
+    assert!(out[0].is_ok(), "font update failed: {:?}", out[0]);
+    let vector = crate::emacs_core::xfaces::lookup_frame_lisp_face_vector(&ev, fid, "default")
+        .expect("frame default face");
+    crate::emacs_core::xfaces::set_lisp_face_vector_attr(
+        vector,
+        crate::face::LFaceAttr::Font,
+        crate::emacs_core::xfaces::unspecified_face_symbol(),
+    );
+
+    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+        &mut ev,
+        vec![
+            Value::symbol("default"),
+            Value::keyword("family"),
+            Value::string("Other Family"),
+            Value::make_frame(fid.0),
+        ],
+    )
+    .expect("set the default face family");
+
+    assert_eq!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame")
+            .parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+    );
+}
+
 #[test]
 fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() {
     // GNU `realize_default_face` passes `f->default_face_done_p` as

@@ -1390,16 +1390,43 @@ impl FrameFontOrigin {
     }
 }
 
+/// Whether the default face named a font (`LFACE_FONT`) when its font
+/// attributes changed.  GNU `set_font_frame_param` acts only on a specified
+/// one ("This can happen during frame creation", `src/xfaces.c:3961-3965`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DefaultFaceFont {
+    Specified,
+    Unspecified,
+}
+
+impl DefaultFaceFont {
+    fn of_lisp_face_vector(vector: Value) -> Self {
+        match super::xfaces::lisp_face_vector_attr(vector, LFaceAttr::Font) {
+            Some(font) if font != super::xfaces::unspecified_face_symbol() => Self::Specified,
+            Some(_) | None => Self::Unspecified,
+        }
+    }
+}
+
 /// GNU `set_font_frame_param`'s tail once the default face's font opened:
-/// install it on the frame and forget any frame-parameter request.
+/// install it on the frame and, when the face named a font, forget any
+/// frame-parameter request.  `gui_set_frame_parameters_1` processes `font`
+/// before `font-parameter` (`src/frame.c:5144-5160`), so the font handler
+/// runs while the old request is still recorded.
 pub(crate) fn install_default_face_frame_font(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     resolution: &LiveFrameFontResolution,
+    face_font: DefaultFaceFont,
 ) -> Result<(), Flow> {
     sync_live_frame_font_state(eval, frame_id, resolution)?;
-    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-        FrameFontOrigin::DefaultFace.record(frame);
+    match face_font {
+        DefaultFaceFont::Specified => {
+            if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                FrameFontOrigin::DefaultFace.record(frame);
+            }
+        }
+        DefaultFaceFont::Unspecified => {}
     }
     Ok(())
 }
@@ -1433,6 +1460,7 @@ pub(crate) fn sync_live_default_face_font_state(
         return Ok(());
     };
     let requested_face = runtime_face_from_lisp_face_vector("default", vector);
+    let face_font = DefaultFaceFont::of_lisp_face_vector(vector);
     let realized = frame_font_for_request(
         eval,
         frame_id,
@@ -1450,7 +1478,7 @@ pub(crate) fn sync_live_default_face_font_state(
     let font_value = build_frame_font_object_from_resolution(&requested_face, &realized, None);
     let resolution = LiveFrameFontResolution { font_value };
 
-    install_default_face_frame_font(eval, frame_id, &resolution)?;
+    install_default_face_frame_font(eval, frame_id, &resolution, face_font)?;
     // GNU `set_font_frame_param` -> `gui_set_font` -> `recompute_basic_faces`
     // -> `realize_default_face` calls `set_lface_from_font (f, lface,
     // FRAME_FONT, false)`, which always writes `LFACE_FONT_INDEX` ("The

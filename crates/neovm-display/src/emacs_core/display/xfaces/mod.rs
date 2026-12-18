@@ -4678,7 +4678,13 @@ pub fn builtin_internal_set_lisp_face_attribute(
                     if face_name == "default"
                         && let FontFaceRealizationTarget::LiveFrame(frame_id) = target
                     {
-                        super::font::install_default_face_frame_font(eval, frame_id, &resolution)?;
+                        // The `:font` value being set is the face's font.
+                        super::font::install_default_face_frame_font(
+                            eval,
+                            frame_id,
+                            &resolution,
+                            super::font::DefaultFaceFont::Specified,
+                        )?;
                     }
                 }
             } else if face_name == "default"
