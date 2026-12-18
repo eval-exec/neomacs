@@ -37,9 +37,15 @@ pub(super) struct PinchOutput {
     pub angle: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DevicePinchState {
+    scale: f64,
+    start_delivered: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PinchInput {
-    scales: HashMap<Option<DeviceId>, f64>,
+    scales: HashMap<Option<DeviceId>, DevicePinchState>,
 }
 
 impl PinchInput {
@@ -50,13 +56,22 @@ impl PinchInput {
         phase: TouchPhase,
     ) -> Option<PinchOutput> {
         if !delta.is_finite() {
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.scales.remove(&device);
+            }
             tracing::debug!(?device, delta, ?phase, "dropping non-finite pinch delta");
             return None;
         }
         match phase {
             TouchPhase::Started => {
                 let scale = accumulate_scale(1.0, delta);
-                self.scales.insert(device, scale);
+                self.scales.insert(
+                    device,
+                    DevicePinchState {
+                        scale,
+                        start_delivered: true,
+                    },
+                );
                 Some(PinchOutput {
                     dx: 0.0,
                     dy: 0.0,
@@ -66,10 +81,21 @@ impl PinchInput {
             }
             TouchPhase::Moved => match self.scales.get(&device).copied() {
                 Some(prev) => {
-                    let scale = accumulate_scale(prev, delta);
-                    self.scales.insert(device, scale);
+                    let scale = accumulate_scale(prev.scale, delta);
+                    let dx = if prev.start_delivered {
+                        CONTINUATION_DX
+                    } else {
+                        0.0
+                    };
+                    self.scales.insert(
+                        device,
+                        DevicePinchState {
+                            scale,
+                            start_delivered: true,
+                        },
+                    );
                     Some(PinchOutput {
-                        dx: CONTINUATION_DX,
+                        dx,
                         dy: 0.0,
                         scale,
                         angle: 0.0,
@@ -77,7 +103,13 @@ impl PinchInput {
                 }
                 None => {
                     let scale = accumulate_scale(1.0, delta);
-                    self.scales.insert(device, scale);
+                    self.scales.insert(
+                        device,
+                        DevicePinchState {
+                            scale,
+                            start_delivered: true,
+                        },
+                    );
                     Some(PinchOutput {
                         dx: 0.0,
                         dy: 0.0,
@@ -88,9 +120,14 @@ impl PinchInput {
             },
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let prev = self.scales.remove(&device)?;
-                let scale = accumulate_scale(prev, delta);
+                let scale = accumulate_scale(prev.scale, delta);
+                let dx = if prev.start_delivered {
+                    CONTINUATION_DX
+                } else {
+                    0.0
+                };
                 Some(PinchOutput {
-                    dx: CONTINUATION_DX,
+                    dx,
                     dy: 0.0,
                     scale,
                     angle: 0.0,
@@ -99,6 +136,16 @@ impl PinchInput {
         }
     }
 
+    /// Record that a gesture-start (`dx == 0.0`) output was not delivered to
+    /// Lisp (for example due to a transient target lookup failure), so the next
+    /// delivered sample still emits `dx = 0.0` while preserving accumulated scale.
+    pub(super) fn mark_start_undelivered(&mut self, device: Option<DeviceId>) {
+        if let Some(state) = self.scales.get_mut(&device) {
+            state.start_delivered = false;
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn reset_device(&mut self, device: Option<DeviceId>) {
         self.scales.remove(&device);
     }

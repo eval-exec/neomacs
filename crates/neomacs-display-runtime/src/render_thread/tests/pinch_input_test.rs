@@ -204,3 +204,62 @@ fn extreme_finite_deltas_clamp_without_overflow_lockup() {
         .expect("gesture continues accumulating normally");
     assert!((resumed.scale - (MIN_PINCH_SCALE + 0.5)).abs() < 1e-12);
 }
+
+#[test]
+fn non_finite_terminal_phase_clears_device_state() {
+    let mut pinch = PinchInput::default();
+    let dev = Some(DeviceId::from_raw(7));
+
+    let start = pinch
+        .convert(dev, 0.35, TouchPhase::Started)
+        .expect("started");
+    assert!((start.scale - 1.35).abs() < 1e-12);
+
+    // Non-finite Ended drops output AND clears device state.
+    assert_eq!(pinch.convert(dev, f64::NAN, TouchPhase::Ended), None);
+    let next = pinch
+        .convert(dev, 0.10, TouchPhase::Moved)
+        .expect("moved after non-finite Ended starts fresh");
+    assert_eq!(next.dx, 0.0);
+    assert!((next.scale - 1.10).abs() < 1e-12);
+
+    // Non-finite Cancelled also clears device state.
+    assert_eq!(
+        pinch.convert(dev, f64::INFINITY, TouchPhase::Cancelled),
+        None
+    );
+    let after_cancel = pinch
+        .convert(dev, 0.05, TouchPhase::Moved)
+        .expect("moved after non-finite Cancelled starts fresh");
+    assert_eq!(after_cancel.dx, 0.0);
+    assert!((after_cancel.scale - 1.05).abs() < 1e-12);
+}
+
+#[test]
+fn undelivered_start_preserves_accumulated_scale_and_start_marker() {
+    let mut pinch = PinchInput::default();
+    let dev = Some(DeviceId::from_raw(9));
+
+    let start = pinch
+        .convert(dev, 0.10, TouchPhase::Started)
+        .expect("started");
+    assert_eq!(start.dx, 0.0);
+    assert!((start.scale - 1.10).abs() < 1e-12);
+
+    // Simulate transient target lookup failure on Started.
+    pinch.mark_start_undelivered(dev);
+
+    // Next Moved accumulates delta AND still emits dx = 0.0 start marker.
+    let first_delivered = pinch
+        .convert(dev, 0.25, TouchPhase::Moved)
+        .expect("first delivered moved");
+    assert_eq!(first_delivered.dx, 0.0);
+    assert!((first_delivered.scale - 1.35).abs() < 1e-12);
+
+    // Subsequent Moved continues normally with CONTINUATION_DX.
+    let second = pinch
+        .convert(dev, 0.05, TouchPhase::Moved)
+        .expect("second moved");
+    assert_eq!(second.dx, CONTINUATION_DX);
+    assert!((second.scale - 1.40).abs() < 1e-12);
+}

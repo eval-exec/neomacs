@@ -1778,6 +1778,16 @@ impl RenderApp {
                 y: ev_y,
                 target_frame_id: target_fid,
             };
+            // Update per-device pinch accumulation before target lookup so a
+            // transient target failure never drops a finite delta or leaves
+            // terminal/started gesture state out of sync.
+            let Some(pinch) = window_state
+                .render
+                .pinch_input
+                .convert(device, delta, phase)
+            else {
+                return;
+            };
             let target = match Self::positioned_pointer_target(
                 &window_state.render,
                 pointer_owner,
@@ -1785,8 +1795,11 @@ impl RenderApp {
             ) {
                 Ok(target) => target,
                 Err(error) => {
-                    if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                        window_state.render.pinch_input.reset_device(device);
+                    if pinch.dx == 0.0 {
+                        window_state
+                            .render
+                            .pinch_input
+                            .mark_start_undelivered(device);
                     }
                     tracing::error!(
                         ?error,
@@ -1798,28 +1811,22 @@ impl RenderApp {
                     return;
                 }
             };
-            if let Some(pinch) = window_state
-                .render
-                .pinch_input
-                .convert(device, delta, phase)
-            {
-                let action = PointerAction::Pinch {
-                    dx: pinch.dx,
-                    dy: pinch.dy,
-                    scale: pinch.scale,
-                    angle: pinch.angle,
-                    modifiers: self.modifiers,
-                };
-                let input = InputEvent::PositionedPointer(PositionedPointerInput {
-                    position,
-                    target,
-                    action,
-                });
-                if phase == TouchPhase::Moved && pinch.dx != 0.0 {
-                    self.comms.send_lossy_input(input);
-                } else {
-                    self.comms.send_input(input);
-                }
+            let action = PointerAction::Pinch {
+                dx: pinch.dx,
+                dy: pinch.dy,
+                scale: pinch.scale,
+                angle: pinch.angle,
+                modifiers: self.modifiers,
+            };
+            let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                position,
+                target,
+                action,
+            });
+            if phase == TouchPhase::Moved && pinch.dx != 0.0 {
+                self.comms.send_lossy_input(input);
+            } else {
+                self.comms.send_input(input);
             }
             self.record_idle_dim_activity(window_id);
         }
