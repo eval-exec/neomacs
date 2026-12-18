@@ -1811,7 +1811,7 @@ fn color_variation_settings_prefer_resolved_coordinates() {
 }
 
 #[test]
-fn outline_variation_coords_ignore_reverse_map_for_shaped_fallback() {
+fn outline_variation_coords_route_pinned_primary_and_isolate_shaped_fallback() {
     use neomacs_display_protocol::font::{
         FontBackendKind, FontSlantKind, FontVariationCoord, FontVariationSet,
     };
@@ -1819,22 +1819,39 @@ fn outline_variation_coords_ignore_reverse_map_for_shaped_fallback() {
     let Some(mut atlas) = try_test_atlas() else {
         return;
     };
-    let wdth = FontVariationCoord::try_new(u32::from_be_bytes(*b"wdth"), 75.0).unwrap();
-    let condensed = FontVariationSet::new(vec![wdth]);
-    let resolved_id = ResolvedFontId(9001);
-    let identity = ResolvedFontIdentity::from_native_with_variations(
-        FontBackendKind::DirectWrite,
-        "directWrite:test:condensed-fixture".to_owned(),
-        0,
-        Some("Fixture".to_owned()),
-        vec![wdth],
-    );
-    let font = ResolvedFont {
-        id: resolved_id,
-        identity,
+    // Pick any real installed font file from fontdb so `pin_outline_as_family`
+    // succeeds cleanly without network access on Linux, macOS, and Windows.
+    let mut probe_db = fontdb::Database::new();
+    probe_db.load_system_fonts();
+    let (file_path, face_index) = probe_db
+        .faces()
+        .find_map(|info| match &info.source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                Some((path.to_string_lossy().into_owned(), info.index))
+            }
+            fontdb::Source::Binary(_) => None,
+        })
+        .expect("system must provide at least one file-backed font");
+
+    let wdth_75 = FontVariationCoord::try_new(u32::from_be_bytes(*b"wdth"), 75.0).unwrap();
+    let wdth_50 = FontVariationCoord::try_new(u32::from_be_bytes(*b"wdth"), 50.0).unwrap();
+    let primary_coords = FontVariationSet::new(vec![wdth_75]);
+    let other_coords = FontVariationSet::new(vec![wdth_50]);
+
+    let primary_id = ResolvedFontId(9001);
+    let other_id = ResolvedFontId(9002);
+    let make_font = |id: ResolvedFontId, key: &str, coords: Vec<FontVariationCoord>| ResolvedFont {
+        id,
+        identity: ResolvedFontIdentity::from_native_with_variations(
+            FontBackendKind::DirectWrite,
+            key.to_owned(),
+            face_index,
+            Some("Fixture".to_owned()),
+            coords,
+        ),
         replay: FontReplay::Swash {
             asset: FontOutlineAsset::File(
-                FontFileAsset::new("/nonexistent/fixture.ttf".to_owned(), 0).unwrap(),
+                FontFileAsset::new(file_path.clone(), face_index).unwrap(),
             ),
         },
         family: "Fixture".to_owned(),
@@ -1850,19 +1867,57 @@ fn outline_variation_coords_ignore_reverse_map_for_shaped_fallback() {
         glyph_advance: Default::default(),
         spacing: None,
     };
-    let synthetic_db_id = fontdb::ID::dummy();
-    atlas.frame_fonts.insert(resolved_id, font);
+
+    atlas.frame_fonts.insert(
+        primary_id,
+        make_font(primary_id, "directWrite:test:primary", vec![wdth_75]),
+    );
+    atlas.frame_fonts.insert(
+        other_id,
+        make_font(other_id, "directWrite:test:other", vec![wdth_50]),
+    );
+
+    // Simulate an unrelated fallback face previously recorded in the reverse
+    // map with non-default coordinates (`wdth=50`).
+    let unrelated_fallback_db_id = fontdb::ID::dummy();
     atlas
         .resolved_fonts_by_fontdb
-        .insert(synthetic_db_id, resolved_id);
+        .insert(unrelated_fallback_db_id, other_id);
+    assert_eq!(atlas.outline_variation_coords(Some(other_id)), other_coords);
 
+    let mut face = Face::new(FaceId::new(77));
+    face.font_family = std::sync::Arc::from("Fixture");
+    face.font_size = 16.0;
+    face.default_resolved_font_id = Some(primary_id);
+
+    // 1. Shaped text run for ASCII `A` pins the primary font and carries its
+    //    exact `(fontdb_id, primary_id)`. Glyphs shaped from that pinned
+    //    primary receive `Some(primary_id)` and keep `wdth=75`.
+    let shaped = atlas.shaped_attrs_for_text("A", Some(&face));
+    let pinned = shaped
+        .pinned_primary
+        .expect("shaped_attrs_for_text must carry the pinned primary binding");
+    assert_eq!(pinned.resolved_font_id, primary_id);
+    assert_ne!(pinned.fontdb_id, unrelated_fallback_db_id);
+
+    let primary_glyph_resolved = shaped.resolved_font_for_glyph(pinned.fontdb_id);
+    assert_eq!(primary_glyph_resolved, Some(primary_id));
     assert_eq!(
-        atlas.outline_variation_coords(Some(resolved_id)),
-        condensed,
-        "layout-resolved outline glyphs must use their resolved instance coordinates"
+        atlas.outline_variation_coords(primary_glyph_resolved),
+        primary_coords,
+        "glyphs shaped from the pinned primary must retain explicit layout variation coordinates"
     );
+
+    // 2. A glyph that fell back to an unrelated face (even one present in
+    //    `resolved_fonts_by_fontdb` with `wdth=50`) gets `None` and stays on
+    //    default coordinates rather than inheriting another run's binding.
+    let fallback_glyph_resolved = shaped.resolved_font_for_glyph(unrelated_fallback_db_id);
+    assert_eq!(fallback_glyph_resolved, None);
     assert!(
-        atlas.outline_variation_coords(None).as_slice().is_empty(),
-        "shaped fallback glyphs (resolved == None) must not inherit another run's reverse-mapped variation coordinates"
+        atlas
+            .outline_variation_coords(fallback_glyph_resolved)
+            .as_slice()
+            .is_empty(),
+        "unrelated fallback glyphs must not inherit another run's reverse-mapped variation coordinates"
     );
 }

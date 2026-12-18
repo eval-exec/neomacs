@@ -593,6 +593,29 @@ fn hash_foreground(foreground: neomacs_display_protocol::Color) -> u64 {
     hasher.finish()
 }
 
+/// Exact `(fontdb_id, resolved_font_id)` binding pinned for one shaped
+/// `rasterize_text` run. Only glyphs shaped from this exact `fontdb::ID`
+/// inherit the run's explicit layout variation coordinates; unrelated fallback
+/// faces stay on default coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PinnedShapedFont {
+    fontdb_id: fontdb::ID,
+    resolved_font_id: ResolvedFontId,
+}
+
+struct ShapedTextAttrs {
+    attrs: Attrs<'static>,
+    pinned_primary: Option<PinnedShapedFont>,
+}
+
+impl ShapedTextAttrs {
+    fn resolved_font_for_glyph(&self, glyph_font_id: fontdb::ID) -> Option<ResolvedFontId> {
+        self.pinned_primary
+            .filter(|pinned| pinned.fontdb_id == glyph_font_id)
+            .map(|pinned| pinned.resolved_font_id)
+    }
+}
+
 /// One rasterized glyph image, in the atlas's internal convention.
 ///
 /// The Swash-backed sources and the layered-color rasterizer both produce
@@ -1000,8 +1023,12 @@ impl WgpuGlyphAtlas {
         span.record("req_italic", tracing::field::display(req_italic));
         span.record("req_size", tracing::field::display(req_size));
 
-        // Create attributes from face
-        let attrs = self.face_to_attrs_for_text(text, face);
+        // Create attributes from face, carrying the pinned primary's exact
+        // `(fontdb_id, resolved_font_id)` so glyphs shaped from that pinned
+        // primary retain their explicit variation coordinates while unrelated
+        // fallback faces keep default coordinates.
+        let shaped = self.shaped_attrs_for_text(text, face);
+        let attrs = &shaped.attrs;
 
         // Use font_size from face if available, otherwise default
         let font_size = req_size;
@@ -1091,8 +1118,15 @@ impl WgpuGlyphAtlas {
 
                 {
                     total_advance += advance_w;
+                    let resolved_for_glyph = shaped.resolved_font_for_glyph(cache_key.font_id);
                     let (image, has_ink) = match self
-                        .glyph_image(cache_key, face, font_size, enable_subpixel, None)
+                        .glyph_image(
+                            cache_key,
+                            face,
+                            font_size,
+                            enable_subpixel,
+                            resolved_for_glyph,
+                        )
                         .and_then(|image| {
                             let has_ink = image.has_ink()?;
                             Ok((image, has_ink))
@@ -2318,7 +2352,7 @@ impl WgpuGlyphAtlas {
         &mut self,
         asset: &neomacs_display_protocol::font::FontOutlineAsset,
         resolved_font_id: ResolvedFontId,
-    ) -> Option<&'static str> {
+    ) -> Option<(&'static str, PinnedShapedFont)> {
         let pinned = self
             .font_file_cache
             .pin_exact_asset(&mut self.font_system, asset)
@@ -2335,17 +2369,26 @@ impl WgpuGlyphAtlas {
             .or_insert_with(|| asset.clone());
         self.resolved_fonts_by_fontdb
             .insert(fontdb_id, resolved_font_id);
-        Some(pinned.family())
+        Some((
+            pinned.family(),
+            PinnedShapedFont {
+                fontdb_id,
+                resolved_font_id,
+            },
+        ))
     }
 
-    fn exact_attrs_for_resolved_font(&mut self, font: &ResolvedFont) -> Option<Attrs<'static>> {
+    fn exact_shaped_attrs_for_resolved_font(
+        &mut self,
+        font: &ResolvedFont,
+    ) -> Option<ShapedTextAttrs> {
         let FontReplay::Swash { asset } = &font.replay else {
             return None;
         };
         // Every resolved file face is exact, not merely variable fonts: TTC
         // faces and same-family static files are equally capable of being
         // re-selected incorrectly by semantic attributes.
-        let synthetic = self.pin_outline_as_family(asset, font.id)?;
+        let (synthetic, pinned_primary) = self.pin_outline_as_family(asset, font.id)?;
         let mut attrs = Attrs::new()
             .family(Family::Name(synthetic))
             .weight(Weight(font.weight));
@@ -2354,7 +2397,16 @@ impl WgpuGlyphAtlas {
             FontSlantKind::Italic => attrs.style(Style::Italic),
             FontSlantKind::Oblique => attrs.style(Style::Oblique),
         };
-        Some(attrs)
+        Some(ShapedTextAttrs {
+            attrs,
+            pinned_primary: Some(pinned_primary),
+        })
+    }
+
+    #[cfg(test)]
+    fn exact_attrs_for_resolved_font(&mut self, font: &ResolvedFont) -> Option<Attrs<'static>> {
+        self.exact_shaped_attrs_for_resolved_font(font)
+            .map(|shaped| shaped.attrs)
     }
 
     fn record_emergency_font_fallback(&mut self, face: &Face, reason: &'static str) {
@@ -2382,7 +2434,7 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    fn face_to_attrs_for_text(&mut self, text: &str, face: Option<&Face>) -> Attrs<'static> {
+    fn shaped_attrs_for_text(&mut self, text: &str, face: Option<&Face>) -> ShapedTextAttrs {
         let mut attrs = Attrs::new();
 
         if let Some(f) = face {
@@ -2432,8 +2484,8 @@ impl WgpuGlyphAtlas {
                     .and_then(|binding| self.frame_fonts.get(&binding.resolved_font_id))
                     .cloned()
                 {
-                    if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                        return attrs;
+                    if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
+                        return shaped;
                     }
                     effective_family = font.family;
                     effective_weight = font.weight;
@@ -2460,8 +2512,8 @@ impl WgpuGlyphAtlas {
             } else if let Some(font) = resolved.as_ref().cloned() {
                 // Exact face-primary path: no per-char fallback needed and
                 // layout resolved this face's font — replay it verbatim.
-                if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                    return attrs;
+                if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
+                    return shaped;
                 }
                 effective_family = font.family;
                 effective_weight = font.weight;
@@ -2533,7 +2585,10 @@ impl WgpuGlyphAtlas {
             attrs = attrs.family(Family::Monospace);
         }
 
-        attrs
+        ShapedTextAttrs {
+            attrs,
+            pinned_primary: None,
+        }
     }
 
     /// Install the surface's raster policy separately from font metrics.
