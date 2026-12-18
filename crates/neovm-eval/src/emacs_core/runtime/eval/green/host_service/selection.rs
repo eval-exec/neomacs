@@ -1,28 +1,20 @@
-//! Main-owner selection effects.
-//!
-//! This is the hosted service's half of the five selection primitives: main
-//! holds the display host while the requesting owner is parked. It receives
-//! only the typed request (the caller already did arity, conversion and the
-//! Lisp-side result) and only `&mut dyn DisplayHost`: no `Context`, so it
-//! cannot run Lisp, allocate through the evaluator or touch owner-carried
-//! state while main is parked. The host calls are exactly the serial direct
-//! body's (`lisp/native/builtins/stubs.rs`), and a host error becomes the
-//! direct body's `(error MESSAGE)` on the requester.
-
 use crate::emacs_core::eval::protocol::DisplayHost;
 use crate::host_effect::contracts::OwnedNativeData;
 use crate::host_effect::native_outcome::{NativeOutcome, NativeReply};
 use crate::host_effect::selection::{
-    ForeignSelectionEncodingReply, SelectionOwnerReply, SelectionReply, SelectionRequest,
-    SelectionValueReply,
+    SelectionHostReply as SelectionReply, SelectionOwnerReply, SelectionQueryHostReply,
+    SelectionRequest, offer_to_protocol, selection_name_to_protocol, selection_query_to_protocol,
+    value_reply,
 };
-use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionOwner, SelectionValue};
+use neomacs_display_protocol::{
+    SelectionError, SelectionExistence, SelectionOwner, SelectionReply as ProtocolReply,
+};
 
 pub(super) fn perform_selection(
     host: &mut dyn DisplayHost,
     request: SelectionRequest,
 ) -> NativeOutcome {
-    let reply = match request {
+    let reply: Result<SelectionReply, String> = match request {
         SelectionRequest::ClipboardSet(text) => host
             .set_clipboard_text(text.as_deref())
             .map(|()| SelectionReply::Set),
@@ -38,6 +30,44 @@ pub(super) fn perform_selection(
         SelectionRequest::PrimaryOwner => host
             .primary_selection_owner()
             .map(|owner| SelectionReply::Owner(owner_reply(owner))),
+        SelectionRequest::SelectionGet { selection, query } => {
+            (|| -> Result<SelectionReply, SelectionError> {
+                let selection = selection_name_to_protocol(selection)?;
+                let request = selection_query_to_protocol(query)?;
+                host.selection_get(selection, request)
+                    .map(|reply| SelectionReply::Selection(reply_to_contract(reply)))
+            })()
+            .map_err(|err| err.to_string())
+        }
+        SelectionRequest::SelectionSet { selection, offer } => {
+            (|| -> Result<SelectionReply, SelectionError> {
+                let selection = selection_name_to_protocol(selection)?;
+                let offer = offer
+                    .map(offer_to_protocol)
+                    .transpose()?
+                    .map(std::sync::Arc::new);
+                host.selection_set(selection, offer)
+                    .map(|()| SelectionReply::Set)
+            })()
+            .map_err(|err| err.to_string())
+        }
+        SelectionRequest::SelectionExists { selection } => {
+            (|| -> Result<SelectionReply, SelectionError> {
+                let selection = selection_name_to_protocol(selection)?;
+                host.selection_exists(selection).map(|existence| {
+                    SelectionReply::Exists(matches!(existence, SelectionExistence::Present))
+                })
+            })()
+            .map_err(|err| err.to_string())
+        }
+        SelectionRequest::SelectionOwner { selection } => {
+            (|| -> Result<SelectionReply, SelectionError> {
+                let selection = selection_name_to_protocol(selection)?;
+                host.selection_owner(selection)
+                    .map(|owner| SelectionReply::Owner(owner_reply(owner)))
+            })()
+            .map_err(|err| err.to_string())
+        }
     };
     match reply {
         Ok(reply) => NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
@@ -49,16 +79,17 @@ pub(super) fn perform_selection(
     }
 }
 
-fn value_reply(value: SelectionValue) -> SelectionValueReply {
-    match value {
-        SelectionValue::Decoded(text) => SelectionValueReply::Decoded(text),
-        SelectionValue::ForeignBytes { bytes, encoding } => SelectionValueReply::ForeignBytes {
-            bytes,
-            encoding: match encoding {
-                ForeignSelectionEncoding::Utf8 => ForeignSelectionEncodingReply::Utf8,
-                ForeignSelectionEncoding::String => ForeignSelectionEncodingReply::String,
-            },
-        },
+fn reply_to_contract(reply: ProtocolReply) -> SelectionQueryHostReply {
+    match reply {
+        ProtocolReply::Targets(targets) => SelectionQueryHostReply::Targets(
+            targets
+                .into_vec()
+                .into_iter()
+                .map(|target| target.as_str().to_owned())
+                .collect(),
+        ),
+        ProtocolReply::Data(value) => SelectionQueryHostReply::Data(value_reply(value)),
+        ProtocolReply::Absent(_) => SelectionQueryHostReply::Absent,
     }
 }
 

@@ -1,5 +1,14 @@
 use super::*;
-use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionOwner, SelectionValue};
+use crate::host_effect::contracts::{
+    SelectionDataReply, SelectionHostReply, SelectionNameReply, SelectionOfferEntryReply,
+    SelectionOfferReply, SelectionQueryHostReply, SelectionQueryReply,
+    SelectionRequest as HostSelectionRequest,
+};
+use neomacs_display_protocol::{
+    AtomName, ForeignSelectionEncoding, SelectionData, SelectionExistence, SelectionName,
+    SelectionOfferData, SelectionOfferEntry, SelectionOwner, SelectionReply,
+    SelectionRequest as ProtocolSelectionRequest, SelectionTarget, SelectionValue, TargetList,
+};
 use neovm_edit::buffer::{
     BufferManager, CharPos0, CharRange, LispCharPos1, text_props::TextPropertyTable,
 };
@@ -58,20 +67,73 @@ pub fn neomacs_monitor_info_snapshot() -> Vec<NeomacsMonitorInfo> {
     NEOMACS_MONITORS.with(|slot| slot.borrow().clone())
 }
 
-fn set_cached_clipboard_text(text: Option<String>) {
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| *slot.borrow_mut() = text);
+fn set_cached_selection_offer(
+    selection: &SelectionName,
+    offer: Option<std::sync::Arc<SelectionOfferData>>,
+) {
+    let name = selection.symbol_name().to_owned();
+    NEOMACS_SELECTION_OFFERS.with(|slot| {
+        let mut offers = slot.borrow_mut();
+        if let Some(entry) = offers
+            .iter_mut()
+            .find(|(cached_name, _)| *cached_name == name)
+        {
+            entry.1 = offer;
+        } else {
+            // Keep an explicit cleared tombstone so a later owned read does
+            // not resurrect an older Lisp selection entry.
+            offers.push((name, offer));
+        }
+    });
+}
+
+/// `None` when this selection has never been stored in the evaluator cache,
+/// `Some(None)` after an explicit clear, `Some(Some(offer))` for a live
+/// cached offer.
+fn cached_selection_offer_state(
+    selection: &SelectionName,
+) -> Option<Option<std::sync::Arc<SelectionOfferData>>> {
+    let name = selection.symbol_name();
+    NEOMACS_SELECTION_OFFERS.with(|slot| {
+        slot.borrow()
+            .iter()
+            .find(|(cached_name, _)| cached_name == name)
+            .map(|(_, offer)| offer.as_ref().map(std::sync::Arc::clone))
+    })
+}
+
+fn cached_selection_offer(selection: &SelectionName) -> Option<std::sync::Arc<SelectionOfferData>> {
+    cached_selection_offer_state(selection).flatten()
+}
+
+fn set_cached_clipboard_text(text: Option<String>) -> Result<(), Flow> {
+    let offer = match text {
+        Some(text) => Some(std::sync::Arc::new(
+            SelectionOfferData::text(&text).map_err(selection_lisp_error)?,
+        )),
+        None => None,
+    };
+    set_cached_selection_offer(&SelectionName::Clipboard, offer);
+    Ok(())
 }
 
 fn cached_clipboard_text() -> Option<String> {
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| slot.borrow().clone())
+    cached_selection_offer(&SelectionName::Clipboard).and_then(|offer| offer.text_payload())
 }
 
-fn set_cached_primary_selection_text(text: Option<String>) {
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| *slot.borrow_mut() = text);
+fn set_cached_primary_selection_text(text: Option<String>) -> Result<(), Flow> {
+    let offer = match text {
+        Some(text) => Some(std::sync::Arc::new(
+            SelectionOfferData::text(&text).map_err(selection_lisp_error)?,
+        )),
+        None => None,
+    };
+    set_cached_selection_offer(&SelectionName::Primary, offer);
+    Ok(())
 }
 
 fn cached_primary_selection_text() -> Option<String> {
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| slot.borrow().clone())
+    cached_selection_offer(&SelectionName::Primary).and_then(|offer| offer.text_payload())
 }
 
 /// GNU NS reports monitor geometry in points, the unit frame sizes use;
@@ -104,7 +166,7 @@ struct NeomacsGuiFrameGeometry {
 /// Resolve FRAME and read its GUI geometry, or nil for a frame that GNU's X
 /// backend would not describe (no window system, or no selected frame).
 fn neomacs_gui_frame_geometry(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     frame: Option<&Value>,
 ) -> Result<Option<NeomacsGuiFrameGeometry>, Flow> {
     let frame_id = match frame {
@@ -130,12 +192,20 @@ fn neomacs_gui_frame_geometry(
     let Some(frame_id) = frame_id else {
         return Ok(None);
     };
+    if ctx
+        .frame_manager()
+        .get(frame_id)
+        .is_none_or(|frame| frame.effective_window_system().is_none())
+    {
+        return Ok(None);
+    }
+    let native_origin = match FRAME_GEOMETRY_ORIGIN.get() {
+        Some(origin) => origin(ctx, frame_id)?,
+        None => None,
+    };
     let Some(frame) = ctx.frame_manager().get(frame_id) else {
         return Ok(None);
     };
-    if frame.effective_window_system().is_none() {
-        return Ok(None);
-    }
     let tool_bar_position = frame
         .parameters
         .get(&Value::symbol("tool-bar-position"))
@@ -156,11 +226,12 @@ fn neomacs_gui_frame_geometry(
     } else {
         i64::from(frame.reserved_tool_bar_height())
     };
+    let (left, top) = native_origin.unwrap_or((frame.left_pos, frame.top_pos));
     Ok(Some(NeomacsGuiFrameGeometry {
         width: i64::from(frame.width),
         height: i64::from(frame.height),
-        left: frame.left_pos,
-        top: frame.top_pos,
+        left,
+        top,
         native_insets: frame.native_frame_insets,
         menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
@@ -198,7 +269,7 @@ pub fn builtin_neomacs_frame_geometry(
 /// window system has no rectangle to report and answers nil.
 #[doc(hidden)]
 pub fn neomacs_frame_geometry_value(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     frame: Option<&Value>,
 ) -> Result<Value, Flow> {
     let Some(geometry) = neomacs_gui_frame_geometry(ctx, frame)? else {
@@ -284,6 +355,22 @@ pub fn neomacs_frame_geometry_value(
 /// and a setter that returns nil.
 type MouseAbsolutePositionFn = fn(&mut crate::emacs_core::eval::Context, Vec<Value>) -> EvalResult;
 
+/// Display-owned live native root origin of a GUI frame, in device pixels.
+///
+/// Installed by the display layer so `frame-geometry` can report the X
+/// server's current position after an external window manager moves a frame.
+type FrameGeometryOriginFn =
+    fn(&mut crate::emacs_core::eval::Context, FrameId) -> Result<Option<(i64, i64)>, Flow>;
+
+static FRAME_GEOMETRY_ORIGIN: std::sync::OnceLock<FrameGeometryOriginFn> =
+    std::sync::OnceLock::new();
+
+/// Publish the display-owned native frame-origin query.
+#[doc(hidden)]
+pub fn install_frame_geometry_origin(origin: FrameGeometryOriginFn) {
+    let _ = FRAME_GEOMETRY_ORIGIN.set(origin);
+}
+
 struct MouseAbsolutePositionFns {
     read: MouseAbsolutePositionFn,
     write: MouseAbsolutePositionFn,
@@ -328,28 +415,932 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
     Ok(Value::NIL)
 }
 
+fn symbol_value(name: &str) -> Value {
+    match name {
+        "nil" => Value::NIL,
+        "t" => Value::T,
+        other if other.starts_with(':') => Value::from_kw_id(neovm_value::intern::intern(other)),
+        other => Value::from_sym_id(neovm_value::intern::intern(other)),
+    }
+}
+
+fn selection_lisp_error(err: impl std::fmt::Display) -> Flow {
+    signal("error", vec![Value::string(err.to_string())])
+}
+
+fn foreign_unibyte_value(bytes: Vec<u8>, tag: Option<ForeignSelectionEncoding>) -> Value {
+    let len = bytes.len();
+    let raw = Value::heap_string(LispString::from_unibyte(bytes));
+    if let Some(encoding) = tag
+        && len > 0
+    {
+        let mut properties = TextPropertyTable::new();
+        properties.put_property_in_char_range(
+            CharRange::new(CharPos0::new(0), CharPos0::new(len)),
+            Value::symbol("foreign-selection"),
+            Value::symbol(encoding.lisp_symbol_name()),
+        );
+        neovm_value::value::set_string_text_properties_table_for_value(raw, properties);
+    }
+    raw
+}
+
+pub(super) fn selection_data_to_lisp(
+    data: SelectionData,
+    tag: Option<ForeignSelectionEncoding>,
+) -> Value {
+    match data {
+        SelectionData::Bytes(bytes) => foreign_unibyte_value(bytes.as_slice().to_vec(), tag),
+        SelectionData::Atom(atom) => symbol_value(atom.as_str()),
+        SelectionData::Atoms(atoms) => Value::vector(
+            atoms
+                .iter()
+                .map(|atom| symbol_value(atom.as_str()))
+                .collect(),
+        ),
+        SelectionData::Int16(value) => Value::fixnum(i64::from(value)),
+        SelectionData::UInt16(value) => Value::fixnum(i64::from(value)),
+        SelectionData::Int16List(values) => Value::vector(
+            values
+                .iter()
+                .map(|v| Value::fixnum(i64::from(*v)))
+                .collect(),
+        ),
+        SelectionData::UInt16List(values) => Value::vector(
+            values
+                .iter()
+                .map(|v| Value::fixnum(i64::from(*v)))
+                .collect(),
+        ),
+        SelectionData::Int32(value) => Value::fixnum(i64::from(value)),
+        SelectionData::UInt32(value) => Value::fixnum(i64::from(value)),
+        SelectionData::Int32List(values) => Value::vector(
+            values
+                .iter()
+                .map(|v| Value::fixnum(i64::from(*v)))
+                .collect(),
+        ),
+        SelectionData::UInt32List(values) => Value::vector(
+            values
+                .iter()
+                .map(|v| Value::fixnum(i64::from(*v)))
+                .collect(),
+        ),
+        SelectionData::Null => Value::symbol("NULL"),
+    }
+}
+
+fn local_selection_value_for_entry(
+    entry: &SelectionOfferEntry,
+    decoded_text: Option<&str>,
+) -> SelectionValue {
+    if let Some(text) = decoded_text
+        && matches!(entry.data(), SelectionData::Bytes(_))
+        && matches!(
+            entry.advertised().known(),
+            Some(
+                neomacs_display_protocol::KnownTarget::String
+                    | neomacs_display_protocol::KnownTarget::Utf8String
+                    | neomacs_display_protocol::KnownTarget::Text
+                    | neomacs_display_protocol::KnownTarget::CompoundText
+                    | neomacs_display_protocol::KnownTarget::TextPlain
+                    | neomacs_display_protocol::KnownTarget::TextPlainUtf8
+                    | neomacs_display_protocol::KnownTarget::CString
+            )
+        )
+    {
+        return SelectionValue::Decoded(text.to_owned());
+    }
+    SelectionValue::Data(entry.data().clone())
+}
+
 pub(super) fn selection_value_to_lisp(value: SelectionValue) -> Value {
     match value {
         SelectionValue::Decoded(text) => Value::string(text),
-        SelectionValue::ForeignBytes { bytes, encoding } => {
-            let len = bytes.len();
-            let raw = Value::heap_string(LispString::from_unibyte(bytes));
-            if len > 0 {
-                let tag = match encoding {
-                    ForeignSelectionEncoding::Utf8 => "UTF8_STRING",
-                    ForeignSelectionEncoding::String => "STRING",
-                };
-                let mut properties = TextPropertyTable::new();
-                properties.put_property_in_char_range(
-                    CharRange::new(CharPos0::new(0), CharPos0::new(len)),
-                    Value::symbol("foreign-selection"),
-                    Value::symbol(tag),
-                );
-                neovm_value::value::set_string_text_properties_table_for_value(raw, properties);
-            }
-            raw
+        SelectionValue::Data(data) => selection_data_to_lisp(data, None),
+        SelectionValue::Foreign { data, encoding } => selection_data_to_lisp(data, Some(encoding)),
+    }
+}
+
+fn lisp_symbol_name(ctx: &crate::emacs_core::eval::Context, value: &Value) -> Option<&'static str> {
+    if value.is_nil() {
+        Some("nil")
+    } else if value.is_t() {
+        Some("t")
+    } else {
+        value.as_symbol_name(ctx.symbol_mode())
+    }
+}
+
+fn expect_symbol_name(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+    function: &'static str,
+) -> Result<&'static str, Flow> {
+    lisp_symbol_name(ctx, value)
+        .ok_or_else(|| {
+            signal(
+                "wrong-type-argument",
+                vec![Value::symbol("symbolp"), *value],
+            )
+        })
+        .map_err(|flow| {
+            let _ = function;
+            flow
+        })
+}
+
+fn selection_name_from_lisp(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> Result<SelectionName, Flow> {
+    let name = expect_symbol_name(ctx, value, "selection")?;
+    SelectionName::from_symbol_name(name).map_err(selection_lisp_error)
+}
+
+fn selection_query_from_lisp(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> Result<ProtocolSelectionRequest, Flow> {
+    let name = expect_symbol_name(ctx, value, "neomacs-selection-get")?;
+    let target = SelectionTarget::new(name).map_err(selection_lisp_error)?;
+    match target.known() {
+        Some(neomacs_display_protocol::KnownTarget::Targets) => {
+            Ok(ProtocolSelectionRequest::Targets)
+        }
+        Some(neomacs_display_protocol::KnownTarget::Timestamp) => {
+            Ok(ProtocolSelectionRequest::Timestamp)
+        }
+        _ => Ok(ProtocolSelectionRequest::from_target(target)),
+    }
+}
+
+/// GNU `cons_to_signed`/`cons_to_unsigned`: a fixnum or a 16-bit
+/// high/low cons pair `(ash n -16) . (logand n 65535)`.
+fn selection_integer_from_lisp(value: &Value) -> Option<i64> {
+    if let Some(number) = value.as_fixnum() {
+        return Some(number);
+    }
+    if value.is_cons() {
+        let high = value.cons_car().as_fixnum()?;
+        let low = value.cons_cdr().as_fixnum()?;
+        if !(0..=0xffff).contains(&low) {
+            return None;
+        }
+        let combined = (high << 16) | low;
+        if (-32768..=65535).contains(&high) {
+            return Some(combined);
         }
     }
+    None
+}
+
+fn selection_offer_is_proper_list(value: Value) -> bool {
+    let mut slow = value;
+    let mut fast = value;
+    loop {
+        if fast.is_nil() {
+            return true;
+        }
+        if !fast.is_cons() {
+            return true;
+        }
+        let first_step = fast.cons_cdr();
+        if first_step.is_nil() {
+            return true;
+        }
+        if !first_step.is_cons() {
+            return true;
+        }
+        let second_step = first_step.cons_cdr();
+        slow = slow.cons_cdr();
+        if slow.bits() == second_step.bits() {
+            return false;
+        }
+        fast = second_step;
+    }
+}
+
+fn lisp_data_to_selection_data(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> Result<(Option<AtomName>, SelectionData), Flow> {
+    let mode = ctx.symbol_mode();
+    let mut obj = *value;
+    let mut wire_type: Option<AtomName> = None;
+    if obj.is_cons() {
+        let car = obj.cons_car();
+        if let Some(type_name) = lisp_symbol_name(ctx, &car) {
+            wire_type = Some(AtomName::new(type_name.to_owned()).map_err(selection_lisp_error)?);
+            obj = obj.cons_cdr();
+            if obj.is_cons() && obj.cons_cdr().is_nil() {
+                obj = obj.cons_car();
+            }
+        }
+    }
+    if wire_type
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "NULL")
+    {
+        return Ok((wire_type, SelectionData::Null));
+    }
+    let data = match obj.kind() {
+        ValueKind::String => {
+            let string = obj.as_lisp_string().expect("string kind");
+            if string.schars() < string.sbytes() {
+                return Err(selection_lisp_error(
+                    "Non-ASCII string must be encoded in advance",
+                ));
+            }
+            SelectionData::Bytes(neomacs_display_protocol::SelectionBytes::new(
+                string.as_bytes().to_vec(),
+            ))
+        }
+        ValueKind::Nil => SelectionData::Atom(AtomName::new("nil").map_err(selection_lisp_error)?),
+        ValueKind::T => SelectionData::Atom(AtomName::new("t").map_err(selection_lisp_error)?),
+        ValueKind::Symbol(_) => {
+            let name = obj.as_symbol_name(mode).expect("symbol name");
+            if name == "NULL" {
+                SelectionData::Null
+            } else {
+                SelectionData::Atom(AtomName::new(name.to_owned()).map_err(selection_lisp_error)?)
+            }
+        }
+        ValueKind::Fixnum(number) => match i16::try_from(number) {
+            Ok(value) => SelectionData::Int16(value),
+            Err(_) => match i32::try_from(number) {
+                Ok(value) => SelectionData::Int32(value),
+                Err(_) => return Err(selection_lisp_error("Unrecognized selection data")),
+            },
+        },
+        ValueKind::Cons => {
+            let Some(combined) = selection_integer_from_lisp(&obj) else {
+                return Err(selection_lisp_error("Unrecognized selection data"));
+            };
+            if let Ok(value) = i32::try_from(combined) {
+                SelectionData::Int32(value)
+            } else if let Ok(value) = u32::try_from(combined) {
+                SelectionData::UInt32(value)
+            } else {
+                return Err(selection_lisp_error("Unrecognized selection data"));
+            }
+        }
+        ValueKind::Veclike(VecLikeType::Vector) => {
+            let items = obj.as_vector_data().expect("vector").to_vec();
+            if items
+                .iter()
+                .all(|item| lisp_symbol_name(ctx, item).is_some())
+            {
+                let mut atoms = Vec::with_capacity(items.len());
+                for item in items {
+                    let name = lisp_symbol_name(ctx, &item).expect("checked symbol");
+                    atoms.push(AtomName::new(name.to_owned()).map_err(selection_lisp_error)?);
+                }
+                SelectionData::Atoms(atoms)
+            } else if items.iter().all(|item| {
+                item.as_fixnum()
+                    .is_some_and(|number| i16::try_from(number).is_ok())
+            }) {
+                SelectionData::Int16List(
+                    items
+                        .iter()
+                        .map(|item| {
+                            i16::try_from(item.as_fixnum().expect("fixnum")).expect("checked")
+                        })
+                        .collect(),
+                )
+            } else {
+                let Some(numbers) = items
+                    .iter()
+                    .map(selection_integer_from_lisp)
+                    .collect::<Option<Vec<i64>>>()
+                else {
+                    return Err(selection_lisp_error(
+                        "All elements of selection vector must have same type",
+                    ));
+                };
+                if numbers.iter().all(|n| i32::try_from(*n).is_ok()) {
+                    SelectionData::Int32List(
+                        numbers
+                            .iter()
+                            .map(|n| i32::try_from(*n).expect("checked"))
+                            .collect(),
+                    )
+                } else if numbers.iter().all(|n| u32::try_from(*n).is_ok()) {
+                    SelectionData::UInt32List(
+                        numbers
+                            .iter()
+                            .map(|n| u32::try_from(*n).expect("checked"))
+                            .collect(),
+                    )
+                } else {
+                    return Err(selection_lisp_error("Unrecognized selection data"));
+                }
+            }
+        }
+        _ => return Err(selection_lisp_error("Unrecognized selection data")),
+    };
+    Ok((wire_type, data))
+}
+
+const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
+
+pub(crate) fn selection_offer_from_lisp(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> Result<Option<std::sync::Arc<SelectionOfferData>>, Flow> {
+    if value.is_nil() {
+        return Ok(None);
+    }
+    if !selection_offer_is_proper_list(*value) {
+        return Err(signal("circular-list", vec![*value]));
+    }
+    let mut cursor = *value;
+    let mut entries = Vec::new();
+    let mut decoded_text: Option<String> = None;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        if !entry.is_cons() {
+            return Err(signal(
+                "wrong-type-argument",
+                vec![Value::symbol("consp"), entry],
+            ));
+        }
+        let target_value = entry.cons_car();
+        let data_value = entry.cons_cdr();
+        let target_name = expect_symbol_name(ctx, &target_value, "neomacs-selection-set")?;
+        if target_name == SELECTION_DECODED_TEXT_TARGET {
+            if decoded_text.is_some() {
+                return Err(selection_lisp_error(
+                    neomacs_display_protocol::NameError::DuplicateTarget,
+                ));
+            }
+            let (wire_type, data) = lisp_data_to_selection_data(ctx, &data_value)?;
+            if wire_type.is_some() {
+                return Err(selection_lisp_error(
+                    "Decoded selection text must be a plain string",
+                ));
+            }
+            let SelectionData::Bytes(bytes) = data else {
+                return Err(selection_lisp_error(
+                    "Decoded selection text must be a string",
+                ));
+            };
+            decoded_text =
+                Some(String::from_utf8(bytes.as_slice().to_vec()).map_err(selection_lisp_error)?);
+            cursor = cursor.cons_cdr();
+            continue;
+        }
+        let target = SelectionTarget::new(target_name).map_err(selection_lisp_error)?;
+        let (wire_type, data) = lisp_data_to_selection_data(ctx, &data_value)?;
+        entries.push(SelectionOfferEntry::new(target, wire_type, data));
+        cursor = cursor.cons_cdr();
+    }
+    if !cursor.is_nil() {
+        return Err(signal(
+            "wrong-type-argument",
+            vec![Value::symbol("listp"), *value],
+        ));
+    }
+    let offer = SelectionOfferData::new_with_decoded_text(entries, decoded_text)
+        .map_err(selection_lisp_error)?;
+    Ok(Some(std::sync::Arc::new(offer)))
+}
+
+fn selection_name_reply(name: SelectionName) -> SelectionNameReply {
+    if name.is_primary() {
+        SelectionNameReply::Primary
+    } else if name.is_clipboard() {
+        SelectionNameReply::Clipboard
+    } else if name.is_secondary() {
+        SelectionNameReply::Secondary
+    } else {
+        SelectionNameReply::Named(name.symbol_name().to_owned())
+    }
+}
+
+fn selection_query_reply(request: ProtocolSelectionRequest) -> SelectionQueryReply {
+    match request {
+        ProtocolSelectionRequest::Targets => SelectionQueryReply::Targets,
+        ProtocolSelectionRequest::Timestamp => SelectionQueryReply::Timestamp,
+        ProtocolSelectionRequest::Target(target) => {
+            SelectionQueryReply::Target(target.as_str().to_owned())
+        }
+    }
+}
+
+fn selection_data_to_reply(data: &SelectionData) -> SelectionDataReply {
+    match data {
+        SelectionData::Bytes(bytes) => SelectionDataReply::Bytes(bytes.as_slice().to_vec()),
+        SelectionData::Atom(atom) => SelectionDataReply::Atom(atom.as_str().to_owned()),
+        SelectionData::Atoms(atoms) => {
+            SelectionDataReply::Atoms(atoms.iter().map(|atom| atom.as_str().to_owned()).collect())
+        }
+        SelectionData::Int16(value) => SelectionDataReply::Int16(*value),
+        SelectionData::UInt16(value) => SelectionDataReply::UInt16(*value),
+        SelectionData::Int16List(values) => SelectionDataReply::Int16List(values.clone()),
+        SelectionData::UInt16List(values) => SelectionDataReply::UInt16List(values.clone()),
+        SelectionData::Int32(value) => SelectionDataReply::Int32(*value),
+        SelectionData::UInt32(value) => SelectionDataReply::UInt32(*value),
+        SelectionData::Int32List(values) => SelectionDataReply::Int32List(values.clone()),
+        SelectionData::UInt32List(values) => SelectionDataReply::UInt32List(values.clone()),
+        SelectionData::Null => SelectionDataReply::Null,
+    }
+}
+
+fn selection_offer_to_reply(
+    offer: &SelectionOfferData,
+    generation: neomacs_display_protocol::SelectionGeneration,
+) -> SelectionOfferReply {
+    SelectionOfferReply {
+        entries: offer
+            .entries()
+            .iter()
+            .map(|entry| SelectionOfferEntryReply {
+                advertised: entry.advertised().as_str().to_owned(),
+                wire_type: entry.wire_type().map(|name| name.as_str().to_owned()),
+                data: selection_data_to_reply(entry.data()),
+            })
+            .collect(),
+        decoded_text: offer.decoded_text().map(str::to_owned),
+        request_time: offer.request_time(),
+        generation: generation.value(),
+    }
+}
+
+pub(super) fn host_selection_get_request(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> Result<HostSelectionRequest, Flow> {
+    expect_args("neomacs-selection-get", args, 2)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    let query = selection_query_from_lisp(ctx, &args[1])?;
+    Ok(HostSelectionRequest::SelectionGet {
+        selection: selection_name_reply(selection),
+        query: selection_query_reply(query),
+    })
+}
+
+fn selection_offer_request_time(args: &[Value]) -> bool {
+    args.get(2).is_some_and(|value| !value.is_nil())
+}
+
+fn selection_offer_generation(
+    args: &[Value],
+) -> Result<neomacs_display_protocol::SelectionGeneration, Flow> {
+    let Some(value) = args.get(3) else {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    };
+    if value.is_nil() {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    }
+    let Some(raw) = value
+        .as_fixnum()
+        .and_then(|value| u64::try_from(value).ok())
+    else {
+        return Err(selection_lisp_error(
+            "Selection ownership generation must be a non-negative integer",
+        ));
+    };
+    Ok(neomacs_display_protocol::SelectionGeneration::new(raw))
+}
+
+fn selection_offer_with_request_time(
+    offer: Option<std::sync::Arc<SelectionOfferData>>,
+    request_time: bool,
+    generation: neomacs_display_protocol::SelectionGeneration,
+) -> Option<std::sync::Arc<SelectionOfferData>> {
+    offer.map(|offer| {
+        if offer.request_time() == request_time && offer.generation() == generation {
+            offer
+        } else {
+            std::sync::Arc::new(
+                offer
+                    .as_ref()
+                    .clone()
+                    .with_request_time(request_time)
+                    .with_generation(generation),
+            )
+        }
+    })
+}
+
+pub(super) fn host_selection_set_request(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> Result<HostSelectionRequest, Flow> {
+    expect_args_range("neomacs-selection-set", args, 2, 4)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let generation = selection_offer_generation(args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(args), generation);
+    Ok(HostSelectionRequest::SelectionSet {
+        selection: selection_name_reply(selection),
+        offer: offer
+            .as_deref()
+            .map(|offer| selection_offer_to_reply(offer, generation)),
+    })
+}
+
+pub(super) fn host_selection_exists_request(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> Result<HostSelectionRequest, Flow> {
+    expect_args("neomacs-selection-exists-p", args, 1)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    Ok(HostSelectionRequest::SelectionExists {
+        selection: selection_name_reply(selection),
+    })
+}
+
+pub(super) fn host_selection_owner_request(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> Result<HostSelectionRequest, Flow> {
+    expect_args("neomacs-selection-owner", args, 1)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    Ok(HostSelectionRequest::SelectionOwner {
+        selection: selection_name_reply(selection),
+    })
+}
+
+fn owner_symbol(owner: SelectionOwner) -> Value {
+    Value::symbol(match owner {
+        SelectionOwner::ThisProcess => "this-process",
+        SelectionOwner::OtherProcess => "other-process",
+        SelectionOwner::None => "none",
+        SelectionOwner::Unknown => "unknown",
+    })
+}
+
+pub(super) fn host_selection_reply_to_lisp(reply: &SelectionHostReply) -> Result<Value, Flow> {
+    match reply {
+        SelectionHostReply::Selection(SelectionQueryHostReply::Targets(targets)) => {
+            Ok(Value::vector(
+                targets
+                    .iter()
+                    .map(|target| symbol_value(target.as_str()))
+                    .collect(),
+            ))
+        }
+        SelectionHostReply::Selection(SelectionQueryHostReply::Data(value)) => {
+            let protocol = crate::host_effect::selection::value_reply_to_protocol(value.clone())
+                .map_err(selection_lisp_error)?;
+            Ok(selection_value_to_lisp(protocol))
+        }
+        SelectionHostReply::Selection(SelectionQueryHostReply::Absent) => Ok(Value::NIL),
+        SelectionHostReply::Exists(exists) => Ok(Value::bool_val(*exists)),
+        SelectionHostReply::Owner(owner) => Ok(Value::symbol(match owner {
+            crate::host_effect::contracts::SelectionOwnerReply::ThisProcess => "this-process",
+            crate::host_effect::contracts::SelectionOwnerReply::OtherProcess => "other-process",
+            crate::host_effect::contracts::SelectionOwnerReply::None => "none",
+            crate::host_effect::contracts::SelectionOwnerReply::Unknown => "unknown",
+        })),
+        SelectionHostReply::HostError(message) => {
+            Err(signal("error", vec![Value::string(message.clone())]))
+        }
+        _ => Err(signal(
+            "error",
+            vec![Value::string(
+                "neovm internal error: selection reply does not match its request",
+            )],
+        )),
+    }
+}
+
+pub(crate) fn selection_protocol_reply_to_lisp(reply: SelectionReply) -> Value {
+    match reply {
+        SelectionReply::Targets(targets) => Value::vector(
+            targets
+                .into_vec()
+                .into_iter()
+                .map(|target| symbol_value(target.as_str()))
+                .collect(),
+        ),
+        SelectionReply::Data(value) => selection_value_to_lisp(value),
+        SelectionReply::Absent(_) => Value::NIL,
+    }
+}
+
+/// Query the display host for SELECTION's ownership on the evaluator side.
+///
+/// Main holds the host locally; routed workers reach it through the host
+/// service hop. `None` means this session has no display host to ask.
+fn selection_owner_for_local_read(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+) -> Result<Option<crate::host_effect::contracts::SelectionOwnerReply>, Flow> {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    if ctx.local_display_host_ref().is_some() {
+        let owner = ctx
+            .with_reclaim_suspended_for_display_host("stubs::local_selection_owner", |host| {
+                host.selection_owner(selection.clone())
+            })
+            .and_then(Result::ok)
+            .unwrap_or(SelectionOwner::Unknown);
+        return Ok(Some(match owner {
+            SelectionOwner::ThisProcess => SelectionOwnerReply::ThisProcess,
+            SelectionOwner::OtherProcess => SelectionOwnerReply::OtherProcess,
+            SelectionOwner::None => SelectionOwnerReply::None,
+            SelectionOwner::Unknown => SelectionOwnerReply::Unknown,
+        }));
+    }
+    if ctx.host_route_tier().is_routed() {
+        let request = HostSelectionRequest::SelectionOwner {
+            selection: selection_name_reply(selection.clone()),
+        };
+        return match ctx.green_host_selection(request)? {
+            SelectionHostReply::Owner(owner) => Ok(Some(owner)),
+            _ => Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+fn selection_request_is_text_target(request: &ProtocolSelectionRequest) -> bool {
+    use neomacs_display_protocol::KnownTarget;
+    let ProtocolSelectionRequest::Target(target) = request else {
+        return false;
+    };
+    matches!(
+        target.known(),
+        Some(
+            KnownTarget::String
+                | KnownTarget::Utf8String
+                | KnownTarget::Text
+                | KnownTarget::CompoundText
+                | KnownTarget::CString
+                | KnownTarget::TextPlainUtf8
+                | KnownTarget::TextPlain
+        )
+    )
+}
+
+/// Apply the same local-read ownership rule as `gui-backend-get-selection`:
+/// a local reply is authoritative when this process owns the selection, or
+/// when the owner is unobservable and the request is for metadata or a
+/// non-text target. Text reads with an unknown owner must reach the host so
+/// a foreign owner is not masked by a stale local cache.
+fn local_read_allowed_by_owner(
+    owner: Option<crate::host_effect::contracts::SelectionOwnerReply>,
+    request: &ProtocolSelectionRequest,
+) -> bool {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    match owner {
+        None => true,
+        Some(SelectionOwnerReply::ThisProcess) => true,
+        Some(SelectionOwnerReply::Unknown) => {
+            matches!(request, ProtocolSelectionRequest::Targets)
+                || !selection_request_is_text_target(request)
+        }
+        Some(SelectionOwnerReply::OtherProcess | SelectionOwnerReply::None) => false,
+    }
+}
+
+/// Resolve an owned selection read on the evaluator before routing to the
+/// display host: the native worker may need this same evaluator to service a
+/// request-time conversion, which would deadlock the synchronous host wait.
+pub(crate) fn local_selection_read_reply(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+    request: &ProtocolSelectionRequest,
+) -> Result<Option<SelectionReply>, Flow> {
+    if matches!(request, ProtocolSelectionRequest::Timestamp) {
+        return Ok(None);
+    }
+    let owner = selection_owner_for_local_read(ctx, selection)?;
+    if !local_read_allowed_by_owner(owner, request) {
+        return Ok(None);
+    }
+    // The cache is authoritative once it has been touched: an explicit clear
+    // returns no local reply, and a cached offer pins the only Lisp entry
+    // generation allowed to answer. An untouched cache (hosted renders or
+    // tests that bypass the Rust setter) lets the current Lisp entry answer.
+    let generation = match cached_selection_offer_state(selection) {
+        Some(None) => return Ok(None),
+        Some(Some(offer)) => match i64::try_from(offer.generation().value()) {
+            Ok(raw) => Value::fixnum(raw),
+            Err(_) => return Ok(None),
+        },
+        None => Value::NIL,
+    };
+    let selection_symbol = Value::from_sym_id(intern(selection.symbol_name()));
+    match request {
+        ProtocolSelectionRequest::Targets => {
+            let function = intern("neo--selection-refresh-offer");
+            if !ctx.obarray.fboundp_id(function) {
+                return Ok(None);
+            }
+            let value = ctx.funcall_general(
+                Value::from_sym_id(function),
+                vec![selection_symbol, generation],
+            )?;
+            let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+                return Ok(None);
+            };
+            Ok(Some(SelectionReply::Targets(TargetList::new(
+                offer
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.advertised().clone())
+                    .collect::<Vec<_>>(),
+            ))))
+        }
+        ProtocolSelectionRequest::Target(target) => {
+            let function = intern("neo--selection-refresh-target");
+            if !ctx.obarray.fboundp_id(function) {
+                return Ok(None);
+            }
+            let value = ctx.funcall_general(
+                Value::from_sym_id(function),
+                vec![
+                    selection_symbol,
+                    Value::from_sym_id(intern(target.as_str())),
+                    generation,
+                ],
+            )?;
+            if value.is_nil() {
+                return Ok(Some(SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                )));
+            }
+            if let Some(name) = lisp_symbol_name(ctx, &value) {
+                match name {
+                    "neo--selection-no-entry" | "neo--selection-refresh-failed" => {
+                        return Ok(None);
+                    }
+                    _ => {
+                        return Err(signal(
+                            "error",
+                            vec![Value::string(
+                                "neovm internal error: selection target refresh",
+                            )],
+                        ));
+                    }
+                }
+            }
+            let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+                return Ok(None);
+            };
+            let reply = match offer.entry_for(target) {
+                Some(entry) => SelectionReply::Data(local_selection_value_for_entry(
+                    entry,
+                    offer.decoded_text(),
+                )),
+                None => SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                ),
+            };
+            Ok(Some(reply))
+        }
+        ProtocolSelectionRequest::Timestamp => Ok(None),
+    }
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_selection_get(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    selection_step::selection_get(selection_step::installed(ctx), ctx, args).into_direct()
+}
+
+fn direct_neomacs_selection_get(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-selection-get", &args, 2)?;
+    let request = host_selection_get_request(ctx, &args)?;
+    let HostSelectionRequest::SelectionGet { selection, query } = request else {
+        unreachable!("host_selection_get_request returns SelectionGet");
+    };
+    let selection = crate::host_effect::selection::selection_name_to_protocol(selection)
+        .map_err(selection_lisp_error)?;
+    let query = crate::host_effect::selection::selection_query_to_protocol(query)
+        .map_err(selection_lisp_error)?;
+    if let Some(reply) = local_selection_read_reply(ctx, &selection, &query)? {
+        return Ok(selection_protocol_reply_to_lisp(reply));
+    }
+    let reply = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::selection_get", |host| {
+            host.selection_get(selection.clone(), query.clone())
+        }) {
+        res.map_err(selection_lisp_error)?
+    } else {
+        let cached = cached_selection_offer(&selection);
+        match (cached, query) {
+            (Some(offer), ProtocolSelectionRequest::Targets) => {
+                SelectionReply::Targets(TargetList::new(
+                    offer
+                        .entries()
+                        .iter()
+                        .map(|entry| entry.advertised().clone()),
+                ))
+            }
+            (Some(offer), ProtocolSelectionRequest::Target(target)) => {
+                match offer.entry_for(&target) {
+                    Some(entry) => SelectionReply::Data(local_selection_value_for_entry(
+                        entry,
+                        offer.decoded_text(),
+                    )),
+                    None => SelectionReply::Absent(
+                        neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                    ),
+                }
+            }
+            (Some(_), ProtocolSelectionRequest::Timestamp) => SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+            ),
+            (None, _) => {
+                SelectionReply::Absent(neomacs_display_protocol::SelectionAbsence::NoSelection)
+            }
+        }
+    };
+    Ok(selection_protocol_reply_to_lisp(reply))
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_selection_set(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    selection_step::selection_set(selection_step::installed(ctx), ctx, args).into_direct()
+}
+
+fn direct_neomacs_selection_set(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args_range("neomacs-selection-set", &args, 2, 4)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let generation = selection_offer_generation(&args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(&args), generation);
+    if let Some(res) = ctx.with_reclaim_suspended_for_display_host("stubs::selection_set", |host| {
+        host.selection_set(selection.clone(), offer.clone())
+    }) {
+        res.map_err(selection_lisp_error)?;
+    }
+    set_cached_selection_offer(&selection, offer);
+    Ok(Value::NIL)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_selection_exists_p(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    selection_step::selection_exists(selection_step::installed(ctx), ctx, args).into_direct()
+}
+
+fn direct_neomacs_selection_exists_p(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-selection-exists-p", &args, 1)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    let exists = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::selection_exists", |host| {
+            host.selection_exists(selection.clone())
+        }) {
+        res.map_err(selection_lisp_error)? == SelectionExistence::Present
+    } else {
+        cached_selection_offer(&selection).is_some()
+    };
+    Ok(Value::bool_val(exists))
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_selection_owner(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    selection_step::selection_owner(selection_step::installed(ctx), ctx, args).into_direct()
+}
+
+fn direct_neomacs_selection_owner(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-selection-owner", &args, 1)?;
+    let selection = selection_name_from_lisp(ctx, &args[0])?;
+    let owner = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::selection_owner", |host| {
+            host.selection_owner(selection.clone())
+        }) {
+        res.map_err(selection_lisp_error)?
+    } else {
+        if cached_selection_offer(&selection).is_some() {
+            SelectionOwner::ThisProcess
+        } else if selection.is_primary() {
+            SelectionOwner::None
+        } else {
+            SelectionOwner::Unknown
+        }
+    };
+    Ok(owner_symbol(owner))
 }
 
 #[doc(hidden)]
@@ -379,7 +1370,7 @@ fn direct_neomacs_clipboard_set(
     {
         res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
-        set_cached_clipboard_text(text);
+        set_cached_clipboard_text(text)?;
     }
     Ok(Value::NIL)
 }
@@ -435,7 +1426,7 @@ fn direct_neomacs_primary_selection_set(
     {
         res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
-        set_cached_primary_selection_text(text);
+        set_cached_primary_selection_text(text)?;
     }
     Ok(Value::NIL)
 }
@@ -504,16 +1495,15 @@ pub fn builtin_neomacs_core_backend(args: Vec<Value>) -> EvalResult {
 
 pub(super) fn reset_stubs_thread_locals() {
     crate::emacs_core::eval::lifecycle::reset_sqlite_thread_locals();
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| *slot.borrow_mut() = None);
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| *slot.borrow_mut() = None);
+    NEOMACS_SELECTION_OFFERS.with(|slot| slot.borrow_mut().clear());
     NEOMACS_MONITORS.with(|slot| slot.borrow_mut().clear());
     super::file_notify::reset_file_notify_thread_locals();
     crate::emacs_core::eval::lifecycle::reset_dbusbind_thread_locals();
 }
 
 thread_local! {
-    static NEOMACS_CLIPBOARD_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static NEOMACS_PRIMARY_SELECTION_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static NEOMACS_SELECTION_OFFERS: RefCell<Vec<(String, Option<std::sync::Arc<SelectionOfferData>>)>> =
+        const { RefCell::new(Vec::new()) };
     static NEOMACS_MONITORS: RefCell<Vec<NeomacsMonitorInfo>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -1464,8 +2454,7 @@ pub fn builtin_frame_windows_min_size(args: Vec<Value>) -> EvalResult {
 #[cold]
 pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
     Box::new((
-        None::<String>,
-        None::<String>,
+        Vec::<(String, Option<std::sync::Arc<SelectionOfferData>>)>::new(),
         Vec::<NeomacsMonitorInfo>::new(),
     ))
 }
@@ -1473,9 +2462,54 @@ pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
 #[cold]
 pub(crate) fn swap_world_state(slot: &mut dyn std::any::Any) {
     let slot = slot
-        .downcast_mut::<(Option<String>, Option<String>, Vec<NeomacsMonitorInfo>)>()
+        .downcast_mut::<(
+            Vec<(String, Option<std::sync::Arc<SelectionOfferData>>)>,
+            Vec<NeomacsMonitorInfo>,
+        )>()
         .expect("carried World state");
-    NEOMACS_CLIPBOARD_TEXT.with(|t| std::mem::swap(&mut *t.borrow_mut(), &mut slot.0));
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|t| std::mem::swap(&mut *t.borrow_mut(), &mut slot.1));
-    NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.2));
+    NEOMACS_SELECTION_OFFERS.with(|o| std::mem::swap(&mut *o.borrow_mut(), &mut slot.0));
+    NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.1));
+}
+
+#[cfg(test)]
+mod selection_local_read_tests {
+    use super::*;
+    use crate::host_effect::contracts::SelectionOwnerReply;
+
+    fn target(name: &str) -> ProtocolSelectionRequest {
+        ProtocolSelectionRequest::Target(SelectionTarget::new(name).expect("valid target"))
+    }
+
+    #[test]
+    fn unknown_owner_only_allows_metadata_or_non_text_local_reads() {
+        let owner = Some(SelectionOwnerReply::Unknown);
+        assert!(local_read_allowed_by_owner(
+            owner,
+            &ProtocolSelectionRequest::Targets
+        ));
+        assert!(!local_read_allowed_by_owner(owner, &target("UTF8_STRING")));
+        assert!(!local_read_allowed_by_owner(owner, &target("text/plain")));
+        assert!(!local_read_allowed_by_owner(owner, &target("STRING")));
+        assert!(local_read_allowed_by_owner(owner, &target("image/png")));
+        assert!(local_read_allowed_by_owner(owner, &target("text/uri-list")));
+    }
+
+    #[test]
+    fn known_owner_states_decide_local_reads() {
+        assert!(local_read_allowed_by_owner(
+            Some(SelectionOwnerReply::ThisProcess),
+            &target("UTF8_STRING")
+        ));
+        for owner in [SelectionOwnerReply::OtherProcess, SelectionOwnerReply::None] {
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &ProtocolSelectionRequest::Targets
+            ));
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &target("UTF8_STRING")
+            ));
+        }
+        assert!(local_read_allowed_by_owner(None, &target("UTF8_STRING")));
+    }
 }

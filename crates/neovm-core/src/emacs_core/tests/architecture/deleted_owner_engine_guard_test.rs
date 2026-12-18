@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: the deleted second owner engine stays deleted (PVM
 //! step 4).
 //!

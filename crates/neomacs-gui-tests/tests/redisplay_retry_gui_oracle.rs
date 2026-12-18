@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU oracle for `redisplay_internal` retry semantics on X11.
 //!
 //! GNU `redisplay_internal` (`src/xdisp.c:17352-18177`) runs a `retry:` loop

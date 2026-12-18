@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Behavioural parity for the pinned `etaf-md` and `etaf-org-preview` readers.
 //!
 //! Both packages expose headless sessions, so the probes compare the parsed

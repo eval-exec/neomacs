@@ -2,6 +2,29 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 #[path = "resources_test.rs"]
 mod resources_test;
 
+#[test]
+fn window_system_symbol_for_backend_preserves_gnu_x11_name() {
+    assert_eq!(
+        crate::emacs_core::display::window_system_symbol_for_backend(GraphicalBackend::X11),
+        "x"
+    );
+    // Only X11 installs Neo's GNU-identity Lisp dispatch. Other native
+    // backends keep `neo` so their frame creation, selection methods, and
+    // GUI admission continue to match the loaded Lisp layer.
+    for backend in [
+        GraphicalBackend::Cocoa,
+        GraphicalBackend::Windows,
+        GraphicalBackend::Android,
+        GraphicalBackend::Wayland,
+        GraphicalBackend::Web,
+    ] {
+        assert_eq!(
+            crate::emacs_core::display::window_system_symbol_for_backend(backend),
+            "neo"
+        );
+    }
+}
+
 use super::*;
 use crate::emacs_core::dispnew::pure::{
     builtin_internal_show_cursor, builtin_internal_show_cursor_p, builtin_open_termscript,
@@ -2392,6 +2415,32 @@ fn x_display_pixel_size_errors_match_batch_shapes() {
 }
 
 #[test]
+fn x_backspace_delete_keys_p_accepts_a_live_x11_frame() {
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame = eval
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame");
+    frame.set_window_system(Some(Value::symbol("x")));
+    frame.set_display_identity(FrameDisplayIdentity::Graphical(
+        GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+    ));
+
+    // Startup's normal-erase-is-backspace setup calls this through the X arm.
+    // The synthetic display has no server, so the auxiliary query falls back
+    // to the standard keyboard instead of failing startup.
+    assert_eq!(
+        builtin_x_backspace_delete_keys_p_eval(&mut eval, vec![Value::make_frame(frame_id.0)],)
+            .unwrap(),
+        Value::T
+    );
+}
+
+#[test]
 fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
@@ -3179,24 +3228,24 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let term = terminal_handle_value();
 
-    match builtin_x_popup_dialog_batch(vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("windowp"), Value::NIL]);
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog_batch(vec![Value::mint_frame(1), Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, vec![Value::mint_frame(1), Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::NIL]);
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog_batch(vec![
-        Value::mint_frame(1),
-        Value::list(vec![Value::string("A")]),
-    ])
+    match builtin_x_popup_dialog(
+        &mut eval,
+        vec![Value::mint_frame(1), Value::list(vec![Value::string("A")])],
+    )
     .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -3206,37 +3255,46 @@ fn x_popup_dialog_and_menu_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
     assert!(
-        builtin_x_popup_dialog_batch(vec![
-            Value::mint_frame(1),
-            Value::list(vec![
-                Value::string("Title"),
-                Value::cons(Value::string("Yes"), Value::T),
-            ]),
-        ])
+        builtin_x_popup_dialog(
+            &mut eval,
+            vec![
+                Value::mint_frame(1),
+                Value::list(vec![
+                    Value::string("Title"),
+                    Value::cons(Value::string("Yes"), Value::T),
+                ]),
+            ],
+        )
         .unwrap()
         .is_nil()
     );
     assert!(
-        builtin_x_popup_dialog_batch(vec![
-            Value::T,
-            Value::list(vec![
-                Value::string("Title"),
-                Value::cons(Value::string("Yes"), Value::T),
-            ]),
-        ])
+        builtin_x_popup_dialog(
+            &mut eval,
+            vec![
+                Value::T,
+                Value::list(vec![
+                    Value::string("Title"),
+                    Value::cons(Value::string("Yes"), Value::T),
+                ]),
+            ],
+        )
         .unwrap()
         .is_nil()
     );
     assert!(
-        builtin_x_popup_dialog_batch(vec![
-            Value::mint_frame(1),
-            Value::list(vec![Value::string("A"), Value::fixnum(1)]),
-        ])
+        builtin_x_popup_dialog(
+            &mut eval,
+            vec![
+                Value::mint_frame(1),
+                Value::list(vec![Value::string("A"), Value::fixnum(1)]),
+            ],
+        )
         .unwrap()
         .is_nil()
     );
     for arg in [Value::string("x"), Value::fixnum(1), term] {
-        match builtin_x_popup_dialog_batch(vec![arg, Value::NIL]).kinded() {
+        match builtin_x_popup_dialog(&mut eval, vec![arg, Value::NIL]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data, vec![Value::symbol("windowp"), Value::NIL]);
@@ -3244,16 +3302,19 @@ fn x_popup_dialog_and_menu_batch_semantics() {
             other => panic!("expected wrong-type-argument signal, got {other:?}"),
         }
     }
-    match builtin_x_popup_dialog_batch(vec![]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, vec![]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog_batch(vec![Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, vec![Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog_batch(vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL])
-        .kinded()
+    match builtin_x_popup_dialog(
+        &mut eval,
+        vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL],
+    )
+    .kinded()
     {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
@@ -3823,12 +3884,16 @@ fn x_popup_menu_t_position_uses_the_recorded_mouse_position() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     eval.record_mouse_pixel_position(None, 60, 120);
-    let origin = super::popup_menu_position(&mut eval, Value::T).estimated_origin();
+    let origin = super::popup_menu_position(&mut eval, Value::T)
+        .unwrap()
+        .estimated_origin();
     assert_eq!(origin, neomacs_display_protocol::Point::new(60.0, 120.0));
 
     drop(eval);
     let mut fresh = Context::new(crate::test_utils::unit_runtime());
-    let origin = super::popup_menu_position(&mut fresh, Value::T).estimated_origin();
+    let origin = super::popup_menu_position(&mut fresh, Value::T)
+        .unwrap()
+        .estimated_origin();
     assert_eq!(origin, neomacs_display_protocol::Point::ZERO);
 }
 
@@ -4805,6 +4870,35 @@ fn x_focus_frame_activates_the_host_window() {
     builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
 
     assert_eq!(&*requests.borrow(), &[(frame_id, false), (frame_id, true)]);
+}
+
+#[test]
+fn x_focus_frame_no_activate_skips_x11_host_activation() {
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame = eval
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame");
+    frame.set_window_system(Some(Value::symbol("x")));
+    frame.set_display_identity(FrameDisplayIdentity::Graphical(
+        GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+    ));
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(FocusRecordingDisplayHost {
+        requests: Rc::clone(&requests),
+    }));
+
+    // GNU NOACTIVATE on X11 only sets input focus; sending `_NET_ACTIVE_WINDOW`
+    // would make EXWM's workspace handler call x-focus-frame NOACTIVATE again.
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
+    assert!(requests.borrow().is_empty());
+
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    assert_eq!(&*requests.borrow(), &[(frame_id, false)]);
 }
 
 #[test]
@@ -6249,4 +6343,412 @@ fn x_synchronize_matches_gnu_x11_and_batch_contract() {
 
     reset_terminal_runtime();
     reset_terminal_thread_locals();
+}
+
+#[test]
+fn popup_menu_position_resolves_window_posn_spaces_to_frame_pixels() {
+    use crate::window::geometry::PresentationId;
+    use crate::window::{
+        DisplayFrameManagerExt, DisplayFrameTestExt, SplitDirection, SplitPlacement,
+    };
+    use neomacs_display_protocol::Rect;
+    use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
+    use neovm_eval::emacs_core::eval::data::window_state::WindowDisplaySnapshot;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let buf = eval.buffer_manager_mut().create_buffer("popup-anchor");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("popup-anchor", 800, 600, buf);
+    let top_left = eval.frame_manager().get(frame_id).unwrap().selected_window;
+    let right = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            top_left,
+            SplitDirection::Horizontal,
+            buf,
+            None,
+            SplitPlacement::AfterTarget,
+        )
+        .expect("horizontal split");
+    let bottom_right = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            right,
+            SplitDirection::Vertical,
+            buf,
+            None,
+            SplitPlacement::AfterTarget,
+        )
+        .expect("vertical split");
+
+    // Publish concrete geometry for the bottom-right window:
+    // outer = (400, 300, 400, 280), left fringe 12, tab-line 20, header-line 18
+    // -> text_body origin = (412, 338).
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame
+            .prepare_and_activate_display_presentation_for_test(
+                PresentationId::new(11),
+                vec![WindowDisplaySnapshot {
+                    window_id: bottom_right,
+                    regions: PresentedWindowRegions {
+                        outer: Rect::new(400.0, 300.0, 400.0, 280.0),
+                        text_body: Rect::new(412.0, 338.0, 388.0, 222.0),
+                        tab_line: Some(Rect::new(400.0, 300.0, 400.0, 20.0)),
+                        header_line: Some(Rect::new(400.0, 320.0, 400.0, 18.0)),
+                        mode_line: Some(Rect::new(400.0, 560.0, 400.0, 20.0)),
+                        left_fringe: Some(Rect::new(400.0, 338.0, 12.0, 222.0)),
+                        ..Default::default()
+                    },
+                    regions_materialized: true,
+                    text_area_left_offset: 12,
+                    tab_line_height: 20,
+                    header_line_height: 18,
+                    mode_line_height: 20,
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+    }
+
+    let win_val = Value::make_window(bottom_right.0);
+    let frame_val = Value::make_frame(frame_id.0);
+    let mouse_event = |posn_or_area: Value, x: i64, y: i64| {
+        Value::list(vec![
+            Value::symbol("down-mouse-3"),
+            Value::list(vec![
+                win_val,
+                posn_or_area,
+                Value::cons(Value::fixnum(x), Value::fixnum(y)),
+                Value::fixnum(0),
+            ]),
+        ])
+    };
+
+    // 1. Text-area click: POSN_POSN is a buffer position -> adds text_body origin (412, 338).
+    let text_pos = popup_menu_position(&mut eval, mouse_event(Value::fixnum(42), 50, 60)).unwrap();
+    assert_eq!(text_pos.frame, frame_id);
+    assert_eq!(
+        text_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(462.0, 398.0)
+    );
+
+    // 2. Chrome line click (header-line / mode-line): adds outer origin (400, 300).
+    let header_pos =
+        popup_menu_position(&mut eval, mouse_event(Value::symbol("header-line"), 50, 25)).unwrap();
+    assert_eq!(
+        header_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(450.0, 325.0)
+    );
+    let mode_pos =
+        popup_menu_position(&mut eval, mouse_event(Value::symbol("mode-line"), 50, 265)).unwrap();
+    assert_eq!(
+        mode_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(450.0, 565.0)
+    );
+
+    // 3. Fringe/margin click: GNU x_popup_menu_1 does not distinguish these from
+    //    other non-fixnum POSN_POSN values, so it adds outer origin (400, 300).
+    let fringe_pos =
+        popup_menu_position(&mut eval, mouse_event(Value::symbol("left-fringe"), 6, 60)).unwrap();
+    assert_eq!(
+        fringe_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(406.0, 360.0)
+    );
+
+    // 4. ((X Y) WINDOW): offsets from the window's outer corner (400, 300).
+    let xy_win = Value::list(vec![
+        Value::list(vec![Value::fixnum(10), Value::fixnum(20)]),
+        win_val,
+    ]);
+    let xy_win_pos = popup_menu_position(&mut eval, xy_win).unwrap();
+    assert_eq!(
+        xy_win_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(410.0, 320.0)
+    );
+
+    // 5. ((X Y) FRAME): frame pixels directly, no window offset added.
+    let xy_frame = Value::list(vec![
+        Value::list(vec![Value::fixnum(10), Value::fixnum(20)]),
+        frame_val,
+    ]);
+    let xy_frame_pos = popup_menu_position(&mut eval, xy_frame).unwrap();
+    assert_eq!(xy_frame_pos.frame, frame_id);
+    assert_eq!(
+        xy_frame_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(10.0, 20.0)
+    );
+
+    // 6. `t`, frame-bar heads, and nil (X . Y) fall back to recorded mouse position.
+    eval.command_loop_mut()
+        .keyboard
+        .set_mouse_pixel_position(Some(frame_id), 222, 333);
+    for pos in [
+        Value::T,
+        Value::list(vec![Value::symbol("tab-bar")]),
+        Value::list(vec![
+            Value::symbol("down-mouse-1"),
+            Value::list(vec![
+                win_val,
+                Value::symbol("tool-bar"),
+                Value::cons(Value::NIL, Value::NIL),
+                Value::fixnum(0),
+            ]),
+        ]),
+    ] {
+        let resolved = popup_menu_position(&mut eval, pos).unwrap();
+        assert_eq!(
+            resolved.estimated_origin(),
+            neomacs_display_protocol::Point::new(222.0, 333.0)
+        );
+    }
+
+    // 7. Window without a published snapshot falls back to `window_part_geometry_from`.
+    let fallback_pos = popup_menu_position(
+        &mut eval,
+        Value::list(vec![
+            Value::list(vec![Value::fixnum(15), Value::fixnum(25)]),
+            Value::make_window(top_left.0),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(fallback_pos.frame, frame_id);
+    assert_eq!(
+        fallback_pos.estimated_origin(),
+        neomacs_display_protocol::Point::new(15.0, 25.0)
+    );
+
+    // 8. x-popup-dialog accepts a live window, ((X Y) WINDOW), and a mouse event.
+    let dlg_contents = Value::list(vec![
+        Value::string("Confirm"),
+        Value::cons(Value::string("Yes"), Value::T),
+    ]);
+    for pos in [
+        win_val,
+        xy_win,
+        mouse_event(Value::fixnum(42), 50, 60),
+        frame_val,
+        Value::T,
+    ] {
+        assert!(
+            builtin_x_popup_dialog(&mut eval, vec![pos, dlg_contents])
+                .unwrap()
+                .is_nil()
+        );
+    }
+
+    // 9. Error conditions match GNU: dead window -> window-live-p, non-window -> windowp,
+    //    non-integer -> integerp.
+    assert!(
+        eval.frame_manager_mut()
+            .delete_window(frame_id, bottom_right)
+    );
+    match popup_menu_position(&mut eval, mouse_event(Value::fixnum(1), 5, 5)).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("window-live-p"), win_val]);
+        }
+        other => panic!("expected window-live-p for dead window, got {other:?}"),
+    }
+    match builtin_x_popup_dialog(&mut eval, vec![win_val, dlg_contents]).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("window-live-p"), win_val]);
+        }
+        other => panic!("expected window-live-p for dialog dead window, got {other:?}"),
+    }
+    let bad_window = Value::list(vec![
+        Value::list(vec![Value::fixnum(1), Value::fixnum(2)]),
+        Value::fixnum(99),
+    ]);
+    match popup_menu_position(&mut eval, bad_window).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("windowp"), Value::fixnum(99)]);
+        }
+        other => panic!("expected windowp, got {other:?}"),
+    }
+    let bad_coord = Value::list(vec![
+        Value::list(vec![Value::string("bad"), Value::fixnum(2)]),
+        frame_val,
+    ]);
+    match popup_menu_position(&mut eval, bad_coord).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(
+                sig.data,
+                vec![Value::symbol("integerp"), Value::string("bad")]
+            );
+        }
+        other => panic!("expected integerp, got {other:?}"),
+    }
+
+    // 10. The frame-bar cadr test accepts only `tab-bar` (src/menu.c:1136-1137),
+    //     so `(foo menu-bar)` and `(foo tool-bar)` fall through to the event
+    //     decode, whose `POSN_*` reads signal. GNU 31.1 (linux-gtk3 oracle):
+    //     (wrong-type-argument listp menu-bar) and listp tool-bar.
+    for (name, bar) in [
+        ("(foo menu-bar)", "menu-bar"),
+        ("(foo tool-bar)", "tool-bar"),
+    ] {
+        let position = Value::list(vec![Value::symbol("foo"), Value::symbol(bar)]);
+        match popup_menu_position(&mut eval, position).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(
+                    sig.symbol_name(),
+                    "wrong-type-argument",
+                    "{name}: GNU signals listp"
+                );
+                assert_eq!(sig.data, vec![Value::symbol("listp"), Value::symbol(bar)]);
+            }
+            other => panic!("{name}: expected (wrong-type-argument listp {bar}), got {other:?}"),
+        }
+    }
+    // `(foo tab-bar)` is the one cadr that means the current mouse position.
+    let tab_bar_cadr = Value::list(vec![Value::symbol("foo"), Value::symbol("tab-bar")]);
+    assert!(
+        matches!(
+            decode_popup_position(&eval, tab_bar_cadr),
+            Ok(PopupPosition::CurrentMouse)
+        ),
+        "(foo tab-bar) must decode to the current mouse position"
+    );
+
+    // 11. `EVENT_START` is safe and yields nil for `(foo . 5)`, so x and y are
+    //     nil and the mouse's current position stands in. GNU: nil.
+    let improper_tail = Value::cons(Value::symbol("foo"), Value::fixnum(5));
+    assert!(
+        matches!(
+            decode_popup_position(&eval, improper_tail),
+            Ok(PopupPosition::CurrentMouse)
+        ),
+        "(foo . 5) must decode to the current mouse position, as GNU does"
+    );
+    // After `EVENT_START` the reads signal: GNU answers listp 5 for `(foo 5)`
+    // and listp 6 for `(5 6)`.
+    for position in [
+        Value::list(vec![Value::symbol("foo"), Value::fixnum(5)]),
+        Value::list(vec![Value::fixnum(5), Value::fixnum(6)]),
+    ] {
+        let bad = position.cons_cdr().cons_car();
+        match decode_popup_position(&eval, position).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "wrong-type-argument");
+                assert_eq!(sig.data, vec![Value::symbol("listp"), bad]);
+            }
+            other => panic!("expected (wrong-type-argument listp {bad:?}), got {other:?}"),
+        }
+    }
+
+    // 12. A touch-screen event's position is `CDR_SAFE (CAR_SAFE (CDR_SAFE
+    //     (event)))` (src/keyboard.h:417-421): the frame id follows the head.
+    //     GNU: nil, where the mouse arm signaled listp 1.
+    let live_window = eval.frame_manager().get(frame_id).unwrap().selected_window;
+    let touch = move |head: &'static str, area: Value| {
+        Value::list(vec![
+            Value::symbol(head),
+            Value::cons(
+                Value::fixnum(0),
+                Value::list(vec![
+                    Value::make_window(live_window.0),
+                    area,
+                    Value::cons(Value::fixnum(5), Value::fixnum(7)),
+                    Value::fixnum(0),
+                ]),
+            ),
+        ])
+    };
+    for position in [
+        touch("touchscreen-begin", Value::fixnum(1)),
+        touch("touchscreen-end", Value::symbol("mode-line")),
+    ] {
+        assert!(
+            decode_popup_position(&eval, position).is_ok(),
+            "a touch-screen event must decode like a mouse event"
+        );
+    }
+}
+
+/// A publication may place a window at a fractional logical pixel. A posn
+/// payload is whole pixels, so something must round: the difference is
+/// composed in the publication's units first and rounded once. A click of
+/// 20.4 over a corner of 10.5 reports 10 (20.4 - 10.5 = 9.9), never 9
+/// (20 - 11), which is what rounding the two terms apart gives.
+#[test]
+fn posn_payload_rounds_the_composed_difference_once() {
+    use crate::window::geometry::{FrameLogicalSpace, LogicalPx, PixelPoint, PosnOrigins};
+    use neovm_eval::emacs_core::eval::data::window_state::WindowPart;
+    use std::marker::PhantomData;
+
+    let point = |x: f32, y: f32| PixelPoint::<FrameLogicalSpace> {
+        x: LogicalPx(x),
+        y: LogicalPx(y),
+        space: PhantomData,
+    };
+    let origins = PosnOrigins::from_points(point(10.5, 40.25), point(34.5, 74.25));
+    let click = (20.4, 84.65);
+
+    // Text: (20.4 - 34.5, 84.65 - 74.25) = (-14.1, 10.4).
+    assert_eq!(
+        WindowPart::Text.posn_coordinate(click, origins).xy(),
+        (-14, 10)
+    );
+    // A margin or fringe: X from the outer corner, Y from the text body's:
+    // (20.4 - 10.5, 84.65 - 74.25) = (9.9, 10.4).
+    assert_eq!(
+        WindowPart::LeftMargin.posn_coordinate(click, origins).xy(),
+        (10, 10)
+    );
+    // A chrome line: both from the outer corner, (9.9, 44.4).
+    assert_eq!(
+        WindowPart::ModeLine.posn_coordinate(click, origins).xy(),
+        (10, 44)
+    );
+
+    // The inverse adds ONE corner to both coordinates, composed and rounded
+    // the same way. GNU adds the window's own corner to a margin payload
+    // (src/menu.c:1256-1259), whose Y counts from the text body's top, so the
+    // menu does not open at the click: it rises by the tab and header lines.
+    // payload 10 + corner 10.5 is 20.5, which rounds to 21; payload 10 +
+    // corner 40.25 is 50.
+    let payload = WindowPart::LeftMargin.posn_coordinate(click, origins);
+    assert_eq!(
+        payload.in_frame(origins),
+        (
+            crate::window::geometry::FramePx::round(10.0 + origins.outer().0),
+            crate::window::geometry::FramePx::round(10.0 + origins.outer().1),
+        )
+    );
+
+    // A text payload adds the text body's corner, both coordinates of it.
+    // The payload is whole pixels, so at a fractional corner the anchor can
+    // differ from the rounded click by a pixel (here 21 against 20); GNU has
+    // only integer pixels, so it has no such case.
+    let payload = WindowPart::Text.posn_coordinate(click, origins);
+    assert_eq!(payload.xy(), (-14, 10));
+    assert_eq!(
+        payload.in_frame(origins),
+        (
+            crate::window::geometry::FramePx::round(-14.0 + origins.text_body().0),
+            crate::window::geometry::FramePx::round(10.0 + origins.text_body().1),
+        )
+    );
+
+    // With integral corners nothing rounds: the margin payload is the exact
+    // difference (62, 30) and its corner the window's own, 34 px above the
+    // click.
+    let integral = PosnOrigins::from_integral((10, 40), (34, 74));
+    let payload = WindowPart::LeftMargin.posn_coordinate((72.0, 104.0), integral);
+    assert_eq!(payload.xy(), (62, 30));
+    let (x, y) = payload.in_frame(integral);
+    assert_eq!((x.get(), y.get()), (72, 70));
+    let payload = WindowPart::Text.posn_coordinate((72.0, 104.0), integral);
+    assert_eq!(payload.xy(), (38, 30));
+    let (x, y) = payload.in_frame(integral);
+    assert_eq!((x.get(), y.get()), (72, 104));
 }

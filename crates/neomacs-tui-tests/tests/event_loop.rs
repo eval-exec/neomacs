@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Event-loop / wait-machinery regressions, including an interactive GNU oracle.
 //!

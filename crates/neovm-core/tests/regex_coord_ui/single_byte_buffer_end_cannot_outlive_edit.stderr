@@ -1,0 +1,19 @@
+error[E0502]: cannot borrow `*text` as mutable because it is also borrowed as immutable
+ --> tests/regex_coord_ui/single_byte_buffer_end_cannot_outlive_edit.rs:8:5
+  |
+7 |     let witness = text.single_byte_chars_end().unwrap();
+  |                   ---- immutable borrow occurs here
+8 |     mutate_buffer_text(text);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+9 |     let _ = witness.byte_to_char_pos(EmacsBytePos::new(1));
+  |             ------- immutable borrow later used here
+
+error[E0502]: cannot borrow `*buf` as mutable because it is also borrowed as immutable
+  --> tests/regex_coord_ui/single_byte_buffer_end_cannot_outlive_edit.rs:14:5
+   |
+13 |     let witness = buf.text_single_byte_chars_end().unwrap();
+   |                   --- immutable borrow occurs here
+14 |     mutate_buffer(buf);
+   |     ^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+15 |     let _ = witness.byte_to_char_pos(EmacsBytePos::new(1));
+   |             ------- immutable borrow later used here

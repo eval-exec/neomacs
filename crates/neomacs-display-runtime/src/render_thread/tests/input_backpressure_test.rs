@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Row 1: real native command dispatch and core publication, without a GPU.
 //! Ordinary key conversion uses the same public converter as input_bridge.
 //! This does not exercise its upper quit/resize/font multiplexing policies.
@@ -19,7 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FIXTURE: &str = "render_thread::input_backpressure_test::owned_native_progress_fixture";
+const FIXTURE: &str = "render_thread::input_backpressure_test::native_cache_commands_progress_with_saturated_input_and_unread_core_events";
+const CHILD_MODE: &str = "NEOMACS_TEST_INPUT_BACKPRESSURE_CHILD_MODE";
+const CHILD_MODE_TOKEN: &str = "owned-native-progress-fixture-v1";
 const DIRECTORY: &str = "NEOMACS_TEST_INPUT_BACKPRESSURE_DIRECTORY";
 const DEADLINE: Duration = Duration::from_secs(20);
 const DETECTOR_CONTROL: Duration = Duration::from_millis(500);
@@ -27,6 +31,12 @@ const EXTRA_KEYS: usize = 17;
 
 #[test]
 fn native_cache_commands_progress_with_saturated_input_and_unread_core_events() {
+    if std::env::var_os(CHILD_MODE).as_deref() == Some(std::ffi::OsStr::new(CHILD_MODE_TOKEN)) {
+        let dir =
+            PathBuf::from(std::env::var_os(DIRECTORY).expect("parent-owned fixture directory"));
+        run_owned_native_progress_fixture(dir);
+        return;
+    }
     let mut fixture = OwnedFixture::spawn("progress");
     let armed = fixture.wait_json("armed.json");
     assert_eq!(armed["input_capacity"], 4096);
@@ -99,13 +109,8 @@ impl OwnedFixture {
         let path = TestScratchDir::new(&format!("input-{label}")).unwrap();
         eprintln!("input backpressure artifacts: {}", path.display());
         let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                FIXTURE,
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-            ])
+            .args(["--exact", FIXTURE, "--nocapture", "--test-threads=1"])
+            .env(CHILD_MODE, CHILD_MODE_TOKEN)
             .env(DIRECTORY, path.path())
             .stdin(Stdio::null())
             .stdout(fs::File::create(path.join("stdout.log")).unwrap())
@@ -198,9 +203,8 @@ impl Drop for OwnedFixture {
 }
 
 fn write_json(path: &Path, value: &Value) {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec_pretty(value).unwrap()).unwrap();
-    fs::rename(temporary, path).unwrap();
+    neomacs_atomic_publish::write_atomically(path, &serde_json::to_vec_pretty(value).unwrap())
+        .unwrap();
 }
 
 fn key(sequence: usize) -> InputEvent {
@@ -212,10 +216,7 @@ fn key(sequence: usize) -> InputEvent {
     }
 }
 
-#[test]
-#[ignore = "owned subprocess fixture; parent validates execution and reaps it"]
-fn owned_native_progress_fixture() {
-    let path = PathBuf::from(std::env::var_os(DIRECTORY).expect("parent-owned fixture directory"));
+fn run_owned_native_progress_fixture(path: PathBuf) {
     assert!(path.is_absolute() && path.is_dir());
     let (emacs, render) = ThreadComms::new().split();
     let input_capacity = emacs.input_rx.capacity().unwrap();

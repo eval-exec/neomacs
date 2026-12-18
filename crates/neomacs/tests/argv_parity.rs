@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Oracle parity tests for argv handling.
 //!
 //! Each test asserts that GNU `emacs` and our `neomacs` produce

@@ -58,6 +58,7 @@ visibility = { version = "0.1.1", optional = true }
 # The matching dev-dependencies cover this crate's own cfg(test) build.
 neomacs-test-oracle = { workspace = true, optional = true }
 neomacs-test-env = { workspace = true, optional = true }
+neomacs-atomic-publish.workspace = true
 neovm-value = { path = "../neovm-value", default-features = false }
 neovm-edit = { path = "../neovm-edit", default-features = false }
 neovm-text = { path = "../neovm-text", default-features = false }

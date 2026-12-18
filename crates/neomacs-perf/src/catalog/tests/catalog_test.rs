@@ -6,6 +6,71 @@ use strum::EnumCount;
 
 use crate::{CrossEditorParityMetric, Frontend, MetricName, ScenarioId, scenario, scenarios};
 
+/// Extract one complete balanced Elisp parenthesized form starting at `marker`.
+///
+/// Avoids fixed byte-offset slices (which can split mid-character or drift out
+/// of bounds as the fixture evolves).
+fn elisp_form_at<'a>(source: &'a str, marker: &str) -> &'a str {
+    let start = source
+        .find(marker)
+        .unwrap_or_else(|| panic!("expected Elisp form starting with `{marker}`"));
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut in_comment = false;
+    let mut escaped = false;
+    for (offset, ch) in source[start..].char_indices() {
+        if in_comment {
+            if ch == '\n' {
+                in_comment = false;
+            }
+            continue;
+        }
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            ';' => in_comment = true,
+            '"' => in_string = true,
+            '?' => {
+                // Skip simple character-literal escapes such as `?\(` or `?"`.
+                if source[start + offset + 1..].starts_with('\\') {
+                    escaped = true;
+                }
+            }
+            '(' => {
+                if escaped {
+                    escaped = false;
+                } else {
+                    depth += 1;
+                }
+            }
+            ')' => {
+                if escaped {
+                    escaped = false;
+                } else {
+                    depth = depth
+                        .checked_sub(1)
+                        .expect("unbalanced closing parenthesis in Elisp fixture");
+                    if depth == 0 {
+                        return &source[start..start + offset + ch.len_utf8()];
+                    }
+                }
+            }
+            _ => {
+                escaped = false;
+            }
+        }
+    }
+    panic!("unterminated Elisp form starting with `{marker}`");
+}
+
 #[test]
 fn green_ping_pong_variants_are_explicit_batch_reports_outside_the_standard_suite() {
     for (id, name) in [
@@ -227,10 +292,7 @@ fn catalog_exposes_the_magit_log_doubling_workload() {
     let fixture =
         std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
             .expect("editor workload fixture");
-    let branch_at = fixture
-        .find("(\"magit-log-doubling\"")
-        .expect("timed magit-log-doubling branch");
-    let branch = &fixture[branch_at..branch_at + 1800];
+    let branch = elisp_form_at(&fixture, "(\"magit-log-doubling\"");
     assert!(
         branch.contains("excluded-cpu-us") && branch.contains("excluded-wall-us"),
         "inter-iteration -n1024 reset must be excluded from outer CPU and wall timers"
@@ -302,6 +364,40 @@ fn catalog_exposes_the_org_journal_open_workload() {
     assert_eq!(org_journal.primary_metric, MetricName::PerOperationWallTime);
     assert!(org_journal.description.contains("org-journal"));
     assert!(org_journal.description.contains("git-gutter"));
+}
+
+#[test]
+fn catalog_exposes_the_org_journal_typing_workload() {
+    let typing = scenario(ScenarioId::OrgJournalTyping);
+    assert_eq!(typing.id.to_string(), "org-journal-typing");
+    assert_eq!(
+        ScenarioId::from_str("org-journal-typing"),
+        Ok(ScenarioId::OrgJournalTyping)
+    );
+    assert_eq!(
+        typing.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(
+        typing.default_iterations,
+        NonZeroU32::new(100).expect("non-zero default")
+    );
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == ScenarioId::OrgJournalTyping),
+        "org-journal-typing must stay out of the standard suite"
+    );
+    assert_eq!(
+        typing.primary_metric,
+        MetricName::P99InputToRedisplayLatency
+    );
+    assert!(typing.description.contains("org-journal"));
+    assert!(typing.description.contains("git-gutter"));
 }
 
 #[test]
@@ -532,20 +628,14 @@ fn cjk_font_lock_pulse_stays_out_of_the_mean_and_exercises_font_lock() {
     assert_eq!(chars.chars().count(), 60);
     assert_eq!(distinct, 60);
 
-    let branch_at = fixture
-        .find("(\"cjk-font-lock-pulse\"")
-        .expect("timed cjk branch");
-    let branch = &fixture[branch_at..branch_at + 700];
+    let branch = elisp_form_at(&fixture, "(\"cjk-font-lock-pulse\"");
     assert!(
         branch.contains("(font-lock-ensure (point-min) (point-max))"),
         "the timed pulse must fontify the CJK buffer"
     );
     assert!(branch.contains("neomacs-perf-workload--pulse-face-steps"));
 
-    let prepare_at = fixture
-        .find("((equal scenario \"cjk-font-lock-pulse\")")
-        .expect("cjk prepare branch");
-    let prepare = &fixture[prepare_at..prepare_at + 900];
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"cjk-font-lock-pulse\")");
     assert!(
         prepare.contains("(rename-buffer \"cjk-font-lock-pulse\" t)"),
         "a space-prefixed temp name would force font-lock off"
@@ -554,10 +644,7 @@ fn cjk_font_lock_pulse_stays_out_of_the_mean_and_exercises_font_lock() {
     assert!(prepare.contains("(pop-to-buffer (current-buffer))"));
     assert!(prepare.contains("(goto-char (point-min))"));
 
-    let pulse_at = fixture
-        .find("(defun neomacs-perf-workload--pulse-face-steps")
-        .expect("pulse helper");
-    let pulse = &fixture[pulse_at..pulse_at + 1400];
+    let pulse = elisp_form_at(&fixture, "(defun neomacs-perf-workload--pulse-face-steps");
     assert!(pulse.contains("(require 'pulse)"));
     assert!(pulse.contains("set-face-background"));
     assert!(pulse.contains("(redisplay t)"));
@@ -594,28 +681,19 @@ fn process_output_carryover_stays_out_of_the_mean_and_covers_async_filter_carryo
     let fixture =
         std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
             .expect("editor workload fixture");
-    let prepare_at = fixture
-        .find("((equal scenario \"process-output-carryover\")")
-        .expect("carryover prepare branch");
-    let prepare = &fixture[prepare_at..prepare_at + 350];
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"process-output-carryover\")");
     assert!(prepare.contains("neomacs-perf-workload--prepare-carryover-stream"));
 
-    let branch_at = fixture
-        .find("(\"process-output-carryover\"")
-        .expect("timed carryover branch");
-    let branch = &fixture[branch_at..branch_at + 750];
+    let branch = elisp_form_at(&fixture, "(\"process-output-carryover\"");
     assert!(branch.contains("neomacs-perf-workload--run-process-output-carryover"));
     assert!(branch.contains("process-filter-calls"));
     assert!(branch.contains("process-carryover-boundaries"));
     assert!(branch.contains("process-carryover-verified"));
 
-    let helper_at = fixture
-        .find("(defun neomacs-perf-workload--run-process-output-carryover")
-        .expect("carryover runner helper");
-    let helper_end = fixture[helper_at + 1..]
-        .find("\n(defun ")
-        .map_or(fixture.len(), |offset| helper_at + 1 + offset);
-    let helper = &fixture[helper_at..helper_end];
+    let helper = elisp_form_at(
+        &fixture,
+        "(defun neomacs-perf-workload--run-process-output-carryover",
+    );
     assert!(helper.contains("make-process"));
     assert!(helper.contains(":connection-type 'pipe"));
     assert!(helper.contains(":filter"));
@@ -700,4 +778,62 @@ fn scrolling_long_lines_pins_issue_702_band_and_stays_out_of_standard_mean() {
         "started-wall must not be bound before buffer setup"
     );
     assert!(id.enforces_cohort_load_gate());
+}
+
+#[test]
+fn image_preview_is_an_opt_in_gui_workload_over_generated_images() {
+    let id = ScenarioId::ImagePreview;
+    assert_eq!(ScenarioId::from_str("image-preview"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(
+        spec.default_iterations,
+        NonZeroU32::new(6).expect("non-zero default")
+    );
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(spec.description.contains("8K"));
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured image-preview row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/image-preview.el"))
+            .expect("image-preview fixture");
+    assert!(fixture.contains("(scenario . \"image-preview\")"));
+    assert!(fixture.contains("(clear-image-cache t)"));
+    assert!(
+        fixture.contains("(setq max-image-size nil)"),
+        "the fixture must lift GNU's default 10x-frame image-size limit for generated 8K sources"
+    );
+    assert!(fixture.contains("(image-size image t)"));
+    assert!(fixture.contains("(image-cache-size)"));
+    assert!(fixture.contains(":max-width max-width"));
+    assert!(fixture.contains(":max-height max-height"));
+    assert!(
+        !root
+            .join("crates/neomacs-perf/fixtures")
+            .read_dir()
+            .expect("fixtures directory")
+            .filter_map(Result::ok)
+            .any(|entry| matches!(
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("png" | "jpg" | "jpeg")
+            )),
+        "binary image fixtures must not be tracked in the performance fixture directory"
+    );
 }

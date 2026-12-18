@@ -804,6 +804,13 @@ pub struct Face {
     /// GNU numeric width (`50..=200`). `None` means normal (`100`).
     #[serde(default)]
     pub font_width: Option<u16>,
+
+    /// Resolved GNU `charset` text/overlay/category property (after
+    /// `font-encoding-charset-alist` remapping, `src/fontset.c:984-1003`)
+    /// active for glyphs stamped with this face id. `None` for ordinary text
+    /// without a valid `charset` property.
+    #[serde(default)]
+    pub preferred_charset: Option<FaceString>,
 }
 
 impl Default for Face {
@@ -847,6 +854,7 @@ impl Default for Face {
             font_fontset: None,
             font_slant: None,
             font_width: None,
+            preferred_charset: None,
         }
     }
 }
@@ -1097,6 +1105,7 @@ impl FaceDataFFI {
             font_fontset: None,
             font_slant: None,
             font_width: None,
+            preferred_charset: None,
         }
     }
 }

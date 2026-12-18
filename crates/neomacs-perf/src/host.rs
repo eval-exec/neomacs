@@ -1,7 +1,7 @@
-use std::fmt;
 use std::fs;
 
 use serde::{Deserialize, Serialize};
+use strum::Display;
 
 use crate::{PerfError, ScenarioId};
 
@@ -11,21 +11,14 @@ pub const LOCAL_HIGH_LOAD_THRESHOLD: f64 = 2.0;
 
 /// Provenance classification stamped on benchmark artifacts so local override
 /// runs on loaded hosts can never be mistaken for calibrated treeroot runs.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq, Serialize)]
 pub enum MeasurementProvenance {
     #[serde(rename = "calibrated")]
+    #[strum(serialize = "calibrated")]
     Calibrated,
     #[serde(rename = "local-UNTRUSTED")]
+    #[strum(serialize = "local-UNTRUSTED")]
     LocalUntrusted,
-}
-
-impl fmt::Display for MeasurementProvenance {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Calibrated => "calibrated",
-            Self::LocalUntrusted => "local-UNTRUSTED",
-        })
-    }
 }
 
 /// Stable execution constraints requested by a benchmark invocation.

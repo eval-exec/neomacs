@@ -71,6 +71,7 @@ cargo xtask perf run editing-simulation
 cargo xtask perf run startup
 cargo xtask perf run sustained-editing
 cargo xtask perf run gui-input-latency
+cargo xtask perf run image-preview
 cargo xtask perf run org-editing
 cargo xtask perf run magit-status
 cargo xtask perf run magit-log-doubling
@@ -752,6 +753,30 @@ redisplay.
 This row is not in the standard suite. It has no measured baseline, and
 an unmeasured row would move the board's geometric mean. It does not
 report a fallback-key count.
+
+## `image-preview`
+
+A GUI workload modelling `dired-preview-mode` / `image-mode`'s scaled image
+display: each operation clears the image cache, loads one image constrained by
+the selected window's pixel extent (`:max-width`/`:max-height`), waits for the
+decoder to resolve the scaled extent, and verifies that the texture entered the
+image cache. It records wall time and process CPU time (so decoder and renderer
+threads are charged to the preview) per operation.
+
+The six fixture images are generated deterministically during preparation by
+`neomacs-infra::generated_images` — no binary image fixtures are checked into
+git. Two 7680x4320 and two 3840x2160 files (PNG and baseline JPEG in each
+class) cross the renderer's 4-megapixel banding threshold and exercise the
+streamed row-wise decode plus fixed-point `RasterTarget` scale; two 1920x1080
+files exercise the whole-image resize path. The fixture binds
+`max-image-size` to nil so the 8K sources are evaluated regardless of how
+small the benchmark frame is (GNU's default 10x-frame ratio would otherwise
+reject them here). The run is rejected unless every preview reports a positive
+scaled extent that fits the window, the cache accounting observed the decoded
+image, and the sample counts match `--iterations`.
+
+This row is not in the standard suite. It has no measured baseline, and an
+unmeasured row would move the board's geometric mean.
 
 ## `process-output-carryover`
 

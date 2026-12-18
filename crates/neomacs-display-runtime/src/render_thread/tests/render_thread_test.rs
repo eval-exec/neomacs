@@ -255,6 +255,7 @@ fn frame_with_cursor_effects(
         style: cursor_style,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
     if let Some(effects) = effects {
         frame.set_window_cursor_effects(window_id, effects);
@@ -767,8 +768,9 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
     emacs
         .cmd_tx
-        .send(RenderCommand::Clipboard(ClipboardCommand::GetText {
+        .send(RenderCommand::Clipboard(ClipboardCommand::GetSelection {
             selection: ClipboardSelection::Clipboard,
+            request: neomacs_display_protocol::SelectionRequest::Targets,
             expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
             reply: reply_tx,
         }))
@@ -777,7 +779,10 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert!(!app.process_commands_for_test());
     assert_eq!(
         reply_rx.recv().unwrap(),
-        Err("clipboard is unavailable before display initialization".to_owned())
+        Err(neomacs_display_protocol::SelectionError::Transport {
+            operation: neomacs_display_protocol::SelectionOperation::Targets,
+            detail: "clipboard is unavailable before display initialization".to_owned(),
+        })
     );
 
     let (owner_reply_tx, owner_reply_rx) = crossbeam_channel::bounded(1);
@@ -793,7 +798,10 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert!(!app.process_commands_for_test());
     assert_eq!(
         owner_reply_rx.recv().unwrap(),
-        Err("clipboard is unavailable before display initialization".to_owned())
+        Err(neomacs_display_protocol::SelectionError::Transport {
+            operation: neomacs_display_protocol::SelectionOperation::Owner,
+            detail: "clipboard is unavailable before display initialization".to_owned(),
+        })
     );
 }
 
@@ -937,6 +945,65 @@ fn pre_bootstrap_window_decorations_update_native_fallback_chrome() {
             .chrome()
             .decorations_enabled
     );
+}
+
+#[test]
+fn set_frame_appearance_and_transparent_titlebar_update_primary_and_pending_windows() {
+    use neomacs_display_protocol::NativeWindowAppearance;
+
+    let mut app = make_test_app();
+
+    app.handle_window(WindowCommand::SetFrameAppearance {
+        frame: FrameRef::Primary,
+        appearance: NativeWindowAppearance::Dark,
+    });
+    app.handle_window(WindowCommand::SetFrameTransparentTitlebar {
+        frame: FrameRef::Primary,
+        transparent: false,
+    });
+    {
+        let chrome = app
+            .frame_windows
+            .primary_window()
+            .expect("primary window state")
+            .chrome();
+        assert_eq!(chrome.appearance, NativeWindowAppearance::Dark);
+        assert_eq!(chrome.transparent_titlebar, Some(false));
+    }
+
+    app.handle_window(WindowCommand::CreateWindow {
+        frame: FrameRef::Frame(0x42),
+        width: 800,
+        height: 600,
+        title: String::from("secondary"),
+        geometry_hints: GuiFrameGeometryHints {
+            base_width: 0,
+            base_height: 0,
+            min_width: 1,
+            min_height: 1,
+            width_inc: 8,
+            height_inc: 16,
+        },
+        visibility: crate::thread_comm::WindowVisibility::Visible,
+        override_redirect: false,
+    });
+    app.handle_window(WindowCommand::SetFrameAppearance {
+        frame: FrameRef::Frame(0x42),
+        appearance: NativeWindowAppearance::Light,
+    });
+    app.handle_window(WindowCommand::SetFrameTransparentTitlebar {
+        frame: FrameRef::Frame(0x42),
+        transparent: true,
+    });
+
+    let pending = app
+        .frame_windows
+        .pending_creates
+        .iter()
+        .find(|p| p.emacs_frame_id == 0x42)
+        .expect("pending secondary window");
+    assert_eq!(pending.appearance, NativeWindowAppearance::Light);
+    assert_eq!(pending.transparent_titlebar, Some(true));
 }
 
 #[test]
@@ -1974,6 +2041,7 @@ fn capture_display_debug_state_command_returns_last_presented_and_fallback_snaps
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     {

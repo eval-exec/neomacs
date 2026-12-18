@@ -70,6 +70,10 @@ pub(crate) fn prepare(
         }
     }
     let fixture = run_directory.join("editor-workloads.el");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::copy(&fixture_source, &fixture).map_err(|error| {
         format!(
             "failed to copy performance fixture {} to {}: {error}",
@@ -85,6 +89,10 @@ pub(crate) fn prepare(
         for _ in 0..8 {
             large.push_str(&seed);
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+        )]
         fs::write(&source, large).map_err(|error| {
             format!(
                 "failed to write large-file fixture {}: {error}",
@@ -92,6 +100,10 @@ pub(crate) fn prepare(
             )
         })?;
     } else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+        )]
         fs::copy(&source_fixture, &source).map_err(|error| {
             format!(
                 "failed to copy source fixture {} to {}: {error}",
@@ -152,6 +164,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",
@@ -570,8 +586,13 @@ pub(crate) fn validate_editor_workload_result(
                 });
             }
         }
-        ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled => {
+        ScenarioId::OrgJournalOpen
+        | ScenarioId::OrgJournalOpenCompiled
+        | ScenarioId::OrgJournalTyping => {
             unreachable!("org-journal-open has a dedicated result validator")
+        }
+        ScenarioId::ImagePreview => {
+            unreachable!("image-preview has a dedicated result validator")
         }
         ScenarioId::SustainedNativeVideo => {
             unreachable!("native video has a dedicated result validator")

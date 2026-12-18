@@ -36,7 +36,7 @@ use neomacs_display_protocol::font::{
     CharFontTable, FontCatalogGeneration, FontReplay, FontSlantKind, FrameFontBindings,
     ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph, ShapedClusterTable,
 };
-use neomacs_display_protocol::font::{FontFileAsset, FontOutlineAsset};
+use neomacs_display_protocol::font::{FontFileAsset, FontOutlineAsset, FontSynthesis};
 use neomacs_font_materializer::FontFileCache;
 use neomacs_font_materializer::{ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag};
 use neomacs_layout_engine::font::subpixel::FontconfigSubpixelOrder;
@@ -593,6 +593,33 @@ fn hash_foreground(foreground: neomacs_display_protocol::Color) -> u64 {
     hasher.finish()
 }
 
+/// Exact `(fontdb_id, resolved_font_id)` binding pinned for one shaped
+/// `rasterize_text` run. Only glyphs shaped from this exact `fontdb::ID`
+/// inherit the run's explicit layout variation coordinates; unrelated fallback
+/// faces stay on default coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PinnedShapedFont {
+    fontdb_id: fontdb::ID,
+    resolved_font_id: ResolvedFontId,
+}
+
+struct ShapedTextAttrs {
+    attrs: Attrs<'static>,
+    pinned_primary: Option<PinnedShapedFont>,
+}
+
+impl ShapedTextAttrs {
+    fn resolved_font_for_glyph(&self, glyph_font_id: fontdb::ID) -> Option<ResolvedFontId> {
+        self.pinned_primary
+            .filter(|pinned| pinned.fontdb_id == glyph_font_id)
+            .map(|pinned| pinned.resolved_font_id)
+    }
+}
+
+/// GNU macfont's synthetic bold stroke width per pixel of font size
+/// (`synthetic_bold_factor`, `src/macfont.m:112`).
+const SYNTHETIC_BOLD_FACTOR: f32 = 0.024;
+
 /// One rasterized glyph image, in the atlas's internal convention.
 ///
 /// The Swash-backed sources and the layered-color rasterizer both produce
@@ -1000,8 +1027,12 @@ impl WgpuGlyphAtlas {
         span.record("req_italic", tracing::field::display(req_italic));
         span.record("req_size", tracing::field::display(req_size));
 
-        // Create attributes from face
-        let attrs = self.face_to_attrs_for_text(text, face);
+        // Create attributes from face, carrying the pinned primary's exact
+        // `(fontdb_id, resolved_font_id)` so glyphs shaped from that pinned
+        // primary retain their explicit variation coordinates while unrelated
+        // fallback faces keep default coordinates.
+        let shaped = self.shaped_attrs_for_text(text, face);
+        let attrs = &shaped.attrs;
 
         // Use font_size from face if available, otherwise default
         let font_size = req_size;
@@ -1091,8 +1122,15 @@ impl WgpuGlyphAtlas {
 
                 {
                     total_advance += advance_w;
+                    let resolved_for_glyph = shaped.resolved_font_for_glyph(cache_key.font_id);
                     let (image, has_ink) = match self
-                        .glyph_image(cache_key, face, font_size, enable_subpixel, None)
+                        .glyph_image(
+                            cache_key,
+                            face,
+                            font_size,
+                            enable_subpixel,
+                            resolved_for_glyph,
+                        )
                         .and_then(|image| {
                             let has_ink = image.has_ink()?;
                             Ok((image, has_ink))
@@ -1728,16 +1766,23 @@ impl WgpuGlyphAtlas {
         &mut self,
         cache_key: cosmic_text::CacheKey,
         enable_subpixel: bool,
+        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+        explicit_variations: &[neomacs_display_protocol::font::FontVariationCoord],
+        synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
         let render_mode = self.render_mode(enable_subpixel);
         let font = self
             .font_system
             .get_font(cache_key.font_id, cache_key.font_weight)?;
+        // Native rasterizers draw the real face; only the Swash chain below
+        // replays a driver's synthetic italic shear and bold stroke.
+        let native_allowed = synthesis == FontSynthesis::None;
 
         // FreeType can replay Fontconfig's light/full hinting policy, while
         // Swash's public hint switch cannot represent that distinction.
         #[cfg(target_os = "linux")]
-        if let Some(info) = self.font_system.db().face(cache_key.font_id)
+        if native_allowed
+            && let Some(info) = self.font_system.db().face(cache_key.font_id)
             && let Some(image) =
                 self.native_rasterizer
                     .rasterize(&font, info, cache_key, render_mode)
@@ -1749,7 +1794,8 @@ impl WgpuGlyphAtlas {
         // it on the Alpha path; a future subpixel mode must stay on Swash (or
         // grow a subpixel mask of its own).
         #[cfg(target_os = "macos")]
-        if render_mode == GlyphRenderMode::Alpha
+        if native_allowed
+            && render_mode == GlyphRenderMode::Alpha
             && let Some(info) = self.font_system.db().face(cache_key.font_id)
             && let Some(image) =
                 self.native_rasterizer
@@ -1765,18 +1811,27 @@ impl WgpuGlyphAtlas {
             .font_system
             .db()
             .face(cache_key.font_id)
+            .filter(|_| native_allowed)
             .and_then(|info| {
-                self.native_rasterizer
-                    .rasterize(&font, info, cache_key, render_mode)
+                self.native_rasterizer.rasterize(
+                    &font,
+                    info,
+                    cache_key,
+                    render_mode,
+                    explicit_variations,
+                )
             });
         #[cfg(not(target_os = "windows"))]
         let native_image = None;
 
         native_or_swash(native_image, || {
+            // A synthetic bold strokes the real instance (GNU macfont), so the
+            // requested weight must not also move a variable `wght` axis.
             let variable_width = font
                 .as_swash()
                 .variations()
-                .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
+                .find_by_tag(swash::Tag::from_be_bytes(*b"wght"))
+                .filter(|_| !synthesis.bold());
 
             let mut scaler = self
                 .scale_context
@@ -1814,13 +1869,23 @@ impl WgpuGlyphAtlas {
             Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
                 .format(format)
                 .offset(offset)
-                .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                    Some(Transform::skew(
-                        Angle::from_degrees(14.0),
-                        Angle::from_degrees(0.0),
-                    ))
+                .transform(
+                    if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) || synthesis.italic() {
+                        Some(Transform::skew(
+                            Angle::from_degrees(14.0),
+                            Angle::from_degrees(0.0),
+                        ))
+                    } else {
+                        None
+                    },
+                )
+                // GNU macfont strokes a synthetic bold glyph with a line
+                // `synthetic_bold_factor * size` wide (`src/macfont.m:112`,
+                // `:3038-3045`).
+                .embolden(if synthesis.bold() {
+                    SYNTHETIC_BOLD_FACTOR * f32::from_bits(cache_key.font_size_bits)
                 } else {
-                    None
+                    0.0
                 })
                 .render(&mut scaler, cache_key.glyph_id)
                 .map(RasterGlyphImage::from_swash)
@@ -1852,19 +1917,57 @@ impl WgpuGlyphAtlas {
             cache_key.y_bin,
             resolved,
         );
+        let variation_coords = self.outline_variation_coords(resolved);
+        let synthesis = self.outline_synthesis(resolved);
         match color {
             Ok(Some(image)) => Ok(image),
             Ok(None) => self
-                .render_cache_key_image(cache_key, enable_subpixel)
+                .render_cache_key_image(
+                    cache_key,
+                    enable_subpixel,
+                    variation_coords.as_slice(),
+                    synthesis,
+                )
                 .ok_or(GlyphAtlasError::RasterizeFailed),
             Err(error) => {
-                let fallback = self.render_cache_key_image(cache_key, enable_subpixel);
+                let fallback = self.render_cache_key_image(
+                    cache_key,
+                    enable_subpixel,
+                    variation_coords.as_slice(),
+                    synthesis,
+                );
                 match fallback {
                     Some(image) if image.has_ink() == Ok(true) => Ok(image),
                     _ => Err(error),
                 }
             }
         }
+    }
+
+    /// Styles the driver synthesizes for a layout-resolved face. Shaped
+    /// fallback runs (`resolved == None`) draw their real face.
+    fn outline_synthesis(&self, resolved: Option<ResolvedFontId>) -> FontSynthesis {
+        resolved
+            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
+            .map(|font| font.identity.synthesis())
+            .unwrap_or_default()
+    }
+
+    /// Explicit variation coordinates for outline rasterization.
+    ///
+    /// Only a glyph backed by a layout-resolved instance carries explicit
+    /// variation coordinates. Shaped fallback runs (`resolved == None`) must
+    /// not consult `resolved_fonts_by_fontdb`, because multiple instances of
+    /// one font file share a single `fontdb::ID` and a fallback face must keep
+    /// its own default axes (with `cache_key.font_weight` driving `wght`).
+    fn outline_variation_coords(
+        &self,
+        resolved: Option<ResolvedFontId>,
+    ) -> neomacs_display_protocol::font::FontVariationSet {
+        resolved
+            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
+            .map(|font| font.identity.variation_coords.clone())
+            .unwrap_or_default()
     }
 
     /// Whether one raster holds any color glyph, which makes the whole
@@ -2289,7 +2392,7 @@ impl WgpuGlyphAtlas {
         &mut self,
         asset: &neomacs_display_protocol::font::FontOutlineAsset,
         resolved_font_id: ResolvedFontId,
-    ) -> Option<&'static str> {
+    ) -> Option<(&'static str, PinnedShapedFont)> {
         let pinned = self
             .font_file_cache
             .pin_exact_asset(&mut self.font_system, asset)
@@ -2306,17 +2409,26 @@ impl WgpuGlyphAtlas {
             .or_insert_with(|| asset.clone());
         self.resolved_fonts_by_fontdb
             .insert(fontdb_id, resolved_font_id);
-        Some(pinned.family())
+        Some((
+            pinned.family(),
+            PinnedShapedFont {
+                fontdb_id,
+                resolved_font_id,
+            },
+        ))
     }
 
-    fn exact_attrs_for_resolved_font(&mut self, font: &ResolvedFont) -> Option<Attrs<'static>> {
+    fn exact_shaped_attrs_for_resolved_font(
+        &mut self,
+        font: &ResolvedFont,
+    ) -> Option<ShapedTextAttrs> {
         let FontReplay::Swash { asset } = &font.replay else {
             return None;
         };
         // Every resolved file face is exact, not merely variable fonts: TTC
         // faces and same-family static files are equally capable of being
         // re-selected incorrectly by semantic attributes.
-        let synthetic = self.pin_outline_as_family(asset, font.id)?;
+        let (synthetic, pinned_primary) = self.pin_outline_as_family(asset, font.id)?;
         let mut attrs = Attrs::new()
             .family(Family::Name(synthetic))
             .weight(Weight(font.weight));
@@ -2325,7 +2437,16 @@ impl WgpuGlyphAtlas {
             FontSlantKind::Italic => attrs.style(Style::Italic),
             FontSlantKind::Oblique => attrs.style(Style::Oblique),
         };
-        Some(attrs)
+        Some(ShapedTextAttrs {
+            attrs,
+            pinned_primary: Some(pinned_primary),
+        })
+    }
+
+    #[cfg(test)]
+    fn exact_attrs_for_resolved_font(&mut self, font: &ResolvedFont) -> Option<Attrs<'static>> {
+        self.exact_shaped_attrs_for_resolved_font(font)
+            .map(|shaped| shaped.attrs)
     }
 
     fn record_emergency_font_fallback(&mut self, face: &Face, reason: &'static str) {
@@ -2353,7 +2474,7 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    fn face_to_attrs_for_text(&mut self, text: &str, face: Option<&Face>) -> Attrs<'static> {
+    fn shaped_attrs_for_text(&mut self, text: &str, face: Option<&Face>) -> ShapedTextAttrs {
         let mut attrs = Attrs::new();
 
         if let Some(f) = face {
@@ -2403,8 +2524,8 @@ impl WgpuGlyphAtlas {
                     .and_then(|binding| self.frame_fonts.get(&binding.resolved_font_id))
                     .cloned()
                 {
-                    if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                        return attrs;
+                    if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
+                        return shaped;
                     }
                     effective_family = font.family;
                     effective_weight = font.weight;
@@ -2431,8 +2552,8 @@ impl WgpuGlyphAtlas {
             } else if let Some(font) = resolved.as_ref().cloned() {
                 // Exact face-primary path: no per-char fallback needed and
                 // layout resolved this face's font — replay it verbatim.
-                if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                    return attrs;
+                if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
+                    return shaped;
                 }
                 effective_family = font.family;
                 effective_weight = font.weight;
@@ -2504,7 +2625,10 @@ impl WgpuGlyphAtlas {
             attrs = attrs.family(Family::Monospace);
         }
 
-        attrs
+        ShapedTextAttrs {
+            attrs,
+            pinned_primary: None,
+        }
     }
 
     /// Install the surface's raster policy separately from font metrics.
@@ -2635,7 +2759,13 @@ impl WgpuGlyphAtlas {
                             x_bin,
                             y_bin,
                             font_weight: fontdb::Weight(font.weight),
-                            flags: CacheKeyFlags::empty(),
+                            // A synthetic italic keeps its real face's weight,
+                            // so the flag keeps its glyphs apart in the cache.
+                            flags: if font.identity.synthesis().italic() {
+                                CacheKeyFlags::FAKE_ITALIC
+                            } else {
+                                CacheKeyFlags::empty()
+                            },
                         };
                         let image = self.glyph_image(
                             cache_key,

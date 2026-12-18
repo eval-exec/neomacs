@@ -1399,13 +1399,10 @@ impl VerifyReportLine {
 /// with `O_APPEND`, so that lines from editors writing the same report
 /// concurrently never interleave (`writeln!` on a `File` issues one `write`
 /// per formatted piece).
+
 pub(super) fn append_report_line(path: &std::path::Path, line: &str) {
     use std::io::Write as _;
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    else {
+    let Ok(mut file) = neomacs_atomic_publish::open_diagnostic_log(path) else {
         return;
     };
     if let Err(error) = file.write_all(line.as_bytes()) {

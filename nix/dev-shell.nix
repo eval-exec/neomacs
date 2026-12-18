@@ -42,6 +42,10 @@ pkgs.mkShell {
     pkgs.xorg.xmodmap
     pkgs.grim
     pkgs.sway
+    # Nested-X fixture for the EXWM/XCB spike (crates/neomacs-gui-tests/fixtures/exwm).
+    # Xephyr embeds a private X server in the desktop session; Xvfb is the
+    # headless fallback.
+    pkgs.xorg-server
     # The native_scrolling 120 Hz suite calibrates a software Vulkan adapter
     # with a glmark2 frame-cost probe under xvfb-run.  Both are test-harness
     # prerequisites, not editor dependencies: the rich case refuses with its
@@ -63,6 +67,12 @@ pkgs.mkShell {
     ++ lib.optionals isLinux [
       pkgs.gcc
       pkgs.xwininfo
+      # Nested-X fixture support and manual EXWM test-driving.
+      pkgs.xauth
+      pkgs.xdpyinfo
+      pkgs.xprop
+      pkgs.xdotool
+      pkgs.xterm
     ];
 
   # Keep the explicit development header set visible to pkg-config. This is

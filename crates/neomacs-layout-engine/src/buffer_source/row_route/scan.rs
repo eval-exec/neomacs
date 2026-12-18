@@ -501,7 +501,7 @@ impl OverlayAliasPolicy {
             let Some(canonical) = entry.cons_car().as_bare_symbol_name() else {
                 return Self::Unsupported;
             };
-            let is_face = canonical == "face";
+            let is_face = canonical == "face" || canonical == "charset";
             let is_refused_canonical = ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&canonical)
                 || canonical == "before-string"
                 || canonical == "after-string"
@@ -547,7 +547,7 @@ impl OverlayAliasPolicy {
             Self::Standard {
                 font_lock_face_is_face,
             } => Some(match name {
-                "face" => OverlayPropEffect::Face,
+                "face" | "charset" => OverlayPropEffect::Face,
                 "font-lock-face" if *font_lock_face_is_face => OverlayPropEffect::Face,
                 "before-string" | "after-string" => OverlayPropEffect::OverlayString,
                 "category" => OverlayPropEffect::Category,
@@ -567,7 +567,7 @@ impl OverlayAliasPolicy {
                     return Some(OverlayPropEffect::Refuse);
                 }
                 Some(match name {
-                    "face" => OverlayPropEffect::Face,
+                    "face" | "charset" => OverlayPropEffect::Face,
                     "before-string" | "after-string" => OverlayPropEffect::OverlayString,
                     "category" => OverlayPropEffect::Category,
                     _ if face_aliases.contains(&id) => OverlayPropEffect::Face,
@@ -1097,6 +1097,17 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
     };
 
     let display_prop = Value::symbol(crate::fixed_symbols::DISPLAY);
+    let char_property_alias_alist =
+        buffer.layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist);
+    if crate::display_source_resolver::char_property_aliases_for(
+        char_property_alias_alist,
+        display_prop,
+    )
+    .into_iter()
+    .any(|alias| buffer.layout_text_prop_present_anywhere(alias))
+    {
+        return Err(RouteRefusal::HazardProp);
+    }
     if !buffer.layout_text_prop_present_anywhere(display_prop) {
         return Ok(RoutedRowDisplayScan {
             replacements: Vec::new(),

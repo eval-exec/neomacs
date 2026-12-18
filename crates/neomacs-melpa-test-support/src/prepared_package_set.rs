@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

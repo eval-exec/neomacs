@@ -1,0 +1,41 @@
+error[E0308]: mismatched types
+  --> tests/regex_coord_ui/match_data_string_rejects_buffer_or_byte_range.rs:10:41
+   |
+10 |     let _ = MatchData::string(vec![Some(buffer_range)], None);
+   |                                    ---- ^^^^^^^^^^^^ expected `CharRange`, found `LispCharMatchRange`
+   |                                    |
+   |                                    arguments to this enum variant are incorrect
+   |
+help: the type constructed contains `neovm_text::emacs_core::regex::LispCharMatchRange` due to the type of the argument passed
+  --> tests/regex_coord_ui/match_data_string_rejects_buffer_or_byte_range.rs:10:36
+   |
+10 |     let _ = MatchData::string(vec![Some(buffer_range)], None);
+   |                                    ^^^^^------------^
+   |                                         |
+   |                                         this argument influences the type of `Some`
+note: tuple variant defined here
+  --> $RUST/core/src/option.rs
+   |
+   |     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
+   |     ^^^^
+
+error[E0308]: mismatched types
+  --> tests/regex_coord_ui/match_data_string_rejects_buffer_or_byte_range.rs:13:41
+   |
+13 |     let _ = MatchData::string(vec![Some(slice_range)], None);
+   |                                    ---- ^^^^^^^^^^^ expected `CharRange`, found `SliceByteRange`
+   |                                    |
+   |                                    arguments to this enum variant are incorrect
+   |
+help: the type constructed contains `neovm_text::emacs_core::regex::SliceByteRange` due to the type of the argument passed
+  --> tests/regex_coord_ui/match_data_string_rejects_buffer_or_byte_range.rs:13:36
+   |
+13 |     let _ = MatchData::string(vec![Some(slice_range)], None);
+   |                                    ^^^^^-----------^
+   |                                         |
+   |                                         this argument influences the type of `Some`
+note: tuple variant defined here
+  --> $RUST/core/src/option.rs
+   |
+   |     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
+   |     ^^^^

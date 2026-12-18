@@ -80,6 +80,35 @@
                         (if (fboundp 'context-menu-mode) t nil))))
 (global-set-key "\C-cc" #'ctxmenu-arm-context-mode)
 
+;; Cases 4 & 5 (#986): split into 4 quadrants with a header-line so the
+;; bottom-right window has non-zero outer and text-body origins while the
+;; top-left window stays selected.  Record its outer and inside pixel edges
+;; so the host can click both its text area and its header-line.
+(defun ctxmenu-arm-split-windows ()
+  (interactive)
+  (when (fboundp 'context-menu-mode)
+    (context-menu-mode -1))
+  (setq-default header-line-format " Header Line ")
+  (delete-other-windows)
+  (let* ((tl (selected-window))
+         (tr (split-window-right))
+         (_bl (split-window-below))
+         (br (split-window tr nil 'below)))
+    (select-window tl)
+    (define-key global-map [header-line down-mouse-3] ctxmenu-map)
+    (define-key global-map [header-line mouse-3] #'ignore)
+    (redisplay t)
+    (let ((outer (window-pixel-edges br))
+          (inside (window-inside-pixel-edges br))
+          (edges-file (getenv "NEOMACS_CTXMENU_SPLIT_EDGES")))
+      (when edges-file
+        (with-temp-file edges-file
+          (insert (format "%d %d %d %d %d %d %d %d\n"
+                          (nth 0 outer) (nth 1 outer) (nth 2 outer) (nth 3 outer)
+                          (nth 0 inside) (nth 1 inside) (nth 2 inside) (nth 3 inside))))))
+    (ctxmenu-record 'split-windows-armed)))
+(global-set-key "\C-cs" #'ctxmenu-arm-split-windows)
+
 (defun ctxmenu-stop ()
   (when (file-exists-p (getenv "NEOMACS_CTXMENU_STOP"))
     (with-temp-file (getenv "NEOMACS_CTXMENU_RESULT")

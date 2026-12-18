@@ -147,7 +147,10 @@ impl ValidatedWave {
         let plan = self.0;
         let mut published = Vec::new();
         for index in 0..plan.jobs.len() {
-            let result = fs::rename(&plan.jobs[index].pending, &plan.jobs[index].canonical);
+            let result = neomacs_atomic_publish::publish_staged_path(
+                &plan.jobs[index].pending,
+                &plan.jobs[index].canonical,
+            );
             if let Err(error) = result {
                 let retained = plan.retain();
                 return Err(io::Error::other(format!(

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Intrinsic SVG font-relative dimensions use the displaying face, while
 //! image-size continues to use the default face, as GNU image.c specifies.
 #![cfg(target_os = "linux")]

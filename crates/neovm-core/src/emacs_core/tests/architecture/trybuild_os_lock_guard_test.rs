@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard for `neovm-core`'s `trybuild` compile-fail contract runners.
 //!
 //! `trybuild 1.0.121` (`src/flock.rs:89-136`) coordinates concurrent contract

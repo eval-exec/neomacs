@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Issue #830: an invisible cloud+VS16 span must survive graphical redisplay.
 //!
 //! At pinned GNU a360712c9d, xdisp.c::handle_invisible_prop skips hidden text;

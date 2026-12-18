@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Attested live GNU 31.1 GUI oracle for odd-remainder distribution when
 //! growing and shrinking 2- and 3-window vertical splits on X11 via both
 //! explicit frame resizes (`set-frame-size`) and synchronous bar resizes

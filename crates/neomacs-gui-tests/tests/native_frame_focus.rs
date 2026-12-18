@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Issue #395: native focus must determine where real keyboard input lands.
 //!
 //! Run against a fresh release runtime:

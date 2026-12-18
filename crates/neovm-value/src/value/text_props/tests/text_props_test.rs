@@ -3327,7 +3327,7 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     let private_range = CharRange::from_usize(8, 12);
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), private_range),
-        Some(SyntaxScanPlists::Private)
+        Some(SyntaxScanPlists::Private(_))
     ));
     live.set_car(category);
     assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
@@ -3356,7 +3356,7 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     }
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), CharRange::new(pos, pos)),
-        Some(SyntaxScanPlists::Private)
+        Some(SyntaxScanPlists::Private(_))
     ));
     assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
 }
@@ -3530,4 +3530,60 @@ fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     original.ensure_cover(CharPos0::new(9));
     assert!(!original.has_exposed_nodes());
     original.with_fresh_copy_nodes(|ids| assert!(ids.is_empty()));
+}
+
+#[test]
+fn admitted_syntax_run_end_is_bounded_by_the_proven_range() {
+    let table = RefCell::new(TextPropertyTable::new());
+    let range = CharRange::from_usize(1, 9);
+    let proof = match TextPropertyTable::syntax_scan_plists(table.borrow(), range) {
+        Some(SyntaxScanPlists::Private(proof)) => proof,
+        _ => panic!("an empty table admits a private scan"),
+    };
+    assert_eq!(proof.range(), range);
+    let pos = CharPos0::new(3);
+    let cap = CharPos0::new(64);
+    let admitted =
+        table
+            .borrow()
+            .syntax_prop_run_end_admitted(pos, cap, &SyntaxScanPlists::Private(proof));
+    assert_eq!(admitted, SyntaxPropertyRunEnd::Private(range.end()));
+    // The unadmitted path keeps its own (wider) cap: no Private fast path
+    // leaks to a caller that did not present an admission.
+    assert_eq!(
+        table.borrow().syntax_prop_run_end(pos, cap),
+        SyntaxPropertyRunEnd::Private(cap)
+    );
+}
+
+#[test]
+fn admitted_syntax_run_end_keeps_the_neutral_exposure_checks() {
+    let face = Value::symbol("face");
+    let mut table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(0, 4),
+            Value::list(vec![face, Value::T]),
+        ),
+    ]);
+    table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    let table = RefCell::new(table);
+    let range = CharRange::from_usize(0, 12);
+    let neutral = match TextPropertyTable::syntax_scan_plists(table.borrow(), range) {
+        Some(SyntaxScanPlists::NeutralExposures(plists)) => plists,
+        _ => panic!("a face-only exposure admits a neutral scan"),
+    };
+    assert_eq!(neutral.range(), range);
+    let pos = CharPos0::new(3);
+    let cap = CharPos0::new(12);
+    let admitted = table.borrow().syntax_prop_run_end_admitted(
+        pos,
+        cap,
+        &SyntaxScanPlists::NeutralExposures(neutral),
+    );
+    assert_eq!(
+        admitted,
+        table.borrow().syntax_prop_run_end(pos, cap),
+        "a neutral token keeps the ordinary per-run evidence path"
+    );
+    assert_ne!(admitted, SyntaxPropertyRunEnd::Private(cap));
 }

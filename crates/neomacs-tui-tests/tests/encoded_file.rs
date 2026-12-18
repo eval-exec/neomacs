@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Compiled file decoding reaches the real terminal command loop.
 #![cfg(unix)]
+
 use crate::support::*;
 use neomacs_tui_tests::TuiSession;
 use std::{fs, time::Duration};

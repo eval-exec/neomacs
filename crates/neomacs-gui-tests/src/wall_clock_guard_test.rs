@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Wall-clock regrowth tripwire for `crates/neomacs-gui-tests`.
 //!
 //! # Enforcement and tripwire
@@ -359,8 +361,10 @@ const SLEEP_ALLOWLIST: &[SleepAllowance] = &[
             SleepKind::BlindSettle,
             SleepKind::InputCadence,
             SleepKind::BlindSettle,
+            SleepKind::InputCadence,
+            SleepKind::BlindSettle,
         ],
-        reason: "fixed settles after focus, menu click, select and Escape before each screenshot comparison; one 150 ms gap inside the C-c c chord",
+        reason: "fixed settles after focus, menu click, select and Escape before each screenshot comparison; the 150 ms gaps inside the C-c c chord and the C-c s split chord are input cadence; the two new #986 split-case arrivals (after the split-edges receipt) are screenshot settles like their neighbours",
     },
     SleepAllowance {
         file: "tests/issue_621_mouse_drag_selection_gui_oracle.rs",
@@ -576,8 +580,8 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 47,
-            blind_settle: 16,
+            total: 49,
+            blind_settle: 17,
         },
     ),
     (

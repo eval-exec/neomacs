@@ -427,12 +427,7 @@ fn render_frame_window_contents_reserved(
         .ok_or(FrameRenderFailure::AwaitingContent)?;
     feature_plan.prepare_frame(&mut frame);
     if extra_line_spacing != 0.0 || extra_letter_spacing != 0.0 {
-        RenderApp::apply_extra_spacing(
-            &mut frame.glyphs,
-            &mut frame.window_cursors,
-            extra_line_spacing,
-            extra_letter_spacing,
-        );
+        RenderApp::apply_extra_spacing(&mut frame, extra_line_spacing, extra_letter_spacing);
     }
 
     let native_surface_view = output

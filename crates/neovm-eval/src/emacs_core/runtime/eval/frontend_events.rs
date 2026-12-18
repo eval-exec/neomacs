@@ -302,6 +302,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::MouseRelease { .. }
         | InputEvent::MouseScroll { .. }
         | InputEvent::PixelScroll { .. }
+        | InputEvent::Pinch { .. }
         | InputEvent::MenuSelection { .. }
         | InputEvent::FileDrop { .. }
         | InputEvent::ToolBarClick { .. }
@@ -366,7 +367,10 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::TerminalTitleChanged { .. }
         | InputEvent::SystemFontsChanged { .. }
         | InputEvent::SystemFontRenderingChanged { .. }
-        | InputEvent::NativeMenuBarRefreshRequest { .. } => ServiceDuringWait,
+        | InputEvent::NativeMenuBarRefreshRequest { .. }
+        | InputEvent::SelectionLost { .. }
+        | InputEvent::SelectionRefreshRequest { .. }
+        | InputEvent::NativeMenuBarItemsDiscarded { .. } => ServiceDuringWait,
         InputEvent::TtyHangup { .. } => {
             // A lost device is not command input. Wait servicing routes
             // this typed event to handle_tty_hangup_input_event, which

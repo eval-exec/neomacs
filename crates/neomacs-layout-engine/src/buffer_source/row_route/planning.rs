@@ -521,14 +521,31 @@ pub(crate) fn routed_segment_item_face_diverges_with_realizer<B: LayoutBufferVie
     let sources = face_lookup
         .overlay_faces_at(buffer, bytepos, face_resolver.current_window_id())
         .into_sources(text_face);
-    if sources.is_empty() {
-        // No face sources: the run resolves `Inherit` -> the active
+    let preferred_charset =
+        LayoutCharPropertyLookup::new(buffer, Value::symbol(crate::fixed_symbols::CHARSET))
+            .overlay_or_text_value_at(buffer, bytepos, None)
+            .and_then(|prop| {
+                face_resolver.resolve_preferred_charset_prop(
+                    buffer.layout_buffer_local_value(
+                        crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist,
+                    ),
+                    prop,
+                )
+            });
+    if sources.is_empty() && preferred_charset == default_resolved.preferred_charset {
+        // No face or charset sources: the run resolves `Inherit` -> the active
         // (checkpoint) face id, which IS `expected_face_id`.
         return false;
     }
-    let Some(mut resolved) =
+    let mut resolved = if sources.is_empty() {
+        default_resolved.clone()
+    } else if let Some(resolved) =
         face_resolver.resolve_buffer_face_sources_over(buffer, default_resolved, &sources)
-    else {
+    {
+        resolved
+    } else if preferred_charset != default_resolved.preferred_charset {
+        default_resolved.clone()
+    } else {
         // Every source contributed nothing: the ref stays `Inherit` ->
         // active (checkpoint) face id.
         return false;
@@ -536,6 +553,7 @@ pub(crate) fn routed_segment_item_face_diverges_with_realizer<B: LayoutBufferVie
     if let Some(realize) = realize {
         realize(&mut resolved);
     }
+    resolved.preferred_charset = preferred_charset;
     let current_id =
         if crate::display_source_resolver::same_resolved_face(&resolved, default_resolved) {
             default_face_id

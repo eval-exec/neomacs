@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU primitive opcodes bypass function cells; genuine Bcall/eval/funcall
 //! and apply still resolve them. Refresh fixtures from GNU 31.1 with
 //! `UPDATE_EXPECT=1 NEOVM_FORCE_ORACLE_PATH=/path/to/emacs cargo nextest run ...`.

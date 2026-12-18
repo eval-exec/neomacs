@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! GUI visual test harness for Neomacs.
 //!
 //! The crate keeps GUI checks text-first for automation: each scenario has an
@@ -776,7 +780,11 @@ impl GuiTestPlan {
         if let Some(parent) = artifacts.json.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&artifacts.json, format!("{}\n", manifest))
+        neomacs_atomic_publish::write_atomically(
+            &artifacts.json,
+            format!("{}\n", manifest).as_bytes(),
+        )
+        .map_err(std::io::Error::from)
     }
 }
 

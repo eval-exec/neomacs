@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! A Thin-only family must support named metrics and real Vertico completion.
 #![cfg(target_os = "linux")]
 

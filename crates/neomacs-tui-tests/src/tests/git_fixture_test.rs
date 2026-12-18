@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! The git fixture's contract: pinned content, blind to the host's git
 //! environment, and confined to the sandbox that owns it.
 

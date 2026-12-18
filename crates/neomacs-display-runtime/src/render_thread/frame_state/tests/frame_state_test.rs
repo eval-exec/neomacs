@@ -1,6 +1,8 @@
 use super::*;
 use crate::core::face::Face;
-use crate::core::frame_glyphs::{CursorStyle, FrameGlyphBuffer, GlyphRowRole, PhysCursor};
+use crate::core::frame_glyphs::{
+    CursorStyle, FrameGlyph, FrameGlyphBuffer, GlyphRowRole, PhysCursor,
+};
 use crate::thread_comm::ThreadComms;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::{Color, DisplayWindowId};
@@ -242,9 +244,10 @@ fn apply_extra_spacing_remaps_cursor_by_slot_id() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
-    RenderApp::apply_extra_spacing(&mut frame.glyphs, &mut frame.window_cursors, 0.0, 1.0);
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
 
     match &frame.glyphs[1] {
         FrameGlyph::Char { x, .. } => assert_eq!(*x, 9.0),
@@ -255,6 +258,110 @@ fn apply_extra_spacing_remaps_cursor_by_slot_id() {
     let cursor = frame.active_cursor().expect("active cursor");
     assert_eq!(cursor.x, 9.0);
     assert_eq!(cursor.y, 0.0);
+}
+
+#[test]
+fn apply_extra_spacing_translates_image_geometry_with_its_glyph() {
+    let mut frame = FrameGlyphBuffer::with_size(80.0, 32.0);
+    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame.add_char('a', 0.0, 0.0, 8.0, 16.0, 12.0, false);
+    frame.add_image(
+        neomacs_display_protocol::types::ImageId::new(1),
+        8.0,
+        0.0,
+        16.0,
+        16.0,
+    );
+
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
+
+    let FrameGlyph::Image {
+        x,
+        y,
+        slot_rect,
+        box_rect,
+        ..
+    } = &frame.glyphs[1]
+    else {
+        panic!("expected image glyph");
+    };
+    assert_eq!((*x, *y), (9.0, 0.0));
+    assert_eq!((slot_rect.x, slot_rect.y), (9.0, 0.0));
+    assert_eq!((box_rect.x, box_rect.y), (9.0, 0.0));
+}
+
+#[test]
+fn apply_extra_spacing_refreshes_validated_cursor_placement() {
+    use neomacs_display_protocol::frame_glyphs::DisplaySlotId;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, GlyphProvenance, GlyphRow, MatrixRow,
+        WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::{FaceId, Rect};
+
+    let window = DisplayWindowId::new(1);
+    let body = Rect::new(0.0, 0.0, 80.0, 16.0);
+    let mut state = FrameDisplayState::new(10, 1, 8.0, 16.0);
+    state.faces.insert(FaceId::new(0), Face::default());
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.enabled = true;
+    row.height_px = 16.0;
+    row.ascent_px = 12.0;
+    row.glyphs[GlyphArea::Text.index()].push(
+        Glyph::char_with_provenance('a', FaceId::new(0), GlyphProvenance::buffer(0))
+            .with_pixel_width(8.0),
+    );
+    row.glyphs[GlyphArea::Text.index()].push(
+        Glyph::char_with_provenance('b', FaceId::new(0), GlyphProvenance::buffer(1))
+            .with_pixel_width(8.0),
+    );
+    let mut matrix = GlyphMatrix::new(1, 10);
+    matrix.rows[0] = MatrixRow::new(row);
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: window,
+        matrix,
+        pixel_bounds: body,
+        text_pixel_bounds: body,
+        text_clip_bounds: None,
+        selected: true,
+    });
+    state.phys_cursor = Some(PhysCursor {
+        window_id: window,
+        charpos: 1,
+        row: 0,
+        col: 1,
+        slot_id: DisplaySlotId {
+            window_id: window,
+            row: 0,
+            col: 1,
+        },
+        x: 8.0,
+        y: 0.0,
+        width: 8.0,
+        height: 16.0,
+        ascent: 12.0,
+        style: CursorStyle::FilledBox,
+        color: Color::WHITE,
+        cursor_fg: Color::BLACK,
+        anchor: None,
+    });
+    let mut frame = state.materialize();
+    assert!(frame.cursor_placement().is_some());
+    let before = frame.resolved_cursor_rect(frame.active_cursor().expect("active cursor"));
+    assert_eq!(before, (8.0, 0.0, 8.0, 16.0));
+
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
+
+    let after = frame.resolved_cursor_rect(frame.active_cursor().expect("active cursor"));
+    assert_eq!(after, (9.0, 0.0, 8.0, 16.0));
+    assert_eq!(
+        frame
+            .cursor_placement()
+            .expect("refreshed placement")
+            .rect()
+            .x,
+        9.0
+    );
 }
 
 #[test]

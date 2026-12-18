@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use dbus::channel::{BusType, Channel};
 
-use neovm_value::error::{Flow, LispCondition, expect_args, expect_args_range, signal};
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::error::{Flow, LispCondition, expect_args, expect_args_range, signal};
 use neovm_value::value::Value;
 
 use super::watch;

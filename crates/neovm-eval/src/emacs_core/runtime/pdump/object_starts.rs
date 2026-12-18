@@ -2,8 +2,8 @@
 //!
 //! During dump, the span tables (mapped_cons, mapped_floats, mapped_strings,
 //! mapped_veclikes, mapped_slots) are computed and stored directly in this
-//! section. During load, they are read back directly, eliminating the need
-//! to re-run the layout algorithm via `rebuild_heap_metadata`.
+//! section. During load, they are read back directly instead of recomputing
+//! the heap layout from object descriptors.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -350,7 +350,11 @@ impl<'data> LoadedSpans<'data> {
                     match record {
                         LoadedObjectSpan::Vectorlike { .. } => vectorlikes += 1,
                         LoadedObjectSpan::String { .. } => strings += 1,
-                        _ => {}
+                        LoadedObjectSpan::None
+                        | LoadedObjectSpan::Cons(_)
+                        | LoadedObjectSpan::Float(_)
+                        | LoadedObjectSpan::Unmapped
+                        | LoadedObjectSpan::SlotsOnly(_) => {}
                     }
                 }
             }
@@ -370,7 +374,12 @@ impl<'data> LoadedSpans<'data> {
     pub fn cons(&self, index: usize) -> Option<DumpConsSpan> {
         match self.get(index) {
             LoadedObjectSpan::Cons(span) => Some(span),
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Float(_)
+            | LoadedObjectSpan::String { .. }
+            | LoadedObjectSpan::Vectorlike { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => None,
         }
     }
 
@@ -378,7 +387,12 @@ impl<'data> LoadedSpans<'data> {
     pub fn float(&self, index: usize) -> Option<DumpFloatSpan> {
         match self.get(index) {
             LoadedObjectSpan::Float(span) => Some(span),
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Cons(_)
+            | LoadedObjectSpan::String { .. }
+            | LoadedObjectSpan::Vectorlike { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => None,
         }
     }
 
@@ -386,7 +400,12 @@ impl<'data> LoadedSpans<'data> {
     pub fn string(&self, index: usize) -> Option<DumpStringSpan> {
         match self.get(index) {
             LoadedObjectSpan::String { object, .. } => Some(object),
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Cons(_)
+            | LoadedObjectSpan::Float(_)
+            | LoadedObjectSpan::Vectorlike { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => None,
         }
     }
 
@@ -396,7 +415,12 @@ impl<'data> LoadedSpans<'data> {
     pub fn string_self_contained_data(&self, index: usize) -> Option<DumpByteSpan> {
         match self.get(index) {
             LoadedObjectSpan::String { data, .. } => data,
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Cons(_)
+            | LoadedObjectSpan::Float(_)
+            | LoadedObjectSpan::Vectorlike { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => None,
         }
     }
 
@@ -404,7 +428,12 @@ impl<'data> LoadedSpans<'data> {
     pub fn vectorlike(&self, index: usize) -> Option<DumpVecLikeSpan> {
         match self.get(index) {
             LoadedObjectSpan::Vectorlike { object, .. } => Some(object),
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Cons(_)
+            | LoadedObjectSpan::Float(_)
+            | LoadedObjectSpan::String { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => None,
         }
     }
 
@@ -413,7 +442,11 @@ impl<'data> LoadedSpans<'data> {
         match self.get(index) {
             LoadedObjectSpan::Vectorlike { slots, .. } => slots,
             LoadedObjectSpan::SlotsOnly(slots) => Some(slots),
-            _ => None,
+            LoadedObjectSpan::None
+            | LoadedObjectSpan::Cons(_)
+            | LoadedObjectSpan::Float(_)
+            | LoadedObjectSpan::String { .. }
+            | LoadedObjectSpan::Unmapped => None,
         }
     }
 }
@@ -444,11 +477,35 @@ fn span_record_from_heap(heap: &DumpTaggedHeap, index: usize) -> LoadedObjectSpa
         // the loader can skip the object_extra descriptor.
         let data = match heap.objects.get(index) {
             Some(DumpHeapObject::Str {
-                data: DumpByteData::Mapped(byte_span),
-                text_props,
-                ..
-            }) if text_props.is_empty() => Some(*byte_span),
-            _ => None,
+                data, text_props, ..
+            }) if text_props.is_empty() => match data {
+                DumpByteData::Mapped(byte_span) => Some(*byte_span),
+                DumpByteData::Owned(_) | DumpByteData::StaticRoData { .. } => None,
+            },
+            Some(
+                DumpHeapObject::Str { .. }
+                | DumpHeapObject::Cons { .. }
+                | DumpHeapObject::Float(_)
+                | DumpHeapObject::Vector(_)
+                | DumpHeapObject::HashTable(_)
+                | DumpHeapObject::Obarray { .. }
+                | DumpHeapObject::BoolVector { .. }
+                | DumpHeapObject::Lambda(_)
+                | DumpHeapObject::Macro(_)
+                | DumpHeapObject::ByteCode(_)
+                | DumpHeapObject::Marker(_)
+                | DumpHeapObject::Overlay(_)
+                | DumpHeapObject::Buffer(_)
+                | DumpHeapObject::Window(_)
+                | DumpHeapObject::Frame(_)
+                | DumpHeapObject::Timer(_)
+                | DumpHeapObject::Subr { .. }
+                | DumpHeapObject::CharTable { .. }
+                | DumpHeapObject::SubCharTable { .. }
+                | DumpHeapObject::Record(_)
+                | DumpHeapObject::Free,
+            )
+            | None => None,
         };
         return LoadedObjectSpan::String { object: span, data };
     }
@@ -471,7 +528,20 @@ fn span_record_from_heap(heap: &DumpTaggedHeap, index: usize) -> LoadedObjectSpa
             | DumpHeapObject::Timer(_)
             | DumpHeapObject::Free,
         ) => LoadedObjectSpan::Unmapped,
-        _ => LoadedObjectSpan::None,
+        Some(
+            DumpHeapObject::Cons { .. }
+            | DumpHeapObject::Float(_)
+            | DumpHeapObject::Str { .. }
+            | DumpHeapObject::Vector(_)
+            | DumpHeapObject::Lambda(_)
+            | DumpHeapObject::Macro(_)
+            | DumpHeapObject::Marker(_)
+            | DumpHeapObject::Overlay(_)
+            | DumpHeapObject::CharTable { .. }
+            | DumpHeapObject::SubCharTable { .. }
+            | DumpHeapObject::Record(_),
+        )
+        | None => LoadedObjectSpan::None,
     }
 }
 

@@ -368,7 +368,9 @@ pub(crate) use neovm_eval::emacs_core::MenuBarPopupAnchor;
 
 // Re-export the main public API
 pub use bytecode::{ByteCodeFunction, Vm as ByteVm};
-pub use display_host::{DisplayHost, GraphicalFaceAttribute, SelectionOwner};
+pub use display_host::{
+    DisplayHost, FrameIconRequest, GraphicalFaceAttribute, SelectionOwner, WindowsStandardIcon,
+};
 pub use edit_host::EditHost;
 pub use error::EvalError;
 pub use eval::{
@@ -491,6 +493,10 @@ mod architecture_dead_string_tag_guard_test;
 mod architecture_debug_assert_side_effect_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/tracing_unbounded_print_guard_test.rs"]
+mod architecture_tracing_unbounded_print_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/test_support_evidence_cfg_test.rs"]
 mod architecture_test_support_evidence_cfg_test;
 
@@ -549,6 +555,14 @@ mod architecture_stopped_mark_adapter_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/condition_snapshot_admission_guard_test.rs"]
 mod architecture_condition_snapshot_admission_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/drop_unbind_guard_test.rs"]
+mod architecture_drop_unbind_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/pdump_exhaustive_match_guard_test.rs"]
+mod architecture_pdump_exhaustive_match_guard_test;
 
 #[cfg(test)]
 #[path = "tests/heap_registry_cross_heap_test.rs"]
@@ -659,3 +673,7 @@ mod architecture_wait_minimum_drain_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/sym_id_map_guard_test.rs"]
 mod architecture_sym_id_map_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/chrome_metrics_seal_guard_test.rs"]
+mod architecture_chrome_metrics_seal_guard_test;

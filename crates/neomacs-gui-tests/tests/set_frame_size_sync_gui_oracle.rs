@@ -33,6 +33,7 @@ fn observe(
     session_env: &[(String, String)],
 ) -> (Vec<String>, Vec<String>) {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/set-frame-size-sync-oracle.el");
+    let binary_label = binary.display().to_string();
     let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
@@ -69,6 +70,10 @@ fn observe(
     let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
     let output = fs::read_to_string(&result_path).unwrap_or_default();
     let context = format!("{result:#?}\noutput:\n{output}\nstderr:\n{stderr}");
+    eprintln!(
+        "SFS timing ({binary_label}): {:?}",
+        parse_prefixed_records(&output, "SFS-TIMING ")
+    );
     assert!(!result.timed_out, "{context}");
     assert_eq!(result.exit_code, Some(0), "{context}");
     assert!(output.contains("SFS-SYNC-PASS"), "{context}");

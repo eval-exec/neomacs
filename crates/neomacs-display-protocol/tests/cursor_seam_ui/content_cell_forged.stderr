@@ -1,0 +1,5 @@
+error[E0451]: field `render` of struct `ContentCellId` is private
+ --> tests/cursor_seam_ui/content_cell_forged.rs:8:29
+  |
+8 |     let _ = ContentCellId { render };
+  |                             ^^^^^^ private field

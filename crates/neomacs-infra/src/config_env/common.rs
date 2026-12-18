@@ -42,7 +42,12 @@ pub fn is_sealed(root: &Path) -> bool {
 /// `cargo check`.
 #[cfg(unix)]
 pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "config-fixture seam: this is the crate's one symlink creation for a fixture tree it is materialising, before the tree is sealed."
+    )]
+    let created = std::os::unix::fs::symlink(target, link);
+    created
 }
 
 #[cfg(not(unix))]
@@ -240,6 +245,7 @@ impl Spec {
 
     /// [`Self::pin_packages`] with the host named explicitly, so tests can
     /// exercise a host other than the one running them.
+
     pub fn pin_packages_for_host(
         manifest_dir: &Path,
         name: &str,
@@ -295,12 +301,17 @@ impl Spec {
         } else {
             lines.push(log_line);
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Fixture package pin written into a new tree. The inventory and manifest that seal that tree use write_atomically."
+        )]
         fs::write(&path, lines.join("\n") + "\n")
             .map_err(|error| format!("write {}: {error}", path.display()))
     }
 
     /// Record or replace the `[straight_pins]` table in `<name>-spec.toml`
     /// from a sealed Straight fixture's built-package repo list.
+
     pub fn pin_straight_repos(
         manifest_dir: &Path,
         name: &str,
@@ -334,6 +345,10 @@ impl Spec {
         for repo in repos {
             out.push(format!("\"{}\" = \"{}\"", repo.name, repo.commit));
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Fixture straight-repo pin written into a new tree. The inventory and manifest that seal that tree use write_atomically."
+        )]
         fs::write(&path, out.join("\n") + "\n")
             .map_err(|error| format!("write {}: {error}", path.display()))
     }
@@ -505,6 +520,7 @@ pub fn shallow_fetch(repo: &str, revision: &str, tree: &Path) -> Result<(), Stri
 /// and elpa symlink per-version build directories; replicate the link
 /// itself rather than copying through it).  Permissions default to the
 /// process umask; the seal fixes the final modes.
+
 pub fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(source)
         .map_err(|error| format!("stat {}: {error}", source.display()))?;
@@ -530,6 +546,10 @@ pub fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
         }
         Ok(())
     } else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "User configuration materialization into the config tree; not the artifact publication seam."
+        )]
         fs::copy(source, destination)
             .map_err(|error| {
                 format!(
@@ -683,11 +703,12 @@ pub fn manifest_and_seal(root: &Path, name: &str, source_note: &str) -> Result<(
     let inventory = super::inventory::Inventory::build_excluding(root, RECORD_FILES)?;
     let inventory_text = inventory.to_jsonl();
     let inventory_digest = super::inventory::sha256_hex(inventory_text.as_bytes());
-    fs::write(root.join(INVENTORY_FILE), &inventory_text)
+    neomacs_atomic_publish::write_atomically(&root.join(INVENTORY_FILE), inventory_text.as_bytes())
         .map_err(|error| format!("write INVENTORY: {error}"))?;
-    fs::write(
-        root.join("MANIFEST"),
-        format!("name = {name}\nsource = {source_note}\ninventory = {inventory_digest}\n"),
+    neomacs_atomic_publish::write_atomically(
+        &root.join("MANIFEST"),
+        format!("name = {name}\nsource = {source_note}\ninventory = {inventory_digest}\n")
+            .as_bytes(),
     )
     .map_err(|error| format!("write MANIFEST: {error}"))?;
     seal(root)?;

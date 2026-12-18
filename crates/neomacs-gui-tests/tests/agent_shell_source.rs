@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #832: restore a real pinned agent-shell session.
 #![cfg(target_os = "linux")]
 

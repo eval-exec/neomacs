@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU consumes dot entries at their actual positions in the host stream.
 
 use super::super::*;

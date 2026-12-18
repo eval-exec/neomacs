@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Re-homed from eval's file_notify/tests/file_notify_test.rs (P1 F1).
 //!
 //! Only these re-points: the boot/workspace helpers come from core's
@@ -8,6 +10,7 @@
 //! peer 14:4xZ hold); the event-injection and thread-local-registry fixtures
 //! go through the eval authority fences.  Test names and assertions are
 //! unchanged.
+
 use crate::test_utils::init_test_tracing;
 use crate::test_utils::runtime_startup_context;
 use crate::test_utils::workspace_root;

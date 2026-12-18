@@ -1,8 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Pipe-stdio child creation: session isolation (issue #132), descriptor
 //! wiring, environment and working-directory semantics, output draining,
 //! and the `posix_spawn` engine selection.
 
-use super::{ChildCommand, ChildStdio, SpawnedChildIo};
+use super::{ChildCommand, ChildStdio, LaunchDriver, SpawnedChildIo};
 use std::io::{Read, Write};
 
 fn sh(script: &str) -> ChildCommand {
@@ -54,20 +56,18 @@ fn child_runs_in_its_own_session() {
     );
 }
 
-/// The `fork` fallback used for pty children carries the same isolation.
+/// The explicit fork driver (used for PTY children and fallback) carries
+/// the same session isolation.
 #[test]
-fn forking_command_keeps_the_session_isolation() {
+fn fork_exec_driver_keeps_the_session_isolation() {
     let parent_sid = unsafe { libc::getsid(0) };
     let mut command = sh("sleep 1");
     command
         .stdin(ChildStdio::Null)
         .stdout(ChildStdio::Null)
-        .stderr(ChildStdio::Null);
-    let mut child = command
-        .into_forking_command()
-        .expect("retain child exit status")
-        .spawn()
-        .expect("spawn forked child");
+        .stderr(ChildStdio::Null)
+        .force_driver(LaunchDriver::ForkExec);
+    let mut child = command.spawn().expect("spawn forked child");
     let pid = child.id() as libc::pid_t;
     let child_sid = unsafe { libc::getsid(pid) };
     let _ = child.kill();
@@ -77,12 +77,24 @@ fn forking_command_keeps_the_session_isolation() {
 }
 
 #[test]
-fn glibc_linux_spawns_without_forking() {
+fn default_pipe_driver_avoids_fork_page_copy_where_supported() {
+    let expected = if cfg!(any(
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos"
+    )) {
+        LaunchDriver::PosixSpawn
+    } else {
+        LaunchDriver::ForkExec
+    };
     assert_eq!(
-        ChildCommand::uses_posix_spawn(),
-        cfg!(all(target_os = "linux", target_env = "gnu")),
-        "posix_spawn engine selection must follow the platform gate"
+        ChildCommand::default_pipe_driver_for_test(),
+        expected,
+        "pipe children must use posix_spawn on Linux glibc and macOS, never classic fork (issue #1030)"
     );
+}
+
+fn test_drivers() -> Vec<Option<LaunchDriver>> {
+    vec![None, Some(LaunchDriver::ForkExec)]
 }
 
 #[test]
@@ -100,15 +112,12 @@ fn output_captures_both_streams_and_the_exit_status() {
 fn externally_reaped_child_permanently_revokes_signal_authority() {
     // A competing exact-PID reaper violates the owner contract. Subsequent
     // waits must not revive a handle whose loss has already been observed.
-    for fork in [false, true] {
+    for driver in test_drivers() {
         let mut command = sh("exit 0");
-        let mut child = if fork {
-            super::super::SpawnedChild::from_std(
-                command.into_forking_command().unwrap().spawn().unwrap(),
-            )
-        } else {
-            command.spawn().unwrap()
-        };
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let mut child = command.spawn().unwrap();
         let mut status = 0;
         assert_eq!(
             unsafe { libc::waitpid(child.id() as i32, &mut status, 0) },
@@ -456,6 +465,405 @@ fn signals_the_editor_ignores_are_default_in_the_child() {
     assert!(output.status.success());
 }
 
+#[test]
+fn all_pipe_drivers_capture_output_environment_and_cwd() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let canonical = dir.path().canonicalize().expect("canonical tempdir");
+    for driver in test_drivers() {
+        let mut command = sh("printf '%s|%s' \"$NEOMACS_DRIVER_PROBE\" \"$(pwd)\"");
+        command
+            .env("NEOMACS_DRIVER_PROBE", "ok")
+            .current_dir(&canonical)
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Piped);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command
+            .output()
+            .unwrap_or_else(|error| panic!("driver {driver:?} failed to capture output: {error}"));
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            output.stdout,
+            format!("ok|{}", canonical.to_string_lossy()).as_bytes(),
+            "driver {driver:?}"
+        );
+        assert!(output.stderr.is_empty(), "driver {driver:?}");
+    }
+}
+
+#[test]
+fn all_pipe_drivers_wire_piped_stdin_and_stdout() {
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("cat");
+        command
+            .stdin(ChildStdio::Piped)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let mut child = command
+            .spawn()
+            .unwrap_or_else(|error| panic!("driver {driver:?} failed to spawn cat: {error}"));
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin
+            .write_all(b"hello through the typed driver")
+            .expect("write stdin");
+        drop(stdin);
+        let output = child.wait_with_output().expect("collect output");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            output.stdout, b"hello through the typed driver",
+            "driver {driver:?}"
+        );
+    }
+}
+
+#[test]
+fn all_pipe_drivers_report_spawn_errors_with_typed_kinds_and_errno() {
+    for driver in test_drivers() {
+        let mut missing = ChildCommand::new("/nonexistent/neomacs-spawn-missing");
+        missing.stdout(ChildStdio::Null).stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            missing.force_driver(driver);
+        }
+        let error = missing
+            .spawn()
+            .err()
+            .expect("missing absolute program must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+        assert_eq!(
+            error.raw_os_error(),
+            Some(libc::ENOENT),
+            "driver {driver:?}"
+        );
+
+        let mut bare_missing = ChildCommand::new("neomacs-spawn-missing-bare-program");
+        bare_missing
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            bare_missing.force_driver(driver);
+        }
+        let error = bare_missing
+            .spawn()
+            .err()
+            .expect("missing bare program must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+
+        let mut nul = sh("true");
+        nul.arg("bad\0argument");
+        if let Some(driver) = driver {
+            nul.force_driver(driver);
+        }
+        let error = nul.spawn().err().expect("NUL argument must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "driver {driver:?}"
+        );
+
+        let mut missing_cwd = sh("true");
+        missing_cwd
+            .current_dir("/nonexistent/neomacs-spawn-test")
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            missing_cwd.force_driver(driver);
+        }
+        let error = missing_cwd
+            .spawn()
+            .err()
+            .expect("missing working directory must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+    }
+}
+
+#[test]
+fn child_path_relative_entries_resolve_against_the_child_cwd() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).expect("create bin");
+    let script = bin.join("neomacs-spawn-relative-probe");
+    std::fs::write(&script, "#!/bin/sh\nprintf relative-cwd-path\n").expect("write script");
+    let mut permissions = std::fs::metadata(&script).expect("metadata").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&script, permissions).expect("chmod");
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("neomacs-spawn-relative-probe");
+        command
+            .env("PATH", "bin")
+            .current_dir(dir.path())
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Piped);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command.output().expect("run probe via relative child PATH");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(output.stdout, b"relative-cwd-path", "driver {driver:?}");
+    }
+}
+
+#[test]
+fn absolute_program_does_not_query_parent_cwd() {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    let env = super::PreparedEnvironment::Materialized(vec![(
+        OsString::from("PATH"),
+        OsString::from("relative-dir:/bin:/usr/bin"),
+    )]);
+    let failing_cwd = || Err(std::io::Error::from_raw_os_error(libc::ENOENT));
+
+    let abs =
+        super::prepare_executable_with_current_dir(OsStr::new("/bin/sh"), &env, None, failing_cwd)
+            .expect("absolute program must not require reading parent cwd");
+    assert_eq!(abs.path, Path::new("/bin/sh"));
+
+    let bare =
+        super::prepare_executable_with_current_dir(OsStr::new("sh"), &env, None, failing_cwd)
+            .expect(
+                "bare program in absolute PATH entry must survive relative entry when cwd is gone",
+            );
+    assert!(bare.path.is_absolute());
+
+    let rel_err =
+        super::prepare_executable_with_current_dir(OsStr::new("./sh"), &env, None, failing_cwd)
+            .err()
+            .expect("relative program with slash requires a valid cwd");
+    assert_eq!(rel_err.raw_os_error(), Some(libc::ENOENT));
+}
+
+#[test]
+fn program_not_found_preserves_enoent_on_io_error_conversion() {
+    let error = ChildCommand::new("neomacs-spawn-missing-bare-program-enoent")
+        .stdin(ChildStdio::Null)
+        .stdout(ChildStdio::Null)
+        .stderr(ChildStdio::Null)
+        .spawn()
+        .err()
+        .expect("missing bare program must fail");
+    assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+    let io_error = std::io::Error::from(error);
+    assert_eq!(io_error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(io_error.raw_os_error(), Some(libc::ENOENT));
+}
+
+#[test]
+fn non_executable_program_on_path_reports_permission_denied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("neomacs-spawn-nonexec-probe");
+    std::fs::write(&script, "#!/bin/sh\necho nope\n").expect("write script");
+    let mut permissions = std::fs::metadata(&script).expect("metadata").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o644);
+    std::fs::set_permissions(&script, permissions).expect("chmod");
+
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("neomacs-spawn-nonexec-probe");
+        command
+            .env("PATH", dir.path())
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let error = command
+            .spawn()
+            .err()
+            .expect("non-executable file on PATH must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "driver {driver:?}"
+        );
+        assert_eq!(
+            error.raw_os_error(),
+            Some(libc::EACCES),
+            "driver {driver:?}"
+        );
+    }
+}
+
+#[test]
+fn default_pipe_driver_spawns_with_fragmented_vm_mappings() {
+    // Regression guard for issue #1030: create many distinct non-coalescing
+    // VM regions (each RW + guard page) and verify the default pipe driver
+    // (`posix_spawn` on Linux glibc and macOS) launches cleanly and stays fast.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }.max(4096);
+    let region_size = page * 3;
+    let mut mappings: Vec<*mut libc::c_void> = Vec::new();
+    for _ in 0..2048 {
+        // SAFETY: anonymous private mapping, tracked for unmapping below.
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                region_size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            break;
+        }
+        // SAFETY: `ptr` has at least `page * 3` writable bytes; touch the
+        // first two pages and guard the third so the kernel keeps distinct VM
+        // entries.
+        let protected = unsafe {
+            *(ptr as *mut u8) = 1;
+            *((ptr as *mut u8).add(page)) = 2;
+            libc::mprotect((ptr as *mut u8).add(page * 2).cast(), page, libc::PROT_NONE)
+        };
+        if protected != 0 {
+            // SAFETY: `ptr` came from `mmap` with `region_size`.
+            unsafe {
+                libc::munmap(ptr, region_size);
+            }
+            break;
+        }
+        mappings.push(ptr);
+    }
+    assert!(
+        mappings.len() >= 1024,
+        "expected at least 1024 guarded VM mappings, created {}",
+        mappings.len()
+    );
+
+    let started = std::time::Instant::now();
+    for _ in 0..16 {
+        let mut command = ChildCommand::new("true");
+        command
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        let mut child = command.spawn().expect("default pipe spawn");
+        assert!(child.wait().expect("wait").success());
+    }
+    let elapsed = started.elapsed();
+
+    for ptr in mappings {
+        // SAFETY: every pointer in `mappings` came from `mmap` with `region_size`.
+        unsafe {
+            libc::munmap(ptr, region_size);
+        }
+    }
+
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "default pipe spawns under fragmented VM took {elapsed:?}"
+    );
+}
+
+#[test]
+fn child_preserves_inheritable_fds_and_closes_cloexec_fds() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let make_pipe = |cloexec: bool| -> (OwnedFd, OwnedFd) {
+        let mut fds = [-1 as libc::c_int; 2];
+        // SAFETY: `fds` is a valid two-element out array.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: pipe succeeded, both descriptors are owned here.
+        let (read_fd, write_fd) =
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let flag = if cloexec { libc::FD_CLOEXEC } else { 0 };
+        // SAFETY: plain fcntl on freshly opened descriptors.
+        assert_eq!(
+            unsafe { libc::fcntl(read_fd.as_raw_fd(), libc::F_SETFD, flag) },
+            0
+        );
+        assert_eq!(
+            unsafe { libc::fcntl(write_fd.as_raw_fd(), libc::F_SETFD, flag) },
+            0
+        );
+        (read_fd, write_fd)
+    };
+
+    let (inh_read, inh_write) = make_pipe(false);
+    let (clo_read, clo_write) = make_pipe(true);
+    let inh_fd = inh_write.as_raw_fd();
+    let clo_fd = clo_write.as_raw_fd();
+
+    for driver in test_drivers() {
+        let script = format!(
+            "exec 2>/dev/null; \
+             (printf x >/dev/fd/{inh_fd}) && inh=OPEN || inh=CLOSED; \
+             (printf x >/dev/fd/{clo_fd}) && clo=OPEN || clo=CLOSED; \
+             printf '%s|%s' \"$inh\" \"$clo\""
+        );
+        let mut command = sh(&script);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command.output().expect("run fd inheritance probe");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "OPEN|CLOSED",
+            "driver {driver:?} must preserve inheritable fds and close FD_CLOEXEC fds like GNU Emacs"
+        );
+    }
+
+    drop((inh_read, inh_write, clo_read, clo_write));
+}
+
+#[test]
+fn concurrent_spawns_and_cloexec_pipes_never_leak_or_deadlock() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut pipe_threads = Vec::new();
+    for _ in 0..2 {
+        let stop = Arc::clone(&stop);
+        pipe_threads.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let pair = crate::emacs_core::cloexec_pipe::os_pipe().expect("os_pipe");
+                drop(pair);
+            }
+        }));
+    }
+
+    let mut spawn_threads = Vec::new();
+    for _ in 0..2 {
+        spawn_threads.push(std::thread::spawn(move || {
+            for _ in 0..16 {
+                let output = sh("printf ok").output().expect("concurrent spawn");
+                assert!(output.status.success());
+                assert_eq!(output.stdout, b"ok");
+            }
+        }));
+    }
+
+    for handle in spawn_threads {
+        handle.join().expect("spawn thread panicked");
+    }
+    stop.store(true, Ordering::Relaxed);
+    for handle in pipe_threads {
+        handle.join().expect("pipe thread panicked");
+    }
+}
+
 struct SigActionGuard {
     saved: Vec<(libc::c_int, libc::sigaction)>,
 }
@@ -525,7 +933,7 @@ impl Drop for SigMaskGuard {
     }
 }
 
-fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
+fn assert_child_dies_from_signal(driver: Option<LaunchDriver>, sig: libc::c_int) {
     use std::os::unix::process::ExitStatusExt;
 
     let mut command = ChildCommand::new("sleep");
@@ -534,17 +942,10 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
         .stdin(ChildStdio::Null)
         .stdout(ChildStdio::Null)
         .stderr(ChildStdio::Null);
-    let mut child = if use_fork {
-        super::super::SpawnedChild::from_std(
-            command
-                .into_forking_command()
-                .expect("retain child exit status")
-                .spawn()
-                .expect("spawn forked sleep"),
-        )
-    } else {
-        command.spawn().expect("spawn sleep")
-    };
+    if let Some(driver) = driver {
+        command.force_driver(driver);
+    }
+    let mut child = command.spawn().expect("spawn sleep");
     let pid = child.id() as libc::pid_t;
     // SAFETY: `pid` is our newly spawned child process.
     assert_eq!(unsafe { libc::kill(pid, sig) }, 0, "kill({pid}, {sig})");
@@ -560,13 +961,8 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
     let Some(status) = exited else {
         let _ = child.kill();
         let _ = child.wait();
-        let mode = if use_fork {
-            "into_forking_command"
-        } else {
-            "ChildCommand::spawn"
-        };
         panic!(
-            "child ({mode}) did not terminate on signal {sig}; likely inherited SIG_IGN or blocked mask"
+            "child ({driver:?}) did not terminate on signal {sig}; likely inherited SIG_IGN or blocked mask"
         );
     };
     assert_eq!(
@@ -580,9 +976,9 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
 fn child_resets_ignored_signals_to_default() {
     let signals = [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF];
     let _guard = SigActionGuard::ignore(&signals);
-    for use_fork in [false, true] {
+    for driver in test_drivers() {
         for sig in signals {
-            assert_child_dies_from_signal(use_fork, sig);
+            assert_child_dies_from_signal(driver, sig);
         }
     }
     for sig in signals {
@@ -604,9 +1000,9 @@ fn child_resets_ignored_signals_to_default() {
 fn child_unblocks_blocked_signals() {
     let signals = [libc::SIGINT, libc::SIGQUIT];
     let _guard = SigMaskGuard::block(&signals);
-    for use_fork in [false, true] {
+    for driver in test_drivers() {
         for sig in signals {
-            assert_child_dies_from_signal(use_fork, sig);
+            assert_child_dies_from_signal(driver, sig);
         }
     }
     let mut cur = std::mem::MaybeUninit::<libc::sigset_t>::uninit();

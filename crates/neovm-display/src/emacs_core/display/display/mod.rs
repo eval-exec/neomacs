@@ -9,6 +9,10 @@ use super::terminal::pure::{
     terminal_handle_id, terminal_runtime_color_cells, terminal_runtime_supports_color,
 };
 use crate::window::DisplayFrameManagerExt;
+use crate::window::geometry::{
+    DisplayGeometryExt, FrameLogicalSpace, FramePoint, PixelPoint, PosnAnchor, PosnAnchorQuery,
+    PosnCoordinate, TextAreaPx, WindowPx,
+};
 use crate::window::{FrameId, WindowId};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::PopupMenuEntry;
@@ -28,6 +32,7 @@ mod desktop;
 pub use desktop::monitor_rect_in_display_pixels;
 mod selection_step;
 mod tooltip;
+mod x11_compat;
 #[doc(hidden)]
 pub use neovm_edit::emacs_core::edit_host::EditHost;
 #[doc(hidden)]
@@ -330,6 +335,19 @@ pub fn gui_window_system_symbol() -> &'static str {
     "neo"
 }
 
+/// The Lisp window-system symbol for a native graphical backend.
+///
+/// X11 presents GNU's `x` symbol; every other backend keeps Neomacs's own
+/// `neo` symbol until its Lisp dispatch, selection, and GUI admission match
+/// the GNU backend identity.
+pub fn window_system_symbol_for_backend(
+    backend: neomacs_display_protocol::GraphicalBackend,
+) -> &'static str {
+    backend
+        .window_system_symbol()
+        .unwrap_or_else(gui_window_system_symbol)
+}
+
 #[doc(hidden)]
 pub fn gui_window_system_active_value(value: Value) -> bool {
     WindowSystemKind::from_symbol_value(&value)
@@ -437,6 +455,123 @@ pub fn display_window_system_symbol_in_state(
 const GUI_X_DISPLAY_PLANES: i64 = 24;
 const GUI_X_DISPLAY_COLOR_CELLS: i64 = 16_777_216;
 const GUI_X_VISUAL_CLASS: &str = "true-color";
+
+/// The X display name backing FRAME-ARG, when it is an X11-backed GUI frame.
+///
+/// `None` for non-X frames (terminal frames, Wayland frames) and for invalid
+/// designators, so callers fall through to the synthetic answers.
+fn gui_x_display_for_frame(eval: &Context, frame_arg: Option<&Value>) -> Option<String> {
+    let frame = match frame_arg {
+        Some(value) if !value.is_nil() => {
+            let id = value.as_frame_id()?;
+            eval.frame_manager().get(FrameId(id))
+        }
+        _ => eval.frame_manager().selected_frame(),
+    };
+    frame
+        .and_then(|frame| frame.display_identity().x_display())
+        .map(str::to_owned)
+}
+
+/// Live root-relative origin of FRAME's native X11 window, in device pixels.
+///
+/// Neomacs never selects `StructureNotify` on its own frame window, so an
+/// external `ConfigureWindow` (EXWM repositioning a workspace or floating
+/// frame, or reparenting it into a floating container) is invisible to the
+/// Lisp `left`/`top` parameters.  GNU reads the window-manager-updated native
+/// edges instead; ask the server for the live position so `frame-edges`
+/// answers what X actually has and `window-inside-absolute-pixel-edges` (which
+/// EXWM uses to place managed clients) lands on the right monitor.
+///
+/// Returns `None` for child frames, non-X frames, or when the server query
+/// fails, so callers fall back to the Lisp-derived origin.
+pub(crate) fn gui_frame_native_root_position(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<(f32, f32)>, Flow> {
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(None);
+    };
+    if frame.parent_frame.as_frame_id().is_some() {
+        return Ok(None);
+    }
+    let Some(display) = frame.display_identity().x_display().map(str::to_owned) else {
+        return Ok(None);
+    };
+    let Some((client_window_id, _outer_window_id)) =
+        eval.native_x11_window_ids_where_hosted(fid)?
+    else {
+        return Ok(None);
+    };
+    // winit reports the client window id.  Its root position is the client
+    // origin (including the WM reparent chain); `outer-edges` separately asks
+    // for the container origin through `gui_frame_outer_root_position`.
+    Ok(
+        x11_compat::window_root_position(&display, client_window_id as u32)
+            .ok()
+            .map(|(x, y)| (x as f32, y as f32)),
+    )
+}
+
+/// Live root-relative origin of the WM container for an X11 frame, used by
+/// `outer-edges` so a decorated frame's outer box includes the reparenting
+/// window manager's border/frame.  Returns `None` for child frames, non-X
+/// frames, or a failed query.
+pub(crate) fn gui_frame_outer_root_position(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<(f32, f32)>, Flow> {
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(None);
+    };
+    if frame.parent_frame.as_frame_id().is_some() {
+        return Ok(None);
+    }
+    let Some(display) = frame.display_identity().x_display().map(str::to_owned) else {
+        return Ok(None);
+    };
+    let Some((client_window_id, outer_window_id)) = eval.native_x11_window_ids_where_hosted(fid)?
+    else {
+        return Ok(None);
+    };
+    let outer = x11_compat::outer_window_id(&display, outer_window_id as u32)
+        .map(u64::from)
+        .unwrap_or(client_window_id);
+    Ok(x11_compat::window_root_position(&display, outer as u32)
+        .ok()
+        .map(|(x, y)| (x as f32, y as f32)))
+}
+
+/// Live root-relative origin of the X11 frame's WM container, for GNU's
+/// `outer-position` (the `outer-edges` top-left).  Unlike
+/// `gui_frame_native_root_position` this is the container `D` origin used by
+/// `frame-geometry`, while native edges use the frame window `E` origin.
+pub(crate) fn gui_frame_geometry_outer_position(
+    eval: &mut Context,
+    fid: FrameId,
+) -> Result<Option<(i64, i64)>, Flow> {
+    Ok(
+        gui_frame_outer_root_position(eval, fid)?
+            .map(|(x, y)| (x.round() as i64, y.round() as i64)),
+    )
+}
+
+/// Resolve the live outer-window-id for an X11 frame.  GNU's
+/// `FRAME_OUTER_WINDOW` is the frame's own X window (or its parent frame's
+/// window for a child frame), not the window-manager container; EXWM records
+/// this id at creation and looks it up again at destruction.
+pub(crate) fn gui_frame_outer_window_id(
+    _eval: &Context,
+    _fid: FrameId,
+    outer_window_id: u64,
+) -> u64 {
+    outer_window_id
+}
+
+/// Signal a hard X connection/protocol failure in GNU's shape.
+fn x11_signal(error: x11_compat::X11Error) -> Flow {
+    signal("error", vec![Value::string(error.message())])
+}
 
 fn gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -1470,17 +1605,7 @@ pub fn builtin_x_send_client_message(args: Vec<Value>) -> EvalResult {
     Err(x_display_query_first_arg_error(&args[0]))
 }
 
-fn validate_x_popup_dialog_args(args: &[Value]) -> Result<(), Flow> {
-    expect_args_range("x-popup-dialog", args, 2, 3)?;
-
-    if !args[0].is_frame() && !args[0].is_t() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("windowp"), Value::NIL],
-        ));
-    }
-
-    let contents = &args[1];
+fn validate_x_popup_dialog_contents(contents: Value) -> Result<(), Flow> {
     if contents.is_nil() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -1493,7 +1618,7 @@ fn validate_x_popup_dialog_args(args: &[Value]) -> Result<(), Flow> {
     } else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("listp"), *contents],
+            vec![Value::symbol("listp"), contents],
         ));
     };
 
@@ -1514,13 +1639,6 @@ fn validate_x_popup_dialog_args(args: &[Value]) -> Result<(), Flow> {
     Ok(())
 }
 
-/// (x-popup-dialog POSITION CONTENTS &optional HEADER) -> nil/error in batch context.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_x_popup_dialog_batch(args: Vec<Value>) -> EvalResult {
-    validate_x_popup_dialog_args(&args)?;
-    Ok(Value::NIL)
-}
-
 fn popup_menu_string(value: Value) -> Option<String> {
     // Menu labels are display text; decode lossily (exact for ASCII/Unicode labels).
     value
@@ -1528,10 +1646,13 @@ fn popup_menu_string(value: Value) -> Option<String> {
         .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct PopupMenuPosition {
     request_id: Option<neomacs_display_protocol::menu::MenuBarRequestId>,
     placement: neomacs_display_protocol::PopupPlacement,
+    /// The frame the popup belongs to, GNU's `Vmenu_updating_frame`
+    /// (src/menu.c:1269): the posn's frame, which need not be selected.
+    frame: FrameId,
     /// POSITION came from a menu-bar posn: the dropdown hangs from its
     /// heading, so the heading already names the menu and a synthesized
     /// keymap-pane title row would not match the toolkit dropdown.
@@ -1539,15 +1660,15 @@ struct PopupMenuPosition {
 }
 
 impl PopupMenuPosition {
-    fn at(x: f32, y: f32) -> Self {
+    /// A popup whose top left corner is `point`. The point is a preferred
+    /// origin, not permission to extend offscreen.
+    fn at(point: FramePoint) -> Self {
         Self {
             request_id: None,
             menu_bar_anchor: false,
-            // Lisp normalizes mouse events to ((X Y) WINDOW), so both event
-            // and coordinate forms need native menu constraints. The point
-            // is a preferred origin, not permission to extend offscreen.
+            frame: point.frame(),
             placement: neomacs_display_protocol::PopupPlacement::new(
-                neomacs_display_protocol::Rect::new(x, y, 0.0, 0.0),
+                neomacs_display_protocol::Rect::new(point.x().get(), point.y().get(), 0.0, 0.0),
                 neomacs_display_protocol::PopupPreferredSide::AtAnchor,
                 neomacs_display_protocol::Point::ZERO,
                 neomacs_display_protocol::PopupConstraintPolicy::Shift { padding: 0.0 },
@@ -1561,28 +1682,270 @@ impl PopupMenuPosition {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct PopupMenuPositionDebug {
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    top_level_xy: Option<(f32, f32)>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    posn_len: Option<usize>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    area: Option<&'static str>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    posn_xy: Option<(f32, f32)>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    anchor_xy: Option<(f32, f32)>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    width_height: Option<(f32, f32)>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    frame_id: Option<FrameId>,
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    frame_menu_bar_height: Option<u32>,
-    used_anchor: bool,
-    used_pending_anchor: bool,
+/// POSITION as GNU's `x_popup_menu_1` decodes it (src/menu.c:1129-1268).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PopupPosition {
+    /// `t`, a `menu-bar`, `tab-bar` or `tool-bar` head, or nil x and y: the
+    /// mouse's current position on the selected frame (src/menu.c:1186-1235).
+    CurrentMouse,
+    /// A frame, or `((X Y) FRAME)`: frame pixels, to which nothing is added.
+    Frame(FramePoint),
+    /// An event's posn or `((X Y) WINDOW)`: a live window and its payload.
+    Window(PosnAnchor),
 }
 
+/// `FRAMEP` or `WINDOWP` after `CHECK_LIVE_WINDOW` (src/menu.c:1239-1243).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PopupWindow {
+    Frame(FrameId),
+    Live(WindowId),
+}
+
+/// `Fcar` (src/data.c): nil for nil, the car of a cons, and
+/// `(wrong-type-argument listp X)` for anything else.
+fn popup_car(value: Value) -> Result<Value, Flow> {
+    if value.is_nil() {
+        return Ok(Value::NIL);
+    }
+    if value.is_cons() {
+        return Ok(value.cons_car());
+    }
+    Err(signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("listp"), value],
+    ))
+}
+
+/// `Fcdr`, on the terms of [`popup_car`].
+fn popup_cdr(value: Value) -> Result<Value, Flow> {
+    if value.is_nil() {
+        return Ok(Value::NIL);
+    }
+    if value.is_cons() {
+        return Ok(value.cons_cdr());
+    }
+    Err(signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("listp"), value],
+    ))
+}
+
+/// `CAR_SAFE` (src/lisp.h:1543): the car of a cons, nil for anything else.
+fn popup_car_safe(value: Value) -> Value {
+    if value.is_cons() {
+        value.cons_car()
+    } else {
+        Value::NIL
+    }
+}
+
+/// `CDR_SAFE` (src/lisp.h:1548): the cdr of a cons, nil for anything else.
+fn popup_cdr_safe(value: Value) -> Value {
+    if value.is_cons() {
+        value.cons_cdr()
+    } else {
+        Value::NIL
+    }
+}
+
+/// `check_integer_range` (src/menu.c:1261-1268): x and y must be integers.
+fn popup_integer(value: Value) -> Result<i64, Flow> {
+    value.as_fixnum().ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("integerp"), value],
+        )
+    })
+}
+
+/// Integer frame pixels as the typed point a popup is placed at.
+fn popup_frame_point(x: i64, y: i64) -> Result<PixelPoint<FrameLogicalSpace>, Flow> {
+    PixelPoint::new(x as f32, y as f32).map_err(|_| not_a_point())
+}
+
+fn not_a_point() -> Flow {
+    signal(
+        LispCondition::Error,
+        vec![Value::string("Popup position is not a finite coordinate")],
+    )
+}
+
+fn popup_position_window(ctx: &Context, window: Value) -> Result<PopupWindow, Flow> {
+    if let Some(frame) = window.as_frame_id() {
+        return Ok(PopupWindow::Frame(FrameId(frame)));
+    }
+    let Some(id) = window.as_window_id() else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("windowp"), window],
+        ));
+    };
+    // CHECK_LIVE_WINDOW (src/menu.c:1243).
+    if !ctx.frame_manager().is_live_window_id(WindowId(id)) {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("window-live-p"), window],
+        ));
+    }
+    Ok(PopupWindow::Live(WindowId(id)))
+}
+
+fn decode_popup_position(ctx: &Context, position: Value) -> Result<PopupPosition, Flow> {
+    let symbol_mode = ctx.symbol_mode();
+    if position == Value::T {
+        return Ok(PopupPosition::CurrentMouse);
+    }
+    // GNU's cadr test accepts only `tab-bar` (src/menu.c:1136-1137); the car
+    // test accepts `menu-bar`, `tab-bar` and `tool-bar` (src/menu.c:1134-1138).
+    let bar = |value: Value, names: &[&str]| {
+        matches!(
+            value.as_symbol_name(symbol_mode),
+            Some(name) if names.contains(&name)
+        )
+    };
+    let head = popup_car(position)?;
+    let rest = popup_cdr(position)?;
+    if bar(head, &["menu-bar", "tab-bar", "tool-bar"])
+        || (rest.is_cons() && bar(rest.cons_car(), &["tab-bar"]))
+    {
+        return Ok(PopupPosition::CurrentMouse);
+    }
+    // GNU's tem2: the POSN_POSN of an event, nil for every other shape.
+    let (window, posn_or_area, x, y) = if head.is_cons() {
+        // ((X Y) WINDOW): offsets from WINDOW's corner.
+        (
+            popup_car(rest)?,
+            Value::NIL,
+            popup_car(head)?,
+            popup_car(popup_cdr(head)?)?,
+        )
+    } else {
+        // `EVENT_START` (src/keyboard.h:417-421) is safe (`CAR_SAFE`/`CDR_SAFE`);
+        // the `POSN_*` reads after it are signalling `Fcar`/`Fcdr`
+        // (src/menu.c:1154-1174). So `(foo . 5)` yields `start = nil` ->
+        // `x = y = nil` (current mouse), while `(foo menu-bar)` yields
+        // `start = menu-bar` and signals `(wrong-type-argument listp menu-bar)`.
+        let start = if matches!(
+            head.as_symbol_name(symbol_mode),
+            Some("touchscreen-begin" | "touchscreen-end")
+        ) {
+            popup_cdr_safe(popup_car_safe(popup_cdr_safe(position)))
+        } else {
+            popup_car_safe(rest)
+        };
+        let start_rest = popup_cdr(start)?;
+        let posn_or_area = popup_car(start_rest)?;
+        let window_posn = popup_car(popup_cdr(start_rest)?)?;
+        (
+            popup_car(start)?,
+            posn_or_area,
+            popup_car(window_posn)?,
+            popup_cdr(window_posn)?,
+        )
+    };
+    // A click on an external tool bar carries no coordinates: the mouse's
+    // current position stands in (src/menu.c:1175-1184).
+    if x.is_nil() && y.is_nil() {
+        return Ok(PopupPosition::CurrentMouse);
+    }
+    let (x, y) = (popup_integer(x)?, popup_integer(y)?);
+    Ok(match popup_position_window(ctx, window)? {
+        PopupWindow::Frame(frame) => {
+            PopupPosition::Frame(FramePoint::new(frame, popup_frame_point(x, y)?))
+        }
+        PopupWindow::Live(window) => {
+            // A buffer position in POSN_POSN means a click in the text area,
+            // whose payload counts from the text area; every other part of
+            // the window counts from the window (src/menu.c:1246-1254).
+            let coordinate = if posn_or_area.is_fixnum() {
+                PosnCoordinate::TextBody {
+                    x: TextAreaPx::from_lisp_payload(x),
+                    y: TextAreaPx::from_lisp_payload(y),
+                }
+            } else if matches!(
+                posn_or_area.as_symbol_name(ctx.symbol_mode()),
+                Some("left-margin" | "right-margin" | "left-fringe" | "right-fringe")
+            ) {
+                // make_lispy_position reports these from the window's left
+                // edge and the text body's top (src/keyboard.c:5918-5959).
+                PosnCoordinate::MarginOrFringe {
+                    x: WindowPx::from_lisp_payload(x),
+                    y: TextAreaPx::from_lisp_payload(y),
+                }
+            } else {
+                PosnCoordinate::Window {
+                    x: WindowPx::from_lisp_payload(x),
+                    y: WindowPx::from_lisp_payload(y),
+                }
+            };
+            PopupPosition::Window(PosnAnchor::new(window, coordinate))
+        }
+    })
+}
+
+impl PopupPosition {
+    /// GNU `x_popup_menu_1` once POSITION is decoded (src/menu.c:1186-1268):
+    /// the frame the popup belongs to, and its anchor in frame pixels.
+    fn frame_point(self, ctx: &Context) -> Result<FramePoint, Flow> {
+        let frames = ctx.frame_manager();
+        match self {
+            Self::CurrentMouse => {
+                // The keyboard records the pointer in frame pixels. With no
+                // recorded position GNU starts at (0, 0) on the selected frame.
+                let frame = frames.selected_frame().map_or(FrameId(0), |frame| frame.id);
+                let (x, y) = ctx
+                    .command_loop()
+                    .keyboard
+                    .mouse_pixel_position()
+                    .map(|state| (state.x, state.y))
+                    .unwrap_or((0, 0));
+                Ok(FramePoint::new(frame, popup_frame_point(x, y)?))
+            }
+            Self::Frame(point) => Ok(point),
+            Self::Window(anchor) => {
+                let window = anchor.window();
+                // The window was live when POSITION was decoded and no Lisp
+                // has run since.
+                let not_live = || {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("window-live-p"), Value::make_window(window.0)],
+                    )
+                };
+                let frame_id = frames.find_window_frame_id(window).ok_or_else(not_live)?;
+                let frame = frames.get(frame_id).ok_or_else(not_live)?;
+                // The publication carries the geometry the posn was written
+                // against. A window it has not published yet still has the
+                // geometry `coordinates_in_window` reads, which is what GNU's
+                // struct window fields hold.
+                let published = frame
+                    .active_presentation_geometry()
+                    .zip(frame.active_presentation())
+                    .and_then(|(geometry, presentation)| {
+                        geometry
+                            .resolve(PosnAnchorQuery::new(presentation, anchor))
+                            .ok()
+                    });
+                match published {
+                    Some(point) => Ok(point),
+                    None => {
+                        let origins = frame
+                            .window_part_geometry_from(window, frame.redisplay_snapshot(window))
+                            .ok_or_else(not_live)?
+                            .posn_origins();
+                        let (x, y) = anchor.coordinate().in_frame(origins);
+                        Ok(FramePoint::new(
+                            frame_id,
+                            popup_frame_point(x.get(), y.get())?,
+                        ))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The `(X . Y)` pair a posn carries, as pixels.
 fn popup_menu_xy(value: Value) -> Option<(f32, f32)> {
     if let Some(xy) = list_to_vec(&value)
         && xy.len() >= 2
@@ -1601,128 +1964,124 @@ fn popup_menu_xy(value: Value) -> Option<(f32, f32)> {
     None
 }
 
-fn popup_menu_position(ctx: &mut Context, position: Value) -> PopupMenuPosition {
+/// A menu-bar posn: the dropdown hangs from the heading that was clicked. The
+/// native menu bar publishes that heading's rectangle with the click, which is
+/// a closer anchor than the pointer sitting on the heading.
+fn menu_bar_popup_position(ctx: &mut Context, position: Value) -> Option<PopupMenuPosition> {
     let symbol_mode = ctx.symbol_mode();
-    // POSITION t is GNU's `get_current_pos_p`: use the mouse's current
-    // position (src/menu.c:1145-1148, 1182-1235).  The keyboard records
-    // that position from mouse-move input; with no recorded position GNU
-    // starts the coordinates at (0, 0) on the selected frame.
-    if position == Value::T {
-        let (x, y) = ctx
-            .command_loop()
-            .keyboard
-            .mouse_pixel_position()
-            .map(|state| (state.x as f32, state.y as f32))
-            .unwrap_or((0.0, 0.0));
-        tracing::debug!(
-            x,
-            y,
-            "x-popup-menu position: t uses the current mouse position"
-        );
-        return PopupMenuPosition::at(x, y);
+    let items = list_to_vec(&position)?;
+    let posn = list_to_vec(items.get(1)?)?;
+    if posn.len() < 3 {
+        return None;
     }
-    let Some(items) = list_to_vec(&position) else {
-        tracing::debug!("x-popup-menu position: non-list position, fallback=(0, 0)");
-        return PopupMenuPosition::at(0.0, 0.0);
-    };
-    if let Some(first) = items.first()
-        && let Some((x, y)) = popup_menu_xy(*first)
-    {
-        tracing::debug!(?x, ?y, "x-popup-menu position: using top-level xy position");
-        return PopupMenuPosition::at(x, y);
+    let area = posn.get(1).and_then(|area| {
+        list_to_vec(area)
+            .and_then(|items| items.first().copied())
+            .and_then(|value| value.as_symbol_name(symbol_mode))
+    });
+    if area != Some("menu-bar") {
+        return None;
     }
-    if let Some(second) = items.get(1)
-        && let Some(posn) = list_to_vec(second)
-        && posn.len() >= 3
-        && let Some((mut x, mut y)) = popup_menu_xy(posn[2])
-    {
-        let area = posn.get(1).and_then(|area| {
-            list_to_vec(area)
-                .and_then(|items| items.first().copied())
-                .and_then(|value| value.as_symbol_name(symbol_mode))
+    let (x, y) = popup_menu_xy(posn[2])?;
+    let anchor_xy = posn.get(8).and_then(|anchor| popup_menu_xy(*anchor));
+    let width_height = posn
+        .get(9)
+        .and_then(|width_height| popup_menu_xy(*width_height));
+    let posn_frame_id = posn
+        .first()
+        .and_then(|value| value.as_frame_id().map(FrameId));
+    let frame_id =
+        posn_frame_id.or_else(|| ctx.frame_manager().selected_frame().map(|frame| frame.id));
+    let frame_menu_bar_height = frame_id
+        .and_then(|frame_id| ctx.frame_manager().get(frame_id))
+        .map(|frame| frame.menu_bar_height);
+    let mut request_id = None;
+    let native_anchor = ctx
+        .pending_menu_bar_popup_anchor
+        .as_ref()
+        .and_then(|anchor| {
+            posn_frame_id
+                .is_none_or(|id| id == anchor.frame_id)
+                .then(|| {
+                    request_id = anchor.request_id;
+                    neomacs_display_protocol::Rect::new(
+                        anchor.x as f32,
+                        anchor.y as f32,
+                        anchor.width.max(0) as f32,
+                        anchor.height.max(0) as f32,
+                    )
+                })
         });
-        let menu_bar = area.is_some_and(|name| name == "menu-bar");
-        let anchor_xy = posn.get(8).and_then(|anchor| popup_menu_xy(*anchor));
-        let width_height = posn
-            .get(9)
-            .and_then(|width_height| popup_menu_xy(*width_height));
-        let posn_frame_id = posn
-            .first()
-            .and_then(|value| value.as_frame_id().map(crate::window::FrameId));
-        let frame_id = posn
-            .first()
-            .and_then(|value| value.as_frame_id().map(crate::window::FrameId))
-            .or_else(|| ctx.frame_manager().selected_frame().map(|frame| frame.id));
-        let frame_menu_bar_height = frame_id
-            .and_then(|frame_id| ctx.frame_manager().get(frame_id))
-            .map(|frame| frame.menu_bar_height);
-        let mut position_debug = PopupMenuPositionDebug {
-            top_level_xy: None,
-            posn_len: Some(posn.len()),
-            area,
-            posn_xy: Some((x, y)),
-            anchor_xy,
-            width_height,
-            frame_id,
-            frame_menu_bar_height,
-            used_anchor: false,
-            used_pending_anchor: false,
-        };
-        let mut request_id = None;
-        let placement = if menu_bar {
-            let native_anchor = if let Some(anchor) = ctx.pending_menu_bar_popup_anchor.as_ref()
-                && posn_frame_id.is_none_or(|id| id == anchor.frame_id)
-            {
-                request_id = anchor.request_id;
-                let anchor = neomacs_display_protocol::Rect::new(
-                    anchor.x as f32,
-                    anchor.y as f32,
-                    anchor.width.max(0) as f32,
-                    anchor.height.max(0) as f32,
-                );
-                ctx.pending_menu_bar_popup_anchor = None;
-                position_debug.used_pending_anchor = true;
-                Some(anchor)
-            } else {
-                None
-            };
-            let anchor = native_anchor.unwrap_or_else(|| {
-                let (anchor_x, _anchor_y) = anchor_xy.unwrap_or((x, y));
-                let (width, reported_height) = width_height.unwrap_or((0.0, 0.0));
-                let height = frame_menu_bar_height
-                    .filter(|height| *height > 0)
-                    .map_or(reported_height, |height| height as f32);
-                position_debug.used_anchor = anchor_xy.is_some();
-                neomacs_display_protocol::Rect::new(anchor_x, 0.0, width.max(0.0), height.max(0.0))
-            });
-            x = anchor.x;
-            y = anchor.bottom();
-            neomacs_display_protocol::PopupPlacement::new(
-                anchor,
-                neomacs_display_protocol::PopupPreferredSide::Below,
-                neomacs_display_protocol::Point::ZERO,
-                neomacs_display_protocol::PopupConstraintPolicy::FlipAndShift { padding: 4.0 },
-            )
-        } else {
-            PopupMenuPosition::at(x, y).placement
-        };
-        tracing::debug!(
-            position = ?position_debug,
-            final_x = x,
-            final_y = y,
-            "x-popup-menu position: resolved from event position"
-        );
-        return PopupMenuPosition {
-            placement,
-            request_id,
-            menu_bar_anchor: menu_bar,
-        };
+    if native_anchor.is_some() {
+        ctx.pending_menu_bar_popup_anchor = None;
     }
+    // Every coordinate below is a frame pixel on `frame_id` (the posn's own
+    // frame, or the selected frame when the posn names none), so they enter
+    // the typed space once, here.
+    let anchor = match native_anchor {
+        Some(rect) => rect,
+        None => {
+            let (anchor_x, _anchor_y) = anchor_xy.unwrap_or((x, y));
+            let (width, reported_height) = width_height.unwrap_or((0.0, 0.0));
+            let height = frame_menu_bar_height
+                .filter(|height| *height > 0)
+                .map_or(reported_height, |height| height as f32);
+            let frame = frame_id.unwrap_or(FrameId(0));
+            frame_anchor_rect(frame, anchor_x, width, height)?
+        }
+    };
+    Some(PopupMenuPosition {
+        request_id,
+        menu_bar_anchor: true,
+        frame: frame_id.unwrap_or(FrameId(0)),
+        placement: neomacs_display_protocol::PopupPlacement::new(
+            anchor,
+            neomacs_display_protocol::PopupPreferredSide::Below,
+            neomacs_display_protocol::Point::ZERO,
+            neomacs_display_protocol::PopupConstraintPolicy::FlipAndShift { padding: 4.0 },
+        ),
+    })
+}
+
+/// The menu-bar heading rectangle a dropdown hangs from, on `frame`: its top
+/// left corner is a typed frame point, so a non-finite posn cannot reach the
+/// host as a raw rectangle.
+fn frame_anchor_rect(
+    frame: FrameId,
+    x: f32,
+    width: f32,
+    height: f32,
+) -> Option<neomacs_display_protocol::Rect> {
+    let origin = FramePoint::new(frame, PixelPoint::new(x, 0.0).ok()?);
+    Some(neomacs_display_protocol::Rect::new(
+        origin.x().get(),
+        origin.y().get(),
+        width.max(0.0),
+        height.max(0.0),
+    ))
+}
+
+/// Where POSITION puts a popup: its anchor in frame pixels, on the frame the
+/// position names (GH #986: a window posn used to be read as frame pixels).
+fn popup_menu_position(ctx: &mut Context, position: Value) -> Result<PopupMenuPosition, Flow> {
+    if let Some(menu_bar) = menu_bar_popup_position(ctx, position) {
+        tracing::debug!(
+            x = menu_bar.estimated_origin().x,
+            y = menu_bar.estimated_origin().y,
+            "x-popup-menu position: menu-bar anchor"
+        );
+        return Ok(menu_bar);
+    }
+    let decoded = decode_popup_position(ctx, position)?;
+    let point = decoded.frame_point(ctx)?;
     tracing::debug!(
-        list_len = items.len(),
-        "x-popup-menu position: unsupported position shape, fallback=(0, 0)"
+        ?decoded,
+        frame = ?point.frame(),
+        x = point.x().get(),
+        y = point.y().get(),
+        "x-popup-menu position: resolved to frame pixels"
     );
-    PopupMenuPosition::at(0.0, 0.0)
+    Ok(PopupMenuPosition::at(point))
 }
 
 fn menu_bar_navigation_position(
@@ -1895,21 +2254,49 @@ fn popup_dialog_from_contents(
     Some((title, entries, values))
 }
 
-fn popup_dialog_position(ctx: &Context, position: Value) -> (FrameId, f32, f32) {
-    let frame_id = position
-        .as_frame_id()
-        .map(FrameId)
-        .filter(|id| ctx.frame_manager().get(*id).is_some())
-        .or_else(|| ctx.frame_manager().selected_frame().map(|frame| frame.id))
-        .unwrap_or(FrameId(0));
-
-    let (x, y) = ctx
-        .frame_manager()
-        .get(frame_id)
+/// GNU `Fx_popup_dialog` reads only a frame out of POSITION (src/menu.c:1543-1567):
+/// `t` and the frame bars take the selected window, `((X Y) WINDOW)` and an
+/// event name their window, and a window or frame is taken as itself. The
+/// dialog appears in the middle of that frame.
+fn popup_dialog_frame(ctx: &Context, position: Value) -> Result<(FrameId, f32, f32), Flow> {
+    let symbol_mode = ctx.symbol_mode();
+    let frames = ctx.frame_manager();
+    let frame_bar = |value: Value| {
+        matches!(
+            value.as_symbol_name(symbol_mode),
+            Some("menu-bar" | "tab-bar" | "tool-bar")
+        )
+    };
+    let window = if position == Value::T || (position.is_cons() && frame_bar(position.cons_car())) {
+        let Some(frame) = frames.selected_frame() else {
+            return Ok((FrameId(0), 0.0, 0.0));
+        };
+        Value::make_window(frame.selected_window.0)
+    } else if position.is_cons() {
+        if position.cons_car().is_cons() {
+            popup_car(position.cons_cdr())?
+        } else {
+            popup_car(popup_car(position.cons_cdr())?)?
+        }
+    } else if position.is_window() || position.is_frame() {
+        position
+    } else {
+        Value::NIL
+    };
+    let frame = match popup_position_window(ctx, window)? {
+        PopupWindow::Frame(frame) => frame,
+        PopupWindow::Live(window) => frames.find_window_frame_id(window).ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("window-live-p"), Value::make_window(window.0)],
+            )
+        })?,
+    };
+    let (x, y) = frames
+        .get(frame)
         .map(|frame| (frame.width as f32 / 2.0, frame.height as f32 / 2.0))
         .unwrap_or((0.0, 0.0));
-
-    (frame_id, x, y)
+    Ok((frame, x, y))
 }
 
 /// One complete native popup transaction.
@@ -2010,7 +2397,9 @@ fn popup_menu_position_is_for_click(
 
 #[doc(hidden)]
 pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    validate_x_popup_dialog_args(&args)?;
+    expect_args_range("x-popup-dialog", &args, 2, 3)?;
+    let (frame_id, x, y) = popup_dialog_frame(ctx, args[0])?;
+    validate_x_popup_dialog_contents(args[1])?;
 
     if !ctx.has_host_input() {
         tracing::info!("x-popup-dialog interactive: no input receiver");
@@ -2030,7 +2419,6 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
         return Ok(Value::NIL);
     }
 
-    let (frame_id, x, y) = popup_dialog_position(ctx, args[0]);
     let placement =
         neomacs_display_protocol::PopupPlacement::at(neomacs_display_protocol::Point::new(x, y));
     // Root extracted dialog result values (and position) across the hop before
@@ -2086,13 +2474,20 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
 }
 
 fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> EvalResult {
+    let popup_position = popup_menu_position(ctx, position)?;
     // GNU keys submenu rendering off `Vmenu_updating_frame` being a TTY frame
-    // (`is_tty_frame`, src/menu.c:407). For `x-popup-menu` that is the selected
-    // frame; a TTY frame has no window system (`effective_window_system` =
-    // None). On TTY each submenu collapses to one `" >"` line instead of being
-    // inlined; on a window-system frame the toolkit owns nested panes.
-    let is_tty = selected_frame_window_system_symbol(ctx).is_none();
-    let popup_position = popup_menu_position(ctx, position);
+    // (`is_tty_frame`, src/menu.c:407, set at src/menu.c:1269 to the frame
+    // POSITION names). That is the frame the popup is placed on, which need
+    // not be the selected one: both the menu style and the placement come
+    // from the same frame. A TTY frame has no window system
+    // (`effective_window_system` = None). On TTY each submenu collapses to
+    // one `" >"` line instead of being inlined; on a window-system frame the
+    // toolkit owns nested panes.
+    let is_tty = ctx
+        .frame_manager()
+        .get(popup_position.frame)
+        .and_then(|frame| frame.effective_window_system())
+        .is_none();
     let quit_on_cancel = !popup_menu_position_is_for_click(position, ctx.symbol_mode());
     // GNU gives a keymap pane a name from `Fkeymap_prompt` (src/menu.c:
     // 1301-1320).  A true GUI popup renders it as a title row; a TTY menu
@@ -2154,11 +2549,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
         "x-popup-menu interactive: showing popup"
     );
     let selected = 0;
-    let frame_id = ctx
-        .frame_manager()
-        .selected_frame()
-        .map(|frame| frame.id)
-        .unwrap_or(FrameId(0));
+    let frame_id = popup_position.frame;
 
     // GNU draws a TTY menu's keymap-pane title above the first item, on the
     // menu-bar row for a drop-down (`tty_menu_activate`, src/term.c:
@@ -2489,71 +2880,6 @@ fn native_popup_navigation_command(keys: &[Value]) -> Option<TtyMenuNavigationCo
     }
 }
 
-/// Decode the place-to-put-the-menu half of an `x-popup-menu` POSITION whose
-/// car is the `(X Y)` cons, exactly as GNU `x_popup_menu_1` does.
-///
-/// GNU reads the designator from the SECOND element and the coordinates from
-/// the first (`src/menu.c:1144-1150`):
-///
-/// ```c
-///     tem = Fcar (position);
-///     if (CONSP (tem))
-///       { window = Fcar (Fcdr (position)); x = XCAR (tem); y = Fcar (XCDR (tem)); }
-/// ```
-///
-/// When both coordinates are nil it abandons the designator entirely and uses
-/// the current mouse position instead (`src/menu.c:1182-1184` plus
-/// `1228-1235`, which sets WINDOW to the selected frame), so nothing about the
-/// supplied value is checked in that case.  Otherwise the designator may be a
-/// FRAME or a LIVE WINDOW, and only something that is neither is a `windowp`
-/// error (`src/menu.c:1239-1269`); an internal window fails the liveness check
-/// with `window-live-p`.
-fn decode_popup_menu_position_window(
-    ctx: &mut Context,
-    position_car: Value,
-    position_cdr: Value,
-) -> Result<(), Flow> {
-    let x = position_car.cons_car();
-    let y = {
-        let rest = position_car.cons_cdr();
-        if rest.is_cons() {
-            rest.cons_car()
-        } else {
-            Value::NIL
-        }
-    };
-    if x.is_nil() && y.is_nil() {
-        // GNU's `get_current_pos_p` path: WINDOW is replaced by the selected
-        // frame before the decode below ever runs.
-        return Ok(());
-    }
-
-    let window = if position_cdr.is_cons() {
-        position_cdr.cons_car()
-    } else {
-        Value::NIL
-    };
-    if window.is_frame() {
-        return Ok(());
-    }
-    if let Some(id) = window.as_window_id() {
-        if ctx
-            .frame_manager()
-            .is_live_window_id(crate::window::WindowId(id))
-        {
-            return Ok(());
-        }
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("window-live-p"), window],
-        ));
-    }
-    Err(signal(
-        LispCondition::WrongTypeArgument,
-        vec![Value::symbol("windowp"), window],
-    ))
-}
-
 /// Take GNU's two keymap branches for an `x-popup-menu` MENU argument, and
 /// report whether one of them applied.
 ///
@@ -2614,44 +2940,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: Vec<Value>) ->
     // cannot display a menu, but GNU still validates the menu descriptor and
     // then returns nil rather than rejecting the documented sentinel.
     if *position != Value::T {
-        let (position_car, position_cdr) = if position.is_cons() {
-            (position.cons_car(), position.cons_cdr())
-        } else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("listp"), *position],
-            ));
-        };
-
-        if !position_car.is_list() {
-            if position_car.is_fixnum() {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("listp"), position_car],
-                ));
-            }
-            if menu.is_nil() {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("stringp"), Value::NIL],
-                ));
-            }
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("consp"), Value::T],
-            ));
-        }
-
-        if !position_cdr.is_list() {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("listp"), position_cdr],
-            ));
-        }
-
-        if !position_car.is_nil() {
-            decode_popup_menu_position_window(ctx, position_car, position_cdr)?;
-        }
+        decode_popup_position(ctx, *position)?;
     }
 
     // GNU decodes MENU in three branches (`src/menu.c:1294-1364`), and only the
@@ -2903,18 +3192,42 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
         .and_then(|frame| frame.effective_window_system())
         .is_some_and(gui_window_system_active_value)
     {
-        // GNU calls the terminal's `focus_frame_hook` here (`src/frame.c:3767`); the win32 hook
-        // activates the frame window (`src/w32term.c:7386`). Selection alone
-        // leaves the OS focus where it was, which is what broke `other-frame`.
+        // GNU calls the terminal's `focus_frame_hook` here
+        // (`src/frame.c:3767`); the win32 hook activates the frame window
+        // (`src/w32term.c:7386`). Selection alone leaves the OS focus where it
+        // was, which is what broke `other-frame`.
         let no_activate = args.get(1).is_some_and(|value| value.is_truthy());
-        // Where the display host is: main directly, a hosted worker over
-        // the host-service hop (S3b.1 class 2).
-        eval.frame_host(
-            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
-                frame: fid.0,
-                no_activate,
-            },
-        )?;
+        // GNU `x-focus-frame' also moves the X input focus to the frame's X
+        // window. A window manager (EXWM) reparents that window and then
+        // relies on this call to route keyboard input to the frame, so a
+        // no-op here leaves the frame without key events.
+        let x_display = eval
+            .frame_manager()
+            .get(fid)
+            .and_then(|frame| frame.display_identity().x_display())
+            .map(str::to_owned);
+        // On X11 the host activation sends `_NET_ACTIVE_WINDOW`. NOACTIVATE
+        // must not: GNU's `x-focus-frame' with NOACTIVATE only sets input
+        // focus. EXWM handles `_NET_ACTIVE_WINDOW' for a workspace frame by
+        // calling `(x-focus-frame frame t)', so sending it here would feed
+        // straight back into EXWM and loop forever.
+        let host_activation_sends_active_window = x_display.is_some() && no_activate;
+        if !host_activation_sends_active_window {
+            // Where the display host is: main directly, a hosted worker over
+            // the host-service hop (S3b.1 class 2).
+            eval.frame_host(
+                neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
+                    frame: fid.0,
+                    no_activate,
+                },
+            )?;
+        }
+        if let Some(display) = x_display
+            && let Some((window, _)) = eval.native_x11_window_ids_where_hosted(fid)?
+            && let Err(error) = x11_compat::focus_window(&display, window as u32)
+        {
+            return Err(x11_signal(error));
+        }
         Ok(Value::NIL)
     } else {
         Err(x_window_system_frame_error())
@@ -2998,6 +3311,27 @@ pub fn builtin_x_backspace_delete_keys_p(args: Vec<Value>) -> EvalResult {
     Err(x_window_system_frame_error())
 }
 
+/// `(x-backspace-delete-keys-p &optional FRAME)` with an evaluator context.
+///
+/// Live X11 frames ask the X server's keyboard map, matching GNU's query.
+/// Non-X and batch contexts keep the "Window system frame should be used"
+/// error shape. `normal-erase-is-backspace-setup-frame` reaches this during
+/// startup as soon as `window-system` reports `x`, so it must not error.
+#[doc(hidden)]
+pub fn builtin_x_backspace_delete_keys_p_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_max_args("x-backspace-delete-keys-p", &args, 1)?;
+    if let Some(display) = gui_x_display_for_frame(eval, args.first()) {
+        // A live X11 frame already exists; if the auxiliary query connection
+        // cannot answer, assume the standard modern X keyboard (both keys).
+        let present = x11_compat::has_backspace_and_delete_keys(&display).unwrap_or(true);
+        return Ok(Value::bool_val(present));
+    }
+    builtin_x_backspace_delete_keys_p(args)
+}
+
 /// (x-family-fonts &optional FAMILY FRAME) -> nil in batch/no-X context.
 #[doc(hidden)]
 pub fn builtin_x_family_fonts(args: Vec<Value>) -> EvalResult {
@@ -3023,6 +3357,36 @@ pub fn builtin_x_get_atom_name(args: Vec<Value>) -> EvalResult {
     expect_args_range("x-get-atom-name", &args, 1, 2)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
+    }
+    Err(x_window_system_frame_error())
+}
+
+/// (x-get-atom-name ATOM &optional FRAME) with an evaluator context.
+///
+/// A live X11 frame transparently queries the server; all other contexts keep
+/// GNU's "Window system frame should be used" shape.
+#[doc(hidden)]
+pub fn builtin_x_get_atom_name_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args_range("x-get-atom-name", &args, 1, 2)?;
+    if let Some(frame) = args.get(1) {
+        expect_optional_window_system_frame_arg(frame)?;
+    }
+    if let Some(display) = gui_x_display_for_frame(eval, args.get(1)) {
+        let Some(atom) = args[0].as_int() else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("integerp"), args[0]],
+            ));
+        };
+        let atom = u32::try_from(atom).unwrap_or(0);
+        return match x11_compat::atom_name(&display, atom) {
+            Ok(Some(name)) => Ok(Value::string(name)),
+            Ok(None) => Ok(Value::NIL),
+            Err(error) => Err(x11_signal(error)),
+        };
     }
     Err(x_window_system_frame_error())
 }
@@ -3477,6 +3841,21 @@ pub fn builtin_x_server_version(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-server-version", &args)?
+        && let Some(display) = gui_x_display_for_frame(eval, args.first())
+    {
+        match x11_compat::server_info(&display) {
+            Ok(info) => {
+                let (major, minor, release) = info.version;
+                return Ok(Value::list(vec![
+                    Value::fixnum(i64::from(major)),
+                    Value::fixnum(i64::from(minor)),
+                    Value::fixnum(i64::from(release)),
+                ]));
+            }
+            Err(error) => return Err(x11_signal(error)),
+        }
+    }
     x_optional_display_query_error_eval(eval, "x-server-version", args)
 }
 
@@ -3606,8 +3985,14 @@ pub fn builtin_x_display_screens(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-screens", &args)? {
-        // Matches GNU `xfns.c:5846` (single default screen), `pgtkfns.c:2036`,
-        // and `nsfns.m:1990`.
+        // On X11 report the server's real screen count; the pgtk and NS
+        // backends expose a single screen (GNU `pgtkfns.c:2036`,
+        // `nsfns.m:1990`), as does GNU's `xfns.c:5846` default.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok(info) = x11_compat::server_info(&display)
+        {
+            return Ok(Value::fixnum(info.screens as i64));
+        }
         return Ok(Value::fixnum(1));
     }
     x_optional_display_query_error_eval(eval, "x-display-screens", args)
@@ -3640,6 +4025,14 @@ pub fn builtin_x_server_vendor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-server-vendor", &args)?
+        && let Some(display) = gui_x_display_for_frame(eval, args.first())
+    {
+        match x11_compat::server_info(&display) {
+            Ok(info) => return Ok(Value::string(info.vendor)),
+            Err(error) => return Err(x11_signal(error)),
+        }
+    }
     x_optional_display_query_error_eval(eval, "x-server-vendor", args)
 }
 
@@ -4248,6 +4641,14 @@ pub fn builtin_x_display_pixel_width(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-pixel-width", &args)? {
+        // The winit monitor snapshot can be empty (for example a nested Xephyr
+        // server before any monitor event); fall back to the X server's own
+        // root geometry, which is what GNU reports.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok((width, _)) = x11_compat::screen_size(&display)
+        {
+            return Ok(Value::fixnum(width));
+        }
         return Ok(Value::fixnum(graphical_desktop_extent()?.width));
     }
     x_optional_display_query_error_eval(eval, "x-display-pixel-width", args)
@@ -4263,6 +4664,14 @@ pub fn builtin_x_display_pixel_height(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-pixel-height", &args)? {
+        // Match x-display-pixel-width: ask the X server for the root geometry
+        // rather than reporting a monitor-derived extent, which can differ
+        // from the screen size EXWM lays workspaces out against.
+        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+            && let Ok((_, height)) = x11_compat::screen_size(&display)
+        {
+            return Ok(Value::fixnum(height));
+        }
         return Ok(Value::fixnum(graphical_desktop_extent()?.height));
     }
     x_optional_display_query_error_eval(eval, "x-display-pixel-height", args)

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Child-frame lifecycle animation over real composited pixels.
 //!
 //! A popup fades in (open slot), holds, is deleted (close slot), and fades

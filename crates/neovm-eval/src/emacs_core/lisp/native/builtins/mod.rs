@@ -26,8 +26,8 @@ pub use neovm_value::emacs_char::upcase_char_code_emacs_compat;
 pub use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 pub(super) use neovm_value::intern::{SymId, intern, resolve_sym};
 pub(super) use neovm_value::keyboard_pure::{
-    KEY_CHAR_CODE_MASK, KEY_CHAR_META, convert_lucid_event_list, describe_single_key_value,
-    key_sequence_values,
+    KEY_CHAR_CODE_MASK, convert_lucid_event_list, describe_key_sequence, describe_single_key_text,
+    describe_text_char, key_sequence_values,
 };
 pub use neovm_value::value::*;
 pub use neovm_value::value::{swap_world_state, world_state_placeholder};
@@ -474,8 +474,9 @@ pub use byte_code::builtin_byte_code;
 pub use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
+pub(super) use stubs::{local_selection_read_reply, selection_protocol_reply_to_lisp};
 pub(crate) use stubs::{
-    swap_world_state as swap_selection_world_state,
+    selection_offer_from_lisp, swap_world_state as swap_selection_world_state,
     world_state_placeholder as selection_world_state_placeholder,
 };
 

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Caller-side controls for the native cache service policy. These use real
 //! catalog requests, queues and wait bounds, without a GPU or OS event loop.
 //! Lifecycle wiring and the two native parking owners have separate rows.

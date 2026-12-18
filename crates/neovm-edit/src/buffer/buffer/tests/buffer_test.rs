@@ -320,3 +320,123 @@ fn long_line_refresh_rearms_on_real_character_insert_and_widen() {
     );
     assert!(buf4.long_line_optimizations_p());
 }
+
+#[test]
+fn save_restriction_shares_labeled_markers_and_restores_without_rebuilding() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let id = mgr.create_buffer("saved-labeled-shared");
+    mgr.set_current(id);
+    let _ = mgr.insert_into_buffer(id, "abcdefgh");
+    let full = mgr.full_buffer_emacs_byte_range(id).unwrap();
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(id, full, Value::symbol("tag"));
+
+    let chain_before = mgr.get(id).unwrap().marker_chain_ptrs();
+    assert_eq!(chain_before.len(), 4, "outermost + labeled marker pairs");
+    let saved = mgr
+        .save_current_restriction_state()
+        .expect("restriction state should save");
+    assert_eq!(
+        mgr.get(id).unwrap().marker_chain_ptrs(),
+        chain_before,
+        "labeled_restrictions_save must share the existing markers (GNU Fcopy_sequence), not clone them"
+    );
+
+    let visits_before = crate::buffer::buffer_text::marker_unlink_visit_count();
+    mgr.restore_saved_restriction_state(saved);
+    assert_eq!(
+        crate::buffer::buffer_text::marker_unlink_visit_count(),
+        visits_before,
+        "restoring an unchanged labeled stack must not unlink or rebuild markers"
+    );
+    assert_eq!(
+        mgr.get(id).unwrap().marker_chain_ptrs(),
+        chain_before,
+        "restoring an unchanged labeled stack must keep the same marker chain"
+    );
+    assert_eq!(mgr.current_labeled_restriction_bounds(id), Some(full));
+}
+
+#[test]
+fn labeled_widen_unlinks_outermost_markers_without_saved_owner() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let id = mgr.create_buffer("labeled-widen-chain");
+    mgr.set_current(id);
+    let _ = mgr.insert_into_buffer(id, "abcdefgh");
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(
+        id,
+        EmacsByteRange::from_usize(1, 5),
+        Value::symbol("tag"),
+    );
+    assert_eq!(mgr.get(id).unwrap().marker_chain_len(), 4);
+
+    let _ = mgr.internal_labeled_widen(id, &Value::symbol("tag"));
+    assert_eq!(
+        mgr.get(id).unwrap().marker_chain_len(),
+        0,
+        "widen_buffer must not hold an extra marker-owner handle across pop"
+    );
+}
+
+#[test]
+fn remove_marker_walks_only_the_owning_buffer_chain() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let owner = mgr.create_buffer("owner");
+    mgr.set_current(owner);
+    let empty = EmacsByteRange::from_usize(0, 0);
+    for index in 0..8 {
+        let aux = mgr.create_buffer(&format!("aux-{index}"));
+        // Each labeled restriction owns its marker pair through the
+        // labeled_restrictions root map, so these markers are legitimately
+        // rooted rather than raw unowned MarkerRefs.
+        for _ in 0..15 {
+            let _ =
+                mgr.internal_labeled_narrow_to_emacs_byte_range(aux, empty, Value::symbol("aux"));
+        }
+    }
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(owner, empty, Value::symbol("owner"));
+    let chain = mgr.get(owner).unwrap().marker_chain_ptrs();
+    assert_eq!(chain.len(), 4);
+    // SAFETY: chain head is a live marker rooted by the owner's labeled
+    // restriction stack (which traces its markers as GC roots).
+    let marker = unsafe { MarkerRef::new(chain[0]) };
+
+    let before = crate::buffer::buffer_text::marker_unlink_visit_count();
+    mgr.remove_marker(marker);
+    let visits = crate::buffer::buffer_text::marker_unlink_visit_count() - before;
+    assert_eq!(
+        visits, 1,
+        "remove_marker must visit only the owning buffer's chain (found at head)"
+    );
+    assert!(!marker.is_chained());
+}
+
+#[test]
+fn saved_labeled_markers_track_edits_while_temporarily_widened() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let id = mgr.create_buffer("saved-labeled-edits");
+    mgr.set_current(id);
+    let _ = mgr.insert_into_buffer(id, "abcdef");
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(
+        id,
+        EmacsByteRange::from_usize(1, 5),
+        Value::symbol("tag"),
+    );
+    let saved = mgr
+        .save_current_restriction_state()
+        .expect("restriction state should save");
+
+    let _ = mgr.internal_labeled_widen(id, &Value::symbol("tag"));
+    let _ = mgr.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(0));
+    let _ = mgr.insert_into_buffer(id, "X");
+
+    mgr.restore_saved_restriction_state(saved);
+    assert_eq!(
+        mgr.current_labeled_restriction_bounds(id),
+        Some(EmacsByteRange::from_usize(2, 6)),
+        "shared saved markers must remain chained and move with the insertion"
+    );
+}

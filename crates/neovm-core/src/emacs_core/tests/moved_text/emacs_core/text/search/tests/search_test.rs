@@ -1270,7 +1270,10 @@ pub(crate) fn builtin_replace_regexp_in_string(
             // GNU wraps the whole function in `save-match-data`, but each REP
             // callback observes the translated substring-local match data.
             eval.match_data = translated_md.clone();
-            let Some(match_group) = translated_md.as_ref().and_then(|md| md.group(0)) else {
+            let Some(match_range) = translated_md
+                .as_ref()
+                .and_then(|md| md.group_zero_based_char_range(0))
+            else {
                 return Err(signal(
                     "error",
                     vec![
@@ -1279,8 +1282,8 @@ pub(crate) fn builtin_replace_regexp_in_string(
                     ],
                 ));
             };
-            let match_start = match_group.start();
-            let match_end = match_group.end();
+            let match_start = match_range.start().get();
+            let match_end = match_range.end().get();
             let match_start_byte = neovm_text::emacs_core::regex::char_pos_to_byte_lisp_string(
                 match_span,
                 match_start,

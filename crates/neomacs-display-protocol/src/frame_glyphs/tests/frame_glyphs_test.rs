@@ -300,6 +300,7 @@ fn clear_all_resets_glyphs_and_metadata() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
     assert!(!buf.glyphs.is_empty());
     assert!(!buf.window_infos.is_empty());
@@ -670,6 +671,145 @@ fn cursor_draw_rect_empty_slot_snaps_to_preceding_glyph_right_edge() {
     let (lx, _, _, _) =
         buf.cursor_draw_rect(lonely, CursorStyle::FilledBox, 0.0, (5.0, 6.0, 7.0, 8.0));
     assert_eq!(lx, 5.0);
+}
+
+#[test]
+fn cursor_geometry_ignores_line_end_fill_glyphs() {
+    let mut buf = FrameGlyphBuffer::new();
+    buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    buf.add_char('a', 8.0, 10.0, 8.0, 33.0, 26.0, false); // content: right edge 16
+    buf.add_char('|', 80.0, 10.0, 8.0, 33.0, 26.0, false);
+    if let FrameGlyph::Char { glyph_role, .. } = &mut buf.glyphs[1] {
+        *glyph_role = GlyphRole::Decoration(DecorationKind::LineEndFill);
+    }
+    let content = buf.glyphs[0].slot_id().expect("content slot");
+    let line_end = buf.glyphs[1].slot_id().expect("line-end slot");
+    let fallback = (5.0, 11.0, 9.0, 33.0);
+
+    assert!(
+        buf.slot_glyph(line_end).is_some(),
+        "line-end fill remains renderable under its own slot"
+    );
+    assert_eq!(
+        buf.cursor_cell_rect(line_end, fallback),
+        fallback,
+        "line-end fill must not supply cursor cell geometry"
+    );
+    let (x, _, _, _) = buf.cursor_draw_rect(line_end, CursorStyle::FilledBox, 0.0, fallback);
+    assert_eq!(
+        x, fallback.0,
+        "layout fallback is preserved when line-end fill occupies the cursor slot"
+    );
+
+    let after_line_end = DisplaySlotId {
+        window_id: content.window_id,
+        row: content.row,
+        col: line_end.col + 1,
+    };
+    let (after_x, _, _, _) =
+        buf.cursor_draw_rect(after_line_end, CursorStyle::FilledBox, 0.0, fallback);
+    assert_eq!(
+        after_x, 16.0,
+        "a slot past line-end fill still measures only source content"
+    );
+}
+
+#[test]
+fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
+    use crate::glyph_matrix::{
+        CursorDisplayCol, CursorOutputCol, Glyph, GlyphArea, GlyphProvenance, GlyphRow, RowIndex,
+        RowSlotPlan, VisualCol,
+    };
+
+    let mut buf = FrameGlyphBuffer::new();
+    buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    buf.add_char('a', 8.0, 0.0, 8.0, 16.0, 12.0, false);
+    let slot = buf.glyphs[0].slot_id().expect("char slot");
+
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.start_col = slot.col;
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'a',
+        FaceId::new(0),
+        GlyphProvenance::buffer(0),
+    ));
+    let plan = RowSlotPlan::try_new(&row, slot.window_id, RowIndex::new(slot.row)).unwrap();
+    let cell = plan
+        .content_cell_at_col(VisualCol::new(slot.col))
+        .expect("content cell");
+    let placement = plan
+        .place_cursor(
+            0,
+            plan.content_anchor(cell).expect("content anchor"),
+            CursorOutputCol::new(slot.col),
+            CursorDisplayCol::new(slot.col),
+            CursorStyle::FilledBox,
+            Rect::new(8.0, 0.0, 8.0, 16.0),
+            12.0,
+        )
+        .expect("valid initial placement");
+    buf.set_phys_cursor_with_placement(
+        PhysCursor {
+            window_id: slot.window_id,
+            charpos: 0,
+            row: slot.row as usize,
+            col: slot.col,
+            slot_id: slot,
+            x: 8.0,
+            y: 0.0,
+            width: 8.0,
+            height: 16.0,
+            ascent: 12.0,
+            style: CursorStyle::FilledBox,
+            color: Color::WHITE,
+            cursor_fg: Color::BLACK,
+            anchor: None,
+        },
+        placement,
+    );
+    let active = buf.active_cursor().expect("active cursor").clone();
+    assert_eq!(buf.resolved_cursor_rect(&active), (8.0, 0.0, 8.0, 16.0));
+
+    // Simulate a post-materialization glyph transform (e.g. extra letter
+    // spacing) moving only the glyph. The glyph geometry, not the unchanged
+    // fallback fields, must drive the refreshed placement.
+    if let FrameGlyph::Char { x, .. } = &mut buf.glyphs[0] {
+        *x += 1.0;
+    }
+    buf.refresh_cursor_placement_rects();
+
+    let active = buf.active_cursor().expect("active cursor");
+    assert_eq!(buf.resolved_cursor_rect(active), (9.0, 0.0, 8.0, 16.0));
+    assert_eq!(
+        buf.cursor_placement().expect("placement").rect().x,
+        9.0,
+        "validated placement geometry follows glyph geometry"
+    );
+
+    // Animation supplies an explicit rectangle; relocation retains the
+    // validated anchor while adopting the animated geometry.
+    let anchor = buf.cursor_placement().expect("placement").anchor();
+    for cursor in &mut buf.window_cursors {
+        cursor.x = 20.0;
+        cursor.y = 5.0;
+        cursor.width = 4.0;
+        cursor.height = 10.0;
+    }
+    buf.relocate_cursor_placements_to_cursor_geometry();
+    let active = buf.active_cursor().expect("active cursor");
+    assert_eq!(buf.resolved_cursor_rect(active), (20.0, 5.0, 4.0, 10.0));
+    let placement = buf.cursor_placement().expect("relocated placement");
+    assert_eq!(placement.anchor(), anchor);
+    assert_eq!(placement.rect().x, 20.0);
+
+    // A public field edit without an explicit refresh must not keep serving a
+    // stale validated rectangle.
+    let active = buf.active_cursor_mut().expect("active cursor");
+    active.style = CursorStyle::Bar(2.0);
+    active.width = 99.0;
+    let active = buf.active_cursor().expect("active cursor");
+    assert!(buf.cursor_placement().is_none());
+    assert_eq!(buf.resolved_cursor_rect(active).2, 99.0);
 }
 
 #[test]
@@ -1501,6 +1641,7 @@ fn set_phys_cursor_normalizes_text_slot_geometry() {
         style: CursorStyle::FilledBox,
         color: Color::BLACK,
         cursor_fg: Color::WHITE,
+        anchor: None,
     });
 
     let stored = buf.active_cursor().expect("active cursor");
@@ -1532,6 +1673,7 @@ fn set_phys_cursor_keeps_empty_row_text_origin_over_extend_stretch() {
         style: CursorStyle::FilledBox,
         color: Color::BLACK,
         cursor_fg: Color::WHITE,
+        anchor: None,
     });
 
     let cursor = buf.active_cursor().expect("active cursor");
@@ -1562,6 +1704,7 @@ fn set_phys_cursor_stores_info() {
         style: CursorStyle::FilledBox,
         color: Color::rgb(0.9, 0.9, 0.0),
         cursor_fg,
+        anchor: None,
     };
     buf.set_phys_cursor(cursor.clone());
 
@@ -1597,6 +1740,7 @@ fn effective_phys_cursor_effects_prefers_the_selected_window_profile() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut global = EffectsConfig::default();
@@ -1837,6 +1981,7 @@ fn set_phys_cursor_normalizes_media_slots_to_hollow() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let stored = buf.active_cursor().expect("active cursor");
@@ -2001,6 +2146,7 @@ fn full_frame_simulation() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     // Vertical border

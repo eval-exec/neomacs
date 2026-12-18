@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::tree_sitter_grammar::{
     GrammarCachePaths, GrammarCachePolicy, GrammarSourceSpec, cache_policy_from_env,
     cached_tree_sitter_grammar_in, prepare_pinned_tree_sitter_grammar_with,

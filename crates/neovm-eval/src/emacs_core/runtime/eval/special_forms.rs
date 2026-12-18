@@ -1015,10 +1015,12 @@ impl Context {
             }
             iters += 1;
             if iters == 1_000_000 {
-                let cond_str = super::super::print::print_value(&test_form);
                 tracing::warn!(
                     "while loop exceeded 1M iterations, cond: {}",
-                    &cond_str[..cond_str.len().min(300)]
+                    super::super::print::diagnostic_value_with_budget(
+                        &test_form,
+                        super::super::print::DiagnosticBudget::PREVIEW,
+                    )
                 );
             }
             self.maybe_quit()?;

@@ -1134,6 +1134,7 @@ impl LayoutEngine {
             start_at_line_beg: retained.start_at_line_beg,
             cached_body_face_ids: std::sync::OnceLock::new(),
             cached_all_face_ids: std::sync::OnceLock::new(),
+            cached_image_ids: std::sync::OnceLock::new(),
             body_content_id: 0,
         };
         tracing::debug!(target: "neomacs_layout_engine::scroll_coverage",
@@ -1388,6 +1389,7 @@ impl LayoutEngine {
         resolver.attach_gui_distant_cache(
             self.committed_gui_distant_cache(frame, crate::frame_face_arena::FaceEpoch::new(epoch)),
         );
+        resolver.set_font_encoding_charset_alist_from_vars(evaluator.variables());
         if let Some(opened) =
             crate::font::frame_metrics::GraphicFontSizePx::new(key.font_pixel_size)
         {

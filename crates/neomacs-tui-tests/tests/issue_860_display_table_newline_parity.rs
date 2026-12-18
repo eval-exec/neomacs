@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Issue #860: Display-table vectors containing embedded non-trailing `?\n`
 //! glyphs (e.g. `[?\n ?X]`, `[?a ?\n ?b]`, `[?1 ?\n ?2 ?\n ?3]`) must split

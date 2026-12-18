@@ -7,6 +7,7 @@
 
 mod chrome_resize;
 mod cycling;
+pub(crate) mod icon_type;
 pub(crate) mod implied_resize;
 pub(crate) mod position;
 mod selection;
@@ -156,6 +157,67 @@ pub fn sync_gui_frame_focus_redirects(
                 .collect(),
         ),
     )?;
+    Ok(Value::NIL)
+}
+
+pub(crate) fn native_window_appearance_from_value(
+    value: Value,
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> neomacs_display_protocol::NativeWindowAppearance {
+    let dark = neovm_value::intern::intern("dark");
+    let light = neovm_value::intern::intern("light");
+    match value.as_symbol_id(symbol_mode) {
+        Some(id) if id == dark => neomacs_display_protocol::NativeWindowAppearance::Dark,
+        Some(id) if id == light => neomacs_display_protocol::NativeWindowAppearance::Light,
+        _ => neomacs_display_protocol::NativeWindowAppearance::System,
+    }
+}
+
+/// Synchronize initial `ns-appearance` and `ns-transparent-titlebar` frame
+/// parameters to the GUI host for a newly realized top-level frame, matching
+/// GNU `Fx_create_frame` (`src/nsfns.m:1407-1419`). Parameters that were not
+/// explicitly specified on the frame are left at the platform default.
+pub(crate) fn sync_gui_frame_ns_chrome(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
+    let appearance = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsAppearance)
+                .map(|val| native_window_appearance_from_value(val, symbol_mode))
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(appearance) = appearance {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                frame: frame.0,
+                appearance,
+            },
+        )?;
+    }
+    // Re-read after the routed appearance host call in case another Lisp
+    // thread updated `ns-transparent-titlebar` or deleted/reparented the frame.
+    let transparent = match eval.frame_manager().get(frame) {
+        Some(f)
+            if f.effective_window_system().is_some() && f.parent_frame.as_frame_id().is_none() =>
+        {
+            f.known_parameter(FrameParam::NsTransparentTitlebar)
+                .map(|val| val.is_truthy())
+        }
+        _ => return Ok(Value::NIL),
+    };
+    if let Some(transparent) = transparent {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                frame: frame.0,
+                transparent,
+            },
+        )?;
+    }
     Ok(Value::NIL)
 }
 
@@ -2276,6 +2338,32 @@ pub fn builtin_frame_parameter(
     let ResolvedFrame::Live(fid) = resolved else {
         return Ok(Value::NIL);
     };
+    // GNU reports the frame's X window ids from C state, not a frame parameter
+    // (frame.c `Fframe_parameter` special-cases Qwindow_id / Qouter_window_id).
+    // X clients read them to reparent and reference a frame's window, so source
+    // them from the GUI host instead of the Lisp-visible parameter alist.
+    if let Some(symbol_id) = args[1].as_symbol_id(eval.symbol_mode()) {
+        let window_id_symbol = intern("window-id");
+        let outer_window_id_symbol = intern("outer-window-id");
+        if symbol_id == window_id_symbol || symbol_id == outer_window_id_symbol {
+            // Only the canonical interned symbols are GNU's special frame
+            // parameters; an uninterned `(make-symbol "window-id")` is an
+            // ordinary parameter key and must not read the native XID.
+            let ids = eval.native_x11_window_ids_where_hosted(fid)?;
+            let value = match (symbol_id, ids) {
+                (id, Some((window_id, _))) if id == window_id_symbol => {
+                    Value::string(window_id.to_string())
+                }
+                (id, Some((_, outer_window_id))) if id == outer_window_id_symbol => {
+                    let outer =
+                        super::display::gui_frame_outer_window_id(eval, fid, outer_window_id);
+                    Value::string(outer.to_string())
+                }
+                _ => Value::NIL,
+            };
+            return Ok(value);
+        }
+    }
     let Some(param_key) = FrameParamKey::from_symbol_value(args[1]) else {
         return Ok(Value::NIL);
     };
@@ -2382,6 +2470,7 @@ pub fn builtin_frame_parameters(
         ));
     }
     // User parameters.
+    let mut saw_icon_type = false;
     for (k, v) in &frame.parameters {
         if frame.effective_window_system().is_none()
             && k.as_symbol_id(symbol_mode)
@@ -2401,6 +2490,12 @@ pub fn builtin_frame_parameters(
         if k.as_symbol_name(symbol_mode) == Some("font-parameter") {
             continue;
         }
+        if k.as_symbol_id(symbol_mode)
+            .and_then(FrameParam::from_symbol_id)
+            == Some(FrameParam::IconType)
+        {
+            saw_icon_type = true;
+        }
         let value = k
             .as_symbol_id(symbol_mode)
             .and_then(FrameParam::from_symbol_id)
@@ -2408,7 +2503,94 @@ pub fn builtin_frame_parameters(
             .map_or(*v, |_| super::font::public_frame_font_parameter_value(*v));
         pairs.push(Value::cons(*k, value));
     }
+    // A GUI frame that has not stored `icon-type` still reports the platform
+    // default, the same value `frame-parameter` reads.
+    if !saw_icon_type && frame.effective_window_system().is_some() {
+        pairs.push(Value::cons(
+            FrameParam::IconType.symbol(),
+            icon_type::effective_icon_type(frame),
+        ));
+    }
     Ok(Value::list(pairs))
+}
+
+/// Store `icon-type`, then ask the host. GNU `gui_set_frame_parameters_1`
+/// (`src/frame.c`) does not roll the store back when the setter signals.
+fn apply_icon_type(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    new_value: Value,
+) -> Result<(), Flow> {
+    let old_value = {
+        let Some(frame) = eval.frame_manager().get(fid) else {
+            return Ok(());
+        };
+        icon_type::effective_icon_type(frame)
+    };
+    apply_icon_type_with_old(eval, fid, old_value, new_value)
+}
+
+/// Apply an initial `icon-type` supplied to `make-frame` / `x-create-frame`
+/// (from explicit parameters or `default-frame-alist`, F3), mirroring GNU
+/// `gui_default_parameter` (`src/xfns.c`) running `x_set_icon_type` against
+/// the backend default once the frame exists.
+pub(crate) fn apply_initial_icon_type(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<(), Flow> {
+    let initial_value = {
+        let Some(frame) = eval.frame_manager().get(fid) else {
+            return Ok(());
+        };
+        let Some(stored) = frame.known_parameter(FrameParam::IconType) else {
+            return Ok(());
+        };
+        stored
+    };
+    apply_icon_type_with_old(
+        eval,
+        fid,
+        icon_type::gui_default_icon_value(),
+        initial_value,
+    )
+}
+
+fn apply_icon_type_with_old(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    old_value: Value,
+    new_value: Value,
+) -> Result<(), Flow> {
+    use neovm_eval::emacs_core::eval::frame_host::set_icon_request;
+
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(());
+    };
+    let is_top_level_gui =
+        frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_none();
+    let decision = icon_type::decide(icon_type::backend_for_frame(frame), old_value, new_value);
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        frame.set_known_parameter(FrameParam::IconType, decision.stored);
+    }
+    let icon = match decision.apply {
+        icon_type::IconApply::Done(_) if !is_top_level_gui => return Ok(()),
+        icon_type::IconApply::Done(None) => return Ok(()),
+        icon_type::IconApply::Done(Some(icon)) => icon,
+        icon_type::IconApply::NoIconWindow => {
+            return Err(signal(
+                "error",
+                vec![Value::string("No icon window available")],
+            ));
+        }
+        icon_type::IconApply::NotAString => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), new_value],
+            ));
+        }
+    };
+    eval.frame_host(set_icon_request(fid, icon))?;
+    Ok(())
 }
 
 #[doc(hidden)]
@@ -3265,6 +3447,49 @@ fn modify_frame_parameters_rooted(
                                 })?;
                                 }
                             }
+                            FrameParamKey::Known(FrameParam::NsAppearance) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::NsAppearance, pair_cdr);
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
+                                            frame: fid.0,
+                                            appearance: native_window_appearance_from_value(
+                                                pair_cdr,
+                                                symbol_mode,
+                                            ),
+                                        },
+                                    )?;
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::NsTransparentTitlebar) => {
+                                let transparent = pair_cdr.is_truthy();
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(
+                                        FrameParam::NsTransparentTitlebar,
+                                        pair_cdr,
+                                    );
+                                }
+                                let is_top_level_gui =
+                                    eval.frame_manager().get(fid).is_some_and(|frame| {
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none()
+                                    });
+                                if is_top_level_gui {
+                                    eval.frame_host(
+                                        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::TransparentTitlebar {
+                                            frame: fid.0,
+                                            transparent,
+                                        },
+                                    )?;
+                                }
+                            }
                             FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.no_accept_focus = pair_cdr.is_truthy();
@@ -3404,6 +3629,9 @@ fn modify_frame_parameters_rooted(
                                         }
                                     }
                                 }
+                            }
+                            FrameParamKey::Known(FrameParam::IconType) => {
+                                apply_icon_type(eval, fid, pair_cdr)?;
                             }
                             key => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
@@ -4127,6 +4355,8 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             visibility,
             decorated,
             fullscreen: None,
+            // A resize never recreates the native window.
+            override_redirect: false,
         },
         Some(previous_pending),
     ) {
@@ -4323,6 +4553,9 @@ pub(crate) fn frame_parameter_value(
                 Value::NIL
             };
         }
+        FrameParamKey::Known(FrameParam::IconType) => {
+            return icon_type::effective_icon_type(frame);
+        }
         FrameParamKey::Known(FrameParam::Font) if frame.effective_window_system().is_none() => {
             return Value::string("tty");
         }
@@ -4412,4 +4645,141 @@ fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
         },
         |pending| pending.committed_lines,
     ))
+}
+
+#[cfg(test)]
+mod ns_appearance_tests {
+    use super::*;
+    use neomacs_display_protocol::NativeWindowAppearance;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct RecordingAppearanceHost {
+        appearances: Rc<RefCell<Vec<(FrameId, NativeWindowAppearance)>>>,
+        transparents: Rc<RefCell<Vec<(FrameId, bool)>>>,
+    }
+
+    impl neovm_eval::emacs_core::eval::DisplayHost for RecordingAppearanceHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_appearance(
+            &mut self,
+            frame_id: FrameId,
+            appearance: NativeWindowAppearance,
+        ) -> Result<(), String> {
+            self.appearances.borrow_mut().push((frame_id, appearance));
+            Ok(())
+        }
+
+        fn set_gui_frame_transparent_titlebar(
+            &mut self,
+            frame_id: FrameId,
+            transparent: bool,
+        ) -> Result<(), String> {
+            self.transparents.borrow_mut().push((frame_id, transparent));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_window_appearance_from_value_matches_gnu_ns_set_appearance_1() {
+        let mode = neovm_value::tagged::SymbolMode::Bare;
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("dark"), mode),
+            NativeWindowAppearance::Dark
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("light"), mode),
+            NativeWindowAppearance::Light
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::NIL, mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::symbol("unknown"), mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(Value::fixnum(1), mode),
+            NativeWindowAppearance::System
+        );
+        // Uninterned symbols must NOT match `dark` or `light` (GNU uses EQ).
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let eval_mode = eval.symbol_mode();
+        let uninterned_dark = eval
+            .eval_str(r#"(make-symbol "dark")"#)
+            .expect("make-symbol dark");
+        let uninterned_light = eval
+            .eval_str(r#"(make-symbol "light")"#)
+            .expect("make-symbol light");
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_dark, eval_mode),
+            NativeWindowAppearance::System
+        );
+        assert_eq!(
+            native_window_appearance_from_value(uninterned_light, eval_mode),
+            NativeWindowAppearance::System
+        );
+    }
+
+    #[test]
+    fn modify_frame_parameters_dispatches_ns_appearance_and_transparent_titlebar() {
+        let mut eval =
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let appearances = Rc::new(RefCell::new(Vec::new()));
+        let transparents = Rc::new(RefCell::new(Vec::new()));
+        eval.set_display_host(Box::new(RecordingAppearanceHost {
+            appearances: Rc::clone(&appearances),
+            transparents: Rc::clone(&transparents),
+        }));
+
+        let buf = eval.buffer_manager().current_buffer().unwrap().id();
+        let fid = eval.frame_manager_mut().create_frame("gui", 800, 600, buf);
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.set_window_system(Some(Value::symbol("ns")));
+        }
+
+        let alist = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::symbol("dark")),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::T),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, vec![Value::make_frame(fid.0), alist])
+            .expect("modify-frame-parameters dark + t");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![(fid, NativeWindowAppearance::Dark)]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true)]);
+
+        let alist_reset = Value::list(vec![
+            Value::cons(Value::symbol("ns-appearance"), Value::NIL),
+            Value::cons(Value::symbol("ns-transparent-titlebar"), Value::NIL),
+        ]);
+        builtin_modify_frame_parameters(&mut eval, vec![Value::make_frame(fid.0), alist_reset])
+            .expect("modify-frame-parameters nil + nil");
+
+        assert_eq!(
+            *appearances.borrow(),
+            vec![
+                (fid, NativeWindowAppearance::Dark),
+                (fid, NativeWindowAppearance::System),
+            ]
+        );
+        assert_eq!(*transparents.borrow(), vec![(fid, true), (fid, false)]);
+    }
 }

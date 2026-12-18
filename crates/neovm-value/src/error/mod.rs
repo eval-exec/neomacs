@@ -68,6 +68,8 @@ pub struct EvalSignalState {
     delivery: SignalDelivery,
     selected_resume: Option<ResumeTarget>,
     search_complete: bool,
+    /// `quit()` may return after the debugger (`src/eval.c:2059`). `Fsignal` never sets this.
+    continuable: bool,
     bytecode_error_backtrace: Option<BytecodeErrorBacktrace>,
 }
 
@@ -89,6 +91,7 @@ impl EvalError {
             delivery,
             selected_resume,
             search_complete,
+            continuable,
             bytecode_error_backtrace,
             pin,
         } = signal;
@@ -101,6 +104,7 @@ impl EvalError {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
             },
         }
@@ -154,6 +158,7 @@ pub fn flow_from_eval_error(err: EvalError) -> Flow {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
             } = pin;
             Flow::signal_boxed(Box::new(SignalData {
@@ -163,6 +168,7 @@ pub fn flow_from_eval_error(err: EvalError) -> Flow {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
                 pin: roots,
             }))
@@ -549,6 +555,9 @@ pub struct SignalData {
     delivery: SignalDelivery,
     selected_resume: Option<ResumeTarget>,
     search_complete: bool,
+    /// Set only by [`ContinuableQuit`]. `Fsignal` and `(signal 'quit …)` stay false
+    /// (`src/eval.c:1926` versus `1934`).
+    continuable: bool,
     pub(crate) bytecode_error_backtrace: Option<BytecodeErrorBacktrace>,
     /// Keeps `data` and `raw_data` reachable for the collector while this
     /// signal is in flight. PRIVATE on purpose: it is what makes an unrooted
@@ -615,6 +624,7 @@ impl SignalData {
             delivery,
             selected_resume: None,
             search_complete: false,
+            continuable: false,
             bytecode_error_backtrace: None,
             pin,
         }
@@ -628,6 +638,44 @@ impl SignalData {
     /// Resolve the signal symbol name via the interner.
     pub fn symbol_name(&self) -> &str {
         resolve_sym(self.symbol)
+    }
+
+    /// `quit()` after the debugger may resume (`src/eval.c:2055-2060`).
+    #[doc(hidden)]
+    pub fn continuable(&self) -> bool {
+        self.continuable
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn set_continuable(&mut self) {
+        self.continuable = true;
+    }
+}
+
+/// `quit()` (`src/eval.c:1934`). The debugger may continue it (`2055-2060`).
+///
+/// [`signal`] stays non-continuable. `(signal 'quit nil)` cannot build this.
+/// The only consumer is the quit-dispatch guard.
+#[doc(hidden)]
+pub struct ContinuableQuit {
+    flow: Flow,
+}
+
+impl ContinuableQuit {
+    /// The quit `process_quit_flag` signals.
+    #[doc(hidden)]
+    pub fn quit() -> Self {
+        let mut sig = SignalData::new(LispCondition::Quit.condition_sym(), Vec::new(), None, false);
+        sig.set_continuable();
+        Self {
+            flow: Flow::signal_boxed(Box::new(sig)),
+        }
+    }
+
+    /// Hand the quit to the evaluator's continuable dispatch.
+    #[doc(hidden)]
+    pub fn into_flow(self) -> Flow {
+        self.flow
     }
 }
 

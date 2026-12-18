@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Exact font coverage and its emoji/icon callers agree with GNU Emacs.
 #![cfg(target_os = "linux")]
+
 use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,

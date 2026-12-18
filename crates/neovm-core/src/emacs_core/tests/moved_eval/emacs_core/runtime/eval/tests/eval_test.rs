@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::eval::*;
 mod moved_eval_prelude {
     #![allow(unused_imports, ambiguous_glob_reexports)]
@@ -25773,6 +25775,132 @@ fn command_loop_emits_structured_timing_for_one_user_command() {
     assert!(logs_contain("outcome=completed"));
     assert!(logs_contain("total_wall_us="));
     assert!(logs_contain("command_execute_wall_us="));
+}
+
+/// Regression test for #975: a key bound to an anonymous closure capturing a
+/// shared 80-level vector DAG must execute immediately and emit bounded
+/// diagnostic logs when INFO/DEBUG tracing is enabled, instead of hanging in
+/// unbounded `print_value` expansion.
+#[tracing_test::traced_test]
+#[test]
+fn command_loop_anonymous_closure_capturing_shared_dag_completes_under_debug_tracing() {
+    let mut ev = command_loop_test_context();
+
+    fn stop_dag_closure_loop(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        assert!(args.is_empty(), "stop helper should not receive arguments");
+        ctx.command_loop_mut().running = false;
+        Ok(Value::NIL)
+    }
+    ev.register_subr(SubrSpec::new(
+        "neo-stop-dag-closure-loop",
+        NativeFn::ContextVec(stop_dag_closure_loop),
+        SubrArity::new(0, Some(0)),
+    ));
+    ev.eval_str(
+        r#"(eval
+             '(progn
+                (setq neo-dag-closure-ran nil)
+                (let ((node (vector 'leaf)))
+                  (dotimes (_ 80)
+                    (setq node (vector node node)))
+                  (keymap-set
+                   global-map
+                   "<f9>"
+                   (let ((captured node))
+                     (lambda ()
+                       (interactive)
+                       (setq neo-dag-closure-ran t)
+                       (neo-stop-dag-closure-loop)
+                       captured)))))
+             t)"#,
+    )
+    .expect("install anonymous DAG closure binding");
+    ev.command_loop_mut()
+        .keyboard
+        .kboard
+        .unread_events
+        .push_back(Value::symbol("f9"));
+    ev.command_loop_mut().running = true;
+
+    ev.recursive_edit_inner()
+        .expect("anonymous DAG closure command should run without hanging under DEBUG tracing");
+
+    assert_eq!(
+        ev.eval_symbol("neo-dag-closure-ran")
+            .expect("marker variable"),
+        Value::T,
+        "F9 closure body must execute"
+    );
+    assert!(logs_contain("user_command_start"));
+    assert!(logs_contain("user_command_complete"));
+    assert!(logs_contain("command=#<closure>"));
+}
+
+/// An uncaught signal from an anonymous closure capturing an 80-level DAG —
+/// even when the DAG itself is in the signal payload — must render bounded
+/// backtrace and signal diagnostics without hanging or mutating Lisp printer
+/// state.
+#[tracing_test::traced_test]
+#[test]
+fn uncaught_signal_from_dag_closure_renders_bounded_diagnostics_and_preserves_printer_index() {
+    let mut ev = command_loop_test_context();
+    let first_circle = ev
+        .eval_str(
+            r#"(progn
+                 (setq print-circle t
+                       print-continuous-numbering t
+                       print-number-table (make-hash-table :test 'eq))
+                 (let ((pair (cons 1 nil)))
+                   (setcdr pair pair)
+                   (prin1-to-string pair)))"#,
+        )
+        .expect("first continuous print");
+    assert_eq!(first_circle, Value::string("#1=(1 . #1#)"));
+
+    let closure = ev
+        .eval_str(
+            r#"(eval
+                 '(let ((node (vector 'leaf)))
+                    (dotimes (_ 80)
+                      (setq node (vector node node)))
+                    (let ((captured node))
+                      (lambda () (signal 'error (list captured)))))
+                 t)"#,
+        )
+        .expect("build DAG closure");
+
+    ev.push_backtrace_frame(closure, &[closure]);
+    let bt = ev.render_uncaught_signal_backtrace(16);
+    assert!(
+        bt.contains("(#<closure> #<closure>)"),
+        "backtrace should render opaque closure identities: {bt}"
+    );
+
+    let flow = ev
+        .apply(closure, vec![])
+        .expect_err("closure signals error with DAG payload");
+    let rendered = crate::emacs_core::print::format_flow_with_eval(&ev, &flow);
+    assert!(
+        rendered.starts_with("(error ("),
+        "expected error flow header: {rendered}"
+    );
+    assert!(
+        rendered.len() <= crate::emacs_core::print::DiagnosticBudget::SIGNAL.max_bytes + 64,
+        "signal flow diagnostic must stay bounded: len={} rendered={rendered}",
+        rendered.len()
+    );
+    let second_circle = ev
+        .eval_str(
+            r#"(let ((pair (cons 2 nil)))
+                 (setcdr pair pair)
+                 (prin1-to-string pair))"#,
+        )
+        .expect("second continuous print");
+    assert_eq!(
+        second_circle,
+        Value::string("#2=(2 . #2#)"),
+        "diagnostic formatting must not reset or advance Lisp print-continuous-numbering"
+    );
 }
 
 /// GNU's command-input auto-save gate invokes `do-auto-save` after more than

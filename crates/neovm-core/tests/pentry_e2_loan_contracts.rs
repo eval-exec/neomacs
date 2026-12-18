@@ -5,6 +5,11 @@
 //! line, and the same call then type-checks. E1's `pentry_ui` / `pentry_pass`
 //! fixtures are not part of this runner.
 
+#![cfg_attr(
+    feature = "contract-fixtures",
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 #[cfg(feature = "contract-fixtures")]
 #[path = "thread_safety_ui/support/fixture_target.rs"]
 mod fixture_target;

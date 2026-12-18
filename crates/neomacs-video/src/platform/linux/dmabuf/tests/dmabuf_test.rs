@@ -187,16 +187,15 @@ fn imported_resources_outlive_external_device_drop_and_wait_for_queue_completion
     // (`submit_foreign_acquire` + `SubmittedWorkRetirement` on
     // `queue.on_submitted_work_done`), then verify `ImportedResources` drops
     // cleanly once the GPU acquire submission finishes.
-    let resources =
-        super::create_test_imported_resources(&device).expect("Vulkan test resources");
+    let resources = super::create_test_imported_resources(&device).expect("Vulkan test resources");
     let weak = Arc::downgrade(&resources);
     let surface = super::ImportedDmaBufSurface {
         resources,
         queue: queue.clone(),
     };
-    surface
-        .acquire()
-        .expect("real ImportedDmaBufSurface::acquire must succeed on VK_EXT_queue_family_foreign device");
+    surface.acquire().expect(
+        "real ImportedDmaBufSurface::acquire must succeed on VK_EXT_queue_family_foreign device",
+    );
     drop(surface);
 
     let _ = device.poll(wgpu::PollType::wait_indefinitely());

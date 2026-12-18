@@ -1,34 +1,34 @@
-//! Child creation for pipe-stdio children -- GNU `emacs_spawn` (src/callproc.c).
+//! Typed child creation for pipe and pseudoterminal children.
 //!
-//! GNU prefers `posix_spawn` whenever the child needs no pseudoterminal:
+//! GNU `emacs_spawn` (`src/callproc.c:36-46, 1458-1505`) prefers
+//! `posix_spawn` whenever the child needs no pseudoterminal and the platform
+//! provides `POSIX_SPAWN_SETSID` plus `posix_spawn_file_actions_addchdir(_np)`
+//! (`USABLE_POSIX_SPAWN`).  Both Linux glibc (2.29+) and macOS (10.15+, where
+//! `<sys/spawn.h>` defines `POSIX_SPAWN_SETSID` and `<spawn.h>` provides
+//! `posix_spawn_file_actions_addchdir_np`) satisfy that contract and run
+//! `USABLE_POSIX_SPAWN == 1` in GNU Emacs 31.1.  Pseudoterminal children need
+//! post-fork controlling-terminal/termios setup that `posix_spawn` cannot
+//! express, so they take the explicit fork driver (`src/callproc.c:1527-1537`).
 //!
-//! ```c
-//! bool use_posix_spawn = pty_name == NULL;
-//! ...
-//! posix_spawnattr_setflags (attributes, POSIX_SPAWN_SETSID
-//!                                       | POSIX_SPAWN_SETSIGDEF
-//!                                       | POSIX_SPAWN_SETSIGMASK);
-//! ```
+//! This module mirrors that split as a typed pipeline:
 //!
-//! with `adddup2` for the three standard descriptors and `addchdir(_np)` for
-//! the working directory.  Only pty children take the `vfork` path.
+//! `ChildCommand` (mutable builder)
+//!   -> `PreparedSpawn` (validated absolute executable, arguments,
+//!      environment, cwd, typed `SpawnIo`, `LaunchPolicy`)
+//!   -> `LaunchPlan` (`PosixSpawn`, `ForkExec`, or the non-Unix `StdCommand`
+//!      fallback)
+//!   -> the selected driver.
 //!
-//! `std::process::Command` cannot express `setsid` on stable Rust without a
-//! `pre_exec` closure, and any `pre_exec` closure forces the classic `fork`
-//! path: the parent copies its page tables (milliseconds for a large heap),
-//! then blocks on the exec handshake while the child tears that copy down
-//! again inside `execve`.  On the magit-status workload that was 3.5 ms in
-//! `clone` plus 4.2 ms in the handshake per `git` spawn, 22 spawns per
-//! refresh, against GNU's 0.9 ms round trip including `git` itself.
-//! `posix_spawn` shares the address space until `exec` (`CLONE_VM |
-//! CLONE_VFORK`) and costs tens of microseconds regardless of heap size.
-//!
-//! The platform split is resolved ONCE here.  glibc Linux takes the
-//! `posix_spawn` engine; every other platform keeps `std::process::Command`
-//! with the same session isolation applied by
-//! [`super::isolate_child_command`].  Pseudoterminal children need post-fork
-//! setup `posix_spawn` cannot express, so they take
-//! [`ChildCommand::into_forking_command`] -- GNU's `vfork` fallback.
+//! `std::process::Command` with a `pre_exec` closure forces the classic
+//! `fork` path: the parent copies its page tables, then blocks while the
+//! child tears the copy down in `execve`.  On macOS (where `vfork` is
+//! deprecated and behaves identically to `fork` since macOS 12.0), that cost
+//! grows with the session's VM mappings and made `call-process` degrade over
+//! a session's lifetime (issue #1030).  A typed launch plan prevents that
+//! fallback from returning: `pre_exec` is not part of the builder or plan,
+//! every pipe child on Linux glibc and macOS goes through `posix_spawn` in
+//! its own session, and every directory, environment, signal, and descriptor
+//! decision is prepared in the parent before the child is created.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -36,86 +36,445 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
+use std::sync::Arc;
 
-use neovm_eval::emacs_core::eval::data::process_spawn::{ChildBackend, ChildStdio, SpawnedChild};
+use neovm_eval::emacs_core::eval::data::process_spawn::{
+    ChildStdio, ChildWaitBackend, SpawnedChild,
+};
+
+/// Typed spawn failure.  Callers that must translate an OS errno (for
+/// example the PTY exec-diagnostic path) can ask for it explicitly without
+/// stringifying the error first.
+#[derive(Debug)]
+pub(crate) enum SpawnError {
+    /// No executable was found by the platform search policy.
+    ProgramNotFound { program: OsString },
+    /// A validated string field contained an interior NUL byte.
+    InvalidInput { field: &'static str },
+    /// The requested launch policy cannot be expressed by the selected driver.
+    Unsupported { feature: &'static str },
+    /// An OS call failed before the child was launched.
+    Os(io::Error),
+}
+
+impl SpawnError {
+    #[allow(dead_code)]
+    pub(crate) fn kind(&self) -> io::ErrorKind {
+        match self {
+            Self::ProgramNotFound { .. } => io::ErrorKind::NotFound,
+            Self::InvalidInput { .. } => io::ErrorKind::InvalidInput,
+            Self::Unsupported { .. } => io::ErrorKind::Unsupported,
+            Self::Os(error) => error.kind(),
+        }
+    }
+
+    pub(crate) fn raw_os_error(&self) -> Option<i32> {
+        match self {
+            Self::Os(error) => error.raw_os_error(),
+            #[cfg(unix)]
+            Self::ProgramNotFound { .. } => Some(libc::ENOENT),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for SpawnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ProgramNotFound { program } => {
+                write!(
+                    f,
+                    "No such file or directory: {}",
+                    program.to_string_lossy()
+                )
+            }
+            Self::InvalidInput { field } => write!(f, "{field} contains an interior NUL byte"),
+            Self::Unsupported { feature } => write!(f, "unsupported spawn feature: {feature}"),
+            Self::Os(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SpawnError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Os(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for SpawnError {
+    fn from(error: io::Error) -> Self {
+        Self::Os(error)
+    }
+}
+
+impl From<SpawnError> for io::Error {
+    fn from(error: SpawnError) -> Self {
+        match error {
+            #[cfg(unix)]
+            SpawnError::ProgramNotFound { .. } => io::Error::from_raw_os_error(libc::ENOENT),
+            #[cfg(not(unix))]
+            SpawnError::ProgramNotFound { .. } => {
+                io::Error::new(io::ErrorKind::NotFound, "No such file or directory")
+            }
+            SpawnError::InvalidInput { field } => io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{field} contains an interior NUL byte"),
+            ),
+            SpawnError::Unsupported { feature } => io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("unsupported spawn feature: {feature}"),
+            ),
+            SpawnError::Os(error) => error,
+        }
+    }
+}
 
 /// Environment edits with `std::process::Command` semantics: `env_clear`
 /// drops the inherited environment and every earlier edit; later edits win.
 #[derive(Default)]
-struct ChildEnv {
-    clear: bool,
-    /// Set by [`ChildCommand::set_exact_env`]: the child starts from exactly
-    /// these variables (the Lisp layer's resolved, de-duplicated list) rather
-    /// than from nothing or the editor's own, and `edits` apply on top.
-    base: Option<std::sync::Arc<[(OsString, OsString)]>>,
-    edits: BTreeMap<OsString, Option<OsString>>,
+struct EnvEdits(BTreeMap<OsString, Option<OsString>>);
+
+/// Starting environment before edits or an exact replacement.
+enum EnvironmentBase {
+    Inherited,
+    Exact(Arc<[(OsString, OsString)]>),
 }
 
-impl ChildEnv {
-    /// The variables themselves when they are an exact list with nothing
-    /// applied on top -- the `call-process` shape -- so a spawn can hand them
-    /// to the child as they are, in `process-environment` order.
-    fn exact_without_edits(&self) -> Option<&[(OsString, OsString)]> {
-        self.base.as_deref().filter(|_| self.edits.is_empty())
+/// The builder's environment specification.  The final state is an enum so
+/// "clear + exact base + edits" is represented as one explicit transition,
+/// not three fields whose combinations have to be re-interpreted.
+#[derive(Default)]
+enum EnvironmentPlan {
+    #[default]
+    Inherit,
+    Exact(Arc<[(OsString, OsString)]>),
+    Edited {
+        base: EnvironmentBase,
+        edits: EnvEdits,
+    },
+}
+
+impl EnvironmentPlan {
+    fn edit(&mut self, name: OsString, value: Option<OsString>) {
+        match self {
+            Self::Inherit => {
+                let mut edits = EnvEdits::default();
+                edits.0.insert(name, value);
+                *self = Self::Edited {
+                    base: EnvironmentBase::Inherited,
+                    edits,
+                };
+            }
+            Self::Exact(base) => {
+                let base = EnvironmentBase::Exact(Arc::clone(base));
+                let mut edits = EnvEdits::default();
+                edits.0.insert(name, value);
+                *self = Self::Edited { base, edits };
+            }
+            Self::Edited { edits, .. } => {
+                edits.0.insert(name, value);
+            }
+        }
     }
 
-    /// The child's complete environment, inherited unless cleared, with the
-    /// recorded edits applied.
-    fn materialize(&self) -> BTreeMap<OsString, OsString> {
-        let mut env: BTreeMap<OsString, OsString> = if self.clear {
-            BTreeMap::new()
-        } else {
-            std::env::vars_os().collect()
+    fn set_exact(&mut self, vars: Arc<[(OsString, OsString)]>) {
+        *self = Self::Exact(vars);
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        *self = Self::Exact(Arc::from([]));
+    }
+
+    fn prepare(self) -> Result<PreparedEnvironment, SpawnError> {
+        let prepared = match self {
+            Self::Inherit => {
+                let vars: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+                PreparedEnvironment::Materialized(vars.into_iter().collect())
+            }
+            Self::Exact(vars) => PreparedEnvironment::Exact(vars),
+            Self::Edited { base, edits } => {
+                let mut env: BTreeMap<OsString, OsString> = match base {
+                    EnvironmentBase::Inherited => std::env::vars_os().collect(),
+                    EnvironmentBase::Exact(vars) => vars.iter().cloned().collect(),
+                };
+                for (name, value) in &edits.0 {
+                    match value {
+                        Some(value) => {
+                            env.insert(name.clone(), value.clone());
+                        }
+                        None => {
+                            env.remove(name);
+                        }
+                    }
+                }
+                PreparedEnvironment::Materialized(env.into_iter().collect())
+            }
         };
-        for (name, value) in self.base.iter().flat_map(|base| base.iter()) {
-            env.insert(name.clone(), value.clone());
+        prepared.validate()?;
+        Ok(prepared)
+    }
+}
+
+/// Validated child environment snapshot in final child order.  An exact
+/// `call-process` list keeps its `process-environment` order and avoids
+/// copying the entries until the driver encodes them.
+enum PreparedEnvironment {
+    Exact(Arc<[(OsString, OsString)]>),
+    Materialized(Vec<(OsString, OsString)>),
+}
+
+impl PreparedEnvironment {
+    fn as_slice(&self) -> &[(OsString, OsString)] {
+        match self {
+            Self::Exact(vars) => vars,
+            Self::Materialized(vars) => vars,
         }
-        for (name, value) in &self.edits {
-            match value {
-                Some(value) => {
-                    env.insert(name.clone(), value.clone());
-                }
-                None => {
-                    env.remove(name);
-                }
-            }
-        }
-        env
     }
 
-    fn apply_to_command(&self, command: &mut std::process::Command) {
-        if self.clear {
-            command.env_clear();
+    fn lookup(&self, name: &OsStr) -> Option<&OsStr> {
+        self.as_slice()
+            .iter()
+            .find(|(key, _)| key.as_os_str() == name)
+            .map(|(_, value)| value.as_os_str())
+    }
+
+    fn validate(&self) -> Result<(), SpawnError> {
+        for (name, value) in self.as_slice() {
+            validate_no_nul(name, "environment variable name")?;
+            validate_no_nul(value, "environment variable value")?;
         }
-        for (name, value) in self.base.iter().flat_map(|base| base.iter()) {
-            command.env(name, value);
+        Ok(())
+    }
+}
+
+fn validate_no_nul(value: &OsStr, field: &'static str) -> Result<(), SpawnError> {
+    if os_str_contains_nul(value) {
+        Err(SpawnError::InvalidInput { field })
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn os_str_contains_nul(value: &OsStr) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    value.as_bytes().contains(&0)
+}
+
+#[cfg(windows)]
+fn os_str_contains_nul(value: &OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    value.encode_wide().any(|unit| unit == 0)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_str_contains_nul(value: &OsStr) -> bool {
+    value.to_string_lossy().contains('\0')
+}
+
+/// Validated positional arguments (argv[0] lives in the executable plan so
+/// the requested name and the resolved file cannot drift apart).
+struct PreparedArgs(Vec<OsString>);
+
+impl PreparedArgs {
+    fn new(args: Vec<OsString>) -> Result<Self, SpawnError> {
+        for arg in &args {
+            validate_no_nul(arg, "argument")?;
         }
-        for (name, value) in &self.edits {
-            match value {
-                Some(value) => {
-                    command.env(name, value);
-                }
-                None => {
-                    command.env_remove(name);
-                }
-            }
+        Ok(Self(args))
+    }
+}
+
+/// Validated working directory for the child.
+struct ChildCwd(PathBuf);
+
+impl ChildCwd {
+    fn new(path: PathBuf) -> Result<Self, SpawnError> {
+        validate_no_nul(path.as_os_str(), "working directory")?;
+        Ok(Self(path))
+    }
+}
+
+/// The executable handed to the driver.
+///
+/// On Unix `prepare()` resolves it to an absolute path using the *child's*
+/// environment, cwd, and then the editor's PATH fallback.  This keeps
+/// macOS's `posix_spawnp` (which searches the parent's cwd/PATH) from
+/// observing a different command than the one the child environment named.
+#[cfg(unix)]
+struct PreparedExecutable {
+    path: PathBuf,
+    argv0: OsString,
+}
+
+/// On non-Unix platforms `std::process::Command` preserves the native
+/// executable search (Windows `CreateProcess`/PATHEXT rules), so the program
+/// is carried verbatim into the explicit `StdCommand` plan.
+#[cfg(not(unix))]
+struct PreparedExecutable {
+    program: OsString,
+}
+
+/// Typed descriptor layout: pipes and a pseudoterminal are different child
+/// shapes and cannot be combined through a late fork-command downgrade.
+enum SpawnIo {
+    Pipes(PipeIo),
+    #[cfg(unix)]
+    Pty(PtyIo),
+}
+
+struct PipeIo {
+    stdin: ChildStdio,
+    stdout: ChildStdio,
+    stderr: ChildStdio,
+}
+
+#[cfg(unix)]
+struct PtyIo {
+    tty_path: PathBuf,
+    rows: u16,
+    cols: u16,
+    /// `None` merges stderr onto the PTY slave; `Some(file)` keeps stderr on
+    /// an independent pipe (`make-process :stderr`).
+    stderr: Option<File>,
+}
+
+/// Pseudoterminal launch request consumed by [`ChildCommand::spawn_pty`].
+#[cfg(unix)]
+pub(crate) struct PtySpawnIo {
+    pub(crate) tty_path: PathBuf,
+    pub(crate) rows: u16,
+    pub(crate) cols: u16,
+    pub(crate) stderr: Option<File>,
+}
+
+/// Session isolation requested by the prepared spawn.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionPolicy {
+    /// `setsid` / `POSIX_SPAWN_SETSID`: own session, own process group, no
+    /// controlling terminal.
+    NewSession,
+}
+
+/// Child signal-mask policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignalMaskPolicy {
+    /// Clear the inherited mask in the child (GNU `unblock_child_signal`).
+    Clear,
+    /// Leave the child's inherited mask unchanged.
+    #[allow(dead_code)]
+    Inherit,
+}
+
+/// Signal hygiene applied to the child before exec.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct ChildSignalPolicy {
+    reset_to_default: &'static [libc::c_int],
+    mask: SignalMaskPolicy,
+}
+
+#[cfg(unix)]
+impl ChildSignalPolicy {
+    fn gnu() -> Self {
+        Self {
+            reset_to_default: super::CHILD_DEFAULT_SIGNALS,
+            mask: SignalMaskPolicy::Clear,
         }
     }
 }
 
-/// A pipe-stdio child to be spawned in its own session, built with the
+/// Typed launch requirements carried from preparation into the selected
+/// driver.
+struct LaunchPolicy {
+    #[cfg(unix)]
+    session: SessionPolicy,
+    #[cfg(unix)]
+    signals: ChildSignalPolicy,
+}
+
+impl LaunchPolicy {
+    #[cfg(unix)]
+    fn gnu(session: SessionPolicy) -> Self {
+        Self {
+            session,
+            signals: ChildSignalPolicy::gnu(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn platform_default() -> Self {
+        Self {}
+    }
+}
+
+/// Immutable spawn specification produced by `ChildCommand::prepare`.
+struct PreparedSpawn {
+    executable: PreparedExecutable,
+    args: PreparedArgs,
+    environment: PreparedEnvironment,
+    cwd: Option<ChildCwd>,
+    io: SpawnIo,
+    policy: LaunchPolicy,
+}
+
+/// Exhaustive driver vocabulary.  The enum exists on every platform; only
+/// variants implemented for the target are selectable at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchDriver {
+    #[cfg(unix)]
+    PosixSpawn,
+    #[cfg(unix)]
+    ForkExec,
+    #[cfg(not(unix))]
+    StdCommand,
+}
+
+#[cfg(unix)]
+fn default_pipe_driver() -> LaunchDriver {
+    if cfg!(any(
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos"
+    )) {
+        LaunchDriver::PosixSpawn
+    } else {
+        LaunchDriver::ForkExec
+    }
+}
+
+#[cfg(not(unix))]
+fn default_pipe_driver() -> LaunchDriver {
+    LaunchDriver::StdCommand
+}
+
+fn validate_io(io: &SpawnIo) -> Result<(), SpawnError> {
+    match io {
+        SpawnIo::Pipes(_) => Ok(()),
+        #[cfg(unix)]
+        SpawnIo::Pty(pty) => validate_no_nul(pty.tty_path.as_os_str(), "PTY path"),
+    }
+}
+
+/// A child to be spawned in its own session/process group, built with the
 /// subset of the `std::process::Command` API the process layer uses.
 ///
 /// A command spawns once: [`ChildCommand::spawn`] moves the configured
-/// descriptors into the child.
+/// descriptors into the typed launch plan.
 pub(crate) struct ChildCommand {
     program: OsString,
     args: Vec<OsString>,
-    env: ChildEnv,
+    env: EnvironmentPlan,
     cwd: Option<PathBuf>,
     stdin: Option<ChildStdio>,
     stdout: Option<ChildStdio>,
     stderr: Option<ChildStdio>,
+    #[cfg(test)]
+    driver_override: Option<LaunchDriver>,
 }
 
 impl ChildCommand {
@@ -123,11 +482,13 @@ impl ChildCommand {
         Self {
             program: program.as_ref().to_os_string(),
             args: Vec::new(),
-            env: ChildEnv::default(),
+            env: EnvironmentPlan::default(),
             cwd: None,
             stdin: None,
             stdout: None,
             stderr: None,
+            #[cfg(test)]
+            driver_override: None,
         }
     }
 
@@ -148,7 +509,7 @@ impl ChildCommand {
     }
 
     pub(crate) fn env<K: AsRef<OsStr>, V: AsRef<OsStr>>(&mut self, key: K, value: V) -> &mut Self {
-        self.env.edits.insert(
+        self.env.edit(
             key.as_ref().to_os_string(),
             Some(value.as_ref().to_os_string()),
         );
@@ -156,28 +517,21 @@ impl ChildCommand {
     }
 
     pub(crate) fn env_remove<K: AsRef<OsStr>>(&mut self, key: K) -> &mut Self {
-        self.env.edits.insert(key.as_ref().to_os_string(), None);
+        self.env.edit(key.as_ref().to_os_string(), None);
         self
     }
 
     #[cfg(test)]
     pub(crate) fn env_clear(&mut self) -> &mut Self {
-        self.env.clear = true;
-        self.env.base = None;
-        self.env.edits.clear();
+        self.env.clear();
         self
     }
 
     /// Give the child exactly `vars` (unique names), replacing the inherited
     /// environment and every earlier edit -- `env_clear` plus `envs`, without
     /// copying each variable into the edit map.
-    pub(crate) fn set_exact_env(
-        &mut self,
-        vars: std::sync::Arc<[(OsString, OsString)]>,
-    ) -> &mut Self {
-        self.env.clear = true;
-        self.env.base = Some(vars);
-        self.env.edits.clear();
+    pub(crate) fn set_exact_env(&mut self, vars: Arc<[(OsString, OsString)]>) -> &mut Self {
+        self.env.set_exact(vars);
         self
     }
 
@@ -201,13 +555,21 @@ impl ChildCommand {
         self
     }
 
+    #[cfg(test)]
+    fn force_driver(&mut self, driver: LaunchDriver) -> &mut Self {
+        self.driver_override = Some(driver);
+        self
+    }
+
     /// Spawn the child in its own session.  Unset descriptors are inherited,
     /// as with `std::process::Command::spawn`.
-    pub(crate) fn spawn(&mut self) -> io::Result<SpawnedChild> {
-        let stdin = self.stdin.take().unwrap_or(ChildStdio::Inherit);
-        let stdout = self.stdout.take().unwrap_or(ChildStdio::Inherit);
-        let stderr = self.stderr.take().unwrap_or(ChildStdio::Inherit);
-        self.spawn_with(stdin, stdout, stderr)
+    pub(crate) fn spawn(&mut self) -> Result<SpawnedChild, SpawnError> {
+        let io = SpawnIo::Pipes(PipeIo {
+            stdin: self.stdin.take().unwrap_or(ChildStdio::Inherit),
+            stdout: self.stdout.take().unwrap_or(ChildStdio::Inherit),
+            stderr: self.stderr.take().unwrap_or(ChildStdio::Inherit),
+        });
+        self.spawn_with(io)
     }
 
     /// Spawn, wait, and collect the output.  Unset descriptors default the
@@ -215,99 +577,644 @@ impl ChildCommand {
     /// stdout and stderr captured.
     #[cfg(test)]
     pub(crate) fn output(&mut self) -> io::Result<Output> {
-        let stdin = self.stdin.take().unwrap_or(ChildStdio::Null);
-        let stdout = self.stdout.take().unwrap_or(ChildStdio::Piped);
-        let stderr = self.stderr.take().unwrap_or(ChildStdio::Piped);
-        self.spawn_with(stdin, stdout, stderr)?.wait_with_output()
+        let io = SpawnIo::Pipes(PipeIo {
+            stdin: self.stdin.take().unwrap_or(ChildStdio::Null),
+            stdout: self.stdout.take().unwrap_or(ChildStdio::Piped),
+            stderr: self.stderr.take().unwrap_or(ChildStdio::Piped),
+        });
+        self.spawn_with(io)
+            .map_err(io::Error::from)?
+            .wait_with_output()
     }
 
-    /// The `posix_spawn` engine needs `POSIX_SPAWN_SETSID` (glibc 2.26) and
-    /// `posix_spawn_file_actions_addchdir_np` (glibc 2.29).  GNU gates the
-    /// same way (`USABLE_POSIX_SPAWN`).
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    fn spawn_with(
-        &self,
-        stdin: ChildStdio,
-        stdout: ChildStdio,
-        stderr: ChildStdio,
-    ) -> io::Result<SpawnedChild> {
-        super::retain_child_exit_status()?;
-        posix::spawn(self, stdin, stdout, stderr)
+    /// Spawn a pseudoterminal child.  The PTY path has its own typed layout
+    /// and explicitly takes the fork driver, matching GNU's PTY fallback
+    /// (`src/callproc.c:1458-1460,1527-1537`).
+    #[cfg(unix)]
+    pub(crate) fn spawn_pty(mut self, pty: PtySpawnIo) -> Result<SpawnedChild, SpawnError> {
+        let io = SpawnIo::Pty(PtyIo {
+            tty_path: pty.tty_path,
+            rows: pty.rows,
+            cols: pty.cols,
+            stderr: pty.stderr,
+        });
+        self.spawn_with(io)
     }
 
-    /// Elsewhere the child forks through `std::process::Command`, with the
-    /// same session isolation applied in the forked child.
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    fn spawn_with(
-        &self,
-        stdin: ChildStdio,
-        stdout: ChildStdio,
-        stderr: ChildStdio,
-    ) -> io::Result<SpawnedChild> {
+    fn spawn_with(&mut self, io: SpawnIo) -> Result<SpawnedChild, SpawnError> {
+        let prepared = self.prepare(io)?;
+        #[cfg(test)]
+        if let Some(driver) = self.driver_override {
+            return prepared.launch_with_driver(driver);
+        }
+        prepared.launch()
+    }
+
+    fn prepare(&mut self, io: SpawnIo) -> Result<PreparedSpawn, SpawnError> {
         #[cfg(unix)]
-        super::retain_child_exit_status()?;
-        let mut command = self.forking_command();
-        command.stdin(std_stdio(stdin));
-        command.stdout(std_stdio(stdout));
-        command.stderr(std_stdio(stderr));
-        command.spawn().map(SpawnedChild::from_std)
-    }
+        super::retain_child_exit_status().map_err(SpawnError::from)?;
+        let program = std::mem::take(&mut self.program);
+        let raw_args = std::mem::take(&mut self.args);
+        let env = std::mem::replace(&mut self.env, EnvironmentPlan::Inherit);
+        let raw_cwd = self.cwd.take();
 
-    /// The same child as a `std::process::Command` that will `fork`, with
-    /// the session isolation already installed.  For children that need
-    /// post-fork setup `posix_spawn` cannot express (a pty as controlling
-    /// terminal); GNU likewise falls back to `vfork` for pty children.
-    pub(crate) fn into_forking_command(mut self) -> io::Result<std::process::Command> {
+        validate_no_nul(&program, "program")?;
+        validate_io(&io)?;
+        let environment = env.prepare()?;
+        let cwd = raw_cwd.map(ChildCwd::new).transpose()?;
+        let args = PreparedArgs::new(raw_args)?;
+        let executable = prepare_executable(
+            &program,
+            &environment,
+            cwd.as_ref().map(|cwd| cwd.0.as_path()),
+        )?;
+
         #[cfg(unix)]
-        super::retain_child_exit_status()?;
-        let mut command = self.forking_command();
-        if let Some(stdin) = self.stdin.take() {
-            command.stdin(std_stdio(stdin));
-        }
-        if let Some(stdout) = self.stdout.take() {
-            command.stdout(std_stdio(stdout));
-        }
-        if let Some(stderr) = self.stderr.take() {
-            command.stderr(std_stdio(stderr));
-        }
-        Ok(command)
+        let policy = LaunchPolicy::gnu(SessionPolicy::NewSession);
+        #[cfg(not(unix))]
+        let policy = LaunchPolicy::platform_default();
+        let _ = &policy;
+
+        Ok(PreparedSpawn {
+            executable,
+            args,
+            environment,
+            cwd,
+            io,
+            policy,
+        })
     }
 
-    fn forking_command(&self) -> std::process::Command {
-        // GNU `sys_spawnve` (`src/w32proc.c:2746-2756`) converts `cmdname` /
-        // `argv[0]` with `unixtodos_filename` (swapping `/` -> `\` and
-        // lower-casing a leading drive letter without stripping `\\?\`).
-        // Without this, passing `c:/windows/system32/cmd.exe` causes `cmd.exe`
-        // to parse `/c` inside `/cmd.exe` as a command switch.
-        // GNU `create_child` (`src/w32proc.c:2134-2141`) separately converts
-        // `/` -> `\` on `dir` without altering drive case or prefixes.
-        #[cfg(windows)]
-        let mut command = std::process::Command::new(
-            neovm_value::system_vocab::file_names::unixtodos_filename_os(self.program.as_os_str()),
-        );
-        #[cfg(not(windows))]
-        let mut command = std::process::Command::new(&self.program);
-        command.args(&self.args);
-        self.env.apply_to_command(&mut command);
-        if let Some(dir) = &self.cwd {
-            #[cfg(windows)]
-            command.current_dir(
-                neovm_value::system_vocab::file_names::swap_unix_slashes_to_dos_os(dir.as_os_str()),
-            );
-            #[cfg(not(windows))]
-            command.current_dir(dir);
-        }
-        super::isolate_child_command(&mut command);
-        command
-    }
-
-    /// Whether spawning goes through `posix_spawn` on this platform.
+    /// Whether the default pipe driver on this platform avoids classic
+    /// fork/page-copy launch (used by regression tests).
     #[cfg(test)]
-    pub(crate) fn uses_posix_spawn() -> bool {
-        cfg!(all(target_os = "linux", target_env = "gnu"))
+    fn default_pipe_driver_for_test() -> LaunchDriver {
+        default_pipe_driver()
     }
 }
 
+impl PreparedSpawn {
+    fn launch(self) -> Result<SpawnedChild, SpawnError> {
+        #[cfg(unix)]
+        {
+            UnixLaunch::new(self)?.launch_default()
+        }
+        #[cfg(not(unix))]
+        {
+            StdCommandPlan::new(self)?.spawn()
+        }
+    }
+
+    #[cfg(test)]
+    fn launch_with_driver(self, driver: LaunchDriver) -> Result<SpawnedChild, SpawnError> {
+        #[cfg(unix)]
+        {
+            UnixLaunch::new(self)?.launch_with(driver)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = driver;
+            StdCommandPlan::new(self)?.spawn()
+        }
+    }
+}
+
+#[cfg(unix)]
+fn prepare_executable(
+    program: &OsStr,
+    environment: &PreparedEnvironment,
+    cwd: Option<&Path>,
+) -> Result<PreparedExecutable, SpawnError> {
+    prepare_executable_with_current_dir(program, environment, cwd, std::env::current_dir)
+}
+
+#[cfg(unix)]
+fn resolve_base_dir<'a>(
+    cached: &'a mut Option<PathBuf>,
+    cwd: Option<&Path>,
+    get_current_dir: &mut impl FnMut() -> io::Result<PathBuf>,
+) -> Result<&'a Path, SpawnError> {
+    if cached.is_none() {
+        let resolved = match cwd {
+            Some(cwd) if cwd.is_absolute() => cwd.to_path_buf(),
+            Some(cwd) => get_current_dir().map_err(SpawnError::from)?.join(cwd),
+            None => get_current_dir().map_err(SpawnError::from)?,
+        };
+        *cached = Some(resolved);
+    }
+    Ok(cached
+        .as_deref()
+        .expect("cached base dir initialized immediately above"))
+}
+
+#[cfg(unix)]
+fn prepare_executable_with_current_dir(
+    program: &OsStr,
+    environment: &PreparedEnvironment,
+    cwd: Option<&Path>,
+    mut get_current_dir: impl FnMut() -> io::Result<PathBuf>,
+) -> Result<PreparedExecutable, SpawnError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let argv0 = program.to_os_string();
+    let has_slash = program.as_bytes().contains(&b'/');
+    let mut cached_base: Option<PathBuf> = None;
+
+    let path = if has_slash {
+        let requested = PathBuf::from(program);
+        if requested.is_absolute() {
+            requested
+        } else {
+            resolve_base_dir(&mut cached_base, cwd, &mut get_current_dir)?.join(requested)
+        }
+    } else {
+        let mut saw_permission_denied = false;
+        let mut resolve_in_path = |path_env: &OsStr| -> Option<PathBuf> {
+            for dir in std::env::split_paths(path_env) {
+                let candidate = if dir.as_os_str().is_empty() {
+                    PathBuf::from(program)
+                } else {
+                    dir.join(program)
+                };
+                let candidate = if candidate.is_absolute() {
+                    candidate
+                } else {
+                    match resolve_base_dir(&mut cached_base, cwd, &mut get_current_dir) {
+                        Ok(base) => base.join(candidate),
+                        Err(_) => continue,
+                    }
+                };
+                match check_executable_file(&candidate) {
+                    ExecutableProbe::Executable => return Some(candidate),
+                    ExecutableProbe::PermissionDenied => saw_permission_denied = true,
+                    ExecutableProbe::NotFound => {}
+                }
+            }
+            None
+        };
+
+        let mut found = environment
+            .lookup(OsStr::new("PATH"))
+            .and_then(&mut resolve_in_path);
+        if found.is_none() {
+            // Existing `posix_spawnp` fallback: when the child PATH does not
+            // resolve the program, search the editor's PATH.
+            let parent_path = std::env::var_os("PATH");
+            found = parent_path
+                .as_deref()
+                .and_then(&mut resolve_in_path)
+                .or_else(|| resolve_in_path(OsStr::new("/bin:/usr/bin")));
+        }
+        match found {
+            Some(path) => path,
+            None if saw_permission_denied => {
+                return Err(SpawnError::Os(io::Error::from_raw_os_error(libc::EACCES)));
+            }
+            None => {
+                return Err(SpawnError::ProgramNotFound { program: argv0 });
+            }
+        }
+    };
+    debug_assert!(path.is_absolute());
+    // The path is built from validated components, but check once here so the
+    // invariant is guaranteed before drivers build C strings.
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| SpawnError::InvalidInput { field: "program" })?;
+    drop(c_path);
+    Ok(PreparedExecutable { path, argv0 })
+}
+
+#[cfg(unix)]
+enum ExecutableProbe {
+    Executable,
+    PermissionDenied,
+    NotFound,
+}
+
+#[cfg(unix)]
+fn check_executable_file(candidate: &Path) -> ExecutableProbe {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    if !candidate.is_file() {
+        return ExecutableProbe::NotFound;
+    }
+    let Ok(c_path) = CString::new(candidate.as_os_str().as_bytes()) else {
+        return ExecutableProbe::NotFound;
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated C string.
+    if unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0 {
+        ExecutableProbe::Executable
+    } else if io::Error::last_os_error().raw_os_error() == Some(libc::EACCES) {
+        ExecutableProbe::PermissionDenied
+    } else {
+        ExecutableProbe::NotFound
+    }
+}
+
+#[cfg(not(unix))]
+fn prepare_executable(
+    program: &OsStr,
+    _environment: &PreparedEnvironment,
+    _cwd: Option<&Path>,
+) -> Result<PreparedExecutable, SpawnError> {
+    Ok(PreparedExecutable {
+        program: program.to_os_string(),
+    })
+}
+
+/// Unix launch data shared by all native drivers.  All strings and pointer
+/// arrays are built in the parent before any child is created.
+#[cfg(unix)]
+struct UnixLaunch {
+    exec: UnixExec,
+    io: PreparedIo,
+    policy: LaunchPolicy,
+}
+
+#[cfg(unix)]
+struct UnixExec {
+    program: std::ffi::CString,
+    argv: CStringArray,
+    envp: CStringArray,
+    cwd: Option<std::ffi::CString>,
+}
+
+#[cfg(unix)]
+struct CStringArray {
+    _items: Vec<std::ffi::CString>,
+    ptrs: Vec<*mut libc::c_char>,
+}
+
+#[cfg(unix)]
+impl CStringArray {
+    fn new(items: Vec<std::ffi::CString>) -> Self {
+        let mut ptrs: Vec<*mut libc::c_char> =
+            items.iter().map(|item| item.as_ptr().cast_mut()).collect();
+        ptrs.push(std::ptr::null_mut());
+        Self {
+            _items: items,
+            ptrs,
+        }
+    }
+
+    fn as_ptr(&self) -> *const *mut libc::c_char {
+        self.ptrs.as_ptr()
+    }
+}
+
+#[cfg(unix)]
+enum PreparedIo {
+    Pipes(PipeSlots),
+    Pty(PreparedPty),
+}
+
+#[cfg(unix)]
+struct PipeSlots {
+    stdin: Slot,
+    stdout: Slot,
+    stderr: Slot,
+}
+
+#[cfg(unix)]
+impl PipeSlots {
+    fn new(pipe: PipeIo) -> io::Result<Self> {
+        Ok(Self {
+            stdin: slot(pipe.stdin, true)?,
+            stdout: slot(pipe.stdout, false)?,
+            stderr: slot(pipe.stderr, false)?,
+        })
+    }
+
+    fn raw_actions(&self) -> [RawAction; 3] {
+        [
+            self.stdin.action.into_raw(),
+            self.stdout.action.into_raw(),
+            self.stderr.action.into_raw(),
+        ]
+    }
+}
+
+#[cfg(unix)]
+struct Slot {
+    action: SlotAction,
+    /// Keeps a dup source alive until the driver has consumed it.
+    _child_end: Option<std::os::fd::OwnedFd>,
+    parent_end: Option<File>,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum SlotAction {
+    Inherit,
+    Null,
+    Dup(std::os::fd::RawFd),
+}
+
+#[cfg(unix)]
+impl SlotAction {
+    fn into_raw(self) -> RawAction {
+        match self {
+            Self::Inherit => RawAction::Inherit,
+            Self::Null => RawAction::Null,
+            Self::Dup(fd) => RawAction::Dup(fd),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum RawAction {
+    Inherit,
+    Null,
+    Dup(std::os::fd::RawFd),
+}
+
+#[cfg(unix)]
+struct PreparedPty {
+    tty: std::ffi::CString,
+    rows: u16,
+    cols: u16,
+    stderr: Option<std::os::fd::OwnedFd>,
+}
+
+#[cfg(unix)]
+impl PreparedPty {
+    fn new(pty: PtyIo) -> Result<Self, SpawnError> {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::ffi::OsStrExt;
+        let tty = std::ffi::CString::new(pty.tty_path.as_os_str().as_bytes())
+            .map_err(|_| SpawnError::InvalidInput { field: "PTY path" })?;
+        let stderr = pty
+            .stderr
+            .map(|file| crate::emacs_core::cloexec_pipe::ensure_fd_above_stdio(OwnedFd::from(file)))
+            .transpose()
+            .map_err(SpawnError::from)?;
+        Ok(Self {
+            tty,
+            rows: pty.rows,
+            cols: pty.cols,
+            stderr,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
+    use std::os::fd::{AsRawFd, OwnedFd};
+    Ok(match stdio {
+        ChildStdio::Inherit => Slot {
+            action: SlotAction::Inherit,
+            _child_end: None,
+            parent_end: None,
+        },
+        ChildStdio::Null => Slot {
+            action: SlotAction::Null,
+            _child_end: None,
+            parent_end: None,
+        },
+        ChildStdio::File(file) => {
+            let child_end =
+                crate::emacs_core::cloexec_pipe::ensure_fd_above_stdio(OwnedFd::from(file))?;
+            let action = SlotAction::Dup(child_end.as_raw_fd());
+            Slot {
+                action,
+                _child_end: Some(child_end),
+                parent_end: None,
+            }
+        }
+        ChildStdio::Piped => {
+            let (read_end, write_end) =
+                crate::emacs_core::cloexec_pipe::cloexec_pipe_above_stdio()?;
+            let (child_end, parent_end) = if child_reads {
+                (read_end, write_end)
+            } else {
+                (write_end, read_end)
+            };
+            Slot {
+                action: SlotAction::Dup(OwnedFd::as_raw_fd(&child_end)),
+                _child_end: Some(child_end),
+                parent_end: Some(File::from(parent_end)),
+            }
+        }
+    })
+}
+
+#[cfg(unix)]
+impl UnixLaunch {
+    fn new(prepared: PreparedSpawn) -> Result<Self, SpawnError> {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let PreparedSpawn {
+            executable,
+            args,
+            environment,
+            cwd,
+            io,
+            policy,
+        } = prepared;
+
+        let c_string = |value: &OsStr, field: &'static str| {
+            CString::new(value.as_bytes()).map_err(|_| SpawnError::InvalidInput { field })
+        };
+        let program = c_string(executable.path.as_os_str(), "program")?;
+        let mut argv = Vec::with_capacity(args.0.len() + 1);
+        argv.push(c_string(&executable.argv0, "program")?);
+        for arg in &args.0 {
+            argv.push(c_string(arg, "argument")?);
+        }
+        let env_slice = environment.as_slice();
+        let mut envp = Vec::with_capacity(env_slice.len());
+        for (name, value) in env_slice {
+            let (name, value) = (name.as_os_str().as_bytes(), value.as_os_str().as_bytes());
+            let mut entry = Vec::with_capacity(name.len() + value.len() + 2);
+            entry.extend_from_slice(name);
+            entry.push(b'=');
+            entry.extend_from_slice(value);
+            envp.push(CString::new(entry).map_err(|_| SpawnError::InvalidInput {
+                field: "environment entry",
+            })?);
+        }
+        let cwd = cwd
+            .map(|cwd| c_string(cwd.0.as_os_str(), "working directory"))
+            .transpose()?;
+        let io = match io {
+            SpawnIo::Pipes(pipe) => {
+                PreparedIo::Pipes(PipeSlots::new(pipe).map_err(SpawnError::from)?)
+            }
+            SpawnIo::Pty(pty) => PreparedIo::Pty(PreparedPty::new(pty)?),
+        };
+        Ok(Self {
+            exec: UnixExec {
+                program,
+                argv: CStringArray::new(argv),
+                envp: CStringArray::new(envp),
+                cwd,
+            },
+            io,
+            policy,
+        })
+    }
+
+    fn launch_default(self) -> Result<SpawnedChild, SpawnError> {
+        let driver = match &self.io {
+            PreparedIo::Pipes(_) => default_pipe_driver(),
+            PreparedIo::Pty(_) => LaunchDriver::ForkExec,
+        };
+        self.launch_with(driver)
+    }
+
+    fn launch_with(self, driver: LaunchDriver) -> Result<SpawnedChild, SpawnError> {
+        if matches!(self.io, PreparedIo::Pty(_)) && driver != LaunchDriver::ForkExec {
+            return Err(SpawnError::Unsupported {
+                feature: "pseudoterminal setup requires the fork driver",
+            });
+        }
+        match driver {
+            #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+            LaunchDriver::PosixSpawn => LaunchPlan::PosixSpawn(PosixSpawnPlan::new(self)?).spawn(),
+            #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+            LaunchDriver::PosixSpawn => Err(SpawnError::Unsupported {
+                feature: "posix_spawn launch driver on this platform",
+            }),
+            LaunchDriver::ForkExec => LaunchPlan::ForkExec(ForkExecPlan::new(self)?).spawn(),
+        }
+    }
+}
+
+/// Exhaustive driver plan: selecting the mechanism is one match, and each
+/// variant carries only a plan that its driver can actually execute.
+#[cfg(unix)]
+enum LaunchPlan {
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+    PosixSpawn(PosixSpawnPlan),
+    ForkExec(ForkExecPlan),
+}
+
+#[cfg(unix)]
+impl LaunchPlan {
+    fn spawn(self) -> Result<SpawnedChild, SpawnError> {
+        match self {
+            #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+            Self::PosixSpawn(plan) => plan.spawn(),
+            Self::ForkExec(plan) => plan.spawn(),
+        }
+    }
+}
+
+#[cfg(all(
+    unix,
+    any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")
+))]
+struct PosixSpawnPlan(UnixLaunch);
+
+#[cfg(all(
+    unix,
+    any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")
+))]
+impl PosixSpawnPlan {
+    fn new(launch: UnixLaunch) -> Result<Self, SpawnError> {
+        match launch.io {
+            PreparedIo::Pipes(_) => {}
+            PreparedIo::Pty(_) => {
+                return Err(SpawnError::Unsupported {
+                    feature: "posix_spawn cannot attach a pseudoterminal",
+                });
+            }
+        }
+        let SessionPolicy::NewSession = launch.policy.session;
+        Ok(Self(launch))
+    }
+
+    fn spawn(self) -> Result<SpawnedChild, SpawnError> {
+        posix::spawn(self.0)
+    }
+}
+
+#[cfg(unix)]
+struct ForkExecPlan(UnixLaunch);
+
+#[cfg(unix)]
+impl ForkExecPlan {
+    fn new(launch: UnixLaunch) -> Result<Self, SpawnError> {
+        Ok(Self(launch))
+    }
+
+    fn spawn(self) -> Result<SpawnedChild, SpawnError> {
+        fork::spawn(self.0)
+    }
+}
+
+/// Non-Unix fallback driver.  Windows keeps `Command`'s native process
+/// creation (including `CREATE_NEW_PROCESS_GROUP`), but it is an explicit
+/// plan variant rather than a hidden fallback inside the Unix path.
+#[cfg(not(unix))]
+struct StdCommandPlan(PreparedSpawn);
+
+#[cfg(not(unix))]
+impl StdCommandPlan {
+    fn new(prepared: PreparedSpawn) -> Result<Self, SpawnError> {
+        match prepared.io {
+            SpawnIo::Pipes(_) => Ok(Self(prepared)),
+        }
+    }
+
+    fn spawn(self) -> Result<SpawnedChild, SpawnError> {
+        use std::process::Command;
+
+        let PreparedSpawn {
+            executable,
+            args,
+            environment,
+            cwd,
+            io,
+            policy,
+        } = self.0;
+        let _ = policy;
+        let SpawnIo::Pipes(PipeIo {
+            stdin,
+            stdout,
+            stderr,
+        }) = io;
+        #[cfg(windows)]
+        let program = neovm_value::system_vocab::file_names::unixtodos_filename_os(
+            executable.program.as_os_str(),
+        );
+        #[cfg(not(windows))]
+        let program = executable.program;
+        let mut command = Command::new(program);
+        command.args(&args.0);
+        command.env_clear();
+        for (name, value) in environment.as_slice() {
+            command.env(name, value);
+        }
+        if let Some(cwd) = cwd {
+            #[cfg(windows)]
+            command.current_dir(
+                neovm_value::system_vocab::file_names::swap_unix_slashes_to_dos_os(
+                    cwd.0.as_os_str(),
+                ),
+            );
+            #[cfg(not(windows))]
+            command.current_dir(&cwd.0);
+        }
+        command.stdin(std_stdio(stdin));
+        command.stdout(std_stdio(stdout));
+        command.stderr(std_stdio(stderr));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
+        let child = command.spawn().map_err(SpawnError::from)?;
+        SpawnedChild::from_std(child).map_err(SpawnError::from)
+    }
+}
+
+#[cfg(not(unix))]
 fn std_stdio(stdio: ChildStdio) -> std::process::Stdio {
     match stdio {
         ChildStdio::Inherit => std::process::Stdio::inherit(),
@@ -345,15 +1252,16 @@ pub(crate) trait SpawnedChildIo {
 
 impl SpawnedChildIo for SpawnedChild {
     fn wait(&mut self) -> io::Result<ExitStatus> {
-        let result = match &mut self.backend {
-            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            ChildBackend::Pid { status } => {
+        let result = match &mut self.wait {
+            #[cfg(unix)]
+            ChildWaitBackend::Reapable { status } => {
                 if let Some(status) = status {
                     return Ok(*status);
                 }
-                posix::wait_blocking(self.pid).inspect(|collected| *status = Some(*collected))
+                unix_wait::wait_blocking(self.pid.as_u32())
+                    .inspect(|collected| *status = Some(*collected))
             }
-            ChildBackend::Std(child) => child.wait(),
+            ChildWaitBackend::Std(child) => child.wait(),
         };
         revoke_lost_child(self, &result);
         result
@@ -363,19 +1271,19 @@ impl SpawnedChildIo for SpawnedChild {
     /// for stop/continue detail; synchronous ownership stays on this handle.
     #[cfg_attr(unix, allow(dead_code))]
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let result = match &mut self.backend {
-            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            ChildBackend::Pid { status } => {
+        let result = match &mut self.wait {
+            #[cfg(unix)]
+            ChildWaitBackend::Reapable { status } => {
                 if status.is_some() {
                     return Ok(*status);
                 }
-                posix::wait_nonblocking(self.pid).inspect(|collected| {
+                unix_wait::wait_nonblocking(self.pid.as_u32()).inspect(|collected| {
                     if collected.is_some() {
                         *status = *collected;
                     }
                 })
             }
-            ChildBackend::Std(child) => child.try_wait(),
+            ChildWaitBackend::Std(child) => child.try_wait(),
         };
         revoke_lost_child(self, &result);
         result
@@ -390,23 +1298,23 @@ impl SpawnedChildIo for SpawnedChild {
             // an ambiguously recycled PID afterward cannot restore ownership.
             // No other editor owner may reap this child or enable auto-reap
             // during its lifetime. Fail closed if that contract was broken.
-            if !self.signal_authority || !super::child_exit_status_retained()? {
-                self.signal_authority = false;
+            if !self.signal_authority.is_owned() || !super::child_exit_status_retained()? {
+                self.signal_authority.revoke();
                 return Err(io::Error::from_raw_os_error(libc::ECHILD));
             }
             if self.try_wait()?.is_some() {
                 return Ok(());
             }
         }
-        match &mut self.backend {
-            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            ChildBackend::Pid { status } => {
+        match &mut self.wait {
+            #[cfg(unix)]
+            ChildWaitBackend::Reapable { status } => {
                 if status.is_some() {
                     return Ok(());
                 }
-                posix::kill(self.pid)
+                unix_wait::kill(self.pid.as_u32())
             }
-            ChildBackend::Std(child) => child.kill(),
+            ChildWaitBackend::Std(child) => child.kill(),
         }
     }
 
@@ -457,12 +1365,10 @@ impl SpawnedChildIo for SpawnedChild {
                 stderr,
             })
         })();
-        if result.is_err() {
-            if self.kill().is_ok() {
-                let _ = step(InterruptibleWaitStep::OsBlock(&mut || {
-                    let _ = self.wait();
-                }));
-            }
+        if result.is_err() && self.kill().is_ok() {
+            let _ = step(InterruptibleWaitStep::OsBlock(&mut || {
+                let _ = self.wait();
+            }));
         }
         result
     }
@@ -488,7 +1394,7 @@ fn revoke_lost_child<T>(child: &mut SpawnedChild, result: &io::Result<T>) {
         .as_ref()
         .is_err_and(|error| error.raw_os_error() == Some(libc::ECHILD))
     {
-        child.signal_authority = false;
+        child.signal_authority.revoke();
     }
 }
 
@@ -500,11 +1406,11 @@ fn revoke_lost_child<T>(child: &mut SpawnedChild, result: &io::Result<T>) {
 fn exit_wake_fd(child: &SpawnedChild) -> Option<std::os::fd::OwnedFd> {
     use std::os::fd::FromRawFd;
 
-    if !child.signal_authority {
+    if !child.signal_authority.is_owned() {
         return None;
     }
     // SAFETY: pidfd_open has no pointer arguments.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.pid as libc::pid_t, 0) };
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.pid.as_u32() as libc::pid_t, 0) };
     // SAFETY: a non-negative return is a fresh descriptor owned here.
     (fd >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as libc::c_int) })
 }
@@ -700,10 +1606,9 @@ fn drain_pipes(stdout: Option<File>, stderr: Option<File>) -> io::Result<(Vec<u8
     Ok((out, err))
 }
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-mod posix {
-    //! The `posix_spawn` engine and the pid-based waiting its children use.
-
+/// POSIX `waitpid` ownership and signalling for native Unix children.
+#[cfg(unix)]
+mod unix_wait {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
@@ -750,355 +1655,624 @@ mod posix {
             Err(io::Error::last_os_error())
         }
     }
+}
 
-    pub(super) fn spawn(
-        command: &ChildCommand,
-        stdin: ChildStdio,
-        stdout: ChildStdio,
-        stderr: ChildStdio,
-    ) -> io::Result<SpawnedChild> {
-        engine::spawn(command, stdin, stdout, stderr)
+/// Child-side launch recipe for the explicit `fork` driver.  Every pointer
+/// refers to data owned by the parent's `UnixLaunch` or the stack-local setup
+/// value, both alive until the child has exec'd (or exited through the error
+/// channel).
+#[cfg(unix)]
+struct RawChildSetup {
+    program: *const libc::c_char,
+    argv: *const *const libc::c_char,
+    envp: *const *const libc::c_char,
+    cwd: *const libc::c_char,
+    stdio: RawStdio,
+    reset_signals: *const libc::c_int,
+    reset_signal_count: usize,
+    clear_signal_mask: bool,
+    error_fd: libc::c_int,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum RawStdio {
+    Pipes {
+        actions: [RawAction; 3],
+    },
+    Pty {
+        tty: *const libc::c_char,
+        rows: u16,
+        cols: u16,
+        merge_stderr: bool,
+        stderr_fd: libc::c_int,
+    },
+}
+
+#[cfg(unix)]
+impl RawChildSetup {
+    fn new(launch: &UnixLaunch, error_fd: libc::c_int) -> Self {
+        let stdio = match &launch.io {
+            PreparedIo::Pipes(slots) => RawStdio::Pipes {
+                actions: slots.raw_actions(),
+            },
+            PreparedIo::Pty(pty) => RawStdio::Pty {
+                tty: pty.tty.as_ptr(),
+                rows: pty.rows,
+                cols: pty.cols,
+                merge_stderr: pty.stderr.is_none(),
+                stderr_fd: pty
+                    .stderr
+                    .as_ref()
+                    .map(std::os::fd::AsRawFd::as_raw_fd)
+                    .unwrap_or(-1),
+            },
+        };
+        let SessionPolicy::NewSession = launch.policy.session;
+        let signals = launch.policy.signals;
+        Self {
+            program: launch.exec.program.as_ptr(),
+            argv: launch.exec.argv.as_ptr() as *const *const libc::c_char,
+            envp: launch.exec.envp.as_ptr() as *const *const libc::c_char,
+            cwd: launch
+                .exec
+                .cwd
+                .as_ref()
+                .map_or(std::ptr::null(), |cwd| cwd.as_ptr()),
+            stdio,
+            reset_signals: signals.reset_to_default.as_ptr(),
+            reset_signal_count: signals.reset_to_default.len(),
+            clear_signal_mask: matches!(signals.mask, SignalMaskPolicy::Clear),
+            error_fd,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn current_errno() -> i32 {
+    io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or(libc::EIO)
+}
+
+/// Write the child's setup/exec errno to the parent's CLOEXEC pipe.  Runs in
+/// the child context, so it uses only `write` and never allocates.
+#[cfg(unix)]
+fn report_child_error(fd: libc::c_int, errno: i32) {
+    let bytes = errno.to_ne_bytes();
+    let mut offset = 0;
+    while offset < bytes.len() {
+        // SAFETY: `fd` is the inherited error-pipe write end and `bytes` is a
+        // valid buffer for the requested length.
+        let wrote =
+            unsafe { libc::write(fd, bytes[offset..].as_ptr().cast(), bytes.len() - offset) };
+        if wrote > 0 {
+            offset += wrote as usize;
+        } else if wrote == -1 && current_errno() == libc::EINTR {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
+
+/// Parent-side read of the exec-error pipe: EOF means the child's `execve`
+/// succeeded (the CLOEXEC write end closed); four bytes carry the errno.
+#[cfg(unix)]
+fn read_exec_error(fd: std::os::fd::OwnedFd) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let mut bytes = [0u8; 4];
+    let mut read = 0;
+    while read < bytes.len() {
+        // SAFETY: `fd` is a valid open descriptor and `bytes[read..]` is a
+        // valid writable buffer for the requested length.
+        let n = unsafe {
+            libc::read(
+                fd.as_raw_fd(),
+                bytes[read..].as_mut_ptr().cast(),
+                bytes.len() - read,
+            )
+        };
+        if n == 0 {
+            if read == 0 {
+                return Ok(());
+            }
+            return Err(io::Error::other("short child exec error channel"));
+        }
+        if n < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        read += n as usize;
+    }
+    Err(io::Error::from_raw_os_error(i32::from_ne_bytes(bytes)))
+}
+
+#[cfg(unix)]
+unsafe fn reap_failed_child(pid: libc::pid_t) {
+    loop {
+        let mut status: libc::c_int = 0;
+        // SAFETY: `pid` is the child just created by this process and not
+        // reaped elsewhere.
+        let reaped = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if reaped == -1 && current_errno() == libc::EINTR {
+            continue;
+        }
+        break;
+    }
+}
+
+#[cfg(unix)]
+fn finish_spawn(pid: libc::pid_t, io: PreparedIo) -> Result<SpawnedChild, SpawnError> {
+    if pid <= 0 {
+        return Err(SpawnError::Os(io::Error::other(
+            "spawn returned an invalid pid",
+        )));
+    }
+    let (stdin, stdout, stderr) = match io {
+        PreparedIo::Pipes(mut slots) => (
+            slots
+                .stdin
+                .parent_end
+                .take()
+                .map(neovm_eval::emacs_core::eval::data::process_state::PollRegistration::new),
+            slots.stdout.parent_end.take(),
+            slots.stderr.parent_end.take(),
+        ),
+        PreparedIo::Pty(_) => (None, None, None),
+    };
+    SpawnedChild::from_reapable(pid as u32, stdin, stdout, stderr).map_err(SpawnError::from)
+}
+
+#[cfg(unix)]
+unsafe fn apply_raw_action(target: libc::c_int, action: RawAction) -> Result<(), i32> {
+    match action {
+        RawAction::Inherit => Ok(()),
+        RawAction::Null => {
+            let flags = if target == libc::STDIN_FILENO {
+                libc::O_RDONLY
+            } else {
+                libc::O_WRONLY
+            };
+            // SAFETY: plain open of the NUL-terminated null device.
+            let fd = unsafe { libc::open(c"/dev/null".as_ptr(), flags) };
+            if fd == -1 {
+                return Err(current_errno());
+            }
+            if fd != target {
+                // SAFETY: both descriptors are valid; dup2 closes any old
+                // target and clears close-on-exec on the new target.
+                if unsafe { libc::dup2(fd, target) } == -1 {
+                    let errno = current_errno();
+                    // SAFETY: close the newly opened temporary descriptor.
+                    unsafe {
+                        libc::close(fd);
+                    }
+                    return Err(errno);
+                }
+                // SAFETY: `fd` was opened by this child just above.
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+            Ok(())
+        }
+        RawAction::Dup(source) => {
+            if source != target {
+                // SAFETY: dup2 on descriptors inherited from the parent;
+                // `ensure_fd_above_stdio` guarantees `source > STDERR_FILENO`
+                // and `dup2` clears close-on-exec on `target`.
+                if unsafe { libc::dup2(source, target) } == -1 {
+                    return Err(current_errno());
+                }
+            } else {
+                // Defense in depth: if a caller ever passed `source == target`,
+                // clear `FD_CLOEXEC` so the descriptor survives `execve`.
+                // SAFETY: plain fcntl on an open descriptor in the child.
+                if unsafe { libc::fcntl(target, libc::F_SETFD, 0) } == -1 {
+                    return Err(current_errno());
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Child-side setup before execve.  Async-signal-safe only: no allocation,
+/// no locks, no Rust destructors.  Errors are raw errnos returned to
+/// `child_entry`, which reports them over the CLOEXEC error pipe.
+#[cfg(unix)]
+unsafe fn setup_child(setup: &RawChildSetup) -> Result<(), i32> {
+    // SAFETY: setsid has no pointer arguments.
+    if unsafe { libc::setsid() } == -1 {
+        return Err(current_errno());
     }
 
-    mod engine {
-        use super::*;
-        use std::ffi::CString;
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-        use std::os::unix::ffi::OsStrExt;
-
-        /// What the child's descriptor becomes, plus the editor's end of a
-        /// pipe when one was requested.
-        struct Slot {
-            action: SlotAction,
-            /// Keeps a dup source alive until `posix_spawn` has consumed it.
-            _child_end: Option<OwnedFd>,
-            parent_end: Option<File>,
+    let signals: &[libc::c_int] = if setup.reset_signal_count == 0 {
+        &[]
+    } else {
+        // SAFETY: the parent built this static slice and kept it alive across
+        // the launch until exec/exit.
+        unsafe { std::slice::from_raw_parts(setup.reset_signals, setup.reset_signal_count) }
+    };
+    // SAFETY: sigaction is a C POD struct; zero-init clears sa_flags.
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = libc::SIG_DFL;
+    // SAFETY: `action.sa_mask` is a writable sigset_t.
+    if unsafe { libc::sigemptyset(&mut action.sa_mask) } != 0 {
+        return Err(current_errno());
+    }
+    for &signal in signals {
+        // SAFETY: initialized action; restoring default disposition in child.
+        if unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) } != 0 {
+            return Err(current_errno());
         }
-
-        enum SlotAction {
-            Inherit,
-            Null,
-            Dup(RawFd),
+    }
+    if setup.clear_signal_mask {
+        let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+        // SAFETY: `empty` is a valid writable sigset_t.
+        if unsafe { libc::sigemptyset(empty.as_mut_ptr()) } != 0 {
+            return Err(current_errno());
         }
+        // SAFETY: initialized empty signal set; clears the child's mask.
+        if unsafe { libc::sigprocmask(libc::SIG_SETMASK, empty.as_ptr(), std::ptr::null_mut()) }
+            != 0
+        {
+            return Err(current_errno());
+        }
+    }
 
-        fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
-            Ok(match stdio {
-                ChildStdio::Inherit => Slot {
-                    action: SlotAction::Inherit,
-                    _child_end: None,
-                    parent_end: None,
-                },
-                ChildStdio::Null => Slot {
-                    action: SlotAction::Null,
-                    _child_end: None,
-                    parent_end: None,
-                },
-                ChildStdio::File(file) => Slot {
-                    action: SlotAction::Dup(file.as_raw_fd()),
-                    _child_end: Some(OwnedFd::from(file)),
-                    parent_end: None,
-                },
-                ChildStdio::Piped => {
-                    let (read_end, write_end) = cloexec_pipe()?;
-                    let (child_end, parent_end) = if child_reads {
-                        (read_end, write_end)
-                    } else {
-                        (write_end, read_end)
-                    };
-                    Slot {
-                        action: SlotAction::Dup(child_end.as_raw_fd()),
-                        _child_end: Some(child_end),
-                        parent_end: Some(File::from(parent_end)),
-                    }
+    match setup.stdio {
+        RawStdio::Pipes { actions } => {
+            for (target, action) in [
+                (libc::STDIN_FILENO, actions[0]),
+                (libc::STDOUT_FILENO, actions[1]),
+                (libc::STDERR_FILENO, actions[2]),
+            ] {
+                // SAFETY: raw fd actions prepared by the parent.
+                unsafe {
+                    apply_raw_action(target, action)?;
                 }
-            })
-        }
-
-        fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-            let mut fds: [libc::c_int; 2] = [-1, -1];
-            // SAFETY: `fds` is a valid two-element out array.
-            if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-                return Err(io::Error::last_os_error());
             }
-            // SAFETY: `pipe2` succeeded, so both descriptors are open and owned
-            // by nothing else.
-            Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
         }
-
-        fn c_string(value: &OsStr, what: &str) -> io::Result<CString> {
-            CString::new(value.as_bytes()).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("{what} contains an interior NUL byte"),
+        RawStdio::Pty {
+            tty,
+            rows,
+            cols,
+            merge_stderr,
+            stderr_fd,
+        } => {
+            if stderr_fd >= 0 {
+                // SAFETY: `PreparedPty::new` ensures `stderr_fd > STDERR_FILENO`,
+                // so `dup2` always duplicates onto fd 2 and clears `FD_CLOEXEC`.
+                if unsafe { libc::dup2(stderr_fd, libc::STDERR_FILENO) } == -1 {
+                    return Err(current_errno());
+                }
+            }
+            let tty = unsafe { std::ffi::CStr::from_ptr(tty) };
+            // SAFETY: runs in the post-setsid/pre-exec child context with
+            // prebuilt async-signal-safe inputs.
+            if let Err(error) = unsafe {
+                crate::emacs_core::process::sys::establish_pty_controlling_terminal(
+                    tty,
+                    merge_stderr,
+                    rows,
+                    cols,
                 )
-            })
+            } {
+                return Err(error.raw_os_error().unwrap_or(libc::EIO));
+            }
+        }
+    }
+
+    if !setup.cwd.is_null() {
+        // SAFETY: parent kept the NUL-terminated path alive.
+        if unsafe { libc::chdir(setup.cwd) } == -1 {
+            return Err(current_errno());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+unsafe extern "C" fn child_entry(setup: *mut RawChildSetup) -> ! {
+    // SAFETY: the parent passes a live pointer for the duration of the child's
+    // pre-exec phase.
+    let setup = unsafe { &*setup };
+    // SAFETY: child context; only async-signal-safe syscalls below.
+    if let Err(errno) = unsafe { setup_child(setup) } {
+        report_child_error(setup.error_fd, errno);
+        // SAFETY: `_exit` does not run Rust destructors/atexit handlers.
+        unsafe { libc::_exit(127) };
+    }
+    // SAFETY: prebuilt NUL-terminated exec arguments.
+    unsafe { libc::execve(setup.program, setup.argv, setup.envp) };
+    let errno = current_errno();
+    report_child_error(setup.error_fd, errno);
+    // SAFETY: as above.
+    unsafe { libc::_exit(127) };
+}
+
+/// Explicit fork driver: used for pseudoterminal children (GNU also uses
+/// `fork` on Darwin for PTYs) and as the fallback where no lighter native
+/// driver exists.
+#[cfg(unix)]
+mod fork {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
+    pub(super) fn spawn(launch: UnixLaunch) -> Result<SpawnedChild, SpawnError> {
+        let (read_fd, write_fd) = crate::emacs_core::cloexec_pipe::cloexec_pipe_above_stdio()?;
+        let setup = RawChildSetup::new(&launch, write_fd.as_raw_fd());
+        let spawn_guard = crate::emacs_core::cloexec_pipe::spawn_guard();
+        // SAFETY: plain fork; no allocator or lock is used in the child before
+        // exec/_exit.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: in the child; `child_entry` never returns.  Do not drop
+            // any parent-owned values here (the child exits through execve or
+            // `_exit`, so no Rust destructors run).
+            unsafe { child_entry(&setup as *const RawChildSetup as *mut RawChildSetup) }
+        }
+        spawn_guard.release();
+        if pid < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        drop(write_fd);
+        match read_exec_error(read_fd) {
+            Ok(()) => finish_spawn(pid, launch.io),
+            Err(error) => {
+                // SAFETY: the failed child has written its errno and exited.
+                unsafe { reap_failed_child(pid) };
+                Err(error.into())
+            }
+        }
+    }
+}
+
+#[cfg(all(
+    unix,
+    any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")
+))]
+mod posix {
+    //! GNU `posix_spawn` driver for pipe children on Linux glibc and macOS.
+
+    use super::*;
+    use std::os::fd::RawFd;
+
+    #[cfg(target_os = "macos")]
+    mod darwin_ffi {
+        use std::sync::OnceLock;
+
+        // From macOS SDK `<sys/spawn.h>` (available since macOS 10.15); not
+        // yet exposed by Rust's `libc` crate on Apple targets.
+        pub(super) const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
+
+        type AddChdirFn = unsafe extern "C" fn(
+            *mut libc::posix_spawn_file_actions_t,
+            *const libc::c_char,
+        ) -> libc::c_int;
+
+        unsafe extern "C" {
+            // `<spawn.h>` (macOS 10.15+, deprecated in macOS 26.0 in favor of
+            // standardized `posix_spawn_file_actions_addchdir`).
+            fn posix_spawn_file_actions_addchdir_np(
+                file_actions: *mut libc::posix_spawn_file_actions_t,
+                path: *const libc::c_char,
+            ) -> libc::c_int;
         }
 
-        /// Owner of a `posix_spawn_file_actions_t`, destroyed on every exit.
-        struct FileActions(libc::posix_spawn_file_actions_t);
+        static ADDCHDIR: OnceLock<AddChdirFn> = OnceLock::new();
 
-        impl FileActions {
-            fn new() -> io::Result<Self> {
-                let mut actions =
-                    std::mem::MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
-                // SAFETY: `init` fully initializes the out-pointer on success.
-                check(unsafe { libc::posix_spawn_file_actions_init(actions.as_mut_ptr()) })?;
-                // SAFETY: initialized just above.
-                Ok(Self(unsafe { actions.assume_init() }))
-            }
-
-            fn apply(&mut self, target: RawFd, action: &SlotAction) -> io::Result<()> {
-                match action {
-                    SlotAction::Inherit => Ok(()),
-                    SlotAction::Null => {
-                        let flags = if target == libc::STDIN_FILENO {
-                            libc::O_RDONLY
-                        } else {
-                            libc::O_WRONLY
-                        };
-                        // SAFETY: the path is a valid NUL-terminated C string.
-                        check(unsafe {
-                            libc::posix_spawn_file_actions_addopen(
-                                &mut self.0,
-                                target,
-                                c"/dev/null".as_ptr(),
-                                flags,
-                                0,
-                            )
-                        })
-                    }
-                    // SAFETY: plain FFI on an initialized actions object.
-                    SlotAction::Dup(source) => check(unsafe {
-                        libc::posix_spawn_file_actions_adddup2(&mut self.0, *source, target)
-                    }),
+        pub(super) unsafe fn addchdir(
+            file_actions: *mut libc::posix_spawn_file_actions_t,
+            path: *const libc::c_char,
+        ) -> libc::c_int {
+            let func = *ADDCHDIR.get_or_init(|| {
+                // Prefer the POSIX.1-2024 `posix_spawn_file_actions_addchdir`
+                // symbol when present (macOS 26+), falling back to `_np` on
+                // macOS 10.15–25.
+                // SAFETY: `dlsym` on `RTLD_DEFAULT` with a NUL-terminated name.
+                let symbol = unsafe {
+                    libc::dlsym(
+                        libc::RTLD_DEFAULT,
+                        c"posix_spawn_file_actions_addchdir".as_ptr(),
+                    )
+                };
+                if !symbol.is_null() {
+                    // SAFETY: macOS 26+ `<spawn.h>` declares the same signature
+                    // as `AddChdirFn`.
+                    unsafe { std::mem::transmute::<*mut libc::c_void, AddChdirFn>(symbol) }
+                } else {
+                    posix_spawn_file_actions_addchdir_np
                 }
-            }
+            });
+            // SAFETY: caller guarantees `file_actions` is initialized and
+            // `path` is a valid NUL-terminated C string.
+            unsafe { func(file_actions, path) }
+        }
+    }
 
-            fn chdir(&mut self, dir: &CString) -> io::Result<()> {
-                // SAFETY: `dir` is a valid NUL-terminated C string that outlives
-                // the spawn.
+    #[cfg(target_os = "macos")]
+    const POSIX_SPAWN_SETSID_FLAG: libc::c_int = darwin_ffi::POSIX_SPAWN_SETSID;
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    const POSIX_SPAWN_SETSID_FLAG: libc::c_int = libc::POSIX_SPAWN_SETSID as libc::c_int;
+
+    struct FileActions(libc::posix_spawn_file_actions_t);
+
+    impl FileActions {
+        fn new() -> io::Result<Self> {
+            let mut actions = std::mem::MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
+            // SAFETY: `init` fully initializes the out-pointer on success.
+            check(unsafe { libc::posix_spawn_file_actions_init(actions.as_mut_ptr()) })?;
+            // SAFETY: initialized just above.
+            Ok(Self(unsafe { actions.assume_init() }))
+        }
+
+        fn apply(&mut self, target: RawFd, action: SlotAction) -> io::Result<()> {
+            match action {
+                SlotAction::Inherit => Ok(()),
+                SlotAction::Null => {
+                    let flags = if target == libc::STDIN_FILENO {
+                        libc::O_RDONLY
+                    } else {
+                        libc::O_WRONLY
+                    };
+                    // SAFETY: `/dev/null` is NUL-terminated and `self.0` is
+                    // an initialized actions object.
+                    check(unsafe {
+                        libc::posix_spawn_file_actions_addopen(
+                            &mut self.0,
+                            target,
+                            c"/dev/null".as_ptr(),
+                            flags,
+                            0,
+                        )
+                    })
+                }
+                // SAFETY: plain FFI on an initialized actions object;
+                // `ensure_fd_above_stdio` guarantees `source > STDERR_FILENO`.
+                SlotAction::Dup(source) => check(unsafe {
+                    libc::posix_spawn_file_actions_adddup2(&mut self.0, source, target)
+                }),
+            }
+        }
+
+        fn chdir(&mut self, dir: &std::ffi::CString) -> io::Result<()> {
+            // SAFETY: `dir` is a valid NUL-terminated C string that outlives
+            // the spawn.
+            #[cfg(target_os = "macos")]
+            {
+                check(unsafe { darwin_ffi::addchdir(&mut self.0, dir.as_ptr()) })
+            }
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            {
                 check(unsafe {
                     libc::posix_spawn_file_actions_addchdir_np(&mut self.0, dir.as_ptr())
                 })
             }
         }
+    }
 
-        impl Drop for FileActions {
-            fn drop(&mut self) {
-                // SAFETY: initialized in `new`; destroyed exactly once here.
-                unsafe {
-                    libc::posix_spawn_file_actions_destroy(&mut self.0);
-                }
+    impl Drop for FileActions {
+        fn drop(&mut self) {
+            // SAFETY: initialized in `new`; destroyed exactly once here.
+            unsafe {
+                libc::posix_spawn_file_actions_destroy(&mut self.0);
             }
         }
+    }
 
-        /// Owner of a `posix_spawnattr_t` carrying GNU's attribute set.
-        struct Attributes(libc::posix_spawnattr_t);
+    struct Attributes(libc::posix_spawnattr_t);
 
-        impl Attributes {
-            /// GNU `emacs_posix_spawn_init_attributes`: own session, default
-            /// dispositions for the signals the editor ignores (SIGINT, SIGQUIT,
-            /// SIGPIPE, SIGPROF), and an empty signal mask in the child.
-            fn gnu() -> io::Result<Self> {
-                let mut attributes = std::mem::MaybeUninit::<libc::posix_spawnattr_t>::uninit();
-                // SAFETY: `init` fully initializes the out-pointer on success.
-                check(unsafe { libc::posix_spawnattr_init(attributes.as_mut_ptr()) })?;
-                // SAFETY: initialized just above.
-                let mut this = Self(unsafe { attributes.assume_init() });
-                let flags = libc::POSIX_SPAWN_SETSID as libc::c_int
-                    | libc::POSIX_SPAWN_SETSIGDEF
-                    | libc::POSIX_SPAWN_SETSIGMASK;
-                // SAFETY: FFI on an initialized attributes object.
+    impl Attributes {
+        fn from_policy(policy: &LaunchPolicy) -> io::Result<Self> {
+            let mut attributes = std::mem::MaybeUninit::<libc::posix_spawnattr_t>::uninit();
+            // SAFETY: `init` fully initializes the out-pointer on success.
+            check(unsafe { libc::posix_spawnattr_init(attributes.as_mut_ptr()) })?;
+            // SAFETY: initialized just above.
+            let mut this = Self(unsafe { attributes.assume_init() });
+
+            let mut flags: libc::c_int = 0;
+            let SessionPolicy::NewSession = policy.session;
+            flags |= POSIX_SPAWN_SETSID_FLAG;
+            let signals = policy.signals;
+            if !signals.reset_to_default.is_empty() {
+                flags |= libc::POSIX_SPAWN_SETSIGDEF;
+            }
+            if matches!(signals.mask, SignalMaskPolicy::Clear) {
+                flags |= libc::POSIX_SPAWN_SETSIGMASK;
+            }
+            // SAFETY: FFI on an initialized attributes object.
+            check(unsafe { libc::posix_spawnattr_setflags(&mut this.0, flags as libc::c_short) })?;
+
+            let mut defaults = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            // SAFETY: sigemptyset/sigaddset initialize valid pointers.
+            unsafe {
+                libc::sigemptyset(defaults.as_mut_ptr());
+                for &signal in signals.reset_to_default {
+                    libc::sigaddset(defaults.as_mut_ptr(), signal);
+                }
+                libc::sigemptyset(empty.as_mut_ptr());
+            }
+            if flags & libc::POSIX_SPAWN_SETSIGDEF != 0 {
+                // SAFETY: `defaults` initialized; attributes live here.
                 check(unsafe {
-                    libc::posix_spawnattr_setflags(&mut this.0, flags as libc::c_short)
+                    libc::posix_spawnattr_setsigdefault(&mut this.0, defaults.as_ptr())
                 })?;
+            }
+            if flags & libc::POSIX_SPAWN_SETSIGMASK != 0 {
+                // SAFETY: `empty` initialized; sets the child's signal mask.
+                check(unsafe { libc::posix_spawnattr_setsigmask(&mut this.0, empty.as_ptr()) })?;
+            }
+            Ok(this)
+        }
+    }
 
-                let mut defaults = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-                let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-                // SAFETY: `sigemptyset`/`sigaddset` initialize and edit the sets
-                // through valid pointers; both sets are then fully initialized.
-                unsafe {
-                    libc::sigemptyset(defaults.as_mut_ptr());
-                    for &signal in super::super::super::CHILD_DEFAULT_SIGNALS {
-                        libc::sigaddset(defaults.as_mut_ptr(), signal);
-                    }
-                    libc::sigemptyset(empty.as_mut_ptr());
-                    check(libc::posix_spawnattr_setsigdefault(
-                        &mut this.0,
-                        defaults.as_ptr(),
-                    ))?;
-                    check(libc::posix_spawnattr_setsigmask(
-                        &mut this.0,
-                        empty.as_ptr(),
-                    ))?;
-                }
-                Ok(this)
+    impl Drop for Attributes {
+        fn drop(&mut self) {
+            // SAFETY: initialized in `from_policy`; destroyed exactly once.
+            unsafe {
+                libc::posix_spawnattr_destroy(&mut self.0);
             }
         }
+    }
 
-        impl Drop for Attributes {
-            fn drop(&mut self) {
-                // SAFETY: initialized in `gnu`; destroyed exactly once here.
-                unsafe {
-                    libc::posix_spawnattr_destroy(&mut self.0);
-                }
-            }
+    fn check(code: libc::c_int) -> io::Result<()> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(code))
         }
+    }
 
-        fn check(code: libc::c_int) -> io::Result<()> {
-            if code == 0 {
-                Ok(())
-            } else {
-                Err(io::Error::from_raw_os_error(code))
-            }
+    pub(super) fn spawn(launch: UnixLaunch) -> Result<SpawnedChild, SpawnError> {
+        let UnixLaunch { exec, io, policy } = launch;
+        let PreparedIo::Pipes(slots) = &io else {
+            return Err(SpawnError::Unsupported {
+                feature: "posix_spawn cannot attach a pseudoterminal",
+            });
+        };
+        let mut actions = FileActions::new().map_err(SpawnError::from)?;
+        actions
+            .apply(libc::STDIN_FILENO, slots.stdin.action)
+            .map_err(SpawnError::from)?;
+        actions
+            .apply(libc::STDOUT_FILENO, slots.stdout.action)
+            .map_err(SpawnError::from)?;
+        actions
+            .apply(libc::STDERR_FILENO, slots.stderr.action)
+            .map_err(SpawnError::from)?;
+        if let Some(cwd) = &exec.cwd {
+            actions.chdir(cwd).map_err(SpawnError::from)?;
         }
+        let attributes = Attributes::from_policy(&policy).map_err(SpawnError::from)?;
 
-        /// `std::process::Command` resolves a bare program name against a
-        /// `PATH` set *for the child* before falling back to the editor's own
-        /// `PATH` (`execvp`).  Mirror that: search the child's `PATH` here;
-        /// otherwise let `posix_spawnp` search the editor's.
-        fn resolve_program(program: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
-            if program.as_bytes().contains(&b'/') {
-                return None;
-            }
-            let path = path?;
-            std::env::split_paths(path)
-                .map(|dir| dir.join(program))
-                .find(|candidate| is_executable_file(candidate))
-        }
-
-        fn is_executable_file(candidate: &Path) -> bool {
-            let Ok(c_path) = CString::new(candidate.as_os_str().as_bytes()) else {
-                return false;
-            };
-            // SAFETY: `c_path` is a valid NUL-terminated C string.
-            candidate.is_file() && unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0
-        }
-
-        pub(super) fn spawn(
-            command: &ChildCommand,
-            stdin: ChildStdio,
-            stdout: ChildStdio,
-            stderr: ChildStdio,
-        ) -> io::Result<SpawnedChild> {
-            // The child's variables: the exact list itself when nothing was
-            // edited on top of it (every `call-process`), else the
-            // materialized map.
-            let materialized;
-            let vars: Vec<(&OsStr, &OsStr)> = match command.env.exact_without_edits() {
-                Some(list) => list
-                    .iter()
-                    .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
-                    .collect(),
-                None => {
-                    materialized = command.env.materialize();
-                    materialized
-                        .iter()
-                        .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
-                        .collect()
-                }
-            };
-            let child_path = vars
-                .iter()
-                .find(|(name, _)| *name == OsStr::new("PATH"))
-                .map(|(_, value)| *value);
-            let resolved = resolve_program(&command.program, child_path);
-            let search_path = resolved.is_none();
-            let file = c_string(
-                resolved
-                    .as_deref()
-                    .map_or(command.program.as_os_str(), Path::as_os_str),
-                "program",
-            )?;
-            let argv: Vec<CString> = std::iter::once(c_string(&command.program, "program"))
-                .chain(command.args.iter().map(|arg| c_string(arg, "argument")))
-                .collect::<io::Result<_>>()?;
-            let envp: Vec<CString> = vars
-                .iter()
-                .map(|(name, value)| {
-                    // `NAME=VALUE` plus the NUL `CString` appends, sized once:
-                    // growing an exact `to_vec` for `=`, the value and the
-                    // NUL reallocated up to three times per variable, per
-                    // spawn.
-                    let (name, value) = (name.as_bytes(), value.as_bytes());
-                    let mut entry = Vec::with_capacity(name.len() + value.len() + 2);
-                    entry.extend_from_slice(name);
-                    entry.push(b'=');
-                    entry.extend_from_slice(value);
-                    CString::new(entry).map_err(|_| {
-                        io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "environment entry contains an interior NUL byte",
-                        )
-                    })
-                })
-                .collect::<io::Result<_>>()?;
-            let cwd = command
-                .cwd
-                .as_deref()
-                .map(|dir| c_string(dir.as_os_str(), "working directory"))
-                .transpose()?;
-
-            let mut stdin = slot(stdin, true)?;
-            let mut stdout = slot(stdout, false)?;
-            let mut stderr = slot(stderr, false)?;
-
-            let mut actions = FileActions::new()?;
-            actions.apply(libc::STDIN_FILENO, &stdin.action)?;
-            actions.apply(libc::STDOUT_FILENO, &stdout.action)?;
-            actions.apply(libc::STDERR_FILENO, &stderr.action)?;
-            if let Some(cwd) = &cwd {
-                actions.chdir(cwd)?;
-            }
-            let attributes = Attributes::gnu()?;
-
-            let mut argv_ptrs: Vec<*mut libc::c_char> =
-                argv.iter().map(|arg| arg.as_ptr().cast_mut()).collect();
-            argv_ptrs.push(std::ptr::null_mut());
-            let mut envp_ptrs: Vec<*mut libc::c_char> =
-                envp.iter().map(|entry| entry.as_ptr().cast_mut()).collect();
-            envp_ptrs.push(std::ptr::null_mut());
-
-            let mut pid: libc::pid_t = 0;
-            // SAFETY: every pointer refers to a NUL-terminated string or a
-            // NULL-terminated array that outlives the call; the actions and
-            // attributes are initialized; `pid` is a valid out-pointer.
-            let code = unsafe {
-                if search_path {
-                    libc::posix_spawnp(
-                        &mut pid,
-                        file.as_ptr(),
-                        &actions.0,
-                        &attributes.0,
-                        argv_ptrs.as_ptr(),
-                        envp_ptrs.as_ptr(),
-                    )
-                } else {
-                    libc::posix_spawn(
-                        &mut pid,
-                        file.as_ptr(),
-                        &actions.0,
-                        &attributes.0,
-                        argv_ptrs.as_ptr(),
-                        envp_ptrs.as_ptr(),
-                    )
-                }
-            };
-            check(code)?;
-
-            Ok(SpawnedChild {
-                pid: pid as u32,
-                stdin: stdin
-                    .parent_end
-                    .take()
-                    .map(neovm_eval::emacs_core::eval::data::process_state::PollRegistration::new),
-                stdin_nonblocking: false,
-                stdout: stdout.parent_end.take(),
-                stderr: stderr.parent_end.take(),
-                backend: ChildBackend::Pid { status: None },
-                signal_authority: true,
-            })
-        }
+        let mut pid: libc::pid_t = 0;
+        let spawn_guard = crate::emacs_core::cloexec_pipe::spawn_guard();
+        // SAFETY: every pointer refers to NUL-terminated strings or
+        // NULL-terminated arrays that outlive the call; actions and attributes
+        // are initialized; `exec.program` is an absolute resolved path.
+        let code = unsafe {
+            libc::posix_spawn(
+                &mut pid,
+                exec.program.as_ptr(),
+                &actions.0,
+                &attributes.0,
+                exec.argv.as_ptr(),
+                exec.envp.as_ptr(),
+            )
+        };
+        spawn_guard.release();
+        check(code).map_err(SpawnError::from)?;
+        drop(attributes);
+        drop(actions);
+        finish_spawn(pid, io)
     }
 }
 

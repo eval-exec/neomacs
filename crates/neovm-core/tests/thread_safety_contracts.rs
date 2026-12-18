@@ -69,6 +69,11 @@ fn buffer_manager_view_compile_contracts() {
     trybuild_lock::with_cases(|cases| {
         cases.pass("tests/buffer_manager_view_pass/*.rs");
         cases.compile_fail("tests/buffer_manager_view_ui/*.rs");
+        cases.compile_fail("tests/regex_coord_ui/*.rs");
+        // 81e c3: the scan-scoped syntax admission's compile-fail fixtures
+        // live in the existing runner so no extra integration test binary is
+        // created and the compile-contracts job still selects them.
+        cases.compile_fail("tests/syntax_scan_admission_ui/*.rs");
     });
 }
 
@@ -157,11 +162,35 @@ fn p15_threading_compile_contracts() {
     });
 }
 
+/// GH #983: a live menu-bar generation exists only because the evaluator's
+/// dispatch table minted it. A consumer cannot build one from an integer,
+/// write the struct literal, or advance a value by hand.
+#[cfg(feature = "contract-fixtures")]
+#[test]
+fn menu_bar_generation_compile_contracts() {
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/menu_bar_generation_pass/*.rs");
+        cases.compile_fail("tests/menu_bar_generation_ui/*.rs");
+    });
+}
+
 #[cfg(feature = "contract-fixtures")]
 #[test]
 fn split_t2_storage_compile_contracts() {
     trybuild_lock::with_cases(|cases| {
         cases.pass("tests/split_t2_pass/metadata_only.rs");
         cases.compile_fail("tests/split_t2_ui/*.rs");
+    });
+}
+
+/// GH #986: a Lisp posn payload becomes a typed pixel only through
+/// `from_lisp_payload`, and a number in a publication's own units becomes a
+/// frame pixel only through `FramePx::round`.
+#[cfg(feature = "contract-fixtures")]
+#[test]
+fn posn_pixel_space_compile_contracts() {
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/posn_pixel_space_pass/*.rs");
+        cases.compile_fail("tests/posn_pixel_space_ui/*.rs");
     });
 }

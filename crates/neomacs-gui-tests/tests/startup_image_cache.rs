@@ -4,6 +4,7 @@
 //! clear-image-cache and image-cache-size inspect the owned caches synchronously.
 //! This is a semantic startup/liveness row, not a GPU or pixel-rendering claim.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,

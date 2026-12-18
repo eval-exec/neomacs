@@ -540,6 +540,13 @@ impl DisplayFrameExt for Frame {
         // parameter makes the frame parameter agree with what is on screen
         // instead of answering nil.
         self.set_known_parameter(FrameParam::ToolBarPosition, Value::symbol("top"));
+        // GNU `gui_default_parameter` seeds `icon-type` after the native
+        // window exists: `t` on X11 (`src/xfns.c`) and PGTK, `nil` on Windows
+        // (`src/w32fns.c`) and NS (`src/nsfns.m`).
+        self.set_known_parameter(
+            FrameParam::IconType,
+            crate::emacs_core::frame::icon_type::gui_default_icon_value(),
+        );
     }
 
     fn parameter(&self, key: &str) -> Option<Value> {
@@ -3580,7 +3587,7 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         bookkept: BookkeptWindowBuffer,
         defaults: WindowBufferDisplayDefaults,
         buffers: &BufferManager,
-    ) -> Result<(), Flow>;
+    ) -> Result<bool, Flow>;
 
     fn set_window_scroll_bars(
         &mut self,
@@ -3870,10 +3877,10 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         bookkept: BookkeptWindowBuffer,
         defaults: WindowBufferDisplayDefaults,
         buffers: &BufferManager,
-    ) -> Result<(), Flow> {
+    ) -> Result<bool, Flow> {
         let BookkeptWindowBuffer { window: window_id } = bookkept;
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
-            return Ok(());
+            return Ok(false);
         };
         let (fringes_persistent, scroll_bars_persistent) = self
             .get(frame_id)
@@ -3882,17 +3889,19 @@ impl DisplayFrameManagerCrateExt for FrameManager {
             .map(|display| (display.fringes_persistent, display.scroll_bars_persistent))
             .unwrap_or((false, false));
 
-        if let Some(next_fringes) = defaults.fringes
+        let fringes_changed = if let Some(next_fringes) = defaults.fringes
             && !fringes_persistent
         {
-            let _ = self.set_window_fringes(
+            self.set_window_fringes(
                 window_id,
                 &next_fringes.left_width,
                 &next_fringes.right_width,
                 next_fringes.outside_margins,
                 false,
-            )?;
-        }
+            )?
+        } else {
+            false
+        };
         if let Some(next_scroll_bars) = defaults.scroll_bars
             && !scroll_bars_persistent
         {
@@ -3917,7 +3926,7 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         if let Some(next_margins) = defaults.margins {
             let _ = self.set_window_margins(window_id, &next_margins.left, &next_margins.right)?;
         }
-        Ok(())
+        Ok(fringes_changed)
     }
 
     /// Set raw window scroll-bar settings.

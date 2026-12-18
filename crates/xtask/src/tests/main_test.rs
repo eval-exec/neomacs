@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use crate::production_capabilities::CargoCapability;
 use crate::*;
 use neomacs_test_env::TestScratchDir;
@@ -1771,7 +1772,12 @@ fn check_reports_a_dangling_subdirs_symlink() {
     write_fresh_elc(&lisp.join("loadup.el"));
     let pkg = lisp.join("pkg");
     fs::create_dir_all(&pkg).unwrap();
-    symlink("missing-target", pkg.join("subdirs.el")).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: the dangling link is the condition under test; it is created in a fresh tempdir, not published."
+    )]
+    let created = symlink("missing-target", pkg.join("subdirs.el"));
+    created.unwrap();
 
     let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
     assert!(
@@ -5532,4 +5538,81 @@ fn real_workspace_bootstrap_fingerprint_covers_compiler_macros_and_excludes_gene
             "ordinary leaf Lisp file {leaf} must stay incremental (not in bootstrap set)"
         );
     }
+}
+
+/// Cargo publishes `target/<profile>/<bin>` as a hard link to its
+/// `deps/<bin>-<hash>` artifact and re-links that path on a plain build, fresh
+/// or not. The fingerprint patch must therefore write through the shared
+/// inode: re-linking the same inode keeps the patch, while a rename-replaced
+/// path is overwritten by the unpatched artifact on the next `cargo build`.
+#[cfg(unix)]
+#[test]
+fn fingerprint_patch_survives_a_plain_cargo_build_only_in_place() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = test_temp_dir();
+    let project = fixture.join("fingerprint-toy");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = \"fp-toy\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+         [[bin]]\nname = \"fp-toy\"\npath = \"src/main.rs\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("src/main.rs"),
+        "fn main() { println!(\"toy\"); }\n",
+    )
+    .unwrap();
+    let cargo = std::env::var_os("CARGO").map_or_else(|| OsString::from("cargo"), OsString::from);
+    let build = || {
+        let status = std::process::Command::new(&cargo)
+            .args(["build", "--offline", "--quiet"])
+            .current_dir(&project)
+            .env("CARGO_TARGET_DIR", project.join("target"))
+            .status()
+            .expect("run cargo build");
+        assert!(status.success(), "cargo build failed");
+    };
+    build();
+
+    let binary = project.join("target/debug/fp-toy");
+    let dep = fs::read_dir(project.join("target/debug/deps"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("fp_toy-"))
+        })
+        .expect("cargo keeps the bin unit in deps/");
+    assert_eq!(
+        fs::metadata(&binary).unwrap().ino(),
+        fs::metadata(&dep).unwrap().ino(),
+        "cargo publishes the bin as a hard link to its deps artifact"
+    );
+
+    let fingerprint = [0xAB_u8; 32];
+    patch_executable_fingerprint_slots(&binary, &[0], &fingerprint).unwrap();
+    build();
+    assert_eq!(
+        &fs::read(&binary).unwrap()[..32],
+        &fingerprint,
+        "an in-place patch writes through cargo's inode and survives a plain build"
+    );
+
+    // Red control: a rename-replaced path has a new inode, so cargo re-links
+    // the unpatched deps artifact over it.
+    let control = fixture.join("rename-control");
+    fs::copy(&binary, &control).unwrap();
+    let mut bytes = fs::read(&control).unwrap();
+    bytes[0..32].copy_from_slice(&[0xCD_u8; 32]);
+    fs::write(&control, &bytes).unwrap();
+    fs::rename(&control, &binary).unwrap();
+    build();
+    assert_ne!(
+        &fs::read(&binary).unwrap()[..32],
+        &[0xCD_u8; 32],
+        "cargo re-links the unpatched artifact over a rename-replaced path"
+    );
 }

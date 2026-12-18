@@ -653,6 +653,9 @@ impl PointerCursorIntent {
 #[derive(Clone)]
 pub(super) struct WindowChrome {
     pub(super) decorations_enabled: bool,
+    pub(super) appearance: neomacs_display_protocol::NativeWindowAppearance,
+    /// Explicit `ns-transparent-titlebar` override (`None` keeps the platform default).
+    pub(super) transparent_titlebar: Option<bool>,
     pub(super) resize_edge: Option<winit::window::ResizeDirection>,
     pub(super) cursor_intent: PointerCursorIntent,
     pub(super) title: String,
@@ -671,6 +674,8 @@ impl Default for WindowChrome {
     fn default() -> Self {
         Self {
             decorations_enabled: true,
+            appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+            transparent_titlebar: None,
             resize_edge: None,
             cursor_intent: PointerCursorIntent::Default,
             title: String::from("neomacs"),

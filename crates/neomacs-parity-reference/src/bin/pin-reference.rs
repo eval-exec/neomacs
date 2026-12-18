@@ -173,7 +173,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     if reparsed != proposed {
         return Err("pin-reference: the rewritten pin does not read back as intended".to_string());
     }
-    std::fs::write(&path, &rewritten)
+    neomacs_atomic_publish::write_atomically(&path, rewritten.as_bytes())
         .map_err(|error| format!("pin-reference: cannot write {}: {error}", path.display()))?;
     println!("\nRe-pinned {}.", path.display());
     println!("Commit this file on its own: a re-baselining is its own change.");

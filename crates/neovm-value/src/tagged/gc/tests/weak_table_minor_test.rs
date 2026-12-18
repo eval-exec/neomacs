@@ -40,17 +40,17 @@ fn table_len(table: TaggedValue) -> usize {
     table.as_hash_table().unwrap().data.len()
 }
 
-/// The first partition cycle tenures every survivor and puts each weak
-/// table in the always-swept registry. `scan_permanents_for_young_children`
-/// then remembers every old owner that still holds a collectible child,
-/// TABLE included.
+/// The first partition cycle tenures every survivor but leaves collectible
+/// weak tables out of the always-swept registry (only permanent/mapped tables
+/// belong there). `scan_permanents_for_young_children` then remembers every old
+/// owner that still holds a collectible child, TABLE included.
 fn first_partition(heap: &mut TaggedHeap, table: TaggedValue, roots: &[TaggedValue]) {
     heap.extend_dump_span(4096, 16);
     heap.collect_rooted(roots.iter().copied());
     assert!(!heap.sweep_in_progress());
     assert!(heap.value_is_old_for_test(table));
     let ptr = table.as_veclike_ptr().unwrap() as *mut HashTableObj;
-    assert!(heap.always_swept_weak_tables_set.contains(&ptr));
+    assert!(!heap.always_swept_weak_tables_set.contains(&ptr));
 }
 
 /// [`first_partition`], then one minor that drains and empties the
@@ -94,7 +94,7 @@ fn minor_skips_an_unwritten_old_weak_table() {
     assert_eq!(WEAK_ENTRY_VISITS.load(Ordering::Relaxed), 0);
     assert_eq!(table_len(table), ENTRIES);
 
-    // A major keeps the full pass over every always-swept table.
+    // A major reaches the rooted table through trace_veclike and keeps the full pass.
     WEAK_ENTRY_VISITS.store(0, Ordering::Relaxed);
     heap.collect_rooted([table, holder].into_iter());
     assert!(WEAK_ENTRY_VISITS.load(Ordering::Relaxed) >= ENTRIES);

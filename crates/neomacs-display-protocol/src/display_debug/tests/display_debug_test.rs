@@ -26,6 +26,7 @@ fn snapshot_prefers_last_presented_summary_and_falls_back_before_present() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let before = PresentedFrameDebugSnapshot::from_frame_buffer(

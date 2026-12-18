@@ -51,9 +51,45 @@ use super::marker_data::{
     apply_marker_data_delta, marker_data_anchor, marker_data_byte_pos, set_marker_data_anchor,
 };
 use super::position::{
-    CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, TextPositionAnchor,
-    TextPositionBounds,
+    CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
+    TextPositionAnchor, TextPositionBounds,
 };
+
+/// Witness that every character in a buffer occupies exactly one Emacs byte
+/// (`Z == Z_BYTE` in GNU `src/search.c`), carrying the buffer's end byte
+/// position.
+///
+/// The fields are private so only [`BufferText::single_byte_chars_end`] can
+/// mint a witness after verifying `char_len == emacs_byte_len`, and the
+/// lifetime ties the witness to the shared borrow of [`BufferText`] so it
+/// cannot outlive a `&mut BufferText` (or `&mut Buffer`) edit that could insert
+/// multibyte characters and invalidate `Z == Z_BYTE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SingleByteBufferEnd<'a>(EmacsBytePos, std::marker::PhantomData<&'a BufferText>);
+
+impl SingleByteBufferEnd<'_> {
+    /// Convert a 0-based buffer byte position into a 0-based character
+    /// position using the proven single-byte identity (`Z == Z_BYTE`),
+    /// clamping to the buffer end.
+    #[inline(always)]
+    pub fn byte_to_char_pos(self, pos: EmacsBytePos) -> CharPos0 {
+        CharPos0::new(pos.min(self.0).get())
+    }
+
+    /// Convert a 0-based buffer byte position into a 1-based Lisp character
+    /// position using the proven single-byte identity (`Z == Z_BYTE`),
+    /// clamping to the buffer end.
+    #[inline(always)]
+    pub fn byte_to_lisp_char_pos(self, pos: EmacsBytePos) -> LispCharPos1 {
+        self.byte_to_char_pos(pos).to_lisp()
+    }
+
+    /// The proven end byte position of this single-byte buffer.
+    #[inline(always)]
+    pub const fn byte_end(self) -> EmacsBytePos {
+        self.0
+    }
+}
 use super::syntax_cache::{Invalidation, SyntaxCacheState};
 use super::text::backend::TextBackend;
 use super::text::{
@@ -67,8 +103,8 @@ use super::text_index::TextLineIndex;
 #[cfg(any(test, feature = "test-support"))]
 use super::text_props::PropertyInterval;
 use super::text_props::{
-    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralPlists, SyntaxPropertyRunEnd,
-    SyntaxScanPlists, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralPlists, SyntaxPrivatePlists,
+    SyntaxPropertyRunEnd, SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -204,8 +240,19 @@ pub(super) enum SyntaxRunMemoLookup {
     Miss(SyntaxRunMemoKey),
 }
 
+/// One synchronous scan's admission, minted only by
+/// [`BufferText::syntax_scan_plists`].
+///
+/// The `Private` variant carries the range proof whose lifetime witness is the
+/// shared table borrow at the mint; the owning `DirectSyntaxScan` also borrows
+/// `&'a Buffer`, so no `&mut` buffer path is reachable while it lives and the
+/// token is `!Send`. A quit poll that can run Lisp ENDS the admission; the
+/// scan re-admits afterwards, the same way `PropertizeFrontier` restarts a
+/// match. `Ref` survives only in `NeutralSyntaxRuns`/`SyntaxNeutralPlists`,
+/// where `BufferTextStorage` and its table really sit behind a `RefCell` at
+/// the mint site.
 pub(super) enum SyntaxScanAdmission<'a> {
-    Private,
+    Private(SyntaxPrivatePlists<'a>),
     NeutralExposures(NeutralSyntaxRuns<'a>),
 }
 
@@ -2617,16 +2664,24 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
-        self.syntax_prop_run_end_at_char_pos(pos, cap, None)
+        self.syntax_prop_run_end_at_char_pos(pos, cap, None, None)
             .position()
     }
 
+    /// `private` is a scan-scoped admission for `[pos, cap)`. It has already
+    /// proved the revisions current and the range free of exposed spines, so
+    /// the stored run needs no revalidation and the table can answer from the
+    /// native index directly. An unadmitted refill keeps every check.
     pub(super) fn syntax_prop_run_end_at_char_pos(
         &self,
         pos: CharPos0,
         cap: CharPos0,
         key: Option<SyntaxRunMemoKey>,
+        private: Option<SyntaxPrivatePlists<'_>>,
     ) -> SyntaxPropertyRunEnd {
+        // The range proof bounds the whole refill, including a memo-ring hit
+        // that was stored by an earlier, wider scan.
+        let cap = private.map_or(cap, |proof| cap.min(proof.range().end()));
         if cap <= pos {
             return SyntaxPropertyRunEnd::Private(cap);
         }
@@ -2635,15 +2690,23 @@ impl BufferText {
         for entry in storage.syntax_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
                 let end = entry.end.min(cap);
-                if storage
-                    .text_props
-                    .plist_facts_are_current_in_range(CharRange::new(pos, end))
+                if private.is_some()
+                    || storage
+                        .text_props
+                        .plist_facts_are_current_in_range(CharRange::new(pos, end))
                 {
                     return SyntaxPropertyRunEnd::Private(end);
                 }
             }
         }
-        let run = storage.text_props.syntax_prop_run_end(pos, cap);
+        let run = match private {
+            Some(private) => storage.text_props.syntax_prop_run_end_admitted(
+                pos,
+                cap,
+                &SyntaxScanPlists::Private(private),
+            ),
+            None => storage.text_props.syntax_prop_run_end(pos, cap),
+        };
         if let SyntaxPropertyRunEnd::Private(end) = run
             && end > pos
         {
@@ -2664,7 +2727,7 @@ impl BufferText {
         let storage = self.storage.borrow();
         let table = Ref::map(Ref::clone(&storage), |storage| storage.text_props.as_ref());
         match TextPropertyTable::syntax_scan_plists(table, range)? {
-            SyntaxScanPlists::Private => Some(SyntaxScanAdmission::Private),
+            SyntaxScanPlists::Private(private) => Some(SyntaxScanAdmission::Private(private)),
             SyntaxScanPlists::NeutralExposures(plists) => {
                 debug_assert!(plists.describes_table(&storage.text_props));
                 Some(SyntaxScanAdmission::NeutralExposures(NeutralSyntaxRuns {
@@ -2725,11 +2788,18 @@ impl BufferText {
     }
 
     /// Char-coordinate counterpart of [`Self::syntax_byte_run_memo_lookup`].
-    pub(super) fn syntax_char_run_memo_lookup(&self, pos: usize) -> SyntaxRunMemoLookup {
+    /// `bound` is the admitted scan's range end in char coordinates.
+    pub(super) fn syntax_char_run_memo_lookup(
+        &self,
+        pos: usize,
+        bound: Option<usize>,
+    ) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
         let key = storage.syntax_run_memo_key();
         match storage.find_syntax_char_run(key, pos, false) {
-            Some(run) => SyntaxRunMemoLookup::Hit(run),
+            Some((start, end, value)) => {
+                SyntaxRunMemoLookup::Hit((start, bound.map_or(end, |bound| end.min(bound)), value))
+            }
             None => SyntaxRunMemoLookup::Miss(key),
         }
     }
@@ -2861,6 +2931,9 @@ impl BufferText {
         range: CharRange,
         plist: Vec<(Value, Value)>,
     ) {
+        if plist.is_empty() && self.text_props_is_empty() {
+            return;
+        }
         let object_len = self.storage.borrow().metrics.char_len();
         self.mutate_text_props(range.start(), |props| {
             props.set_properties_for_object_char_len(range, object_len, plist)
@@ -3134,6 +3207,9 @@ impl BufferText {
         &self,
         byte_range: EmacsByteRange,
     ) {
+        if self.text_props_is_empty() {
+            return;
+        }
         let range = self.byte_range_to_char_range(byte_range);
         // Merging `eq`-equal neighbours changes no value; were it ever to move
         // the syntax tick, "around" can reach before the range.
@@ -3446,6 +3522,7 @@ impl BufferText {
     /// # Safety
     /// `marker` is null, or it is a live `MarkerObj` the caller roots for
     /// the duration of the read.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) unsafe fn marker_chain_anchor_of(
         &self,
         marker: *mut neovm_value::tagged::header::MarkerObj,
@@ -4134,15 +4211,15 @@ impl BufferText {
         result
     }
 
-    /// GNU `Z == Z_BYTE`: when every character of the text is one byte, the
-    /// text's end, below which a byte position IS its character position
-    /// (and at or past which it is the end); `None` once any character is
-    /// multibyte. One borrow, for a caller converting many positions at once.
+    /// GNU `Z == Z_BYTE`: when every character of the text is one byte, returns
+    /// a sealed [`SingleByteBufferEnd`] witness carrying the text's end byte
+    /// position; `None` once any character is multibyte. One borrow, for a
+    /// caller converting many positions at once.
     #[inline]
-    pub(crate) fn single_byte_chars_end(&self) -> Option<EmacsBytePos> {
+    pub fn single_byte_chars_end(&self) -> Option<SingleByteBufferEnd<'_>> {
         let metrics = self.storage.borrow().metrics;
         (metrics.char_len().get() == metrics.emacs_byte_len().get())
-            .then(|| metrics.emacs_byte_end())
+            .then(|| SingleByteBufferEnd(metrics.emacs_byte_end(), std::marker::PhantomData))
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

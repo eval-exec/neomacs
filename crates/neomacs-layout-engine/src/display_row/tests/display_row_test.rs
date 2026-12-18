@@ -574,7 +574,7 @@ impl DisplayHost for RecordingDisplayRowMediaHost {
 
     fn resolve_image_sync(
         &self,
-        _request: ImageResolveRequest,
+        _request: &ImageResolveRequest,
         _limit: neovm_core::emacs_core::image_catalog::ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {

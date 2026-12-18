@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Build images exclude host state; activation supplies the runtime environment.
+
 use neovm_core::emacs_core::{
     format_eval_result,
     load::{

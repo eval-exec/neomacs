@@ -560,6 +560,18 @@ struct PlistRevisionState {
 /// A writer can preserve its own metadata while a sibling's facts grow
 /// stale. Publication instead changes the affected spine's exposure marker;
 /// the family exposure revision tells siblings to refresh their sparse index.
+/// Trust state of one spine in the native index.
+///
+/// A `Private` spine is covered by the native property-name index. An
+/// `Exposed` spine was handed to Lisp, which can splice it without a typed
+/// write; it is covered only by the journaled exposure summary (range scans
+/// and read views), and the point-read proof never trusts it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NodePlistState {
+    Private,
+    Exposed,
+}
+
 #[derive(Debug, Default)]
 struct PlistRevisions {
     shared: OnceCell<Rc<Cell<PlistRevisionState>>>,
@@ -1613,13 +1625,18 @@ impl IntervalTree {
             .is_some_and(|tracked| tracked.subtree_has_exposure(self.root))
     }
 
-    fn has_unindexed_plists(&self) -> bool {
-        self.tracked_plists
-            .borrow()
-            .as_deref()
-            .is_some_and(|tracked| {
-                tracked.subtree_has_exposure(self.root) || !tracked.pending_copies.is_empty()
-            })
+    /// The caller has confirmed the family revisions; check the remaining
+    /// unindexed state and release tracking in the same borrow.
+    fn unindexed_plists_absent_and_release(&self) -> bool {
+        let mut tracking = self.tracked_plists.borrow_mut();
+        let Some(tracked) = tracking.as_deref_mut() else {
+            return true;
+        };
+        let absent = !tracked.subtree_has_exposure(self.root) && tracked.pending_copies.is_empty();
+        if absent && tracked.can_release() {
+            *tracking = None;
+        }
+        absent
     }
 
     /// Sparse access after reconciliation. The callback reads the named
@@ -1659,6 +1676,14 @@ impl IntervalTree {
     }
 
     #[cold]
+    fn node_plist_state(&self, tracked: &TrackedPlists, id: IntervalId) -> NodePlistState {
+        if tracked.slots[id.0].provenance.is_exposed() {
+            NodePlistState::Exposed
+        } else {
+            NodePlistState::Private
+        }
+    }
+
     fn summarize_exposed_plists(
         &self,
         tracked: &TrackedPlists,
@@ -1668,6 +1693,11 @@ impl IntervalTree {
             .exposed_id_loans
             .set(self.test_counts.exposed_id_loans.get() + 1);
         ExposedNameCache::summarize(tracked.exposed.iter().map(|&id| {
+            debug_assert_eq!(
+                self.node_plist_state(tracked, id),
+                NodePlistState::Exposed,
+                "only exposed spines may enter the journaled exposure summary"
+            );
             let node = &self.nodes[id];
             (node.plist, node.has_syntax_prop)
         }))
@@ -3773,10 +3803,46 @@ enum SyntaxPlistCoverage {
 }
 
 /// Plist facts checked for a synchronous syntax scan.
+///
+/// The admission is scoped to ONE scan of `range()` and is minted once by
+/// [`TextPropertyTable::syntax_scan_plists`]. It cannot outlive the shared
+/// borrow of the table it was minted from: `TextPropertyTable` is `!Sync`, so
+/// the token is `!Send`, and a `&mut` path to the admitted text is a compile
+/// error while the scan holds it. A quit poll that can run Lisp ENDS the
+/// admission; the scan re-admits after the poll, the same way a
+/// `PropertizeFrontier` restarts a match. No syntax-propertize, hook, or
+/// allocation that can run Lisp may happen between the mint and the last use.
 #[doc(hidden)]
 pub enum SyntaxScanPlists<'a> {
-    Private,
+    Private(SyntaxPrivatePlists<'a>),
     NeutralExposures(SyntaxNeutralPlists<'a>),
+}
+
+impl SyntaxScanPlists<'_> {
+    /// The character range the admission proves (never extend a read beyond it).
+    pub fn range(&self) -> CharRange {
+        match self {
+            Self::Private(private) => private.range(),
+            Self::NeutralExposures(neutral) => neutral.range(),
+        }
+    }
+}
+
+/// Proof that every spine in `range` is private and the family's write and
+/// exposure revisions are current. The borrow witness ties the proof to the
+/// one shared table borrow used at the mint; its only constructor is
+/// [`TextPropertyTable::syntax_scan_plists`].
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct SyntaxPrivatePlists<'a> {
+    range: CharRange,
+    table: std::marker::PhantomData<&'a TextPropertyTable>,
+}
+
+impl SyntaxPrivatePlists<'_> {
+    pub fn range(self) -> CharRange {
+        self.range
+    }
 }
 
 /// All exposed spines agree with the native index that they carry neither
@@ -3784,6 +3850,7 @@ pub enum SyntaxScanPlists<'a> {
 #[doc(hidden)]
 pub struct SyntaxNeutralPlists<'a> {
     table: Ref<'a, TextPropertyTable>,
+    range: CharRange,
 }
 
 /// What the native index proves about a run under a neutral plist view.
@@ -3800,6 +3867,10 @@ pub enum SyntaxNeutralRun<'a> {
 impl SyntaxNeutralPlists<'_> {
     pub fn describes_table(&self, table: &TextPropertyTable) -> bool {
         std::ptr::eq(&*self.table, table)
+    }
+
+    pub fn range(&self) -> CharRange {
+        self.range
     }
 
     pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun<'_> {
@@ -4223,6 +4294,25 @@ impl TextPropertyReadView {
         }
         let end = self.runs.last()?.end();
         (!plists_equal_eq(&current, &[])).then_some(end)
+    }
+
+    /// Previous raw interval boundary strictly before `pos` (or `CharPos0::ZERO`
+    /// when `pos > 0` lies in the first interval or before any interval).
+    pub fn previous_property_boundary_before_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
+        if pos == CharPos0::ZERO {
+            return None;
+        }
+        let prev = CharPos0::new(pos.get() - 1);
+        match self.rank_at(prev) {
+            Some(rank) => Some(self.runs[rank].start()),
+            None => Some(
+                self.runs
+                    .last()
+                    .map(ObjectIntervalPlistRun::end)
+                    .filter(|&end| end < pos)
+                    .unwrap_or(CharPos0::ZERO),
+            ),
+        }
     }
 
     pub fn next_single_property_change_after_char_pos(
@@ -4881,27 +4971,43 @@ impl TextPropertyTable {
             && !self.intervals.exposed_may_contain_any(names)
     }
 
+    /// Whether the indexed facts cover every spine the table still references.
+    ///
+    /// This is the point read's evidence gate: the family's write and exposure
+    /// revisions must be current, and no exposed or unobserved spine may
+    /// remain. Exposures are never trusted here; the point reads its interval
+    /// directly instead (the journaled exposure summary is the scan/read-view
+    /// evidence, not a point-read shortcut). The revision state is read once
+    /// for both fields, and the unindexed check releases tracking in the same
+    /// borrow.
     fn indexed_property_names_cover_all_plists(&self) -> bool {
         if !self.intervals.has_tracking() {
             return true;
         }
-        let covered = self.plist_revisions.typed_writes_are_current()
-            && self.plist_revisions.exposures_are_current()
-            && !self.intervals.has_unindexed_plists();
-        if covered {
-            self.intervals.release_unused_tracking();
+        let revisions_are_current = match self.plist_revisions.shared.get() {
+            Some(shared) => {
+                let state = shared.get();
+                let observed = self.plist_revisions.observed.get();
+                state.writes.matches(observed.writes) && state.exposures.matches(observed.exposures)
+            }
+            None => true,
+        };
+        if !revisions_are_current {
+            return false;
         }
-        covered
+        self.intervals.unindexed_plists_absent_and_release()
     }
 
     /// Take the cheap absence path before seating a single interval.
     /// A point read can inspect the relevant plist when the index is uncertain.
     #[doc(hidden)]
     pub fn can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
-        self.intervals.is_empty()
-            || (self.property_names.borrow().presence(name)
-                == PropertyNamePresence::DefinitelyAbsent
-                && self.indexed_property_names_cover_all_plists())
+        if self.intervals.is_empty() {
+            return true;
+        }
+        let possibly_present =
+            self.property_names.borrow().presence(name) == PropertyNamePresence::PossiblyPresent;
+        !possibly_present && self.indexed_property_names_cover_all_plists()
     }
 
     /// Whether cached facts cover all spines the table still references.
@@ -4942,10 +5048,14 @@ impl TextPropertyTable {
         range: CharRange,
     ) -> Option<SyntaxScanPlists<'a>> {
         match table.category_independent_syntax_plist_coverage(range)? {
-            SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private),
+            SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private(SyntaxPrivatePlists {
+                range,
+                table: std::marker::PhantomData,
+            })),
             SyntaxPlistCoverage::NeutralExposures => {
                 Some(SyntaxScanPlists::NeutralExposures(SyntaxNeutralPlists {
                     table,
+                    range,
                 }))
             }
         }
@@ -5850,6 +5960,34 @@ impl TextPropertyTable {
             SyntaxPropertyRunEnd::Private(end)
         } else {
             SyntaxPropertyRunEnd::Untracked(end)
+        }
+    }
+
+    /// End of a syntax run inside an admitted scan.
+    ///
+    /// A `Private` admission has already proved, once for the whole scan, the
+    /// two family revisions current and the range free of exposed spines, so
+    /// none of the per-run revision/exposure checks in
+    /// [`Self::syntax_prop_run_end`] carry information here. The run is still
+    /// clamped to the admitted range: a token never authorizes a native read
+    /// beyond what it proved. A `NeutralExposures` admission keeps its summary
+    /// admission and therefore keeps the ordinary per-run path.
+    #[doc(hidden)]
+    pub fn syntax_prop_run_end_admitted(
+        &self,
+        pos: CharPos0,
+        cap: CharPos0,
+        plists: &SyntaxScanPlists<'_>,
+    ) -> SyntaxPropertyRunEnd {
+        let cap = cap.min(plists.range().end());
+        match plists {
+            SyntaxScanPlists::Private(_) => {
+                if cap <= pos {
+                    return SyntaxPropertyRunEnd::Private(cap);
+                }
+                SyntaxPropertyRunEnd::Private(self.native_syntax_prop_run_end(pos, cap))
+            }
+            SyntaxScanPlists::NeutralExposures(_) => self.syntax_prop_run_end(pos, cap),
         }
     }
 

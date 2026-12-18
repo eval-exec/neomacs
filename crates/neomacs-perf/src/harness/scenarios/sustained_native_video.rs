@@ -7,6 +7,7 @@ use std::path::Path;
 
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
+use strum::Display;
 
 use crate::harness::{
     CorrectnessMismatch, EditorKind, EditorProvenance, Frontend, HarnessProvenance, HostProvenance,
@@ -99,6 +100,10 @@ pub(crate) fn prepare(
         ));
     }
     let fixture = run_directory.join("sustained-native-video.el");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::copy(&fixture_source, &fixture).map_err(|error| {
         format!(
             "failed to copy performance fixture {} to {}: {error}",
@@ -146,6 +151,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",
@@ -173,70 +182,37 @@ pub(crate) fn prepare(
     })
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 enum VideoBenchmarkBackend {
     Gstreamer,
 }
 
-impl std::fmt::Display for VideoBenchmarkBackend {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::Gstreamer => "gstreamer",
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 enum VideoBenchmarkImport {
     BorrowedNativeSurface,
     GpuBlit,
     CpuUpload,
 }
 
-impl std::fmt::Display for VideoBenchmarkImport {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::BorrowedNativeSurface => "borrowed-native-surface",
-            Self::GpuBlit => "gpu-blit",
-            Self::CpuUpload => "cpu-upload",
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 enum VideoBenchmarkPresentation {
     WgpuComposited,
 }
 
-impl std::fmt::Display for VideoBenchmarkPresentation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("wgpu-composited")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 enum VideoBenchmarkDecodeResidency {
     HardwareDecoderReportsRendererDevice,
     HardwareUnverified,
     Software,
     Unknown,
-}
-
-impl std::fmt::Display for VideoBenchmarkDecodeResidency {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::HardwareDecoderReportsRendererDevice => {
-                "hardware-decoder-reports-renderer-device"
-            }
-            Self::HardwareUnverified => "hardware-unverified",
-            Self::Software => "software",
-            Self::Unknown => "unknown",
-        })
-    }
 }
 
 #[derive(Debug, Deserialize)]

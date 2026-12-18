@@ -7,8 +7,10 @@
 //! `uniscribe_open` does not replace those fields.
 
 use super::super::{
-    GdiPitch, GdiTextMetric, PlatformFontMatch, gdi_italic_from_slant, gdi_pitch_from_spacing,
-    gdi_weight_from_gnu_numeric,
+    GdiFinalizationDecision, GdiLfHeight, GdiMetricDecision, GdiPitch, GdiPixelSize,
+    GdiRefusalReason, GdiTextMetric, HdcFaceProbe, LogfontOrigin, PlatformFontMatch,
+    PlatformFontMetadata, classify_gdi_finalization, classify_gdi_metric_read,
+    gdi_italic_from_slant, gdi_pitch_from_spacing, gdi_weight_from_gnu_numeric,
 };
 use dwrote::{Font, FontFace};
 use neovm_core::face::FontWeight;
@@ -124,62 +126,259 @@ pub(super) fn gdi_family_name(font: &Font) -> Option<String> {
     logfont_from_directwrite_font(font).and_then(|logfont| face_name_from_logfont(&logfont))
 }
 
+/// GDI font-file authority resolved during `DirectWriteBackend::finalize_match`.
+pub(super) enum GdiFaceAuthority {
+    /// GDI selected the exact same font file and face index as DirectWrite.
+    ExactFile,
+    /// GDI selected a different font file/index for the requested face (proven
+    /// against `lfFaceName` or a DirectWrite localized Win32 family alias).
+    /// Finalization must rebind `PlatformFontMatch` to `face` so GDI metrics,
+    /// DirectWrite advances, and swash outlines all come from one file.
+    RebindToFace {
+        face: FontFace,
+        realized_face_name: String,
+    },
+    /// `CreateFontFaceFromHdc` was unavailable, while `GetTextFaceW` matched an
+    /// accepted face name.
+    HdcUnavailable { realized_face_name: String },
+    /// GDI substituted a different face; keep the DirectWrite candidate and
+    /// refuse GDI metrics.
+    Refused {
+        reason: GdiRefusalReason,
+        realized: Option<String>,
+    },
+}
+
+fn collect_accepted_face_names(logfont: &LOGFONTW, localized_aliases: Vec<String>) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut push_unique = |candidate: String| {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() || trimmed.starts_with('@') {
+            return;
+        }
+        if !names
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
+            names.push(trimmed.to_owned());
+        }
+    };
+    if let Some(requested) = face_name_from_logfont(logfont) {
+        push_unique(requested);
+    }
+    for alias in localized_aliases {
+        push_unique(alias);
+    }
+    names
+}
+
+/// Probe which font file GDI actually selects for `font` when finalized.
+///
+/// GNU `w32font_open_internal` (`src/w32font.c:1062-1098`) measures and draws
+/// with the GDI `HFONT` selected by `CreateFontIndirect`. When DirectWrite
+/// enumerates one copy of a font (e.g., `WindowsApps\Microsoft.WindowsTerminal`
+/// for `Cascadia Mono`, or an HKCU user copy) while GDI selects another copy
+/// (`C:\Windows\Fonts\CascadiaMono.ttf` or an `AddFontResourceExW` copy) of the
+/// same face, this returns `RebindToFace` so the finalized `PlatformFontMatch`
+/// points at GDI's file instead of mixing metrics from file B with outlines
+/// from file A.
+pub(super) fn resolve_gdi_authority(
+    font: &Font,
+    metadata: &PlatformFontMetadata,
+) -> GdiFaceAuthority {
+    let probe_size = GdiPixelSize::from_pixel_size(13.0);
+    let original = font.create_font_face();
+    let (mut logfont, origin) = match logfont_from_directwrite_font(font) {
+        Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
+        None => match logfont_for_metadata(metadata, GdiLfHeight::CharacterEm(probe_size)) {
+            Some(logfont) => (logfont, LogfontOrigin::MatchMetadataFallback),
+            None => {
+                return GdiFaceAuthority::Refused {
+                    reason: GdiRefusalReason::UnverifiedFallbackLogfont,
+                    realized: None,
+                };
+            }
+        },
+    };
+    logfont.lfHeight = probe_size.negated_lf_height();
+    let Some(dc) = ScreenDc::primary() else {
+        return GdiFaceAuthority::Refused {
+            reason: GdiRefusalReason::UnverifiedFallbackLogfont,
+            realized: None,
+        };
+    };
+    let Some(created) = CreatedFont::from_logfont(&logfont) else {
+        return GdiFaceAuthority::Refused {
+            reason: GdiRefusalReason::UnverifiedFallbackLogfont,
+            realized: None,
+        };
+    };
+    let Some(_selected_guard) = SelectedFont::select(dc.get(), &created) else {
+        return GdiFaceAuthority::Refused {
+            reason: GdiRefusalReason::UnverifiedFallbackLogfont,
+            realized: None,
+        };
+    };
+    let accepted =
+        collect_accepted_face_names(&logfont, super::localized_gdi_aliases_for_font(font));
+    let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+    let realized = text_face(dc.get());
+    let selected = font_face_from_dc(dc.get());
+    let hdc_probe = match &selected {
+        Some(face) if same_font_face(&original, face) => HdcFaceProbe::SameFile,
+        Some(_) => HdcFaceProbe::DifferentFile,
+        None => HdcFaceProbe::Unavailable,
+    };
+    match (
+        classify_gdi_finalization(origin, hdc_probe, &accepted_refs, realized),
+        selected,
+    ) {
+        (GdiFinalizationDecision::KeepExactFile, _) => GdiFaceAuthority::ExactFile,
+        (GdiFinalizationDecision::RebindToGdiFile { realized }, Some(face)) => {
+            GdiFaceAuthority::RebindToFace {
+                face,
+                realized_face_name: realized,
+            }
+        }
+        (GdiFinalizationDecision::RebindToGdiFile { realized }, None) => {
+            GdiFaceAuthority::HdcUnavailable {
+                realized_face_name: realized,
+            }
+        }
+        (GdiFinalizationDecision::KeepWhenHdcUnavailable { realized }, _) => {
+            GdiFaceAuthority::HdcUnavailable {
+                realized_face_name: realized,
+            }
+        }
+        (GdiFinalizationDecision::Refuse { reason, realized }, _) => {
+            GdiFaceAuthority::Refused { reason, realized }
+        }
+    }
+}
+
 /// Open `matched` the way `w32font_open_internal` does and return the raw
 /// TEXTMETRIC fields.
 ///
-/// Identity is the font file and face index of the selected `IDWriteFont`,
-/// not an ASCII compare of `GetTextFaceW` with the DirectWrite locale name.
-/// `None` when that face cannot be selected or GDI substitutes a different
-/// file.
+/// Accepts `TEXTMETRIC` only when `CreateFontFaceFromHdc` proves the exact same
+/// font file and face index as `matched.identity`, or when
+/// `CreateFontFaceFromHdc` is unavailable and `GetTextFaceW` matches an
+/// accepted face name. A different font file is always refused here so a
+/// realized font never pairs GDI metrics from file B with glyph advances or
+/// outlines from file A; different-file GDI authority is rebound once in
+/// `DirectWriteBackend::finalize_match`.
 pub(crate) fn read_gdi_text_metric(
     matched: &PlatformFontMatch,
     pixel_size: f32,
 ) -> Option<GdiTextMetric> {
-    let pixel_size = if pixel_size.is_finite() && pixel_size > 0.0 {
-        pixel_size.round().max(1.0) as i32
-    } else {
-        1
-    };
-    let font = super::find_font(matched.family(), &matched.identity)?;
-    let original = font.create_font_face();
-    let (mut logfont, from_directwrite) = match logfont_from_directwrite_font(&font) {
-        Some(logfont) => (logfont, true),
-        None => (logfont_for_match(matched, pixel_size)?, false),
-    };
+    read_gdi_text_metric_at_size(
+        matched,
+        GdiLfHeight::CharacterEm(GdiPixelSize::from_pixel_size(pixel_size)),
+    )
+}
+
+/// The character em GDI realizes for `matched` when GNU hands w32font a
+/// pixel size of zero or less: `lfHeight = -size` lets the font mapper pick
+/// the default height for 0 and reads a negative size as a cell height
+/// (`src/w32font.c:1072-1075`).
+pub(crate) fn gdi_driver_chosen_em(
+    matched: &PlatformFontMatch,
+    requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
+) -> Option<std::num::NonZeroU32> {
+    read_gdi_text_metric_at_size(matched, GdiLfHeight::for_driver_chosen(requested))?.character_em()
+}
+
+fn read_gdi_text_metric_at_size(
+    matched: &PlatformFontMatch,
+    gdi_size: GdiLfHeight,
+) -> Option<GdiTextMetric> {
+    let (original, mut logfont, origin, localized_aliases) =
+        if let Some(font) = super::find_font(matched.family(), &matched.identity) {
+            let original = font.create_font_face();
+            let (logfont, origin) = match logfont_from_directwrite_font(&font) {
+                Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
+                None => (
+                    logfont_for_metadata(&matched.metadata, gdi_size)?,
+                    LogfontOrigin::MatchMetadataFallback,
+                ),
+            };
+            (
+                original,
+                logfont,
+                origin,
+                super::localized_gdi_aliases_for_font(&font),
+            )
+        } else {
+            let original = super::open_font_face_from_identity(&matched.identity)?;
+            let logfont = logfont_for_metadata(&matched.metadata, gdi_size)?;
+            (
+                original,
+                logfont,
+                LogfontOrigin::MatchMetadataFallback,
+                super::localized_gdi_aliases_for_family_name(matched.family()),
+            )
+        };
     // GNU sizes the LOGFONT from the entity. Conversion fills the face name
-    // and style; the em is the requested pixel size.
-    logfont.lfHeight = -pixel_size;
+    // and style; the height is `-size` (`src/w32font.c:1075`).
+    logfont.lfHeight = gdi_size.lf_height();
     let dc = ScreenDc::primary()?;
     let created = CreatedFont::from_logfont(&logfont)?;
-    let _selected = SelectedFont::select(dc.get(), &created)?;
-    match font_face_from_dc(dc.get()) {
-        Some(selected) if same_font_face(&original, &selected) => text_metric(dc.get()),
-        Some(_) => {
+    let _selected_guard = SelectedFont::select(dc.get(), &created)?;
+    let accepted = collect_accepted_face_names(&logfont, localized_aliases);
+    let accepted_refs: Vec<&str> = accepted.iter().map(String::as_str).collect();
+    let realized = text_face(dc.get());
+    let selected = font_face_from_dc(dc.get());
+    let hdc_probe = match &selected {
+        Some(face) if same_font_face(&original, face) => HdcFaceProbe::SameFile,
+        Some(_) => HdcFaceProbe::DifferentFile,
+        None => HdcFaceProbe::Unavailable,
+    };
+    match classify_gdi_metric_read(origin, hdc_probe, &accepted_refs, realized) {
+        GdiMetricDecision::AcceptExactFile => text_metric(dc.get()),
+        GdiMetricDecision::AcceptWhenHdcUnavailable { realized } => {
+            tracing::debug!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                realized = %realized,
+                "CreateFontFaceFromHdc was unavailable; using TEXTMETRIC because GetTextFaceW matched an accepted face name"
+            );
+            text_metric(dc.get())
+        }
+        GdiMetricDecision::RefuseDifferentFile { realized } => {
             tracing::warn!(
                 target: "font_boundary",
                 family = %matched.metadata.family,
-                realized = text_face(dc.get()).unwrap_or_default(),
+                realized = realized.as_deref().unwrap_or(""),
                 "GDI selected a different font file; refusing its TEXTMETRIC"
             );
             None
         }
-        None if from_directwrite => {
-            // CreateFontFaceFromHdc failed. Accepting the TEXTMETRIC here
-            // would publish GDI metrics with no file or face proof. Fail closed.
-            tracing::warn!(
-                target: "font_boundary",
-                family = %matched.metadata.family,
-                "CreateFontFaceFromHdc failed; refusing the DirectWrite LOGFONT's TEXTMETRIC"
-            );
-            None
-        }
-        None => {
-            tracing::warn!(
-                target: "font_boundary",
-                family = %matched.metadata.family,
-                realized = text_face(dc.get()).unwrap_or_default(),
-                "GDI face could not be matched to the selected DirectWrite font"
-            );
+        GdiMetricDecision::Refuse { reason, realized } => {
+            match reason {
+                GdiRefusalReason::DifferentFile => {
+                    tracing::warn!(
+                        target: "font_boundary",
+                        family = %matched.metadata.family,
+                        realized = realized.as_deref().unwrap_or(""),
+                        "GDI selected a different font file; refusing its TEXTMETRIC"
+                    );
+                }
+                GdiRefusalReason::HdcFaceUnavailableOnDirectWriteLogfont => {
+                    tracing::warn!(
+                        target: "font_boundary",
+                        family = %matched.metadata.family,
+                        realized = realized.as_deref().unwrap_or(""),
+                        "CreateFontFaceFromHdc failed and GetTextFaceW did not match an accepted face name; refusing TEXTMETRIC"
+                    );
+                }
+                GdiRefusalReason::UnverifiedFallbackLogfont => {
+                    tracing::warn!(
+                        target: "font_boundary",
+                        family = %matched.metadata.family,
+                        realized = realized.as_deref().unwrap_or(""),
+                        "GDI face could not be matched to the selected DirectWrite font"
+                    );
+                }
+            }
             None
         }
     }
@@ -190,12 +389,11 @@ pub(crate) fn gdi_cell_metrics(
     matched: &PlatformFontMatch,
     pixel_size: f32,
 ) -> Option<crate::font::probe::FontPxMetrics> {
-    let opened = if pixel_size.is_finite() && pixel_size > 0.0 {
-        pixel_size.round().max(1.0) as u32
-    } else {
-        1
-    };
-    Some(read_gdi_text_metric(matched, pixel_size)?.cell(opened))
+    let gdi_size = GdiPixelSize::from_pixel_size(pixel_size);
+    Some(
+        read_gdi_text_metric_at_size(matched, GdiLfHeight::CharacterEm(gdi_size))?
+            .cell(gdi_size.as_u32()),
+    )
 }
 
 /// Primary-monitor logical pixels per inch. Tests use this to require the
@@ -209,24 +407,26 @@ pub(crate) fn screen_log_pixels_y() -> i32 {
     unsafe { winapi::um::wingdi::GetDeviceCaps(dc.get(), winapi::um::wingdi::LOGPIXELSY) }
 }
 
-fn logfont_for_match(matched: &PlatformFontMatch, pixel_size: i32) -> Option<LOGFONTW> {
-    let family = matched.metadata.family.trim();
+fn logfont_for_metadata(
+    metadata: &PlatformFontMetadata,
+    gdi_size: GdiLfHeight,
+) -> Option<LOGFONTW> {
+    let family = metadata.family.trim();
     if family.is_empty() {
         return None;
     }
     // SAFETY: LOGFONTW is a plain C struct. Every field is written below
     // before the value is passed to GDI, and zero fills the face-name tail.
     let mut logfont: LOGFONTW = unsafe { std::mem::zeroed() };
-    // Negative height is the character em, matching `logfont.lfHeight = -size`.
-    logfont.lfHeight = -pixel_size;
-    let css_weight = matched.metadata.weight.unwrap_or(400);
+    // `logfont.lfHeight = -size`: negative is the character em.
+    logfont.lfHeight = gdi_size.lf_height();
+    let css_weight = metadata.weight.unwrap_or(400);
     logfont.lfWeight =
         gdi_weight_from_gnu_numeric(FontWeight::from_css_weight(css_weight).gnu_numeric());
-    logfont.lfItalic = u8::from(gdi_italic_from_slant(matched.metadata.slant));
+    logfont.lfItalic = u8::from(gdi_italic_from_slant(metadata.slant));
     logfont.lfCharSet = DEFAULT_CHARSET as BYTE;
-    let raster = matched.metadata.size.is_fixed()
-        || matched
-            .metadata
+    let raster = metadata.size.is_fixed()
+        || metadata
             .foundry
             .as_deref()
             .is_some_and(|foundry| foundry.eq_ignore_ascii_case("raster"));
@@ -237,7 +437,7 @@ fn logfont_for_match(matched: &PlatformFontMatch, pixel_size: i32) -> Option<LOG
     };
     logfont.lfClipPrecision = CLIP_DEFAULT_PRECIS as BYTE;
     logfont.lfQuality = DEFAULT_QUALITY as BYTE;
-    let pitch = match gdi_pitch_from_spacing(matched.metadata.spacing) {
+    let pitch = match gdi_pitch_from_spacing(metadata.spacing) {
         GdiPitch::Default => DEFAULT_PITCH,
         GdiPitch::Variable => VARIABLE_PITCH,
         GdiPitch::Fixed => FIXED_PITCH,
@@ -487,6 +687,7 @@ fn from_text_metric(metric: &TEXTMETRICW) -> GdiTextMetric {
         ascent: metric.tmAscent,
         descent: metric.tmDescent,
         external_leading: metric.tmExternalLeading,
+        internal_leading: metric.tmInternalLeading,
         ave_char_width: metric.tmAveCharWidth,
         max_char_width: metric.tmMaxCharWidth,
     }

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GH #914 RC1 GNU 31.1 oracle tests for `force_start` point-clamp
 //! (`src/xdisp.c:20862-20904`):
 //!

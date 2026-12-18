@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live allocation oracle for real C-n + TUI redisplay.
 //!
@@ -7,6 +8,7 @@
 //! fixed Neo candidate allocated 0 (pass). All key and paint witnesses passed.
 //! The documenting fixup commit records the exact commands and GNU path; these
 //! results describe those frozen products, not every subsequent source build.
+
 use crate::support::{
     assert_pair_exact_display, boot_pair, eval_expression, read_both, send_both_raw,
     write_home_file,

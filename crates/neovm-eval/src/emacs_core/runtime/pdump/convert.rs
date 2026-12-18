@@ -719,7 +719,13 @@ impl<'a> LoadDecoder<'a> {
             LoadedObjectSpan::Cons(_) | LoadedObjectSpan::Float(_) => false,
             #[cfg(not(debug_assertions))]
             LoadedObjectSpan::String { data: Some(_), .. } => false,
-            _ => true,
+            #[cfg(debug_assertions)]
+            LoadedObjectSpan::String { data: Some(_), .. } => true,
+            LoadedObjectSpan::String { data: None, .. }
+            | LoadedObjectSpan::None
+            | LoadedObjectSpan::Vectorlike { .. }
+            | LoadedObjectSpan::Unmapped
+            | LoadedObjectSpan::SlotsOnly(_) => true,
         }
     }
 
@@ -756,7 +762,21 @@ impl<'a> LoadDecoder<'a> {
                 text_props.is_empty() && self.state.spans.string(index).is_some()
             }
             DumpHeapObject::Float(_) => true,
-            _ => false,
+            DumpHeapObject::Cons { .. }
+            | DumpHeapObject::CharTable { .. }
+            | DumpHeapObject::SubCharTable { .. }
+            | DumpHeapObject::HashTable(_)
+            | DumpHeapObject::Obarray { .. }
+            | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::ByteCode(_)
+            | DumpHeapObject::Marker(_)
+            | DumpHeapObject::Overlay(_)
+            | DumpHeapObject::Buffer(_)
+            | DumpHeapObject::Window(_)
+            | DumpHeapObject::Frame(_)
+            | DumpHeapObject::Timer(_)
+            | DumpHeapObject::Subr { .. }
+            | DumpHeapObject::Free => false,
         }
     }
 
@@ -1280,7 +1300,32 @@ impl<'a> LoadDecoder<'a> {
                     "mapped marker/overlay is missing ObjectExtra descriptor".into(),
                 ));
             }
-            other => {
+            other @ (VecLikeType::Bignum
+            | VecLikeType::Finalizer
+            | VecLikeType::SymbolWithPos
+            | VecLikeType::UserPtr
+            | VecLikeType::Process
+            | VecLikeType::Frame
+            | VecLikeType::Window
+            | VecLikeType::BoolVector
+            | VecLikeType::Buffer
+            | VecLikeType::HashTable
+            | VecLikeType::Obarray
+            | VecLikeType::Terminal
+            | VecLikeType::WindowConfiguration
+            | VecLikeType::Subr
+            | VecLikeType::Xwidget
+            | VecLikeType::XwidgetView
+            | VecLikeType::Thread
+            | VecLikeType::Mutex
+            | VecLikeType::CondVar
+            | VecLikeType::ModuleFunction
+            | VecLikeType::TsNode
+            | VecLikeType::Sqlite
+            | VecLikeType::Font
+            | VecLikeType::Timer
+            | VecLikeType::SurfaceHandle
+            | VecLikeType::VideoHandle) => {
                 return Err(DumpError::ImageFormatError(format!(
                     "unexpected self-contained mapped vectorlike type {other:?}"
                 )));
@@ -1659,7 +1704,42 @@ impl<'a> LoadDecoder<'a> {
                 }
                 true
             }
-            _ => false,
+            Some(
+                VecLikeType::Vector
+                | VecLikeType::Bignum
+                | VecLikeType::Marker
+                | VecLikeType::Overlay
+                | VecLikeType::Finalizer
+                | VecLikeType::SymbolWithPos
+                | VecLikeType::UserPtr
+                | VecLikeType::Process
+                | VecLikeType::Frame
+                | VecLikeType::Window
+                | VecLikeType::BoolVector
+                | VecLikeType::Buffer
+                | VecLikeType::HashTable
+                | VecLikeType::Obarray
+                | VecLikeType::Terminal
+                | VecLikeType::WindowConfiguration
+                | VecLikeType::Subr
+                | VecLikeType::Xwidget
+                | VecLikeType::XwidgetView
+                | VecLikeType::Thread
+                | VecLikeType::Mutex
+                | VecLikeType::CondVar
+                | VecLikeType::ModuleFunction
+                | VecLikeType::TsNode
+                | VecLikeType::Sqlite
+                | VecLikeType::CharTable
+                | VecLikeType::SubCharTable
+                | VecLikeType::Record
+                | VecLikeType::Font
+                | VecLikeType::ByteCode
+                | VecLikeType::Timer
+                | VecLikeType::SurfaceHandle
+                | VecLikeType::VideoHandle,
+            )
+            | None => false,
         }
     }
 
@@ -1803,7 +1883,21 @@ impl<'a> LoadDecoder<'a> {
             DumpHeapObject::Float(_) => {
                 return Ok(true);
             }
-            _ => {}
+            DumpHeapObject::Str { .. }
+            | DumpHeapObject::CharTable { .. }
+            | DumpHeapObject::SubCharTable { .. }
+            | DumpHeapObject::HashTable(_)
+            | DumpHeapObject::Obarray { .. }
+            | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::ByteCode(_)
+            | DumpHeapObject::Marker(_)
+            | DumpHeapObject::Overlay(_)
+            | DumpHeapObject::Buffer(_)
+            | DumpHeapObject::Window(_)
+            | DumpHeapObject::Frame(_)
+            | DumpHeapObject::Timer(_)
+            | DumpHeapObject::Subr { .. }
+            | DumpHeapObject::Free => {}
         }
 
         Ok(false)
@@ -1849,7 +1943,9 @@ impl<'a> LoadDecoder<'a> {
                     return Ok(value);
                 }
             }
-            _ => {}
+            crate::emacs_core::pdump::object_starts::LoadedObjectSpan::None
+            | crate::emacs_core::pdump::object_starts::LoadedObjectSpan::Unmapped
+            | crate::emacs_core::pdump::object_starts::LoadedObjectSpan::SlotsOnly(_) => {}
         }
         let object = self.state.objects.get(id.index as usize).ok_or_else(|| {
             DumpError::ImageFormatError(format!(
@@ -2920,7 +3016,21 @@ fn restored_file_object_descriptor_is_discardable(object: &DumpHeapObject) -> bo
                     DumpByteData::Mapped(_) | DumpByteData::StaticRoData { .. }
                 )
         }
-        _ => false,
+        DumpHeapObject::Cons { .. }
+        | DumpHeapObject::CharTable { .. }
+        | DumpHeapObject::SubCharTable { .. }
+        | DumpHeapObject::HashTable(_)
+        | DumpHeapObject::Obarray { .. }
+        | DumpHeapObject::BoolVector { .. }
+        | DumpHeapObject::Float(_)
+        | DumpHeapObject::ByteCode(_)
+        | DumpHeapObject::Marker(_)
+        | DumpHeapObject::Overlay(_)
+        | DumpHeapObject::Buffer(_)
+        | DumpHeapObject::Window(_)
+        | DumpHeapObject::Frame(_)
+        | DumpHeapObject::Timer(_)
+        | DumpHeapObject::Subr { .. } => false,
     }
 }
 
@@ -3376,15 +3486,11 @@ pub(crate) fn dump_hash_key(encoder: &mut DumpEncoder, k: &HashKey) -> DumpHashK
             // depth cap.
             let mut cars = Vec::new();
             let mut node = k;
-            let tail = loop {
-                match node {
-                    HashKey::EqualCons(car, cdr) => {
-                        cars.push(dump_hash_key(encoder, car));
-                        node = cdr.as_ref();
-                    }
-                    other => break dump_hash_key(encoder, other),
-                }
-            };
+            while let HashKey::EqualCons(car, cdr) = node {
+                cars.push(dump_hash_key(encoder, car));
+                node = cdr.as_ref();
+            }
+            let tail = dump_hash_key(encoder, node);
             let mut dumped = tail;
             while let Some(car) = cars.pop() {
                 dumped = DumpHashKey::EqualCons(Box::new(car), Box::new(dumped));
@@ -3703,7 +3809,28 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
                 max_args: subr.metadata().max_args(),
             }
         }
-        _ => DumpHeapObject::Free,
+        // Non-heap immediates and inline/non-portable variants never have a
+        // dedicated heap-table object in the dump image.
+        ValueKind::Nil
+        | ValueKind::T
+        | ValueKind::Fixnum(_)
+        | ValueKind::Symbol(_)
+        | ValueKind::Subr(_)
+        | ValueKind::Unbound
+        | ValueKind::Unknown
+        | ValueKind::Veclike(
+            VecLikeType::Bignum
+            | VecLikeType::SymbolWithPos
+            | VecLikeType::UserPtr
+            | VecLikeType::Process
+            | VecLikeType::Terminal
+            | VecLikeType::Thread
+            | VecLikeType::Mutex
+            | VecLikeType::CondVar
+            | VecLikeType::ModuleFunction
+            | VecLikeType::Sqlite
+            | VecLikeType::Font,
+        ) => DumpHeapObject::Free,
     }
 }
 
@@ -3960,18 +4087,35 @@ fn dump_projected_val(
 }
 
 fn dynamic_default_for_dump(eval: &Context, sym_id: SymId) -> Option<Option<Value>> {
+    use crate::emacs_core::eval::SpecBinding;
     eval.specpdl.iter().find_map(|binding| match binding {
-        crate::emacs_core::eval::SpecBinding::Let {
+        SpecBinding::Let {
             sym_id: binding_sym,
             old_value,
             ..
         }
-        | crate::emacs_core::eval::SpecBinding::LetDefault {
+        | SpecBinding::LetDefault {
             sym_id: binding_sym,
             old_value,
             ..
         } if *binding_sym == sym_id => Some(old_value.get()),
-        _ => None,
+        SpecBinding::Let { .. }
+        | SpecBinding::LetLocal { .. }
+        | SpecBinding::LetDefault { .. }
+        | SpecBinding::LexicalEnv { .. }
+        | SpecBinding::GcRoot { .. }
+        | SpecBinding::Backtrace { .. }
+        | SpecBinding::Backtrace1 { .. }
+        | SpecBinding::Backtrace2 { .. }
+        | SpecBinding::BacktraceNative { .. }
+        | SpecBinding::UnwindProtect { .. }
+        | SpecBinding::SaveExcursion { .. }
+        | SpecBinding::SaveCurrentBuffer { .. }
+        | SpecBinding::SaveRestriction { .. }
+        | SpecBinding::LoadsInProgress { .. }
+        | SpecBinding::RequireStack { .. }
+        | SpecBinding::NativeUnwind { .. }
+        | SpecBinding::Nop => None,
     })
 }
 
@@ -5576,15 +5720,11 @@ pub(crate) fn load_hash_key(decoder: &mut LoadDecoder, k: &DumpHashKey) -> HashK
         DumpHashKey::EqualCons(_, _) => {
             let mut cars = Vec::new();
             let mut node = k;
-            let tail = loop {
-                match node {
-                    DumpHashKey::EqualCons(car, cdr) => {
-                        cars.push(load_hash_key(decoder, car));
-                        node = cdr.as_ref();
-                    }
-                    other => break load_hash_key(decoder, other),
-                }
-            };
+            while let DumpHashKey::EqualCons(car, cdr) = node {
+                cars.push(load_hash_key(decoder, car));
+                node = cdr.as_ref();
+            }
+            let tail = load_hash_key(decoder, node);
             let mut loaded = tail;
             while let Some(car) = cars.pop() {
                 loaded = HashKey::EqualCons(Box::new(car), Box::new(loaded));
@@ -5747,12 +5887,11 @@ fn load_equal_cons_owned(
     let mut node = std::mem::replace(cdr, DumpHashKey::Nil);
     let tail = loop {
         // End the borrow of `node` before assigning the next cdr into it.
-        let rest = match &mut node {
-            DumpHashKey::EqualCons(next_car, next_cdr) => {
-                cars.push(load_hash_key_owned_in_place(decoder, next_car.as_mut()));
-                Some(std::mem::replace(next_cdr.as_mut(), DumpHashKey::Nil))
-            }
-            _ => None,
+        let rest = if let DumpHashKey::EqualCons(next_car, next_cdr) = &mut node {
+            cars.push(load_hash_key_owned_in_place(decoder, next_car.as_mut()));
+            Some(std::mem::replace(next_cdr.as_mut(), DumpHashKey::Nil))
+        } else {
+            None
         };
         match rest {
             Some(rest) => node = rest,
@@ -6591,8 +6730,11 @@ fn load_buffer(
     // v61: resolve state markers (pt/begv/zv) by dump-local id. The chain
     // walk above registered every state marker and indexed any scratch
     // allocation, so `markers_by_id` is the single resolution point.
-    let state_markers = match (db.state_pt_marker, db.state_begv_marker, db.state_zv_marker) {
-        (Some(pt_marker), Some(begv_marker), Some(zv_marker)) => {
+    let state_markers = db
+        .state_pt_marker
+        .zip(db.state_begv_marker)
+        .zip(db.state_zv_marker)
+        .map(|((pt_marker, begv_marker), zv_marker)| {
             let resolve = |mid: u64| -> MarkerRef {
                 let ptr = decoder
                     .state
@@ -6606,14 +6748,12 @@ fn load_buffer(
                 // SAFETY: the dump decoder's marker table holds the loaded object.
                 unsafe { MarkerRef::new(ptr) }
             };
-            Some(neovm_edit::buffer::buffer::BufferStateMarkers {
+            neovm_edit::buffer::buffer::BufferStateMarkers {
                 pt_marker: resolve(pt_marker),
                 begv_marker: resolve(begv_marker),
                 zv_marker: resolve(zv_marker),
-            })
-        }
-        _ => None,
-    };
+            }
+        });
 
     let name = if let Some(ref name) = db.name_lisp {
         Value::heap_string(load_lisp_string(name))
@@ -7167,7 +7307,29 @@ fn check_coding_value_domains(
                 ));
             }
         }
-        _ => {}
+        DumpValue::Nil
+        | DumpValue::True
+        | DumpValue::Int(_)
+        | DumpValue::Float(_)
+        | DumpValue::Str(_)
+        | DumpValue::Cons(_)
+        | DumpValue::Vector(_)
+        | DumpValue::CharTable(_)
+        | DumpValue::SubCharTable(_)
+        | DumpValue::BoolVector(_)
+        | DumpValue::Record(_)
+        | DumpValue::HashTable(_)
+        | DumpValue::Obarray(_)
+        | DumpValue::Lambda(_)
+        | DumpValue::Macro(_)
+        | DumpValue::ByteCode(_)
+        | DumpValue::Marker(_)
+        | DumpValue::Overlay(_)
+        | DumpValue::Buffer(_)
+        | DumpValue::Window(_)
+        | DumpValue::Frame(_)
+        | DumpValue::Timer(_)
+        | DumpValue::Unbound => {}
     }
     Ok(())
 }

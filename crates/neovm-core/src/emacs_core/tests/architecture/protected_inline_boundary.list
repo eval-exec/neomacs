@@ -494,7 +494,8 @@ never	emacs_core/runtime/eval/native_stack.rs	grow_tracking_jit_limit	MapCallee:
 always	emacs_core/lisp/native/builtins/higher_order.rs	apply1	MapCallee::call,inline
 always	emacs_core/runtime/eval/native_stack.rs	maybe_grow_tracking_jit_limit	MapCallee::call,inline
 exempt	emacs_core/runtime/eval/apply.rs	Context::apply1_resolved_subr	MapCallee::call,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
-exempt	emacs_core/runtime/eval/command_loop.rs	Context::maybe_quit_before_gc	MapCallee::call,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
+exempt	emacs_core/runtime/eval/command_loop.rs	Context::maybe_quit_before_gc	MapCallee::call,inline	# quit poll hot body is the flag test plus a cold call; retain #[inline(always)]; still outside the pinned always-subset until the lead's protected fat-build comparison
+exempt	emacs_core/runtime/eval/command_loop.rs	Context::maybe_quit_before_gc_slow	MapCallee::call	# intentional quit-dispatch slow path; retain #[cold] and #[inline(never)]; the hot path stays the flag test; the new boundary awaits the lead's protected fat-build comparison
 exempt	emacs_core/runtime/eval/mod.rs	Context::maybe_grow_eval_stack	MapCallee::call	# inlined at the protected site, called out of line by 2 other functions: always would re-tune them
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapc_2	root
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapcar_2	root

@@ -895,3 +895,131 @@ fn zero_chrome_and_single_row_windows_take_gnu_no_redisplay_skip() {
         "w2 must be acked at commit"
     );
 }
+
+/// `#982 r4` follow-up 1: GNU `needs_no_redisplay` skip requires an accepted
+/// `SizedChromeMetrics` entry equal to the retained snapshot chrome
+/// (`incremental_layout.rs:1560-1572`, `engine.rs:4545`). Prove the skip still
+/// fires across consecutive idle frames and rejects a mismatched chrome entry.
+#[test]
+fn idle_frame_takes_gnu_no_redisplay_skip_with_accepted_chrome() {
+    let (mut eval, frame_id, w1, w2, _b1, _b2) = split_two_window_eval();
+    let w1_disp = DisplayWindowId::new(w1.0 as i64);
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Attach a `display (when ...)` property to both buffers so
+    // `window_has_display_when_sites` is true, forcing `cursor_only_is_lisp_free`
+    // to false so an idle frame MUST route through `GnuNoRedisplaySkip` (and its
+    // accepted-chrome gate at `engine.rs:4545` / `incremental_layout.rs:1560-1572`).
+    eval.eval_str(
+        r#"(progn
+             (defvar f4u-wh1 0)
+             (defvar f4u-wh2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (put-text-property 1 4 'display
+                                  '(when (progn (setq f4u-wh1 (1+ f4u-wh1)) nil) . "X")))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (put-text-property 1 4 'display
+                                  '(when (progn (setq f4u-wh2 (1+ f4u-wh2)) nil) . "X"))))"#,
+    )
+    .expect("attach display-when sites");
+
+    // Initial full paint populates retained matrices and accepted chrome for
+    // both windows.
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    let ml1_after_initial = counter(&mut eval, "f4u-ml1");
+    let ml2_after_initial = counter(&mut eval, "f4u-ml2");
+    let wh1_after_initial = counter(&mut eval, "f4u-wh1");
+    let wh2_after_initial = counter(&mut eval, "f4u-wh2");
+    assert!(
+        ml1_after_initial >= 1,
+        "initial paint evaluated w1 mode-line"
+    );
+    assert!(
+        ml2_after_initial >= 1,
+        "initial paint evaluated w2 mode-line"
+    );
+    assert!(
+        wh1_after_initial >= 1,
+        "initial paint evaluated w1 display-when"
+    );
+    assert!(
+        wh2_after_initial >= 1,
+        "initial paint evaluated w2 display-when"
+    );
+    {
+        let eng = engine.borrow();
+        let w1_chrome = eng
+            .retained_window_chrome_metrics
+            .get(&w1_disp)
+            .expect("initial paint must publish accepted chrome for w1");
+        let w2_chrome = eng
+            .retained_window_chrome_metrics
+            .get(&w2_disp)
+            .expect("initial paint must publish accepted chrome for w2");
+        let w1_prev = eng
+            .retained_window_matrices
+            .get(&w1_disp)
+            .expect("retained matrix for w1");
+        let w2_prev = eng
+            .retained_window_matrices
+            .get(&w2_disp)
+            .expect("retained matrix for w2");
+        assert_eq!(
+            w1_chrome.metrics(),
+            crate::window_layout::WindowChromeMetrics::from_snapshot(&w1_prev.display_snapshot),
+            "accepted chrome for w1 must match snapshot chrome"
+        );
+        assert_eq!(
+            w2_chrome.metrics(),
+            crate::window_layout::WindowChromeMetrics::from_snapshot(&w2_prev.display_snapshot),
+            "accepted chrome for w2 must match snapshot chrome"
+        );
+        let mut mismatched = w1_chrome.metrics();
+        mismatched.header_line_height += 16.0;
+        assert!(
+            w1_prev
+                .gnu_no_redisplay_skip(crate::window_layout::SizedChromeMetrics::for_test(
+                    mismatched
+                ))
+                .is_none(),
+            "gnu_no_redisplay_skip must reject accepted chrome disagreeing with snapshot chrome"
+        );
+    }
+
+    // Two consecutive non-forced redisplay passes driven by a cursor move in
+    // selected `w1` while `w2` stays completely idle: GNU `just_this_one_p`
+    // (`src/xdisp.c:17578-17580`) visits `w1`, while idle `w2` must take
+    // `GnuNoRedisplaySkip` (through the accepted `SizedChromeMetrics` gate at
+    // `incremental_layout.rs:1560-1572` and `engine.rs:4545`) without
+    // re-evaluating its `(:eval ...)` mode-line or `display (when ...)` Lisp,
+    // and retain its accepted chrome across each skip.
+    for (pass, move_expr) in [(1, "(forward-char 1)"), (2, "(backward-char 1)")] {
+        eval.eval_str(move_expr)
+            .expect("move cursor in selected w1");
+        run_redisplay_pass(&mut eval, &engine, frame_id, false);
+        assert_eq!(
+            counter(&mut eval, "f4u-ml2"),
+            ml2_after_initial,
+            "idle pass {pass} must not re-evaluate w2 mode-line"
+        );
+        assert_eq!(
+            counter(&mut eval, "f4u-wh2"),
+            wh2_after_initial,
+            "idle pass {pass} must not re-evaluate w2 display-when"
+        );
+        let eng = engine.borrow();
+        assert!(
+            eng.gnu_skipped_window_ids.contains(&w2_disp),
+            "idle pass {pass}: untouched w2 must take GnuNoRedisplaySkip"
+        );
+        assert!(
+            eng.retained_window_chrome_metrics.get(&w2_disp).is_some(),
+            "idle pass {pass}: accepted chrome for w2 must persist across GnuNoRedisplaySkip"
+        );
+    }
+}

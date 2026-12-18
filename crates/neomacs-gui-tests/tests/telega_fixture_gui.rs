@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Account-free Telega frontend integration on a private display.
 //!
 //! These tests mount the real pinned Telega Lisp frontend (provisioned by

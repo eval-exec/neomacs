@@ -1,8 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Real minibuffer reader, canonical full display producer, and live GNU oracle.
 //! Each process owns its Lisp state; no shared fixture cache or env mutation.
 //! Height/start/point/scroll are compared to live GNU. Full tuples are retained;
 //! main's unsigned WindowEndRecord clamp is invariant in same-binary OFF/ON.
+
 use neomacs_tui_tests::{TuiLaunch, TuiProcessOutcome, TuiSession, TuiTerminalConfig};
 use std::path::PathBuf;
 use std::time::Duration;

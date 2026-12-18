@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! The fixture's `telega-server` process: a deterministic, offline mock that
 //! Telega launches through its real `telega-server-command` customization.
 //!
@@ -883,6 +887,10 @@ impl FixturePaths {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
     use crate::telega_fixture::protocol::print_expr;

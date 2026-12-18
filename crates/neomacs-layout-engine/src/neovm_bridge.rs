@@ -114,7 +114,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 #[cfg(test)]
 use crate::fixed_symbols::X_CURSOR_FORE_PIXEL;
 use crate::fixed_symbols::{
-    BAR as BAR_CURSOR_TYPE, CATEGORY as OVERLAY_CATEGORY_PROPERTY,
+    BAR as BAR_CURSOR_TYPE, CATEGORY as OVERLAY_CATEGORY_PROPERTY, CHARSET as CHARSET_PROPERTY,
     DEFAULT_FACE as DEFAULT_FACE_NAME, DISPLAY as DISPLAY_TEXT_PROPERTY,
     FACE as OVERLAY_FACE_PROPERTY, FRINGE_INDICATOR_ALIST, INVISIBLE as INVISIBLE_TEXT_PROPERTY,
     MODE_LINE_IN_NON_SELECTED_WINDOWS, NEOMACS_CURSOR_EFFECT, NOBREAK_CHAR_ASCII_DISPLAY,
@@ -749,6 +749,7 @@ fn layout_var_info(var: LayoutVar) -> &'static LayoutVarInfo {
                             | LayoutVar::DisplayLineNumbersWiden
                             | LayoutVar::DisplayLineNumbersWidth
                             | LayoutVar::FaceRemappingAlist
+                            | LayoutVar::FontEncodingCharsetAlist
                             | LayoutVar::GlyphlessCharDisplay
                             | LayoutVar::LargeHscrollThreshold
                             | LayoutVar::LinePrefix
@@ -2637,6 +2638,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
     if let Some(cache) = gui_distant_cache {
         face_resolver.attach_gui_distant_cache(std::sync::Arc::clone(cache));
     }
+    face_resolver.set_font_encoding_charset_alist_from_vars(vars);
 
     // Convert neovm-core Rect to display Rect (same fields, different types).
     let display_bounds = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -4994,6 +4996,11 @@ pub struct ResolvedFace {
     /// Canonical `:fontset` name, if explicitly specified (or inherited from a
     /// face with `:fontset`). `None` uses the default fontset.
     pub font_fontset: Option<neomacs_display_protocol::face::FaceString>,
+    /// Resolved GNU `charset` text/overlay/category property (after
+    /// `font-encoding-charset-alist` remapping, `src/fontset.c:984-1003`) for
+    /// this character run. `None` for ordinary text without a valid `charset`
+    /// property.
+    pub preferred_charset: Option<neovm_core::emacs_core::SymId>,
     /// Font weight (CSS 100-900).
     pub font_weight: u16,
     /// Full GNU font slant (normal, italic, oblique, reverse-italic, reverse-oblique).
@@ -5101,6 +5108,7 @@ impl Default for ResolvedFace {
             font_family: neomacs_display_protocol::face::empty_face_string(),
             font_foundry: None,
             font_fontset: None,
+            preferred_charset: None,
             font_weight: 400,
             font_slant: neovm_core::face::FontSlant::Normal,
             font_width: neovm_core::face::FontWidth::Normal,
@@ -5186,6 +5194,7 @@ impl PartialEq for ResolvedFace {
             && self.font_family == other.font_family
             && self.font_foundry == other.font_foundry
             && self.font_fontset == other.font_fontset
+            && self.preferred_charset == other.preferred_charset
             && self.font_weight == other.font_weight
             && self.font_slant == other.font_slant
             && self.font_width == other.font_width
@@ -5344,6 +5353,7 @@ impl ResolvedFace {
         )
         .with_foundry(self.font_foundry.as_deref())
         .with_fontset_name(self.font_fontset.as_deref())
+        .with_preferred_charset(self.preferred_charset)
         .with_slant(self.font_slant)
         .with_width(self.font_width);
         if self.face_id == 0 {
@@ -5615,6 +5625,7 @@ impl ResolvedFace {
             && self.color_state == other.color_state
             && self.underline_color == other.underline_color
             && self.terminal_underline_color == other.terminal_underline_color
+            && self.preferred_charset == other.preferred_charset
     }
 
     /// Typed view of this bridge-side face id. `ResolvedFace.face_id` stays a
@@ -6032,6 +6043,16 @@ pub struct FaceResolver {
     /// `src/xfaces.c:5064-5093`). Empty for standalone/unit resolvers or after
     /// `(clear-face-cache)` / `face_change`.
     committed_gui_distant_cache: std::sync::Arc<GuiDistantPaintCache>,
+    /// Frame-scoped GC-free snapshot of `font-encoding-charset-alist`
+    /// (`src/fontset.c:991-1003`) used for chrome/string display sources and
+    /// live buffers that have no buffer-local `LayoutVar::FontEncodingCharsetAlist`
+    /// override.
+    font_encoding_charset_alist: std::sync::Arc<
+        [(
+            neovm_core::emacs_core::SymId,
+            Option<neovm_core::emacs_core::SymId>,
+        )],
+    >,
 }
 
 /// Shared-source interning for face compositions, mirroring GNU's face cache
@@ -6631,6 +6652,38 @@ impl FaceResolver {
             frame_font_domain,
             near_same_color_threshold,
             committed_gui_distant_cache: std::sync::Arc::default(),
+            font_encoding_charset_alist: std::sync::Arc::from([]),
+        }
+    }
+
+    pub(crate) fn set_font_encoding_charset_alist_from_vars(&mut self, vars: VariableView<'_>) {
+        let pairs = vars
+            .value(LayoutVar::FontEncodingCharsetAlist.sym_id())
+            .map(neovm_core::emacs_core::fontset::parse_font_encoding_charset_alist)
+            .unwrap_or_default();
+        self.font_encoding_charset_alist = std::sync::Arc::from(pairs);
+    }
+
+    /// Resolve a `charset` text/overlay/category property value into a
+    /// preferred fontset repertory charset, using `buffer_alist` when present
+    /// (buffer-local or captured `LayoutBufferSnapshot` value) and falling
+    /// back to the resolver's frame-level `font-encoding-charset-alist`
+    /// snapshot (GNU `src/fontset.c:991-1003`).
+    pub(crate) fn resolve_preferred_charset_prop(
+        &self,
+        buffer_alist: Option<Value>,
+        prop: Value,
+    ) -> Option<neovm_core::emacs_core::SymId> {
+        match buffer_alist {
+            Some(alist) => {
+                neovm_core::emacs_core::fontset::preferred_charset_from_property_with_alist(
+                    prop, alist,
+                )
+            }
+            None => neovm_core::emacs_core::fontset::preferred_charset_from_property_with_pairs(
+                prop,
+                &self.font_encoding_charset_alist,
+            ),
         }
     }
 
@@ -8468,9 +8521,22 @@ impl FaceResolver {
         //    order; higher priority wins by being applied last.
         let overlays = face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get());
         let sources = overlays.into_sources(face_prop);
-        let resolved = self
+        let mut resolved = self
             .resolve_buffer_face_sources_over(buffer, &base, &sources)
             .unwrap_or(base);
+        // GNU `face_for_char` (`src/fontset.c:991-1003`, `src/xdisp.c:8733`):
+        // read `Fget_char_property (pos, Qcharset, Qnil)` (buffer overlays
+        // without window filtering, then text properties + category + aliases
+        // + default-text-properties) and remap via `font-encoding-charset-alist`.
+        resolved.preferred_charset =
+            LayoutCharPropertyLookup::new(buffer, Value::symbol(CHARSET_PROPERTY))
+                .overlay_or_text_value_at(buffer, bytepos, None)
+                .and_then(|prop| {
+                    self.resolve_preferred_charset_prop(
+                        buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
+                        prop,
+                    )
+                });
 
         // Also consider overlay boundaries so next_check doesn't skip past
         // positions where an overlay starts or ends.
@@ -8557,7 +8623,14 @@ impl FaceResolver {
                         "display property face policy received incompatible origin: {origin:?}"
                     );
                 };
-                self.face_at_pos(buffer, anchor_charpos.get(), next_check)
+                // GNU `xdisp.c:8714-8733` + `fontset.c:991`: when displaying a
+                // `display` replacement string, `it->string` is the string, so
+                // `Fget_char_property (IT_STRING_CHARPOS (*it), Qcharset, it->string)`
+                // reads `charset` from the replacement string, NOT the anchor
+                // buffer character.
+                let mut face = self.face_at_pos(buffer, anchor_charpos.get(), next_check);
+                face.preferred_charset = None;
+                face
             }
             BaseFacePolicy::BufferRemappedBasicFace(face_id) => {
                 let buffer = buffer.expect("buffer-remapped basic face policy requires a buffer");

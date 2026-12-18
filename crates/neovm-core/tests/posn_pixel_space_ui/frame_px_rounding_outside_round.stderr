@@ -1,0 +1,15 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/posn_pixel_space_ui/frame_px_rounding_outside_round.rs:8:14
+  |
+8 |     let _x = FramePx(offset.round() as i64);
+  |              ^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/window_state.rs
+  |
+  | pub struct FramePx(i64);
+  |                    ^^^ private field
+help: you might have meant to use the `round` associated function
+  |
+8 |     let _x = FramePx::round(offset.round() as i64);
+  |                     +++++++

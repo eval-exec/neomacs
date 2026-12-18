@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1 printer settings fixtures, refreshed only from GNU with UPDATE_EXPECT=1.
+
 use std::path::PathBuf;
 fn oracle(
     test_spawn: &crate::test_utils::CanonicalTestSpawn,

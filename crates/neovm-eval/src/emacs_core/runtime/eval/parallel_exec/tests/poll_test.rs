@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Product polls: Continue on an admissible phase word, Resumed only after restore.
 
 use crate::emacs_core::eval::Context;

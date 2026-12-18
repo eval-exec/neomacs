@@ -191,6 +191,83 @@ pub enum SelectionRequest {
     PrimaryGet,
     /// `neomacs-primary-selection-owner`.
     PrimaryOwner,
+    /// Target-aware selection read (`neomacs-selection-get`).
+    SelectionGet {
+        selection: SelectionNameReply,
+        query: SelectionQueryReply,
+    },
+    /// Target-aware selection store/disown (`neomacs-selection-set`).
+    SelectionSet {
+        selection: SelectionNameReply,
+        offer: Option<SelectionOfferReply>,
+    },
+    /// Target-aware selection existence (`neomacs-selection-exists-p`).
+    SelectionExists { selection: SelectionNameReply },
+    /// Target-aware ownership query (`neomacs-selection-owner`).
+    SelectionOwner { selection: SelectionNameReply },
+}
+
+/// Selection name crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionNameReply {
+    Primary,
+    Clipboard,
+    Secondary,
+    Named(String),
+}
+
+/// What a target-aware selection read asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryReply {
+    Targets,
+    Timestamp,
+    Target(String),
+}
+
+/// One validated wire value crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionDataReply {
+    Bytes(Vec<u8>),
+    Atom(String),
+    Atoms(Vec<String>),
+    Int16(i16),
+    UInt16(u16),
+    Int16List(Vec<i16>),
+    UInt16List(Vec<u16>),
+    Int32(i32),
+    UInt32(u32),
+    Int32List(Vec<i32>),
+    UInt32List(Vec<u32>),
+    Null,
+}
+
+/// One advertised target in an owned selection offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferEntryReply {
+    pub advertised: String,
+    pub wire_type: Option<String>,
+    pub data: SelectionDataReply,
+}
+
+/// A complete validated target snapshot crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferReply {
+    pub entries: Vec<SelectionOfferEntryReply>,
+    /// Decoded producer text for legacy text-typed adapters, when supplied.
+    pub decoded_text: Option<String>,
+    /// The stored Lisp value is dynamic and must be reconverted when an
+    /// external request is served.
+    pub request_time: bool,
+    /// Monotonic Lisp ownership generation; zero when unspecified.
+    pub generation: u64,
+}
+
+/// Reply payload for target-aware selection queries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryHostReply {
+    Targets(Vec<String>),
+    Data(SelectionValueReply),
+    Absent,
 }
 
 /// The host's answer, converted back to Lisp by the caller.
@@ -204,6 +281,10 @@ pub enum SelectionHostReply {
     Primary(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-owner`: one of four symbols.
     Owner(SelectionOwnerReply),
+    /// Target-aware selection read result.
+    Selection(SelectionQueryHostReply),
+    /// Target-aware selection existence result.
+    Exists(bool),
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
@@ -214,6 +295,7 @@ pub enum SelectionHostReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignSelectionEncodingReply {
     Utf8,
+    CompoundText,
     String,
 }
 
@@ -223,6 +305,11 @@ pub enum SelectionValueReply {
     Decoded(String),
     ForeignBytes {
         bytes: Vec<u8>,
+        encoding: ForeignSelectionEncodingReply,
+    },
+    LocalData(SelectionDataReply),
+    ForeignData {
+        data: SelectionDataReply,
         encoding: ForeignSelectionEncodingReply,
     },
 }
@@ -265,6 +352,31 @@ pub enum DisplayEventReply {
     Done,
 }
 
+/// Windows standard system icons recognized by GNU `w32_bitmap_icon`
+/// (`src/w32term.c`). Carried typed from Lisp decode through to Win32
+/// `LoadIconW` so invalid codes are unrepresentable (F5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsStandardIcon {
+    Application,
+    Hand,
+    Question,
+    Exclamation,
+    Asterisk,
+    Winlogo,
+}
+
+/// What `icon-type` asks the native window to show.
+///
+/// X11 `nil` keeps the existing `_NET_WM_ICON` (`x_wm_set_icon_pixmap (f, 0)`
+/// returns immediately, attested on linux-gtk3) and produces no host request
+/// (`None`), so there is no `Clear` variant on any backend (F1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameIconRequest {
+    Default,
+    File(String),
+    WindowsStandard(WindowsStandardIcon),
+}
+
 /// A GUI frame's native-window property change from a Green worker (S3b.1
 /// class 2). The worker updates the Lisp frame model as main does; only
 /// this plain owned request crosses to the owner holding the display host,
@@ -280,6 +392,14 @@ pub enum FrameHostRequest {
     Undecorated {
         frame: u64,
         undecorated: bool,
+    },
+    Appearance {
+        frame: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    },
+    TransparentTitlebar {
+        frame: u64,
+        transparent: bool,
     },
     PointerVisible {
         frame: u64,
@@ -334,6 +454,13 @@ pub enum FrameHostRequest {
         title_multibyte: bool,
         title: Vec<u8>,
     },
+    /// `modify-frame-parameters` `icon-type`: update a top-level GUI frame's
+    /// native window icon (GNU `src/xfns.c` `x_set_icon_type`, `src/w32fns.c`
+    /// `w32_set_icon_type`, `src/nsfns.m` `ns_set_icon_type`).
+    SetIcon {
+        frame: u64,
+        icon: FrameIconRequest,
+    },
     /// Resolve the host's graphical connection identity for DISPLAY (`None`:
     /// its default); a refusal of the name is the host error (S3b.3 class 3a).
     GraphicalConnectionIdentity {
@@ -363,6 +490,10 @@ pub enum FrameHostRequest {
     GeometryHints {
         frame: u64,
         hints: [u32; 6],
+    },
+    /// Native X11 window ids `(window-id, outer-window-id)` for FRAME.
+    NativeWindowIds {
+        frame: u64,
     },
     /// Whether the host's opening GUI frame is still to be adopted.
     OpeningFramePending,
@@ -410,6 +541,8 @@ impl FrameHostRequest {
         match self {
             Self::Position { frame, .. }
             | Self::Undecorated { frame, .. }
+            | Self::Appearance { frame, .. }
+            | Self::TransparentTitlebar { frame, .. }
             | Self::PointerVisible { frame, .. }
             | Self::Fullscreen { frame, .. }
             | Self::Visibility { frame, .. }
@@ -417,7 +550,9 @@ impl FrameHostRequest {
             | Self::Focus { frame, .. }
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
-            | Self::GeometryHints { frame, .. } => Some(*frame),
+            | Self::SetIcon { frame, .. }
+            | Self::GeometryHints { frame, .. }
+            | Self::NativeWindowIds { frame } => Some(*frame),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)
             | Self::Destroy { .. }
@@ -471,6 +606,9 @@ pub struct GuiFrameResize {
     pub geometry_hints: [u32; 6],
     pub visibility: FrameVisibilityMode,
     pub decorated: bool,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    /// Only meaningful for creation (`Realize`/`FinishGuiFrameCreation`).
+    pub override_redirect: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
     /// Opening-frame claim token proving this creator won the host's single
     /// opening-frame slot (S3b.3 class 3b). `None` for ordinary new frames
@@ -537,6 +675,8 @@ pub enum FrameHostReply {
     /// The answer to `PrepareInitialGuiFrame`: whether this creator won the
     /// single opening-frame claim plus any initial defaults.
     InitialGuiFramePrepared(PrepareInitialGuiFrameReply),
+    /// The answer to `NativeWindowIds`.
+    NativeWindowIds(Option<(u64, u64)>),
     /// The answer to `OpeningFramePending`.
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).
@@ -852,10 +992,16 @@ pub enum FontHostRequest {
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontOpeningSizeRepr {
-    SmallestUsable,
+    /// A non-positive pixel size for the native driver to interpret.
+    DriverChosen(i32),
     Pixels(u32),
-    NamedDefault { frame_fontsize_bits: Option<u64> },
-    Points { size_bits: u64, dpi: Option<u32> },
+    NamedDefault {
+        frame_fontsize_bits: Option<u64>,
+    },
+    Points {
+        size_bits: u64,
+        dpi: Option<u32>,
+    },
 }
 
 /// The host's answer to a [`FontHostRequest`].

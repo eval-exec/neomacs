@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 #[test]
 fn file_attributes_signals_errors_other_than_missing_metadata() {

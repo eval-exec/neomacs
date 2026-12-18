@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #817: a mapped zero-ink glyph is a successful lookup, not a retryable miss.
 //!
 //! GNU 31.1 a360712c ftcrfont.c:94-116 caches zero ink bounds independently

@@ -1357,10 +1357,10 @@ pub struct LiveProcessIo {
     child_status_source: Option<PollRegistration<ChildStatusSource>>,
     /// The OS child this process owns, and GNU's `p->alive` for it.
     ///
-    /// One slot for both spawn shapes -- the `std::process::Child` a pipe (or
-    /// a `pre_exec` pty) leaves behind and the `portable_pty` handle -- because
-    /// they are the same obligation: each owns a `waitpid`, and GNU allows
-    /// exactly one owner (src/process.c:1080-1088).  See `process/reap.rs`.
+    /// One slot for both spawn shapes -- the native pipe child handle and the
+    /// `portable_pty` handle -- because they are the same obligation: each
+    /// owns a `waitpid`, and GNU allows exactly one owner
+    /// (src/process.c:1080-1088).  See `process/reap.rs`.
     child: ChildOwnership,
     /// OS-level output pipe for non-blocking reads (pipe mode).  With no
     /// explicit `:stderr`, this is one shared pipe carrying both stdout and

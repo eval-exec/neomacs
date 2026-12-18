@@ -13423,20 +13423,15 @@ fn posn_at_x_y_impl(
                     hit.window, line, window_x, window_y, chrome,
                 ))
             }
-            crate::window::WindowCoordinate::Buffer {
-                part,
-                window_x,
-                window_y,
-                at,
-            } => {
-                let (report_x, report_y) = match part {
-                    crate::window::WindowPart::Text => (at.text_area_x(), at.text_area_y()),
-                    crate::window::WindowPart::LeftMargin
-                    | crate::window::WindowPart::RightMargin
-                    | crate::window::WindowPart::LeftFringe
-                    | crate::window::WindowPart::RightFringe => (window_x, at.text_area_y()),
-                    _ => (window_x, window_y),
-                };
+            crate::window::WindowCoordinate::Buffer { part, at, .. } => {
+                // Single posn-space table shared with `make_mouse_position`,
+                // `make_presented_mouse_position`, and `x-popup-menu`.
+                let (report_x, report_y) = part
+                    .posn_coordinate(
+                        (frame_x as f32, frame_y as f32),
+                        hit.geometry.posn_origins(),
+                    )
+                    .xy();
                 let query = crate::window::geometry::WindowCoordinateQuery::in_text_body(
                     publication.presentation(),
                     hit.window,
@@ -13574,25 +13569,15 @@ fn posn_at_x_y_impl(
                 hit.window, line, window_x, window_y, chrome,
             ))
         }
-        crate::window::WindowCoordinate::Buffer {
-            part,
-            window_x,
-            window_y,
-            at,
-        } => {
-            // GNU reports the CLICK in the posn's `(X . Y)` cell, and which
-            // click depends on the part: the text area and the margins report
-            // it relative to the text area's top, the fringes likewise, and the
-            // vertical border and the scroll bars relative to the window's own
-            // corner (src/keyboard.c:5878-5975).
-            let (report_x, report_y) = match part {
-                crate::window::WindowPart::Text => (at.text_area_x(), at.text_area_y()),
-                crate::window::WindowPart::LeftMargin
-                | crate::window::WindowPart::RightMargin
-                | crate::window::WindowPart::LeftFringe
-                | crate::window::WindowPart::RightFringe => (window_x, at.text_area_y()),
-                _ => (window_x, window_y),
-            };
+        crate::window::WindowCoordinate::Buffer { part, at, .. } => {
+            // Single posn-space table shared with `make_mouse_position`,
+            // `make_presented_mouse_position`, and `x-popup-menu`.
+            let (report_x, report_y) = part
+                .posn_coordinate(
+                    (frame_x as f32, frame_y as f32),
+                    hit.geometry.posn_origins(),
+                )
+                .xy();
             let snapshot = if hit.window == wid {
                 computed.or_else(|| frame.redisplay_snapshot(hit.window))
             } else {
@@ -13841,6 +13826,7 @@ pub fn builtin_neomacs_frame_snapshot(
 /// `(neomacs--write-frame-snapshot PATH &optional FRAME FORMAT)` — like
 /// `neomacs--frame-snapshot` but write the result to PATH and return t.
 #[doc(hidden)]
+
 pub fn builtin_neomacs_write_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
@@ -13860,6 +13846,10 @@ pub fn builtin_neomacs_write_frame_snapshot(
     };
     let request = snapshot_request_from_args(eval, &args[1..])?;
     let snapshot = run_frame_snapshot(eval, &request)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Debug frame snapshot written to the path the caller named. It is a one-shot dump, not artifact publication."
+    )]
     std::fs::write(&path, snapshot).map_err(|error| {
         signal(
             "error",

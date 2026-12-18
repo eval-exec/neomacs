@@ -1,0 +1,15 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/menu_bar_generation_ui/struct_literal_is_private.rs:6:18
+  |
+6 |     let forged = MenuBarGeneration(5);
+  |                  ^^^^^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/neomacs-display-protocol/src/menu.rs
+  |
+  | pub struct MenuBarGeneration(u64);
+  |                              ^^^ private field
+help: you might have meant to use the `new` associated function
+  |
+6 |     let forged = MenuBarGeneration::new(5);
+  |                                   +++++

@@ -295,4 +295,23 @@ pub(crate) trait Platform {
     }
 
     fn close(&mut self, _view: Self::View) {}
+
+    /// Drive native teardown from the owner event loop.
+    ///
+    /// The first call releases controllers and starts the platform wait.
+    /// Later calls poll. `true` means the platform may be dropped. The
+    /// default is immediate: only Windows WebView2 has a browser process
+    /// whose exit must arrive through the real message pump.
+    fn drive_shutdown(&mut self) -> bool {
+        true
+    }
+
+    /// The instant native teardown completes without another owner event.
+    ///
+    /// While this is `Some`, the owner event loop blocks on its own events
+    /// (woken by the platform when a tracked process exits) and runs again at
+    /// this deadline. `None` means no owner wait is pending.
+    fn shutdown_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
 }

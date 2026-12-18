@@ -1515,11 +1515,12 @@ fn measure_item_text_run(
         | DisplayItemKind::RowBreak(_) => return DisplayTextRunMeasurement::PerChar,
     };
     let face = render_face_ref_id(item.face, base_face);
-    measurer.text_run_advances_px(
-        text,
-        item_measurement_face(item, face),
-        fallback_char_width.max(1.0),
-    )
+    // Measure each item's glyph advances using its own realized paint face
+    // (mirroring canonical `DisplayReplacementStringItemMeasurer` and GNU
+    // `xdisp.c:8714-8733`), so a `display` replacement string with its own
+    // `face` or `charset` property (or an anchor `charset` not inherited by the
+    // string) measures with the exact font it renders with.
+    measurer.text_run_advances_px(text, face, fallback_char_width.max(1.0))
 }
 
 fn item_measurement_face(item: &DisplayItem, paint_face: FaceId) -> FaceId {

@@ -152,6 +152,7 @@ impl Ledger {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
+
     pub fn late_event(&mut self, kind: &'static str, path: &std::path::Path) {
         if !self.sealed {
             return;
@@ -161,17 +162,13 @@ impl Ledger {
         // persisted: otherwise its old complete seal would remain believable.
         // Only an explicitly enabled report path plus post-seal compilation
         // reaches this; default/ordinary stats behavior remains unchanged.
-        let invalidated = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| {
-                writeln!(
-                    file,
-                    "opt-report-late\tv=1\tpid={}\tkind={kind}",
-                    std::process::id()
-                )
-            });
+        let invalidated = neomacs_atomic_publish::open_diagnostic_log(path).and_then(|mut file| {
+            writeln!(
+                file,
+                "opt-report-late\tv=1\tpid={}\tkind={kind}",
+                std::process::id()
+            )
+        });
         if invalidated.is_err() {
             std::process::abort();
         }
@@ -413,17 +410,14 @@ pub(crate) fn report_at_exit() {
 
 #[cold]
 #[inline(never)]
+
 fn seal(ledger: &Mutex<Ledger>, path: &std::path::Path) {
     let mut state = lock(ledger);
     if state.sealed {
         return;
     }
     state.sealed = true;
-    if let Ok(file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
+    if let Ok(file) = neomacs_atomic_publish::open_diagnostic_log(path) {
         let mut output = std::io::BufWriter::with_capacity(4096, file);
         let _ = write_final(&mut output, &state, bg::mode(), bg::pending_count())
             .and_then(|()| output.flush());

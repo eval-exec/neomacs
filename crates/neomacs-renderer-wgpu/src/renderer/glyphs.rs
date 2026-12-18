@@ -449,12 +449,7 @@ fn cursor_glyph_slot_rect(
     // Single source of truth for cursor placement (display-protocol). The
     // animation target and per-window cursors resolve through the same call,
     // so they cannot drift from where the cursor is statically drawn.
-    frame_glyphs.cursor_draw_rect(
-        cursor.slot_id,
-        cursor.style,
-        cursor.ascent,
-        (cursor.x, cursor.y, cursor.width, cursor.height),
-    )
+    frame_glyphs.resolved_cursor_rect(cursor)
 }
 
 /// The relationship a resolved cursor rectangle must have to its owning cell.
@@ -1080,12 +1075,7 @@ impl WgpuRenderer {
         let effects = frame_glyphs.effective_window_cursor_effects(cursor.window_id, &self.effects);
         let paint =
             self.presented_cursor_paint(cursor.style, cursor.color, cursor.cursor_fg, effects);
-        let (x, y, width, height) = frame_glyphs.cursor_draw_rect(
-            cursor.slot_id,
-            cursor.style,
-            cursor.ascent,
-            (cursor.x, cursor.y, cursor.width, cursor.height),
-        );
+        let (x, y, width, height) = frame_glyphs.resolved_cursor_rect(cursor);
         FilledBoxPresentation::resolve(
             cursor.window_id,
             cursor.slot_id,

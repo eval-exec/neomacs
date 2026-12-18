@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! N1 (peer 6385, R4): the probe row follows GNU's matrix-reuse predicate.
 //!

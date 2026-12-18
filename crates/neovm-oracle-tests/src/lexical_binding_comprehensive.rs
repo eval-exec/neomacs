@@ -31,6 +31,44 @@ fn oracle_prop_lexical_binding_vs_dynamic_basic() {
 }
 
 #[test]
+fn oracle_prop_lexical_binding_file_local_cookie_shapes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU `lisp_file_lexical_cookie` (`src/lread.c`) reads a `;`-delimited
+    // value token after `lexical-binding:`, ending at `;`, line end, or the
+    // closing `-*-` marker, compares the variable name and value as C strings up
+    // to the first NUL (like strcmp), and treats it as lexical unless the
+    // trimmed value is exactly "nil".
+    let form = r#"(let ((cases `((no-semicolon . ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n")
+                 (non-t-truthy . ";;; b.el --- test -*- lexical-binding: 1; -*-\n")
+                 (after-mode-no-semi . ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n")
+                 (standard-semi . ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n")
+                 (nul-value . ,(concat ";;; e.el --- test -*- lexical-binding: nil" (char-to-string 0) "x; -*-\n"))
+                 (nul-var . ,(concat ";;; f.el --- test -*- lexical-binding" (char-to-string 0) "x: t; -*-\n")))))
+  (let (results)
+    (dolist (c cases)
+      (let ((f (make-temp-file "repro-lex-" nil ".el")))
+        (unwind-protect
+            (progn
+              (with-temp-file f
+                (insert (cdr c)
+                        "(defvar repro-fn nil)\n"
+                        "(let ((x 42)) (setq repro-fn (lambda () x)))\n"))
+              (load f nil t)
+              (push (list (car c)
+                          (condition-case err
+                              (funcall repro-fn)
+                            (error (list 'err (car err)))))
+                    results))
+          (ignore-errors (delete-file f)))))
+    (nreverse results)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((no-semicolon 42) (non-t-truthy 42) (after-mode-no-semi (err void-variable)) (standard-semi 42) (nul-value (err void-variable)) (nul-var 42))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_lexical_binding_closure_survives_scope_exit() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

@@ -3,6 +3,10 @@
 
 use std::path::PathBuf;
 
+use strum::VariantArray;
+
+use crate::catalog::ScenarioFamily;
+
 fn crate_root() -> PathBuf {
     neomacs_infra::crate_root!()
 }
@@ -15,23 +19,44 @@ fn count_lines(relative: &str) -> usize {
         .count()
 }
 
-/// `harness.rs` was reduced from 4,547 to ~1,830 lines by moving every
-/// scenario family's preparation, result schema, invariants, measurements,
-/// and provenance manifest below `harness/scenarios/`. What remains is the
-/// engine: editor launch, the sampling gate, capture, artifact publication,
-/// and the one-line scenario dispatch. New scenario work goes in a child
-/// module for its family (or a new one), not in the orchestrator. The
-/// bench display session (neomacs-infra) and the GUI launch-attempt loop
-/// are engine work and live here too.
+/// `harness.rs` stays a thin orchestrator: launch assembly (`harness/launcher.rs`),
+/// provenance (`harness/provenance.rs`), profiling capture (`harness/capture.rs`),
+/// family dispatch (`harness/dispatch.rs`), and scenario families (`harness/scenarios/`)
+/// live in focused child modules.
 #[test]
 fn harness_stays_an_engine_after_the_scenario_split() {
-    const CEILING: usize = 2_350;
+    const CEILING: usize = 850;
     let lines = count_lines("src/harness.rs");
     assert!(
         lines <= CEILING,
-        "src/harness.rs is {lines} lines (ceiling {CEILING}); put the new code in the \
-         harness/scenarios/ child module for its family instead of growing the engine"
+        "src/harness.rs is {lines} lines (ceiling {CEILING}); put new code in a focused \
+         harness/ child module instead of growing the orchestrator"
     );
+    for (relative, ceiling) in [
+        ("src/harness/capture.rs", 320),
+        ("src/harness/dispatch.rs", 700),
+        ("src/harness/launcher.rs", 350),
+        ("src/harness/provenance.rs", 360),
+        ("src/comparison.rs", 100),
+        ("src/comparison/model.rs", 720),
+        ("src/comparison/evaluate.rs", 600),
+        ("src/comparison/guard.rs", 280),
+        ("src/comparison/runner.rs", 200),
+        ("src/suite.rs", 100),
+        ("src/suite/model.rs", 720),
+        ("src/suite/definitions.rs", 460),
+        ("src/suite/evaluate.rs", 250),
+        ("src/suite/runner.rs", 280),
+        ("src/cli.rs", 320),
+        ("src/cli/args.rs", 680),
+        ("src/cli/render.rs", 220),
+    ] {
+        let child_lines = count_lines(relative);
+        assert!(
+            child_lines <= ceiling,
+            "{relative} is {child_lines} lines (ceiling {ceiling})"
+        );
+    }
 }
 
 /// Each scenario family owns one child module. A family growing past this
@@ -40,21 +65,8 @@ fn harness_stays_an_engine_after_the_scenario_split() {
 #[test]
 fn scenario_modules_stay_family_sized() {
     const CEILING: usize = 900;
-    for module in [
-        "bounded_search",
-        "builtin_call",
-        "bytecode",
-        "editor_workload",
-        "green_ping_pong",
-        "mx_tab",
-        "org_journal_open",
-        "rust_lsp",
-        "scrolling",
-        "search_shape",
-        "sustained_native_video",
-        "vm_loop",
-    ] {
-        let relative = format!("src/harness/scenarios/{module}.rs");
+    for family in ScenarioFamily::VARIANTS {
+        let relative = format!("src/harness/scenarios/{}.rs", family.module_name());
         let lines = count_lines(&relative);
         assert!(
             lines <= CEILING,
@@ -64,9 +76,9 @@ fn scenario_modules_stay_family_sized() {
     }
 }
 
-/// The registry stays closed: exactly these families, so adding a
-/// scenario is a deliberate act that also touches the catalog, the dispatch,
-/// and this pin.
+/// The registry stays closed: `harness/scenarios/mod.rs` must match
+/// `ScenarioFamily::VARIANTS` (derived by `strum::VariantArray`) 1-to-1, so
+/// adding a scenario family is a single typed registration.
 #[test]
 fn scenario_module_registry_is_pinned() {
     let registered: Vec<&str> = include_str!("../harness/scenarios/mod.rs")
@@ -74,23 +86,12 @@ fn scenario_module_registry_is_pinned() {
         .filter_map(|line| line.strip_prefix("pub(crate) mod "))
         .map(|rest| rest.trim_end_matches(';'))
         .collect();
+    let expected: Vec<&str> = ScenarioFamily::VARIANTS
+        .iter()
+        .map(|family| family.module_name())
+        .collect();
     assert_eq!(
-        registered,
-        [
-            "bounded_search",
-            "builtin_call",
-            "bytecode",
-            "editor_workload",
-            "elisp_benchmarks",
-            "green_ping_pong",
-            "mx_tab",
-            "org_journal_open",
-            "rust_lsp",
-            "scrolling",
-            "search_shape",
-            "sustained_native_video",
-            "vm_loop",
-        ],
-        "update this pin when registering a scenario family"
+        registered, expected,
+        "harness/scenarios/mod.rs must match ScenarioFamily::VARIANTS"
     );
 }

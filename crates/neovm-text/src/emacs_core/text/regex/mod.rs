@@ -126,6 +126,90 @@ fn buffer_syntax_lookup_with_word_boundary(
     }
 }
 
+/// Position-independent syntax lookup backed by a pre-resolved 128-byte flat
+/// ASCII class array (`FlatAsciiSyntaxTable`).
+///
+/// Used for plain buffer and plain string regex searches (when properties are
+/// ignored or absent and no lazy propertize frontier is armed): ASCII
+/// classification is a single byte load in both `SymbolMode::Bare` and
+/// `SymbolMode::Positioned`, with zero per-call `SyntaxPropByteRun` or
+/// `PropRunCells` overhead.
+struct FlatAsciiBufferSyntaxLookup<'a> {
+    base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
+}
+
+impl SyntaxLookup for FlatAsciiBufferSyntaxLookup<'_> {
+    #[inline]
+    fn symbol_mode(&self) -> SymbolMode {
+        self.base.symbol_mode()
+    }
+
+    #[inline]
+    fn emacs_char_syntax(
+        &self,
+        c: neovm_value::emacs_char::EmacsChar,
+    ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
+        self.base.emacs_char_syntax(c)
+    }
+
+    #[inline]
+    fn emacs_char_syntax_at(
+        &self,
+        c: neovm_value::emacs_char::EmacsChar,
+        _input_pos: usize,
+    ) -> crate::emacs_core::syntax::SyntaxClass {
+        self.emacs_char_syntax(c)
+    }
+
+    #[inline]
+    fn emacs_word_boundary_between(
+        &self,
+        c1: neovm_value::emacs_char::EmacsChar,
+        c2: neovm_value::emacs_char::EmacsChar,
+    ) -> bool {
+        self.base.emacs_word_boundary_between(c1, c2)
+    }
+
+    #[inline]
+    fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
+        self.base.char_syntax(c)
+    }
+
+    #[inline]
+    fn char_syntax_at(&self, c: char, _input_pos: usize) -> crate::emacs_core::syntax::SyntaxClass {
+        self.char_syntax(c)
+    }
+
+    fn char_has_category(&self, c: char, cat: u8) -> bool {
+        self.base.char_has_category(c, cat)
+    }
+
+    fn word_boundary_between(&self, c1: char, c2: char) -> bool {
+        self.base.word_boundary_between(c1, c2)
+    }
+
+    fn cache_key(&self) -> SyntaxCacheKey {
+        self.base.cache_key()
+    }
+
+    fn class_cache_key(&self) -> Option<regex_emacs::LookupClassKey> {
+        self.base.class_cache_key()
+    }
+
+    fn position_dependent(&self) -> bool {
+        false
+    }
+}
+
 /// Position-aware syntax lookup for regexp matching over an accessible buffer.
 ///
 /// `BufferSyntaxLookup` itself remains position-independent: it is the base
@@ -135,6 +219,7 @@ fn buffer_syntax_lookup_with_word_boundary(
 /// searched string's.
 struct BufferRegexpSyntaxLookup<'a> {
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     buffer: &'a Buffer,
     input_start: EmacsBytePos,
     /// One property-run cache for the whole match. GNU arms the same `gl_state`
@@ -183,6 +268,10 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         &self,
         c: neovm_value::emacs_char::EmacsChar,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.emacs_char_syntax(c)
     }
 
@@ -194,6 +283,22 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         let abs = EmacsBytePos::new(self.input_start.get().saturating_add(input_pos));
         if let Some(frontier) = self.frontier {
             frontier.note_read(abs);
+        }
+        let code = c.code();
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_emacs_byte(self.buffer, abs)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        code as u8 as char,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
         }
         crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_buffer_byte(
             self.buffer,
@@ -214,6 +319,10 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
     }
 
     fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.char_syntax(c)
     }
 
@@ -221,6 +330,22 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
         let abs = EmacsBytePos::new(self.input_start.get().saturating_add(input_pos));
         if let Some(frontier) = &self.frontier {
             frontier.note_read(abs);
+        }
+        let code = c as u32;
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_emacs_byte(self.buffer, abs)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        c,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
         }
         crate::emacs_core::syntax::regexp_syntax_class_at_emacs_byte_with_symbols(
             self.buffer,
@@ -285,6 +410,7 @@ impl SyntaxLookup for BufferRegexpSyntaxLookup<'_> {
 /// origin shift is needed here, unlike the buffer wrapper above.
 pub(crate) struct StringRegexpSyntaxLookup<'a> {
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     property_lookup: crate::emacs_core::syntax::StringSyntaxPropByteRun<'a>,
 }
 
@@ -303,17 +429,37 @@ pub fn with_string_syntax_lookup<'a, R>(
     syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
     with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
 ) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
+    with_string_syntax_lookup_opt_ascii(base, source, syntax_properties, true, with_lookup)
+}
+
+/// Variant of [`with_string_syntax_lookup`] for callers that already know
+/// whether the compiled pattern uses syntax opcodes: skips resolving the
+/// persistent flat ASCII table when `uses_syntax` is false.
+#[inline]
+#[doc(hidden)]
+pub fn with_string_syntax_lookup_for_pattern<'a, R>(
+    base: Option<BufferSyntaxLookup>,
+    source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
+    syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
+    uses_syntax: bool,
+    with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
+) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
+    with_string_syntax_lookup_opt_ascii(base, source, syntax_properties, uses_syntax, with_lookup)
+}
+
+#[inline]
+fn with_string_syntax_lookup_opt_ascii<'a, R>(
+    base: Option<BufferSyntaxLookup>,
+    source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
+    syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
+    use_flat_ascii: bool,
+    with_lookup: impl for<'scan> FnOnce(&'scan dyn SyntaxLookup) -> R,
+) -> Result<R, crate::emacs_core::syntax::StringSyntaxPositionError> {
     let Some(base) = base else {
         return Ok(with_lookup(&DefaultSyntaxLookup));
     };
-    match syntax_properties {
-        crate::emacs_core::syntax::SyntaxProperties::Ignore
-        | crate::emacs_core::syntax::SyntaxProperties::PositionedIgnore => {
-            // GNU syntax.h:154–167 skips object coordinates when properties are ignored.
-            return Ok(with_lookup(&base));
-        }
-        crate::emacs_core::syntax::SyntaxProperties::Honor(_)
-        | crate::emacs_core::syntax::SyntaxProperties::PositionedHonor(_) => {}
+    if !use_flat_ascii && !syntax_properties.honors_properties() {
+        return Ok(with_lookup(&base));
     }
     let string = source.string();
     let intervals = string.intervals();
@@ -321,11 +467,22 @@ pub fn with_string_syntax_lookup<'a, R>(
         == neovm_value::heap_types::StringCharacterCountKind::Supplied
         && string.is_multibyte()
         && string.schars() != string.sbytes();
-    if intervals.is_empty() && !supplied_nonidentity {
-        return Ok(with_lookup(&base));
+    if !syntax_properties.honors_properties() || (intervals.is_empty() && !supplied_nonidentity) {
+        // GNU syntax.h:154–167 skips object coordinates when properties are
+        // ignored or absent.
+        let syntax_table = base.syntax_table;
+        return Ok(crate::emacs_core::syntax::with_flat_ascii_syntax_table(
+            &syntax_table,
+            |ascii| {
+                let fast = FlatAsciiBufferSyntaxLookup { base, ascii };
+                with_lookup(&fast)
+            },
+        ));
     }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
     with_string_property_syntax_lookup(
         base,
+        &ascii,
         source,
         syntax_properties,
         intervals.as_table(),
@@ -341,6 +498,7 @@ pub fn with_string_syntax_lookup<'a, R>(
 #[inline(never)]
 fn with_string_property_syntax_lookup<'a, R>(
     base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     source: crate::emacs_core::syntax::StringSyntaxPositionSource<'a>,
     syntax_properties: crate::emacs_core::syntax::SyntaxProperties<'a>,
     intervals: Option<&'a neovm_edit::buffer::TextPropertyTable>,
@@ -352,6 +510,7 @@ fn with_string_property_syntax_lookup<'a, R>(
             source,
             intervals,
         ),
+        ascii,
         base,
     };
     let result = with_lookup(&lookup);
@@ -376,6 +535,10 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         &self,
         c: neovm_value::emacs_char::EmacsChar,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.emacs_char_syntax(c)
     }
 
@@ -384,6 +547,22 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
         c: neovm_value::emacs_char::EmacsChar,
         input_pos: usize,
     ) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c.code();
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_string_byte(input_pos)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        code as u8 as char,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
+        }
         crate::emacs_core::syntax::regexp_syntax_class_for_emacs_char_at_string_byte(
             &self.base.syntax_table,
             c,
@@ -414,10 +593,30 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
     }
 
     fn char_syntax(&self, c: char) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii.classes[code as usize];
+        }
         self.base.char_syntax(c)
     }
 
     fn char_syntax_at(&self, c: char, input_pos: usize) -> crate::emacs_core::syntax::SyntaxClass {
+        let code = c as u32;
+        if code < 128 {
+            if let Some(prop) = self
+                .property_lookup
+                .syntax_table_prop_at_string_byte(input_pos)
+                && let Some(entry) =
+                    crate::emacs_core::syntax::syntax_entry_from_syntax_property_with_symbols(
+                        prop,
+                        c,
+                        self.symbol_mode(),
+                    )
+            {
+                return entry.class;
+            }
+            return self.ascii.classes[code as usize];
+        }
         crate::emacs_core::syntax::regexp_syntax_class_at_string_byte_with_symbols(
             &self.base.syntax_table,
             c,
@@ -450,11 +649,14 @@ impl SyntaxLookup for StringRegexpSyntaxLookup<'_> {
 
 fn buffer_regexp_syntax_lookup<'a>(
     buf: &'a Buffer,
+    base: BufferSyntaxLookup,
+    ascii: &'a crate::emacs_core::syntax::FlatAsciiSyntaxTable,
     input_start: EmacsBytePos,
     context: BufferRegexpMatchContext<'a>,
 ) -> BufferRegexpSyntaxLookup<'a> {
     BufferRegexpSyntaxLookup {
-        base: buffer_syntax_lookup_with_word_boundary(buf, context.word_boundary),
+        base,
+        ascii,
         buffer: buf,
         input_start,
         property_lookup: crate::emacs_core::syntax::SyntaxPropByteRun::new(
@@ -464,30 +666,129 @@ fn buffer_regexp_syntax_lookup<'a>(
     }
 }
 
-/// Convert GNU engine registers into private zero-based Emacs-byte ranges.
+/// Execute a buffer regexp search using the narrowest `SyntaxLookup` required
+/// by `compiled` and `match_context`:
+/// - `!compiled.uses_syntax`: plain `BufferSyntaxLookup` (zero ASCII cache
+///   fetch, zero `SyntaxPropByteRun`).
+/// - Properties ignored (or empty buffer intervals) and no lazy propertize
+///   frontier: `FlatAsciiBufferSyntaxLookup` (one flat ASCII lookup per call,
+///   zero `SyntaxPropByteRun`).
+/// - Active `syntax-table` properties or armed frontier: full
+///   `BufferRegexpSyntaxLookup` sharing the same flat ASCII table.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn re_search_buffer_with_match_context(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    start: EmacsBytePos,
+    limit: EmacsBytePos,
+    forward: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let base = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    if !compiled.uses_syntax {
+        return re_search_buffer_regexp_with_quit(
+            buf,
+            compiled,
+            accessible,
+            start,
+            limit,
+            forward,
+            |_| base,
+            quit_ctrl,
+        );
+    }
+    if (!match_context.syntax_properties.honors_properties() || buf.text_props_is_empty())
+        && match_context.frontier.is_none()
+    {
+        let syntax_table = base.syntax_table;
+        return crate::emacs_core::syntax::with_flat_ascii_syntax_table(&syntax_table, |ascii| {
+            re_search_buffer_regexp_with_quit(
+                buf,
+                compiled,
+                accessible,
+                start,
+                limit,
+                forward,
+                |_| FlatAsciiBufferSyntaxLookup { base, ascii },
+                quit_ctrl,
+            )
+        });
+    }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
+    re_search_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        start,
+        limit,
+        forward,
+        |input_start| buffer_regexp_syntax_lookup(buf, base, &ascii, input_start, match_context),
+        quit_ctrl,
+    )
+}
+
+/// Anchored `looking-at` counterpart of [`re_search_buffer_with_match_context`].
+#[inline]
+fn re_match_buffer_with_match_context(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    point_pos: EmacsBytePos,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let base = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
+    if !compiled.uses_syntax {
+        return re_match_buffer_regexp_with_quit(
+            buf,
+            compiled,
+            accessible,
+            point_pos,
+            |_| base,
+            quit_ctrl,
+        );
+    }
+    if (!match_context.syntax_properties.honors_properties() || buf.text_props_is_empty())
+        && match_context.frontier.is_none()
+    {
+        let syntax_table = base.syntax_table;
+        return crate::emacs_core::syntax::with_flat_ascii_syntax_table(&syntax_table, |ascii| {
+            re_match_buffer_regexp_with_quit(
+                buf,
+                compiled,
+                accessible,
+                point_pos,
+                |_| FlatAsciiBufferSyntaxLookup { base, ascii },
+                quit_ctrl,
+            )
+        });
+    }
+    let ascii = crate::emacs_core::syntax::flat_ascii_syntax_table(&base.syntax_table);
+    re_match_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        point_pos,
+        |input_start| buffer_regexp_syntax_lookup(buf, base, &ascii, input_start, match_context),
+        quit_ctrl,
+    )
+}
+
+/// Convert GNU engine registers into private buffer/string-relative Emacs-byte
+/// ranges by rebasing each participating [`SliceByteRange`] onto `base`.
 ///
-/// This type cannot be stored in evaluator state.  Buffer and string search
+/// This type cannot be stored in evaluator state. Buffer and string search
 /// paths must publish it into source-specific character coordinates first.
-fn engine_match_data_from_registers(regs: &MatchRegisters, offset: usize) -> EngineMatchData {
-    // Build the byte-range groups directly: routing through
-    // `EngineMatchData::new` would re-map the whole Vec a second time, per
-    // match, on the hottest search path.
+fn engine_match_data_from_registers(regs: &MatchRegisters, base: EmacsBytePos) -> EngineMatchData {
     let num_groups = regs.num_regs();
     let mut groups =
         smallvec::SmallVec::<[Option<EmacsByteRange>; GNU_SEARCH_REGS_BASE_CAPACITY]>::new();
     groups.reserve(gnu_search_regs_capacity(num_groups));
-    for i in 0..num_groups {
-        if regs.start[i] >= 0 && regs.end[i] >= 0 {
-            groups.push(Some(
-                MatchGroup::new(
-                    regs.start[i] as usize + offset,
-                    regs.end[i] as usize + offset,
-                )
-                .emacs_byte_range(),
-            ));
-        } else {
-            groups.push(None);
-        }
+    for range in regs.iter_groups() {
+        groups.push(range.map(|range| range.to_buffer_byte_range(base)));
     }
     groups.resize(gnu_search_regs_capacity(groups.len()), None);
     EngineMatchData { groups }
@@ -495,7 +796,7 @@ fn engine_match_data_from_registers(regs: &MatchRegisters, offset: usize) -> Eng
 
 fn buffer_engine_match_data_from_registers(
     regs: &MatchRegisters,
-    base_emacs_byte: usize,
+    base_emacs_byte: EmacsBytePos,
 ) -> EngineMatchData {
     engine_match_data_from_registers(regs, base_emacs_byte)
 }
@@ -506,26 +807,6 @@ fn gnu_search_regs_capacity(required: usize) -> usize {
     } else {
         required.max(GNU_SEARCH_REGS_BASE_CAPACITY + (GNU_SEARCH_REGS_BASE_CAPACITY >> 1))
     }
-}
-
-/// Inline-capacity group storage sized to GNU's base `search_regs`
-/// allocation: patterns with <= 7 groups (the overwhelming majority,
-/// and every literal search) publish match data with ZERO heap
-/// allocations. GNU reuses a global `search_regs` and never allocates
-/// per match; two mallocs per match showed up on single-char
-/// literal-search sweeps.
-pub(crate) type MatchGroupVec =
-    smallvec::SmallVec<[Option<MatchGroup>; GNU_SEARCH_REGS_BASE_CAPACITY]>;
-
-fn extend_to_gnu_search_regs_capacity(groups: &mut MatchGroupVec) {
-    groups.resize(gnu_search_regs_capacity(groups.len()), None);
-}
-
-fn gnu_single_group_vec(group: Option<MatchGroup>) -> MatchGroupVec {
-    let mut groups = MatchGroupVec::new();
-    groups.push(group);
-    extend_to_gnu_search_regs_capacity(&mut groups);
-    groups
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -933,7 +1214,10 @@ enum SearchRegistersKind {
     /// byte position their offsets count from. Publishing converts them to
     /// Lisp positions in one pass (U2.8), where the byte-range form walked
     /// them twice: into byte ranges here, then into positions at publish.
-    Engine { regs: MatchRegisters, offset: usize },
+    Engine {
+        regs: MatchRegisters,
+        base: EmacsBytePos,
+    },
 }
 
 impl Default for SearchRegisters {
@@ -947,34 +1231,32 @@ impl SearchRegisters {
     /// `set_search_regs (pos_byte, 0)` for a search made zero times.
     #[doc(hidden)]
     pub fn empty_match_at(pos: EmacsBytePos) -> Self {
-        Self(SearchRegistersKind::Groups(EngineMatchData::new(
-            gnu_single_group_vec(Some(MatchGroup::new(pos.get(), pos.get()))),
+        Self(SearchRegistersKind::Groups(EngineMatchData::single(
+            EmacsByteRange::new(pos, pos),
         )))
     }
 
     /// A literal match: one register, GNU's padded register count.
-    fn set_single_group(&mut self, group: MatchGroup) {
+    fn set_single_group(&mut self, range: EmacsByteRange) {
         match &mut self.0 {
-            SearchRegistersKind::Groups(groups) => groups.set_single_group(group),
+            SearchRegistersKind::Groups(groups) => groups.set_single_group(range),
             SearchRegistersKind::Engine { .. } => {
-                let mut groups = EngineMatchData::default();
-                groups.set_single_group(group);
-                self.0 = SearchRegistersKind::Groups(groups);
+                self.0 = SearchRegistersKind::Groups(EngineMatchData::single(range));
             }
         }
     }
 
     /// Take a buffer regexp search's registers, found in text starting at
-    /// buffer byte OFFSET, and answer where the match's group 0 lies.
-    fn set_engine_registers(&mut self, regs: MatchRegisters, offset: usize) -> EmacsByteRange {
-        let group0 = EmacsByteRange::new(
-            EmacsBytePos::new(regs.start[0] as usize + offset),
-            EmacsBytePos::new(regs.end[0] as usize + offset),
-        );
+    /// buffer byte `base`, and answer where the match's group 0 lies.
+    fn set_engine_registers(&mut self, regs: MatchRegisters, base: EmacsBytePos) -> EmacsByteRange {
+        let group0 = regs
+            .group_range(0)
+            .expect("successful regexp search populates group 0")
+            .to_buffer_byte_range(base);
         self.0 = if neovm_value::builtin_frontend::builtin_frontend_on() {
-            SearchRegistersKind::Engine { regs, offset }
+            SearchRegistersKind::Engine { regs, base }
         } else {
-            SearchRegistersKind::Groups(buffer_engine_match_data_from_registers(&regs, offset))
+            SearchRegistersKind::Groups(buffer_engine_match_data_from_registers(&regs, base))
         };
         group0
     }
@@ -984,8 +1266,8 @@ impl SearchRegisters {
     fn into_engine_match_data(self) -> EngineMatchData {
         match self.0 {
             SearchRegistersKind::Groups(groups) => groups,
-            SearchRegistersKind::Engine { regs, offset } => {
-                buffer_engine_match_data_from_registers(&regs, offset)
+            SearchRegistersKind::Engine { regs, base } => {
+                buffer_engine_match_data_from_registers(&regs, base)
             }
         }
     }
@@ -1031,8 +1313,8 @@ impl SearchRegisters {
             SearchRegistersKind::Groups(engine_match) => {
                 engine_match.fill_buffer_groups(buf, groups)
             }
-            SearchRegistersKind::Engine { regs, offset } => {
-                fill_buffer_groups_from_registers(buf, regs, *offset, groups)
+            SearchRegistersKind::Engine { regs, base } => {
+                fill_buffer_groups_from_registers(buf, regs, *base, groups)
             }
         }
     }
@@ -1050,35 +1332,42 @@ impl SearchRegisters {
         searched: SearchedString,
         target: Option<&mut Option<MatchData>>,
     ) -> GnuStringCharPos {
-        let SearchRegistersKind::Engine { regs, offset } = &self.0 else {
+        let SearchRegistersKind::Engine { regs, base } = &self.0 else {
             unreachable!("a string search fills engine registers");
         };
-        debug_assert_eq!(*offset, 0, "string registers count from the string's start");
+        debug_assert_eq!(
+            *base,
+            EmacsBytePos::new(0),
+            "string registers count from the string's start"
+        );
         let string = searched.as_lisp_string();
         let identity = string
             .is_some_and(|string| !string.is_multibyte() || string.schars() == string.sbytes());
         // Engine byte registers are nonnegative indexes into initialized data,
         // whose length fits ptrdiff_t. This identity route changes no encoding.
-        let to_char = |byte: i64| {
+        let to_char = |byte: usize| {
             if identity {
-                GnuStringCharPos::new(byte)
+                GnuStringCharPos::new(byte as i64)
             } else {
-                searched_byte_to_gnu_char(&searched, byte as usize)
+                searched_byte_to_gnu_char(&searched, byte)
             }
         };
+        let group0_start = regs
+            .group_range(0)
+            .expect("successful string regexp search populates group 0")
+            .start();
         let Some(target) = target else {
-            return to_char(regs.start[0]);
+            return to_char(group0_start);
         };
         let fill = |groups: &mut smallvec::SmallVec<
             [Option<StringMatchRange>; GNU_SEARCH_REGS_BASE_CAPACITY],
         >| {
             let capacity = gnu_search_regs_capacity(regs.num_regs());
             groups.reserve(capacity);
-            for (&start, &end) in regs.start.iter().zip(regs.end.iter()) {
-                groups.push(
-                    (start >= 0 && end >= 0)
-                        .then(|| StringMatchRange::new(to_char(start), to_char(end))),
-                );
+            for range in regs.iter_groups() {
+                groups.push(range.map(|range| {
+                    StringMatchRange::new(to_char(range.start()), to_char(range.end()))
+                }));
             }
             groups.resize(groups.len().max(capacity), None);
         };
@@ -1092,7 +1381,7 @@ impl SearchRegisters {
         {
             groups.clear();
             fill(groups);
-            let start = to_char(regs.start[0]);
+            let start = to_char(group0_start);
             *previous = Some(searched);
             #[cfg(debug_assertions)]
             {
@@ -1102,7 +1391,7 @@ impl SearchRegisters {
         }
         let mut groups = smallvec::SmallVec::new();
         fill(&mut groups);
-        let start = to_char(regs.start[0]);
+        let start = to_char(group0_start);
         *target = Some(MatchData {
             kind: MatchDataKind::StringChars {
                 groups,
@@ -1178,7 +1467,10 @@ pub fn string_search_compiled_into_with_quit(
         STRING_MATCH_AT_DOT_UNREACHABLE,
         quit_ctrl,
     ) {
-        out.0 = SearchRegistersKind::Engine { regs, offset: 0 };
+        out.0 = SearchRegistersKind::Engine {
+            regs,
+            base: EmacsBytePos::new(0),
+        };
         Ok(true)
     } else if regex_emacs::take_matcher_overflow() {
         Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string())
@@ -1188,47 +1480,57 @@ pub fn string_search_compiled_into_with_quit(
 }
 
 /// [`EngineMatchData::fill_buffer_groups`] of
-/// [`buffer_engine_match_data_from_registers`]`(REGS, OFFSET)`, in one pass:
+/// [`buffer_engine_match_data_from_registers`]`(REGS, BASE)`, in one pass:
 /// each participating register pair converted straight to Lisp positions of
 /// BUF, then GNU's padding of unset registers.
 fn fill_buffer_groups_from_registers(
     buf: &Buffer,
     regs: &MatchRegisters,
-    offset: usize,
+    base: EmacsBytePos,
     groups: &mut smallvec::SmallVec<[Option<LispCharMatchRange>; GNU_SEARCH_REGS_BASE_CAPACITY]>,
 ) {
     let num_regs = regs.num_regs();
     let capacity = gnu_search_regs_capacity(num_regs);
     groups.reserve(capacity);
     #[cfg(debug_assertions)]
-    match_stats::count_publish(&buffer_engine_match_data_from_registers(regs, offset).groups);
-    let registers = regs.start.iter().zip(regs.end.iter());
+    match_stats::count_publish(&buffer_engine_match_data_from_registers(regs, base).groups);
     // As `EngineMatchData::fill_buffer_groups`: one `Z == Z_BYTE` test for
     // the whole set.
     if let Some(end) = buf.text_single_byte_chars_end() {
-        let lisp = |pos: i64| {
-            LispMatchPosition::new(EmacsBytePos::new(pos as usize + offset).min(end).get() + 1)
-        };
-        for (&start, &stop) in registers {
-            groups.push((start >= 0 && stop >= 0).then(|| LispCharMatchRange {
-                start: lisp(start),
-                end: lisp(stop),
+        for range in regs.iter_groups() {
+            groups.push(range.map(|range| {
+                let byte_range = range.to_buffer_byte_range(base);
+                LispCharMatchRange::new(
+                    LispMatchPosition::from_char_pos(end.byte_to_char_pos(byte_range.start())),
+                    LispMatchPosition::from_char_pos(end.byte_to_char_pos(byte_range.end())),
+                )
             }));
         }
     } else {
-        let lisp = |pos: i64| {
-            LispMatchPosition::from_buffer_position(
-                buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos as usize + offset)),
-            )
-        };
-        for (&start, &stop) in registers {
-            groups.push((start >= 0 && stop >= 0).then(|| LispCharMatchRange {
-                start: lisp(start),
-                end: lisp(stop),
+        for range in regs.iter_groups() {
+            groups.push(range.map(|range| {
+                let byte_range = range.to_buffer_byte_range(base);
+                LispCharMatchRange::new(
+                    LispMatchPosition::from_buffer_position(
+                        buf.emacs_byte_pos_to_lisp_char_pos(byte_range.start()),
+                    ),
+                    LispMatchPosition::from_buffer_position(
+                        buf.emacs_byte_pos_to_lisp_char_pos(byte_range.end()),
+                    ),
+                )
             }));
         }
     }
     groups.resize(groups.len().max(capacity), None);
+}
+
+/// Published buffer match registers bound to their owning [`BufferId`] by
+/// construction. Kept private so [`BufferSearchSuccess::into_parts`] cannot
+/// observe a non-buffer source.
+#[derive(Clone, Debug)]
+struct BufferMatchData {
+    buffer_id: BufferId,
+    groups: smallvec::SmallVec<[Option<LispCharMatchRange>; GNU_SEARCH_REGS_BASE_CAPACITY]>,
 }
 
 /// A successful buffer search ready to commit to evaluator state.
@@ -1240,7 +1542,7 @@ fn fill_buffer_groups_from_registers(
 #[doc(hidden)]
 pub struct BufferSearchSuccess {
     point: EmacsBytePos,
-    match_data: MatchData,
+    match_data: BufferMatchData,
 }
 
 /// A successful byte match awaiting optional string-register publication.
@@ -1365,122 +1667,195 @@ fn searched_byte_to_gnu_char(searched: &SearchedString, byte: usize) -> GnuStrin
     }
 }
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LispCharMatchRange {
-    start: LispMatchPosition,
-    end: LispMatchPosition,
-}
-
-/// A character position as stored in Lisp-visible match registers.
+/// A character position as stored in Lisp-visible buffer match registers.
 ///
 /// Successful buffer searches produce ordinary 1-based buffer positions, but
 /// `match-data--translate` may subsequently move them to zero.  Keeping this
 /// distinct from both `LispCharPos1` and zero-based string `CharPos0` prevents
 /// either coordinate convention from silently clamping or reinterpreting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LispMatchPosition(usize);
+#[doc(hidden)]
+pub struct LispMatchPosition(usize);
 
 impl LispMatchPosition {
-    const fn new(position: usize) -> Self {
+    #[doc(hidden)]
+    pub const fn new(position: usize) -> Self {
         Self(position)
     }
 
-    const fn get(self) -> usize {
+    #[doc(hidden)]
+    pub const fn get(self) -> usize {
         self.0
     }
 
-    fn from_buffer_position(position: LispCharPos1) -> Self {
+    pub(crate) const fn from_char_pos(position: CharPos0) -> Self {
+        Self(position.get() + 1)
+    }
+
+    pub(crate) fn from_buffer_position(position: LispCharPos1) -> Self {
         Self(
             usize::try_from(position.as_i64())
                 .expect("a buffer match position is nonnegative and fits usize"),
         )
     }
 
-    const fn zero_based(self) -> CharPos0 {
+    pub(crate) const fn zero_based(self) -> CharPos0 {
         CharPos0::new(self.0.saturating_sub(1))
     }
+
+    const fn translate_saturating(self, delta: i64) -> Self {
+        if delta >= 0 {
+            Self(self.0.saturating_add(delta as usize))
+        } else {
+            Self(self.0.saturating_sub(delta.unsigned_abs() as usize))
+        }
+    }
+}
+
+/// A 1-based buffer match register pair stored in `MatchDataKind::LispRegisters`.
+///
+/// Distinct from 0-based string [`CharRange`], haystack-relative byte
+/// [`SliceByteRange`], and buffer-absolute [`EmacsByteRange`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct LispCharMatchRange {
+    start: LispMatchPosition,
+    end: LispMatchPosition,
 }
 
 impl LispCharMatchRange {
-    fn from_match_group(group: MatchGroup) -> Self {
-        Self {
-            start: LispMatchPosition::new(group.start()),
-            end: LispMatchPosition::new(group.end()),
-        }
+    #[doc(hidden)]
+    pub const fn new(start: LispMatchPosition, end: LispMatchPosition) -> Self {
+        Self { start, end }
     }
 
-    fn into_match_group(self) -> MatchGroup {
-        MatchGroup::new(self.start.get(), self.end.get())
+    #[doc(hidden)]
+    pub const fn start(self) -> LispMatchPosition {
+        self.start
     }
 
-    const fn zero_based(self) -> CharRange {
+    #[doc(hidden)]
+    pub const fn end(self) -> LispMatchPosition {
+        self.end
+    }
+
+    pub(crate) const fn zero_based(self) -> CharRange {
         CharRange::new(self.start.zero_based(), self.end.zero_based())
+    }
+
+    /// Reinterpret a 1-based buffer register pair verbatim as 0-based string
+    /// indices (GNU `src/search.c:422-427`, `2396`).
+    pub(crate) const fn raw_as_char_range(self) -> CharRange {
+        CharRange::new(
+            CharPos0::new(self.start.get()),
+            CharPos0::new(self.end.get()),
+        )
+    }
+
+    const fn translate_saturating(self, delta: i64) -> Self {
+        Self {
+            start: self.start.translate_saturating(delta),
+            end: self.end.translate_saturating(delta),
+        }
     }
 }
 
+/// Zero-based Emacs-byte range relative to a searched slice (string payload,
+/// literal haystack window, or regexp engine haystack starting at `base`).
+///
+/// Converting to buffer-absolute [`EmacsByteRange`] requires supplying the
+/// haystack's starting [`EmacsBytePos`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MatchGroup {
+#[doc(hidden)]
+pub struct SliceByteRange {
     start: usize,
     end: usize,
 }
 
-impl MatchGroup {
+impl SliceByteRange {
+    #[doc(hidden)]
     pub const fn new(start: usize, end: usize) -> Self {
         Self { start, end }
     }
 
+    #[doc(hidden)]
     pub const fn start(self) -> usize {
         self.start
     }
 
+    #[doc(hidden)]
     pub const fn end(self) -> usize {
         self.end
     }
 
-    pub const fn string_char_range(self) -> CharRange {
-        CharRange::new(CharPos0::new(self.start), CharPos0::new(self.end))
+    #[doc(hidden)]
+    pub const fn as_range(self) -> std::ops::Range<usize> {
+        self.start..self.end
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) const fn emacs_byte_range(self) -> EmacsByteRange {
-        EmacsByteRange::new(EmacsBytePos::new(self.start), EmacsBytePos::new(self.end))
+    /// Shift a sub-slice match into the enclosing slice's byte coordinates.
+    #[doc(hidden)]
+    pub const fn shift(self, delta: usize) -> Self {
+        Self {
+            start: self.start + delta,
+            end: self.end + delta,
+        }
     }
 
-    pub(crate) const fn from_char_range(range: CharRange) -> Self {
-        Self::new(range.start().get(), range.end().get())
-    }
-
-    pub(crate) const fn from_emacs_byte_range(range: EmacsByteRange) -> Self {
-        Self::new(range.start().get(), range.end().get())
-    }
-
-    pub fn shift(self, delta: usize) -> Self {
-        Self::new(self.start + delta, self.end + delta)
-    }
-
-    pub fn saturating_sub(self, delta: usize) -> Self {
-        Self::new(
-            self.start.saturating_sub(delta),
-            self.end.saturating_sub(delta),
+    /// Rebase a haystack-relative byte range into buffer-absolute Emacs-byte
+    /// coordinates by adding the haystack's starting [`EmacsBytePos`].
+    #[doc(hidden)]
+    pub const fn to_buffer_byte_range(self, base: EmacsBytePos) -> EmacsByteRange {
+        EmacsByteRange::new(
+            EmacsBytePos::new(self.start + base.get()),
+            EmacsBytePos::new(self.end + base.get()),
         )
     }
 
-    pub fn translate_saturating(self, delta: i64) -> Self {
-        if delta >= 0 {
-            let delta = delta as usize;
-            Self::new(
-                self.start.saturating_add(delta),
-                self.end.saturating_add(delta),
-            )
-        } else {
-            let delta = (-delta) as usize;
-            Self::new(
-                self.start.saturating_sub(delta),
-                self.end.saturating_sub(delta),
-            )
-        }
+    const fn to_string_byte_range(self) -> EmacsByteRange {
+        self.to_buffer_byte_range(EmacsBytePos::new(0))
     }
+}
+
+fn translate_usize_saturating(pos: usize, delta: i64) -> usize {
+    if delta >= 0 {
+        pos.saturating_add(delta as usize)
+    } else {
+        pos.saturating_sub(delta.unsigned_abs() as usize)
+    }
+}
+
+/// Apply GNU `update_search_regs` (`src/search.c:3115-3145`) to one Lisp-visible
+/// register pair for a replacement of `[old_start, old_end)` that now ends at
+/// `new_end`.
+fn update_register_pair(
+    start: usize,
+    end: usize,
+    old_start: i64,
+    old_end: i64,
+    new_end: i64,
+) -> (usize, usize) {
+    let change = new_end - old_end;
+    let start = start as i64;
+    let start = if start <= old_start {
+        start
+    } else if start >= old_end {
+        start + change
+    } else {
+        old_start
+    };
+    let end = end as i64;
+    let end = if end >= old_end {
+        end + change
+    } else if end > old_start {
+        old_start
+    } else {
+        end
+    };
+    (
+        usize::try_from(start).unwrap_or(0),
+        usize::try_from(end).unwrap_or(0),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1541,16 +1916,12 @@ impl MatchData {
     }
 
     #[doc(hidden)]
-    pub fn string(groups: Vec<Option<MatchGroup>>, searched: Option<SearchedString>) -> Self {
+    pub fn string(groups: Vec<Option<CharRange>>, searched: Option<SearchedString>) -> Self {
         Self {
             kind: MatchDataKind::StringChars {
                 groups: groups
                     .into_iter()
-                    .map(|group| {
-                        group.and_then(|group| {
-                            StringMatchRange::from_char_range(group.string_char_range())
-                        })
-                    })
+                    .map(|group| group.and_then(StringMatchRange::from_char_range))
                     .collect(),
                 searched,
             },
@@ -1560,14 +1931,11 @@ impl MatchData {
     }
 
     #[doc(hidden)]
-    pub fn buffer_lisp_chars(groups: Vec<Option<MatchGroup>>, buffer_id: BufferId) -> Self {
+    pub fn buffer_lisp_chars(groups: Vec<Option<LispCharMatchRange>>, buffer_id: BufferId) -> Self {
         Self {
             kind: MatchDataKind::LispRegisters {
                 source: LispRegisterSource::Buffer(buffer_id),
-                groups: groups
-                    .into_iter()
-                    .map(|group| group.map(LispCharMatchRange::from_match_group))
-                    .collect(),
+                groups: groups.into_iter().collect(),
             },
             #[cfg(debug_assertions)]
             read_mask: Default::default(),
@@ -1614,22 +1982,29 @@ impl MatchData {
         }
     }
 
+    /// Return group `index` as a 1-based buffer register pair.
+    ///
+    /// GNU's `Freplace_match` (`src/search.c:2396`) and `match-string` with nil
+    /// `STRING` read whatever numbers live in `search_regs` as 1-based buffer
+    /// positions even when installed by `set-match-data` from plain integers
+    /// (which carry no buffer marker and therefore reside in `StringChars`).
     #[doc(hidden)]
-    pub fn group(&self, index: usize) -> Option<MatchGroup> {
+    pub fn buffer_group(&self, index: usize) -> Option<LispCharMatchRange> {
         #[cfg(debug_assertions)]
         match_stats::count_group_read(index);
         let result = match &self.kind {
+            MatchDataKind::LispRegisters { groups, .. } => groups.get(index).copied().flatten(),
             MatchDataKind::StringChars { groups, .. } => groups
                 .get(index)
                 .copied()
                 .flatten()
                 .and_then(StringMatchRange::checked_char_range)
-                .map(MatchGroup::from_char_range),
-            MatchDataKind::LispRegisters { groups, .. } => groups
-                .get(index)
-                .copied()
-                .flatten()
-                .map(LispCharMatchRange::into_match_group),
+                .map(|range| {
+                    LispCharMatchRange::new(
+                        LispMatchPosition::new(range.start().get()),
+                        LispMatchPosition::new(range.end().get()),
+                    )
+                }),
         };
         #[cfg(debug_assertions)]
         if result.is_some() {
@@ -1638,8 +2013,26 @@ impl MatchData {
         result
     }
 
+    /// True when group `index` is Lisp-visible (`start >= 0`) but has signed
+    /// endpoints that cannot be checked as an ordered non-negative [`CharRange`]
+    /// (e.g. negative end or reversed bounds from a supplied-count string).
+    #[doc(hidden)]
+    pub fn has_unchecked_signed_group(&self, index: usize) -> bool {
+        match &self.kind {
+            MatchDataKind::StringChars { groups, .. } => {
+                groups.get(index).copied().flatten().is_some_and(|range| {
+                    range.lisp_endpoints().is_some() && range.checked_char_range().is_none()
+                })
+            }
+            MatchDataKind::LispRegisters { .. } => false,
+        }
+    }
+
     /// GNU match_limit/Fmatch_data filter only the signed start register.
     /// A negative end or reversed endpoints still belong to a matched group.
+    ///
+    /// This is the sole Lisp-boundary accessor that erases the buffer-vs-string
+    /// coordinate base into raw Lisp fixnum endpoints.
     #[doc(hidden)]
     pub fn lisp_group(&self, index: usize) -> Option<LispMatchEndpoints> {
         #[cfg(debug_assertions)]
@@ -1672,8 +2065,8 @@ impl MatchData {
     /// String registers are already zero-based. Buffer registers are stored as
     /// one-based Lisp positions and are converted here, keeping that convention
     /// out of replacement and extraction code.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn group_zero_based_char_range(&self, index: usize) -> Option<CharRange> {
+    #[doc(hidden)]
+    pub fn group_zero_based_char_range(&self, index: usize) -> Option<CharRange> {
         match &self.kind {
             MatchDataKind::StringChars { groups, .. } => groups
                 .get(index)
@@ -1686,18 +2079,125 @@ impl MatchData {
                 .flatten()
                 .map(|range| match source {
                     LispRegisterSource::Buffer(_) => range.zero_based(),
-                    LispRegisterSource::RetainedString => {
-                        range.into_match_group().string_char_range()
-                    }
+                    LispRegisterSource::RetainedString => range.raw_as_char_range(),
                 }),
         }
     }
 
+    /// Reinterpret match registers as 0-based string indices for `replace-match`
+    /// with an explicit `STRING` argument (GNU `src/search.c:2396`).
     #[doc(hidden)]
-    pub fn groups_snapshot(&self) -> Vec<Option<MatchGroup>> {
-        (0..self.group_count())
-            .map(|index| self.group(index))
-            .collect()
+    pub fn reinterpreted_as_string(&self) -> Self {
+        match &self.kind {
+            MatchDataKind::StringChars { .. } => self.clone(),
+            MatchDataKind::LispRegisters { groups, .. } => Self {
+                kind: MatchDataKind::StringChars {
+                    groups: groups
+                        .iter()
+                        .copied()
+                        .map(|group| {
+                            group.and_then(|range| {
+                                StringMatchRange::from_char_range(range.raw_as_char_range())
+                            })
+                        })
+                        .collect(),
+                    searched: None,
+                },
+                #[cfg(debug_assertions)]
+                read_mask: Default::default(),
+            },
+        }
+    }
+
+    /// Re-base buffer match registers onto a materialized group-0 slice starting
+    /// at `group0_start`, yielding 0-based `StringChars` offsets into `source`.
+    #[doc(hidden)]
+    pub fn rebased_onto_group0(
+        &self,
+        group0_start: LispMatchPosition,
+        source: SearchedString,
+    ) -> Self {
+        let base = group0_start.get();
+        let groups = match &self.kind {
+            MatchDataKind::LispRegisters { groups, .. } => groups
+                .iter()
+                .copied()
+                .map(|group| {
+                    group.and_then(|range| {
+                        StringMatchRange::from_char_range(CharRange::new(
+                            CharPos0::new(range.start().get().saturating_sub(base)),
+                            CharPos0::new(range.end().get().saturating_sub(base)),
+                        ))
+                    })
+                })
+                .collect(),
+            MatchDataKind::StringChars { groups, .. } => groups
+                .iter()
+                .copied()
+                .map(|group| {
+                    group
+                        .and_then(StringMatchRange::checked_char_range)
+                        .and_then(|range| {
+                            StringMatchRange::from_char_range(CharRange::new(
+                                CharPos0::new(range.start().get().saturating_sub(base)),
+                                CharPos0::new(range.end().get().saturating_sub(base)),
+                            ))
+                        })
+                })
+                .collect(),
+        };
+        Self {
+            kind: MatchDataKind::StringChars {
+                groups,
+                searched: Some(source),
+            },
+            #[cfg(debug_assertions)]
+            read_mask: Default::default(),
+        }
+    }
+
+    /// Translate match registers by `delta` onto a newly sliced searched string
+    /// (for `replace-regexp-in-string`).
+    #[doc(hidden)]
+    pub fn translated_to_substring(&self, delta: i64, searched: SearchedString) -> Self {
+        let groups = match &self.kind {
+            MatchDataKind::StringChars { groups, .. } => groups
+                .iter()
+                .copied()
+                .map(|group| {
+                    group
+                        .and_then(StringMatchRange::checked_char_range)
+                        .and_then(|range| {
+                            StringMatchRange::from_char_range(CharRange::new(
+                                CharPos0::new(translate_usize_saturating(
+                                    range.start().get(),
+                                    delta,
+                                )),
+                                CharPos0::new(translate_usize_saturating(range.end().get(), delta)),
+                            ))
+                        })
+                })
+                .collect(),
+            MatchDataKind::LispRegisters { groups, .. } => groups
+                .iter()
+                .copied()
+                .map(|group| {
+                    group.and_then(|range| {
+                        StringMatchRange::from_char_range(
+                            range.translate_saturating(delta).raw_as_char_range(),
+                        )
+                    })
+                })
+                .collect(),
+        };
+        Self {
+            kind: MatchDataKind::StringChars {
+                groups,
+                searched: Some(searched),
+            },
+            #[cfg(debug_assertions)]
+            read_mask: Default::default(),
+        }
     }
 
     #[doc(hidden)]
@@ -1705,7 +2205,6 @@ impl MatchData {
         &mut self,
         delta: i64,
     ) -> Result<(), neovm_value::heap_types::GnuStringCharPosError> {
-        let map = |group: MatchGroup| group.translate_saturating(delta);
         match &mut self.kind {
             MatchDataKind::StringChars { groups, .. } => {
                 for range in groups.iter_mut().flatten() {
@@ -1723,31 +2222,38 @@ impl MatchData {
             }
             MatchDataKind::LispRegisters { groups, .. } => {
                 for range in groups.iter_mut().flatten() {
-                    *range = LispCharMatchRange::from_match_group(map(range.into_match_group()));
+                    *range = range.translate_saturating(delta);
                 }
             }
         }
         Ok(())
     }
 
-    /// Rewrite every group through MAP, in the same Lisp-visible coordinates
-    /// `match-beginning' reports.
+    /// Update every group per GNU `update_search_regs` (`src/search.c:3115-3145`)
+    /// after replacing buffer positions `[old_start, old_end)` so the replaced
+    /// region now ends at `new_end`.
     ///
-    /// Both origins are mapped.  `replace-match' adjusts the registers after
-    /// editing (GNU's `update_search_regs', search.c) no matter what the match
-    /// data records as its origin, because with STRING nil the registers name
-    /// buffer positions however they were installed -- `set-match-data' from
-    /// plain integers records string-sourced data that still describes the
-    /// buffer.  Skipping the adjustment there leaves a caller that replaces in
-    /// a loop reading the same stale registers forever.
+    /// Both variants are updated because `replace-match` with `STRING` nil edits
+    /// the current buffer regardless of `last_thing_searched` — e.g. plain
+    /// integers installed via `set-match-data` reside in `StringChars` yet still
+    /// address buffer positions.
     #[doc(hidden)]
-    pub fn map_lisp_positions(&mut self, mut map: impl FnMut(MatchGroup) -> MatchGroup) {
+    pub fn update_search_regs(&mut self, old_start: i64, old_end: i64, new_end: i64) {
         match &mut self.kind {
             MatchDataKind::StringChars { groups, .. } => {
                 for range in groups.iter_mut().flatten() {
                     if let Some(valid) = range.checked_char_range() {
-                        let mapped = map(MatchGroup::from_char_range(valid)).string_char_range();
-                        if let Some(mapped) = StringMatchRange::from_char_range(mapped) {
+                        let (start, end) = update_register_pair(
+                            valid.start().get(),
+                            valid.end().get(),
+                            old_start,
+                            old_end,
+                            new_end,
+                        );
+                        if let Some(mapped) = StringMatchRange::from_char_range(CharRange::new(
+                            CharPos0::new(start),
+                            CharPos0::new(end),
+                        )) {
                             *range = mapped;
                         }
                     }
@@ -1755,7 +2261,54 @@ impl MatchData {
             }
             MatchDataKind::LispRegisters { groups, .. } => {
                 for range in groups.iter_mut().flatten() {
-                    *range = LispCharMatchRange::from_match_group(map(range.into_match_group()));
+                    let (start, end) = update_register_pair(
+                        range.start().get(),
+                        range.end().get(),
+                        old_start,
+                        old_end,
+                        new_end,
+                    );
+                    *range = LispCharMatchRange::new(
+                        LispMatchPosition::new(start),
+                        LispMatchPosition::new(end),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Shift registers by `delta` and clamp into the accessible buffer region
+    /// `[begv, zv]` after before-change hooks moved the replacement range.
+    #[doc(hidden)]
+    pub fn rebase_buffer_registers(&mut self, delta: i64, begv: LispCharPos1, zv: LispCharPos1) {
+        let begv = begv.to_one_based_usize();
+        let zv = zv.to_one_based_usize();
+        match &mut self.kind {
+            MatchDataKind::StringChars { groups, .. } => {
+                for range in groups.iter_mut().flatten() {
+                    if let Some(valid) = range.checked_char_range() {
+                        let start =
+                            translate_usize_saturating(valid.start().get(), delta).clamp(begv, zv);
+                        let end =
+                            translate_usize_saturating(valid.end().get(), delta).clamp(start, zv);
+                        if let Some(mapped) = StringMatchRange::from_char_range(CharRange::new(
+                            CharPos0::new(start),
+                            CharPos0::new(end),
+                        )) {
+                            *range = mapped;
+                        }
+                    }
+                }
+            }
+            MatchDataKind::LispRegisters { groups, .. } => {
+                for range in groups.iter_mut().flatten() {
+                    let shifted = range.translate_saturating(delta);
+                    let start = shifted.start().get().clamp(begv, zv);
+                    let end = shifted.end().get().clamp(start, zv);
+                    *range = LispCharMatchRange::new(
+                        LispMatchPosition::new(start),
+                        LispMatchPosition::new(end),
+                    );
                 }
             }
         }
@@ -1768,34 +2321,35 @@ impl MatchData {
 }
 
 impl EngineMatchData {
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn from_emacs_byte_ranges(
+        groups: smallvec::SmallVec<[Option<EmacsByteRange>; GNU_SEARCH_REGS_BASE_CAPACITY]>,
+    ) -> Self {
+        Self { groups }
+    }
+
+    fn single(range: EmacsByteRange) -> Self {
+        let mut groups = smallvec::SmallVec::new();
+        groups.push(Some(range));
+        groups.extend(std::iter::repeat_with(|| None).take(GNU_SEARCH_REGS_BASE_CAPACITY - 1));
+        Self { groups }
+    }
+
     /// Fill a literal result directly into the caller's register storage.
     /// Keep GNU's padded register count and clear all captures from a prior
-    /// result; avoid a MatchGroupVec -> EngineMatchData by-value conversion.
-    fn set_single_group(&mut self, group: MatchGroup) {
+    /// result.
+    fn set_single_group(&mut self, range: EmacsByteRange) {
         self.groups.clear();
-        self.groups.push(Some(group.emacs_byte_range()));
+        self.groups.push(Some(range));
         // Supply the complete padding length to SmallVec's bulk extension,
         // with a distinct iterator from the regexp converter's Clone helper.
         self.groups
             .extend(std::iter::repeat_with(|| None).take(GNU_SEARCH_REGS_BASE_CAPACITY - 1));
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn new(groups: MatchGroupVec) -> Self {
-        Self {
-            groups: groups
-                .into_iter()
-                .map(|group| group.map(MatchGroup::emacs_byte_range))
-                .collect(),
-        }
-    }
-
-    fn group(&self, index: usize) -> Option<MatchGroup> {
-        self.groups
-            .get(index)
-            .copied()
-            .flatten()
-            .map(MatchGroup::from_emacs_byte_range)
+    fn group(&self, index: usize) -> Option<EmacsByteRange> {
+        self.groups.get(index).copied().flatten()
     }
 
     fn publish_string(self, searched_string: SearchedString) -> MatchData {
@@ -1868,7 +2422,8 @@ impl EngineMatchData {
         // whole set here: where every character is one byte, a register's
         // Lisp position is its clamped byte position plus one.
         if let Some(end) = buf.text_single_byte_chars_end() {
-            let lisp = |pos: EmacsBytePos| LispMatchPosition::new(pos.min(end).get() + 1);
+            let lisp =
+                |pos: EmacsBytePos| LispMatchPosition::from_char_pos(end.byte_to_char_pos(pos));
             for range in &self.groups {
                 groups.push(range.map(|range| LispCharMatchRange {
                     start: lisp(range.start()),
@@ -1891,18 +2446,34 @@ impl EngineMatchData {
 
 impl BufferSearchSuccess {
     fn new(buf: &Buffer, point: EmacsBytePos, engine_match: EngineMatchData) -> Self {
+        let mut groups = smallvec::SmallVec::<
+            [Option<LispCharMatchRange>; GNU_SEARCH_REGS_BASE_CAPACITY],
+        >::with_capacity(engine_match.groups.len());
+        engine_match.fill_buffer_groups(buf, &mut groups);
         Self {
             point,
-            match_data: engine_match.publish_buffer(buf),
+            match_data: BufferMatchData {
+                buffer_id: buf.id(),
+                groups,
+            },
         }
     }
 
     #[doc(hidden)]
     pub fn into_parts(self) -> (BufferId, EmacsBytePos, MatchData) {
-        let MatchDataSource::Buffer(buffer_id) = self.match_data.source() else {
-            unreachable!("buffer search success always carries buffer match data");
-        };
-        (buffer_id, self.point, self.match_data)
+        let BufferMatchData { buffer_id, groups } = self.match_data;
+        (
+            buffer_id,
+            self.point,
+            MatchData {
+                kind: MatchDataKind::LispRegisters {
+                    source: LispRegisterSource::Buffer(buffer_id),
+                    groups,
+                },
+                #[cfg(debug_assertions)]
+                read_mask: Default::default(),
+            },
+        )
     }
 }
 
@@ -2791,8 +3362,8 @@ fn string_char_match_data(searched_string: SearchedString, byte_md: EngineMatchD
     byte_md.publish_string(searched_string)
 }
 
-fn single_group_match_data(start: usize, end: usize) -> EngineMatchData {
-    EngineMatchData::new(gnu_single_group_vec(Some(MatchGroup::new(start, end))))
+fn single_group_match_data(range: SliceByteRange) -> EngineMatchData {
+    EngineMatchData::single(range.to_string_byte_range())
 }
 
 /// Leftmost ASCII-case-insensitive occurrence of `needle` in `haystack`,
@@ -2957,7 +3528,7 @@ fn ascii_fold_rfind_bytes(
 /// Find a literal using the same representation-aware translation as search.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn literal_find(text: &str, literal: &str, case_fold: bool) -> Option<MatchGroup> {
+pub(crate) fn literal_find(text: &str, literal: &str, case_fold: bool) -> Option<SliceByteRange> {
     literal_find_emacs_bytes(text.as_bytes(), literal.as_bytes(), true, case_fold)
 }
 
@@ -3018,7 +3589,7 @@ fn canon_fold_literal_find(
     literal: &[u8],
     multibyte: bool,
     trt: &CaseTranslation,
-) -> Option<MatchGroup> {
+) -> Option<SliceByteRange> {
     // Preserve the bounded SIMD/KMP path when an installed standard table
     // replaces the old hardwired shortcut. This proof also excludes matches
     // starting inside multibyte characters; custom wide folds stay decoded.
@@ -3026,11 +3597,11 @@ fn canon_fold_literal_find(
         && trt.ascii_preimage_for_span(text.len()) == regex_emacs::AsciiPreimage::AsciiOnly
     {
         return ascii_fold_find_bytes(text, literal, trt)
-            .map(|start| MatchGroup::new(start, start + literal.len()));
+            .map(|start| SliceByteRange::new(start, start + literal.len()));
     }
     let pat = canon_fold_pattern(literal, multibyte, trt);
     if pat.is_empty() {
-        return Some(MatchGroup::new(0, 0));
+        return Some(SliceByteRange::new(0, 0));
     }
     // Anchor lane instead of verifying at every char: enumerate the ASCII
     // bytes that canonicalize to the pattern's first char (memo lookups),
@@ -3054,7 +3625,7 @@ fn canon_fold_literal_find(
                     Some(rel) => {
                         let cand = at + rel;
                         if let Some(end) = canon_fold_match_at(text, cand, &pat, multibyte, trt) {
-                            return Some(MatchGroup::new(cand, end));
+                            return Some(SliceByteRange::new(cand, end));
                         }
                         at = cand + 1;
                     }
@@ -3069,7 +3640,7 @@ fn canon_fold_literal_find(
                         || (n_anchors == 2 && b == anchors[1]))
                         && let Some(end) = canon_fold_match_at(text, wat, &pat, multibyte, trt)
                     {
-                        return Some(MatchGroup::new(wat, end));
+                        return Some(SliceByteRange::new(wat, end));
                     }
                     let (_code, len) = next_char_at(text, wat, multibyte);
                     wat += len;
@@ -3083,7 +3654,7 @@ fn canon_fold_literal_find(
     let mut at = 0;
     loop {
         if let Some(end) = canon_fold_match_at(text, at, &pat, multibyte, trt) {
-            return Some(MatchGroup::new(at, end));
+            return Some(SliceByteRange::new(at, end));
         }
         if at >= text.len() {
             return None;
@@ -3117,16 +3688,16 @@ fn canon_fold_literal_rfind(
     literal: &[u8],
     multibyte: bool,
     trt: &CaseTranslation,
-) -> Option<MatchGroup> {
+) -> Option<SliceByteRange> {
     if literal.is_ascii()
         && trt.ascii_preimage_for_span(text.len()) == regex_emacs::AsciiPreimage::AsciiOnly
     {
         return ascii_fold_rfind_bytes(text, literal, trt)
-            .map(|start| MatchGroup::new(start, start + literal.len()));
+            .map(|start| SliceByteRange::new(start, start + literal.len()));
     }
     let pat = canon_fold_pattern(literal, multibyte, trt);
     if pat.is_empty() {
-        return Some(MatchGroup::new(text.len(), text.len()));
+        return Some(SliceByteRange::new(text.len(), text.len()));
     }
     let Some((n_anchors, anchors)) = ascii_canon_anchors(trt, pat[0]) else {
         // Odd tables (3+ ASCII sources for one canonical char): the
@@ -3135,7 +3706,7 @@ fn canon_fold_literal_rfind(
         let mut at = 0;
         loop {
             if let Some(end) = canon_fold_match_at(text, at, &pat, multibyte, trt) {
-                last = Some(MatchGroup::new(at, end));
+                last = Some(SliceByteRange::new(at, end));
             }
             if at >= text.len() {
                 return last;
@@ -3175,7 +3746,7 @@ fn canon_fold_literal_rfind(
                 let Some(rel) = rel else { break };
                 let cand = wstart + rel;
                 if let Some(end) = canon_fold_match_at(text, cand, &pat, multibyte, trt) {
-                    return Some(MatchGroup::new(cand, end));
+                    return Some(SliceByteRange::new(cand, end));
                 }
                 upto = rel;
             }
@@ -3195,7 +3766,7 @@ fn canon_fold_literal_rfind(
             }
             for &cand in cands.iter().rev() {
                 if let Some(end) = canon_fold_match_at(text, cand, &pat, multibyte, trt) {
-                    return Some(MatchGroup::new(cand, end));
+                    return Some(SliceByteRange::new(cand, end));
                 }
             }
         }
@@ -3212,18 +3783,18 @@ fn literal_find_emacs_bytes(
     literal: &[u8],
     multibyte: bool,
     case_fold: bool,
-) -> Option<MatchGroup> {
+) -> Option<SliceByteRange> {
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
         || {
             if !case_fold {
                 return memchr::memmem::find(text, literal)
-                    .map(|start| MatchGroup::new(start, start + literal.len()));
+                    .map(|start| SliceByteRange::new(start, start + literal.len()));
             }
             let translation = CaseTranslation::standard();
             if literal.is_ascii() {
                 return ascii_fold_find_bytes(text, literal, &translation)
-                    .map(|start| MatchGroup::new(start, start + literal.len()));
+                    .map(|start| SliceByteRange::new(start, start + literal.len()));
             }
             canon_fold_literal_find(text, literal, multibyte, &translation)
         },
@@ -3235,18 +3806,18 @@ fn literal_rfind_emacs_bytes(
     literal: &[u8],
     multibyte: bool,
     case_fold: bool,
-) -> Option<MatchGroup> {
+) -> Option<SliceByteRange> {
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
         || {
             if !case_fold {
                 return memchr::memmem::rfind(text, literal)
-                    .map(|start| MatchGroup::new(start, start + literal.len()));
+                    .map(|start| SliceByteRange::new(start, start + literal.len()));
             }
             let translation = CaseTranslation::standard();
             if literal.is_ascii() {
                 return ascii_fold_rfind_bytes(text, literal, &translation)
-                    .map(|start| MatchGroup::new(start, start + literal.len()));
+                    .map(|start| SliceByteRange::new(start, start + literal.len()));
             }
             canon_fold_literal_rfind(text, literal, multibyte, &translation)
         },
@@ -3809,8 +4380,8 @@ fn straddling_match(
     literal: &[u8],
     multibyte: bool,
     forward: bool,
-    find: &impl Fn(&[u8]) -> Option<MatchGroup>,
-) -> Option<MatchGroup> {
+    find: &impl Fn(&[u8]) -> Option<SliceByteRange>,
+) -> Option<SliceByteRange> {
     if literal.is_empty() || left.is_empty() || right.is_empty() {
         return None;
     }
@@ -3852,8 +4423,8 @@ fn match_across_segments(
     literal: &[u8],
     multibyte: bool,
     forward: bool,
-    find: &impl Fn(&[u8]) -> Option<MatchGroup>,
-) -> Option<MatchGroup> {
+    find: &impl Fn(&[u8]) -> Option<SliceByteRange>,
+) -> Option<SliceByteRange> {
     if forward {
         if let Some(matched) = find(left) {
             return Some(matched);
@@ -3921,8 +4492,8 @@ fn search_literal_span(
     literal: &[u8],
     multibyte: bool,
     forward: bool,
-    find: impl Fn(&[u8]) -> Option<MatchGroup>,
-) -> Option<MatchGroup> {
+    find: impl Fn(&[u8]) -> Option<SliceByteRange>,
+) -> Option<SliceByteRange> {
     if buf.has_contiguous_emacs_byte_range(range) {
         return buf
             .with_contiguous_emacs_byte_range(range, |text| find(text))
@@ -3985,10 +4556,9 @@ pub fn search_forward_into_with_symbols(
     );
 
     if let Some(found) = found {
-        let matched = found.shift(start.get());
-        let match_end = matched.end();
+        let matched = found.to_buffer_byte_range(start);
         out.set_single_group(matched);
-        Ok(Some(EmacsBytePos::new(match_end)))
+        Ok(Some(matched.end()))
     } else if noerror {
         // When noerror is t, don't move point.
         // When noerror is a value, move point to bound.
@@ -4085,10 +4655,9 @@ pub fn search_backward_into_with_symbols(
     );
 
     if let Some(found) = found {
-        let matched = found.shift(limit.get());
-        let point = matched.start();
+        let matched = found.to_buffer_byte_range(limit);
         out.set_single_group(matched);
-        Ok(Some(EmacsBytePos::new(point)))
+        Ok(Some(matched.start()))
     } else if noerror {
         Ok(None)
     } else {
@@ -4201,9 +4770,7 @@ pub(crate) fn re_search_forward_with_posix(
             true,
             |text| literal_find_emacs_bytes(text, literal, multibyte, case_fold),
         )
-        .map(|matched| {
-            EngineMatchData::new(gnu_single_group_vec(Some(matched.shift(start.get()))))
-        }),
+        .map(|matched| EngineMatchData::single(matched.to_buffer_byte_range(start))),
         CompiledSearchPattern::Emacs(cp) => re_search_buffer_regexp(
             buf,
             cp.as_ref(),
@@ -4213,7 +4780,7 @@ pub(crate) fn re_search_forward_with_posix(
             true,
             |_| buffer_syntax_lookup(buf),
         )
-        .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get())),
+        .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base)),
     };
 
     if md_opt.is_none()
@@ -4225,7 +4792,7 @@ pub(crate) fn re_search_forward_with_posix(
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some(engine_match) = md_opt {
-        let point = EmacsBytePos::new(engine_match.group(0).unwrap().end());
+        let point = engine_match.group(0).unwrap().end();
         Ok(Some(BufferSearchSuccess::new(buf, point, engine_match)))
     } else if noerror {
         Ok(None)
@@ -4296,9 +4863,7 @@ pub(crate) fn re_search_backward_with_posix(
             false,
             |text| literal_rfind_emacs_bytes(text, literal, multibyte, case_fold),
         )
-        .map(|matched| {
-            EngineMatchData::new(gnu_single_group_vec(Some(matched.shift(limit.get()))))
-        }),
+        .map(|matched| EngineMatchData::single(matched.to_buffer_byte_range(limit))),
         CompiledSearchPattern::Emacs(cp) => re_search_buffer_regexp(
             buf,
             cp.as_ref(),
@@ -4308,7 +4873,7 @@ pub(crate) fn re_search_backward_with_posix(
             false,
             |_| buffer_syntax_lookup(buf),
         )
-        .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get())),
+        .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base)),
     };
 
     if md_opt.is_none()
@@ -4318,7 +4883,7 @@ pub(crate) fn re_search_backward_with_posix(
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some(engine_match) = md_opt {
-        let point = EmacsBytePos::new(engine_match.group(0).unwrap().start());
+        let point = engine_match.group(0).unwrap().start();
         Ok(Some(BufferSearchSuccess::new(buf, point, engine_match)))
     } else if noerror {
         Ok(None)
@@ -4467,7 +5032,7 @@ pub fn re_search_forward_lisp_with_posix_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
     let compiled = compile_lisp_pattern_with_posix_translation(
         pattern,
         case_fold,
@@ -4477,21 +5042,21 @@ pub fn re_search_forward_lisp_with_posix_into_with_quit(
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         start,
         limit,
         true,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some((base, regs)) = search_result {
-        let group0 = out.set_engine_registers(regs, base.get());
+        let group0 = out.set_engine_registers(regs, base);
         Ok(Some(group0.end()))
     } else if noerror {
         Ok(None)
@@ -4551,21 +5116,21 @@ pub fn re_search_forward_compiled_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
         limit,
         true,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some((base, regs)) = search_result {
-        let group0 = out.set_engine_registers(regs, base.get());
+        let group0 = out.set_engine_registers(regs, base);
         Ok(Some(group0.end()))
     } else if noerror {
         Ok(None)
@@ -4629,7 +5194,7 @@ pub fn re_search_backward_lisp_with_posix_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
     let compiled = compile_lisp_pattern_with_posix_translation(
         pattern,
         case_fold,
@@ -4639,21 +5204,21 @@ pub fn re_search_backward_lisp_with_posix_into_with_quit(
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         end,
         limit,
         false,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some((base, regs)) = search_result {
-        let group0 = out.set_engine_registers(regs, base.get());
+        let group0 = out.set_engine_registers(regs, base);
         Ok(Some(group0.start()))
     } else if noerror {
         Ok(None)
@@ -4711,21 +5276,21 @@ pub fn re_search_backward_compiled_into_with_quit(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp_with_quit(
+    let search_result = re_search_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         end,
         limit,
         false,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
     }
     if let Some((base, regs)) = search_result {
-        let group0 = out.set_engine_registers(regs, base.get());
+        let group0 = out.set_engine_registers(regs, base);
         Ok(Some(group0.start()))
     } else if noerror {
         Ok(None)
@@ -4798,15 +5363,15 @@ pub(crate) fn looking_at_with_posix(
                     .is_some_and(|matched| matched.start() == 0)
             };
             matched.then(|| {
-                let full_match = MatchGroup::new(start.get(), start.get() + literal.len());
-                EngineMatchData::new(gnu_single_group_vec(Some(full_match)))
+                let full_match = SliceByteRange::new(0, literal.len()).to_buffer_byte_range(start);
+                EngineMatchData::single(full_match)
             })
         }
         CompiledSearchPattern::Emacs(cp) => {
             re_match_buffer_regexp(buf, cp.as_ref(), accessible.range(), start, |_| {
                 buffer_syntax_lookup(buf)
             })
-            .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()))
+            .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base))
         }
     };
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
@@ -4854,7 +5419,7 @@ pub fn looking_at_lisp_with_posix_with_quit(
         return Ok(None);
     }
 
-    let syn = buffer_regexp_syntax_lookup(buf, accessible.start(), match_context);
+    let syn = buffer_syntax_lookup_with_word_boundary(buf, match_context.word_boundary);
     let compiled = compile_lisp_pattern_with_posix_translation(
         pattern,
         case_fold,
@@ -4864,15 +5429,15 @@ pub fn looking_at_lisp_with_posix_with_quit(
         &syn,
     )?;
 
-    let engine_match = re_match_buffer_regexp_with_quit(
+    let engine_match = re_match_buffer_with_match_context(
         buf,
         compiled.as_ref(),
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     )
-    .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()));
+    .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base));
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
 }
 
@@ -4901,15 +5466,15 @@ pub fn looking_at_compiled_with_quit(
     if start > accessible.end() {
         return Ok(None);
     }
-    let engine_match = re_match_buffer_regexp_with_quit(
+    let engine_match = re_match_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     )
-    .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()));
+    .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base));
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
 }
 
@@ -4941,16 +5506,16 @@ pub fn looking_at_compiled_into_with_quit(
     if start > accessible.end() {
         return false;
     }
-    match re_match_buffer_regexp_with_quit(
+    match re_match_buffer_with_match_context(
         buf,
         compiled,
         accessible.range(),
         start,
-        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        match_context,
         quit_ctrl,
     ) {
         Some((base, regs)) => {
-            out.set_engine_registers(regs, base.get());
+            out.set_engine_registers(regs, base);
             true
         }
         None => false,
@@ -5028,7 +5593,7 @@ fn looking_at_string_with_syntax(
             }
             *match_data = Some(string_char_match_data(
                 SearchedString::Owned(LispString::from_utf8(string)),
-                single_group_match_data(0, literal.len()),
+                single_group_match_data(SliceByteRange::new(0, literal.len())),
             ));
             Ok(true)
         }
@@ -5037,7 +5602,7 @@ fn looking_at_string_with_syntax(
             if let Some((_end, regs)) =
                 regex_emacs::re_match(cp.as_ref(), text_bytes, 0, text_bytes.len(), syntax, 0)
             {
-                let byte_md = engine_match_data_from_registers(&regs, 0);
+                let byte_md = engine_match_data_from_registers(&regs, EmacsBytePos::new(0));
                 *match_data = Some(string_char_match_data(
                     SearchedString::Owned(LispString::from_utf8(string)),
                     byte_md,
@@ -5241,7 +5806,10 @@ fn string_search_engine(
         STRING_MATCH_AT_DOT_UNREACHABLE,
         quit_ctrl,
     ) {
-        Ok(Some(engine_match_data_from_registers(&regs, 0)))
+        Ok(Some(engine_match_data_from_registers(
+            &regs,
+            EmacsBytePos::new(0),
+        )))
     } else if regex_emacs::take_matcher_overflow() {
         Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string())
     } else {
@@ -5250,12 +5818,10 @@ fn string_search_engine(
 }
 
 fn engine_match_byte_start(bytes: &EngineMatchData) -> EmacsBytePos {
-    EmacsBytePos::new(
-        bytes
-            .group(0)
-            .expect("successful engine search has group zero")
-            .start(),
-    )
+    bytes
+        .group(0)
+        .expect("successful engine search has group zero")
+        .start()
 }
 
 #[allow(clippy::too_many_arguments)] // matching options remain explicit at the GNU-regexp boundary
@@ -5478,7 +6044,7 @@ fn string_search_full_with_case_fold_source_compiled_syntax(
             if let Some(byte_match) = byte_match {
                 Ok(Some(StringSearchSuccess::from_byte_match(
                     searched_string,
-                    single_group_match_data(byte_match.start(), byte_match.end()),
+                    single_group_match_data(byte_match),
                 )))
             } else {
                 Ok(None)
@@ -5496,7 +6062,7 @@ fn string_search_full_with_case_fold_source_compiled_syntax(
                 STRING_MATCH_AT_DOT_UNREACHABLE,
                 quit_ctrl,
             ) {
-                let byte_md = engine_match_data_from_registers(&regs, 0);
+                let byte_md = engine_match_data_from_registers(&regs, EmacsBytePos::new(0));
                 Ok(Some(StringSearchSuccess::from_byte_match(
                     searched_string,
                     byte_md,
@@ -5585,12 +6151,9 @@ pub(crate) fn compute_buffer_replacement_with_syntax(
     // indexes/slices it by Emacs-byte offsets directly (issue #131).
     let source = buf.buffer_substring_bytes_range(buf.full_emacs_byte_range());
     let buf_syntax = crate::emacs_core::syntax::SyntaxTable::for_buffer(buf);
-    if md.group(subexp).is_none() {
+    let Some(char_range) = md.group_zero_based_char_range(subexp) else {
         return Err(REPLACE_MATCH_SUBEXP_MISSING.to_string());
-    }
-    let char_range = md
-        .group_zero_based_char_range(subexp)
-        .expect("group existence checked above");
+    };
     let buffer_start = buf
         .char_pos_to_emacs_byte_pos_clamped(char_range.start())
         .get();
@@ -5757,12 +6320,9 @@ fn compute_replacement_with_syntax(
         None => return Err(REPLACE_MATCH_SUBEXP_MISSING.to_string()),
     };
 
-    if md.group(subexp).is_none() {
+    let Some(char_range) = md.group_zero_based_char_range(subexp) else {
         return Err(REPLACE_MATCH_SUBEXP_MISSING.to_string());
-    }
-    let char_range = md
-        .group_zero_based_char_range(subexp)
-        .expect("group existence checked above");
+    };
     let byte_start = char_to_byte_pos(source, char_range.start().get());
     let byte_end = char_to_byte_pos(source, char_range.end().get());
 

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live GNU Emacs 31.1 oracle for `compute_window_start_on_continuation_line`
 //! (`src/xdisp.c:19718-19811`) at both GNU call sites:

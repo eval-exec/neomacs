@@ -182,6 +182,11 @@ pub trait EditHost {
     /// the forwarding live on the host, where the symbol table is. C2.
     fn inhibit_modification_hooks(&self) -> bool;
 
+    /// GNU `maybe_quit` (`src/eval.c`): poll pending quit/input signals and
+    /// unwind with `quit` when not inhibited. Used by chunked insertion loops
+    /// (`insert-char`, `insert-byte`) to stay interruptible between full chunks.
+    fn maybe_quit(&mut self) -> Result<(), Flow>;
+
     /// The partial-width half of GNU `scan_for_column`'s `lines_truncated`
     /// (`src/indent.c:629-643`): true when `truncate-lines` is nil but the
     /// window GNU would pick with `Fget_buffer_window (buffer, nil)` is a

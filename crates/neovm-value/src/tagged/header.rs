@@ -1924,7 +1924,12 @@ pub struct FontObjectMetrics {
 pub struct FontObjectData {
     /// Lisp-visible font properties (`:font-object`, keyword/value pairs).
     pub fields: LispValueVec,
+    /// GNU `struct font` state; `pixel_size` is the driver's
+    /// `font->pixel_size`, which a driver may report differently from the
+    /// strike it rendered (w32font repeats a non-positive request).
     pub metrics: FontObjectMetrics,
+    /// The strike the host opened, which glyph measurement and shaping use.
+    pub render_pixel_size: std::num::NonZeroU32,
     pub capability: TaggedValue,
     /// Exact backend identity retained from realization.  This is deliberately
     /// not reduced to file/index: native selectors and variation coordinates

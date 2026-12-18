@@ -93,6 +93,10 @@ macro_rules! eval_absent_layer_slots {
                 let enabled = std::env::var_os("NEOVM_ABSENT_LAYER_LOG");
                 if let Some(path) = enabled {
                     let log = HIT_LOG.get_or_init(|| {
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "direct fn in record_hit: run-owned diagnostic log, not a shipped artifact. The macro body must not name a crate the expanding crates do not depend on."
+                        )]
                         let file = std::fs::OpenOptions::new()
                             .create(true)
                             .append(true)
@@ -873,7 +877,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::wait.swallow_events");
             }
 
-            pub(crate) fn wait_for_command_input_with_idle_policy(ctx: &mut Context, deadline: Option<std::time::Instant>, idle_policy: IdleTransitionPolicy) -> Result<CommandInputWaitOutcome, Flow> {
+            pub(crate) fn wait_for_command_input_with_idle_policy(ctx: &mut Context, deadline: Option<std::time::Instant>, idle_policy: IdleTransitionPolicy, _command_read_unbounded: bool) -> Result<CommandInputWaitOutcome, Flow> {
                 absent_layer_panic("ABSENT-LAYER core::wait.wait_for_command_input_with_idle_policy");
             }
 

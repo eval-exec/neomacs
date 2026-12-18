@@ -6105,9 +6105,11 @@ pub fn builtin_face_font(
     };
     // Named `face-font` has no buffer position, so it stays on the implicit
     // fontset. Buffer `(font-at)` is the path that carries the realized id.
-    Ok(resolve_font_match(eval, frame_id, character, &face, None)?
-        .and_then(|matched| font_name_value(&opened_font_from_resolved_match(&face, &matched)))
-        .unwrap_or(Value::NIL))
+    Ok(
+        resolve_font_match(eval, frame_id, character, &face, None, None)?
+            .and_then(|matched| font_name_value(&opened_font_from_resolved_match(&face, &matched)))
+            .unwrap_or(Value::NIL),
+    )
 }
 
 /// `(internal-face-x-get-resource RESOURCE CLASS &optional FRAME)` -- validate

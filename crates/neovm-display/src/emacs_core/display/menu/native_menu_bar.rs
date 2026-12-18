@@ -1,265 +1,463 @@
 //! Main-thread builder for macOS global `NSMenu` snapshots (`nsmenu.m` contract).
 //!
-//! Mirrors GNU Emacs 31.1 `src/nsmenu.m:111-310` (`ns_update_menubar`):
-//! - Shallow updates publish top-level headings from `menu_bar_top_level_items`
-//!   (respecting `menu-bar-final-items`) and clear stale leaf dispatch entries
-//!   when the active frame, enablement, or heading list changes.
-//! - Deep updates (triggered lazily by AppKit `-[NSMenuDelegate menuNeedsUpdate:]`)
-//!   bind `menu-updating-frame`, `inhibit-quit`, `debug-on-next-call`, and
-//!   (when `overriding-local-map-menu-flag` is nil) clear overriding local maps,
-//!   save match data and current buffer, run `activate-menubar-hook` and
-//!   `menu-bar-update-hook`, and resolve each pane's submenu tree through
-//!   [`super::resolve_popup`].
+//! GNU has two passes, in two files, with two different dynamic environments.
+//! Each has one entry point here that mirrors it:
+//!
+//! - `update_menu_bar` (`src/xdisp.c:14398-14485`), run by redisplay at a
+//!   recompute boundary: [`update_shallow_snapshot_if_changed`] publishes the
+//!   top-level headings.
+//! - `ns_update_menubar (f, deep_p)` (`src/nsmenu.m:110-215`), run by AppKit's
+//!   `-[NSMenuDelegate menuNeedsUpdate:]`: [`build_deep_snapshot`] fills every
+//!   pane.
+//!
+//! Both run their hooks through the safe-run seam (`safe_run_named_hook`,
+//! GNU `safe_run_hooks`, `keyboard.c:1943-1978`): an erroring hook function is
+//! reported and the remaining functions still run. Only a throw leaves a pass,
+//! as the `Err` of its `Result`.
 //!
 //! All Lisp evaluation stays strictly on the Main evaluator thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use neomacs_display_protocol::menu::{
-    MenuAvailability, MenuCheckState, MenuIndicator, MenuItemKind, NativeMenuBarItem,
-    NativeMenuBarItemKind, NativeMenuBarPane, NativeMenuBarSnapshot,
+    MenuAvailability, MenuCheckState, MenuIndicator, MenuItemKind, NativeMenuBarHeading,
+    NativeMenuBarItem, NativeMenuBarItemKind, NativeMenuBarPane, NativeMenuBarSnapshot,
+    NativeMenuBarUpdate,
 };
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::PopupMenuEntry;
 use neovm_eval::emacs_core::eval::keyboard::NativeMenuBarEventKey;
 use neovm_eval::emacs_core::eval::keymap_lookup as keymap;
 use neovm_eval::emacs_core::hook_runtime::{hook_symbol_by_name, safe_run_named_hook};
-use neovm_value::display_vocab::FrameParam;
+use neovm_value::display_vocab::{FrameId, FrameParam};
+use neovm_value::error::Flow;
 use neovm_value::intern::intern;
 use neovm_value::tagged::SymbolMode;
-use neovm_value::value::Value;
+use neovm_value::value::{Value, eq_value_swp};
 
 use super::{MenuRoots, resolve, resolve_popup};
 
-/// Build a shallow snapshot for `frame_id` from pre-collected `(key, title)`
-/// top-level headings if `(frame_id, enabled, headings)` changed since the
-/// last published snapshot. Returns `None` when unchanged so steady-state
-/// redisplays neither spam AppKit nor wipe a live deep dispatch table.
-pub fn build_shallow_snapshot_if_changed(
-    ctx: &mut Context,
-    frame_id: u64,
-    enabled: bool,
-    headings: &[(String, String)],
-) -> Option<NativeMenuBarSnapshot> {
-    let effective_headings: &[(String, String)] = if enabled { headings } else { &[] };
-    if !ctx.record_native_menu_bar_shallow_if_changed(frame_id, enabled, effective_headings) {
-        return None;
-    }
-    Some(build_shallow_snapshot(
-        ctx,
-        frame_id,
-        enabled,
-        effective_headings,
-    ))
+/// One top-level menu-bar pane collected with GNU `menu_bar_items` semantics
+/// (`src/keyboard.c:8638-8853, 8896-9091`).
+struct TopLevelPane {
+    key_val: Value,
+    key_name: String,
+    event_key: NativeMenuBarEventKey,
+    title: String,
+    child_maps: Vec<Value>,
+    direct_entry: Option<PopupMenuEntry>,
 }
 
-/// Build a shallow snapshot for `frame_id` from pre-collected `(key, title)`
-/// top-level headings, bumping the dispatch generation and clearing any
-/// previous frame's leaf entries so stale selections are rejected.
-pub fn build_shallow_snapshot(
-    ctx: &mut Context,
-    frame_id: u64,
-    enabled: bool,
-    headings: &[(String, String)],
-) -> NativeMenuBarSnapshot {
-    let generation = ctx.next_native_menu_bar_generation();
-    ctx.update_native_menu_bar_dispatch(generation, frame_id, None, BTreeMap::new());
-    let panes = if enabled {
-        headings
-            .iter()
-            .map(|(key, title)| NativeMenuBarPane {
-                key: key.clone(),
-                title: title.clone(),
-                items: None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    NativeMenuBarSnapshot {
-        generation,
-        frame_id,
-        enabled,
-        panes,
+/// Whether the selected window's buffer on `frame` is modified (GNU
+/// `window_buffer_changed (w)`, `src/xdisp.c:13820-13827`).
+fn selected_window_buffer_modified(ctx: &Context, frame: FrameId) -> bool {
+    ctx.frame_manager()
+        .get(frame)
+        .and_then(|frame| frame.find_window(frame.selected_window))
+        .and_then(|window| window.buffer_id())
+        .and_then(|buf_id| ctx.buffer_manager().get(buf_id))
+        .is_some_and(|buffer| buffer.is_modified())
+}
+
+/// `inhibit_menubar_update` (`src/xdisp.c:14404`). The deep pass never reads
+/// it (`ns_update_menubar`).
+fn inhibit_menubar_update(ctx: &Context) -> bool {
+    ctx.builtin_var_value_by_name("inhibit-menubar-update")
+        .is_some_and(|v| v.is_truthy())
+}
+
+/// The frame a deep pass updates: GNU's `SELECTED_FRAME ()`, when it has a
+/// window system (`ns_update_menubar`'s first statement, `src/nsmenu.m:140`).
+fn selected_gui_frame(ctx: &Context) -> Option<FrameId> {
+    ctx.frame_manager()
+        .selected_frame()
+        .filter(|f| f.effective_window_system().is_some())
+        .map(|f| f.id)
+}
+
+/// Bind `overriding-terminal-local-map` and `overriding-local-map` to nil
+/// unless `overriding-local-map-menu-flag` says to keep them (GNU
+/// `src/xdisp.c:14436-14440`, `src/nsmenu.m:182-185`).
+fn bind_overriding_maps_unless_flagged(ctx: &mut Context, scope: usize) -> Result<(), Flow> {
+    if ctx
+        .builtin_var_value_by_name("overriding-local-map-menu-flag")
+        .is_some_and(|v| v.is_truthy())
+    {
+        return Ok(());
     }
+    ctx.try_specbind_or_unwind_to(scope, intern("overriding-terminal-local-map"), Value::NIL)?;
+    ctx.try_specbind_or_unwind_to(scope, intern("overriding-local-map"), Value::NIL)
+}
+
+/// Run one menu-bar pass inside a closure-scoped specbind seam.
+///
+/// GNU restores the match data on every exit of both passes
+/// (`src/xdisp.c:14428-14483`, `src/nsmenu.m:168-264`); the bindings are
+/// unwound by the explicit `unbind_to` that ends the pass. `bind` establishes
+/// the pass's dynamic environment (unwinding to `scope` if a bind exits
+/// nonlocally), and the body's `Result` is then handed to
+/// [`Context::unbind_to_with_result`]. There is no guard and no `Drop` that
+/// touches the specpdl, so no Lisp ever runs from a destructor.
+fn with_menu_pass_bindings<T>(
+    ctx: &mut Context,
+    bind: impl FnOnce(&mut Context, usize) -> Result<(), Flow>,
+    body: impl FnOnce(&mut Context) -> Result<T, Flow>,
+) -> Result<T, Flow> {
+    let scope = ctx.specpdl().len();
+    let saved_match_data = ctx.match_data.clone();
+    let result = bind(ctx, scope).and_then(|()| body(ctx));
+    ctx.match_data = saved_match_data;
+    let mut produced = None;
+    let unbound = ctx.unbind_to_with_result(
+        scope,
+        result.map(|value| {
+            produced = Some(value);
+            Value::NIL
+        }),
+    );
+    match unbound {
+        Ok(_) => Ok(produced.expect("the menu pass value is captured before unwinding")),
+        Err(flow) => Err(flow),
+    }
+}
+
+/// `safe_run_hooks (Qactivate_menubar_hook); safe_run_hooks (Qmenu_bar_update_hook)`
+/// (`src/xdisp.c:14447-14452`, `src/nsmenu.m:205-209`). The safe-run seam
+/// reports an erroring hook function and goes on with the next; only a throw
+/// is an `Err`.
+fn run_menu_bar_hooks(ctx: &mut Context) -> Result<(), Flow> {
+    let activate_hook = hook_symbol_by_name(ctx, "activate-menubar-hook");
+    safe_run_named_hook(ctx, activate_hook, &[])?;
+    let update_hook = hook_symbol_by_name(ctx, "menu-bar-update-hook");
+    safe_run_named_hook(ctx, update_hook, &[]).map(|_| ())
+}
+
+/// `set_buffer_internal_1 (XBUFFER (XWINDOW (FRAME_SELECTED_WINDOW (f))->contents))`
+/// (`src/xdisp.c:14432`, `src/nsmenu.m:186-187`): the selected window's buffer
+/// becomes current, with no window bookkeeping.
+fn switch_to_selected_window_buffer(ctx: &mut Context, frame: FrameId) {
+    let target_buffer = ctx
+        .frame_manager()
+        .get(frame)
+        .and_then(|frame| frame.find_window(frame.selected_window))
+        .and_then(|window| window.buffer_id());
+    if let Some(buf_id) = target_buffer {
+        let _ = ctx.set_current_buffer_unrecorded(buf_id);
+    }
+}
+
+/// GNU's top-level pane list (`menu_bar_items`), as `(key, title)` pairs in
+/// display order, with every empty keymap pane kept.
+fn collect_shallow_headings(ctx: &mut Context) -> Vec<(String, String)> {
+    let roots = MenuRoots::new();
+    let active_maps = collect_active_maps_for_menu_bar(ctx, &roots);
+    let top_panes = collect_top_level_panes(ctx, &active_maps, &roots);
+    top_panes
+        .into_iter()
+        .map(|pane| (pane.key_name, pane.title))
+        .collect()
+}
+
+/// Update the macOS native menu bar on GNU `update_menu_bar`'s redisplay
+/// recompute boundary (`src/xdisp.c:14398-14467`).
+///
+/// `Ok(None)` on steady-state redisplays (no hooks run, no Lisp evaluated) and
+/// under `inhibit-menubar-update`, which GNU returns on before it looks at the
+/// boundary (`xdisp.c:14404`): nothing is published and the crossing counts as
+/// handled, because that redisplay clears its boundary anyway
+/// (`xdisp.c:18141-18142`). When `(frame, enabled, rebuild_generation,
+/// buffer_modified)` crosses the boundary:
+/// - binds `inhibit-menubar-update`, enters the pass environment, and only then
+///   names `menu-updating-frame` (`xdisp.c:14455`), as GNU orders it;
+/// - builds the authoritative top-level pane list with GNU `menu_bar_items`
+///   semantics (`:visible`, `:filter`, `:enable`, `undefined`, and
+///   `menu-bar-final-items`, keeping empty keymap panes);
+/// - records that list so the next deep pass fills the same slots by pane key.
+///
+/// `Err` is a hook throw. The recorded signature and the published bar are
+/// then both untouched, and the crossing is still open for the next redisplay,
+/// as GNU's is: a throw leaves `redisplay_internal` before it clears the
+/// flags. The caller defers the throw to the evaluator's display-flow seam.
+pub fn update_shallow_snapshot_if_changed(
+    ctx: &mut Context,
+    frame: FrameId,
+    enabled: bool,
+) -> Result<Option<NativeMenuBarSnapshot>, Flow> {
+    let rebuild_generation = ctx.menu_bar_rebuild_generation();
+    let buffer_modified = selected_window_buffer_modified(ctx, frame);
+    if !ctx.native_menu_bar_boundary_changed(frame, enabled, rebuild_generation, buffer_modified) {
+        return Ok(None);
+    }
+    // GNU is always handed a live `struct frame *`. A frame that is gone has
+    // no menu bar to recompute and no frame object to name.
+    if ctx.frame_manager().get(frame).is_none() {
+        return Ok(None);
+    }
+    if inhibit_menubar_update(ctx) {
+        // GNU returns under `inhibit-menubar-update` before it looks at the
+        // boundary (`xdisp.c:14404`), and that redisplay still clears its own
+        // boundary: `update_mode_lines = 0; windows_or_buffers_changed = 0`
+        // (`xdisp.c:18141-18142`), and the window's stamps when its display is
+        // marked accurate. The crossing is over without a recompute; it is not
+        // retried by the next redisplay. Record it as seen under the headings
+        // already published, which stay the bar's slot list.
+        let published = ctx
+            .native_menu_bar_shallow_headings(frame)
+            .unwrap_or_default();
+        ctx.set_native_menu_bar_shallow_signature(
+            frame,
+            enabled,
+            rebuild_generation,
+            buffer_modified,
+            published,
+        );
+        return Ok(None);
+    }
+    if !enabled {
+        let generation = ctx.next_native_menu_bar_generation();
+        ctx.set_native_menu_bar_shallow_signature(
+            frame,
+            false,
+            rebuild_generation,
+            buffer_modified,
+            Vec::new(),
+        );
+        ctx.update_native_menu_bar_dispatch(generation, frame, None, BTreeMap::new());
+        return Ok(Some(NativeMenuBarSnapshot {
+            generation,
+            frame_id: frame,
+            enabled: false,
+            update: NativeMenuBarUpdate::Shallow(Vec::new()),
+        }));
+    }
+
+    // GNU `src/xdisp.c:14428-14455`, in its order. The pass runs inside one
+    // closure-scoped specbind seam that restores the match data on a throw;
+    // the previous buffer is restored by a plain statement
+    // (`xdisp.c:14482-14483`) and so, as in GNU, only when the pass completes.
+    let previous_buffer = ctx.edit.buffers.current_buffer_id();
+    let headings = with_menu_pass_bindings(
+        ctx,
+        |ctx, scope| {
+            ctx.try_specbind_or_unwind_to(scope, intern("inhibit-menubar-update"), Value::T)?;
+            switch_to_selected_window_buffer(ctx, frame);
+            bind_overriding_maps_unless_flagged(ctx, scope)
+        },
+        |ctx| {
+            run_menu_bar_hooks(ctx).map(|()| {
+                // `XSETFRAME (Vmenu_updating_frame, f)` comes after the hooks
+                // (`xdisp.c:14455`), then `menu_bar_items`.
+                ctx.set_variable("menu-updating-frame", Value::make_frame(frame.0));
+                collect_shallow_headings(ctx)
+            })
+        },
+    );
+    let headings = headings?;
+    if let Some(prev) = previous_buffer {
+        let _ = ctx.set_current_buffer_unrecorded(prev);
+    }
+
+    let post_rebuild = ctx.menu_bar_rebuild_generation();
+    let post_modified = selected_window_buffer_modified(ctx, frame);
+    ctx.set_native_menu_bar_shallow_signature(
+        frame,
+        true,
+        post_rebuild,
+        post_modified,
+        headings.clone(),
+    );
+    let generation = ctx.next_native_menu_bar_generation();
+    ctx.update_native_menu_bar_dispatch(generation, frame, None, BTreeMap::new());
+    Ok(Some(NativeMenuBarSnapshot {
+        generation,
+        frame_id: frame,
+        enabled: true,
+        update: NativeMenuBarUpdate::Shallow(
+            headings
+                .into_iter()
+                .map(|(key, title)| NativeMenuBarHeading { key, title })
+                .collect(),
+        ),
+    }))
 }
 
 /// Service a lazy `menuNeedsUpdate:` refresh request on the Main evaluator
 /// thread (`ns_update_menubar (SELECTED_FRAME (), true)` in GNU
-/// `src/nsmenu.m:111-310, 510`).
+/// `src/nsmenu.m:110-310, 374-404, 510`).
+///
+/// Mirrors GNU's deep `ns_update_menubar`: it reads no `inhibit-menubar-update`
+/// and binds none; it names `menu-updating-frame` first (`nsmenu.m:148`), then
+/// binds `inhibit-quit` and `debug-on-next-call`, enters the pass environment,
+/// and resolves EVERY pane of the recorded shallow list by pane key (never
+/// dropping empty panes and never shifting top-level slots), so all stale
+/// `EmacsMenu` submenus are filled together.
+///
+/// `Err` is a hook throw: no snapshot exists, and the requester is left
+/// without an answer.
 pub fn build_deep_snapshot(
     ctx: &mut Context,
-    _requested_frame_id: u64,
-    pane_key: Option<&str>,
-) -> NativeMenuBarSnapshot {
+    _requested_frame: FrameId,
+    _pane_key: Option<&str>,
+) -> Result<NativeMenuBarSnapshot, Flow> {
     // GNU `menuNeedsUpdate:` (`src/nsmenu.m:510`) always updates
-    // `SELECTED_FRAME ()` rather than a potentially stale frontend frame id
-    // (for example after `select-frame` with no intervening redisplay), and
-    // `ns_update_menubar` (`src/nsmenu.m:140`) returns early when the selected
-    // frame has no external menu bar.
-    let target_frame = ctx
-        .frame_manager()
-        .selected_frame()
-        .filter(|f| f.effective_window_system().is_some())
-        .map(|f| f.id);
-
-    let Some(fid) = target_frame else {
+    // `SELECTED_FRAME ()` rather than a possibly stale frontend frame id (for
+    // example after `select-frame` with no intervening redisplay), and
+    // `ns_update_menubar` (`src/nsmenu.m:140`) returns before touching
+    // anything when that frame has no external menu bar.
+    let Some(frame) = selected_gui_frame(ctx) else {
         let generation = ctx.next_native_menu_bar_generation();
-        ctx.update_native_menu_bar_dispatch(generation, 0, None, BTreeMap::new());
-        return NativeMenuBarSnapshot {
+        ctx.update_native_menu_bar_dispatch(generation, FrameId(0), None, BTreeMap::new());
+        return Ok(NativeMenuBarSnapshot {
             generation,
-            frame_id: 0,
+            frame_id: FrameId(0),
             enabled: false,
-            panes: Vec::new(),
-        };
+            update: NativeMenuBarUpdate::Deep(Vec::new()),
+        });
     };
 
-    let (enabled, target_buffer) = match ctx.frame_manager().get(fid) {
-        Some(frame) => {
-            let enabled = frame
-                .known_frame_parameter_int(FrameParam::MenuBarLines)
-                .is_some_and(|lines| lines > 0);
-            let buf = frame
-                .find_window(frame.selected_window)
-                .and_then(|w| w.buffer_id());
-            (enabled, buf)
-        }
-        None => (false, None),
-    };
-
+    let enabled = ctx.frame_manager().get(frame).is_some_and(|frame| {
+        frame
+            .known_frame_parameter_int(FrameParam::MenuBarLines)
+            .is_some_and(|lines| lines > 0)
+    });
     if !enabled {
         let generation = ctx.next_native_menu_bar_generation();
-        ctx.set_native_menu_bar_shallow_signature(fid.0, false, Vec::new());
-        ctx.update_native_menu_bar_dispatch(generation, fid.0, None, BTreeMap::new());
-        return NativeMenuBarSnapshot {
+        let rebuild_generation = ctx.menu_bar_rebuild_generation();
+        let buffer_modified = selected_window_buffer_modified(ctx, frame);
+        ctx.set_native_menu_bar_shallow_signature(
+            frame,
+            false,
+            rebuild_generation,
+            buffer_modified,
+            Vec::new(),
+        );
+        ctx.update_native_menu_bar_dispatch(generation, frame, None, BTreeMap::new());
+        return Ok(NativeMenuBarSnapshot {
             generation,
-            frame_id: fid.0,
+            frame_id: frame,
             enabled: false,
-            panes: Vec::new(),
-        };
+            update: NativeMenuBarUpdate::Deep(Vec::new()),
+        });
     }
 
-    // GNU `src/nsmenu.m:148`: `XSETFRAME (Vmenu_updating_frame, f)` sets
-    // `menu-updating-frame` without restoring it on exit.
-    ctx.set_variable("menu-updating-frame", Value::make_frame(fid.0));
+    let recorded_headings = ctx.native_menu_bar_shallow_headings(frame);
 
-    let prev_buffer = ctx.edit.buffers.current_buffer_id();
-    let saved_match_data = ctx.match_data.clone();
-    let obey_overriding = ctx
-        .builtin_var_value_by_name("overriding-local-map-menu-flag")
-        .is_some_and(|v| v.is_truthy());
+    // GNU `src/nsmenu.m:148`: `XSETFRAME (Vmenu_updating_frame, f)` comes first.
+    ctx.set_variable("menu-updating-frame", Value::make_frame(frame.0));
 
-    // GNU `src/nsmenu.m:183-193`: specbind `inhibit-quit`,
-    // `debug-on-next-call`, and overriding maps, unwinding via `unbind_to`.
-    let specpdl_count = ctx.specpdl().len();
-    let _ = ctx.try_specbind(intern("inhibit-quit"), Value::T);
-    let _ = ctx.try_specbind(intern("debug-on-next-call"), Value::NIL);
-    if !obey_overriding {
-        let _ = ctx.try_specbind(intern("overriding-terminal-local-map"), Value::NIL);
-        let _ = ctx.try_specbind(intern("overriding-local-map"), Value::NIL);
-    }
-    if let Some(buf_id) = target_buffer {
-        let _ = ctx.set_current_buffer_unrecorded(buf_id);
-    }
+    // GNU `src/nsmenu.m:168-268`, in its order. As in the redisplay pass, the
+    // pass runs inside one closure-scoped specbind seam that restores the
+    // match data on every exit; the previous buffer is restored only when the
+    // pass completes (`nsmenu.m:264`).
+    let previous_buffer = ctx.edit.buffers.current_buffer_id();
+    let built = with_menu_pass_bindings(
+        ctx,
+        |ctx, scope| {
+            ctx.try_specbind_or_unwind_to(scope, intern("inhibit-quit"), Value::T)?;
+            // "Don't let the debugger step into this code because it is not
+            // reentrant" (`src/nsmenu.m:179-180`).
+            ctx.try_specbind_or_unwind_to(scope, intern("debug-on-next-call"), Value::NIL)?;
+            bind_overriding_maps_unless_flagged(ctx, scope)?;
+            switch_to_selected_window_buffer(ctx, frame);
+            Ok(())
+        },
+        |ctx| {
+            run_menu_bar_hooks(ctx).and_then(|()| {
+                let roots = MenuRoots::new();
+                let active_maps = collect_active_maps_for_menu_bar(ctx, &roots);
+                let top_panes = collect_top_level_panes(ctx, &active_maps, &roots);
+                let mut next_id: u32 = 1;
+                let mut dispatch = BTreeMap::new();
 
-    // GNU `src/nsmenu.m:205, 209`: `safe_run_hooks` catches hook errors and
-    // reports them without aborting menu construction. If a hook exits via a
-    // non-error throw, still unwind specpdl, buffer, and match data cleanly.
-    let activate_hook = hook_symbol_by_name(ctx, "activate-menubar-hook");
-    let activate_ok = safe_run_named_hook(ctx, activate_hook, &[]).is_ok();
-    let update_ok = if activate_ok {
-        let update_hook = hook_symbol_by_name(ctx, "menu-bar-update-hook");
-        safe_run_named_hook(ctx, update_hook, &[]).is_ok()
-    } else {
-        false
-    };
-
-    let mut panes = Vec::new();
-    let mut dispatch = BTreeMap::new();
-    let mut resolved_pane_key: Option<String> = None;
-
-    if update_ok {
-        let roots = MenuRoots::new();
-        let top_items = neovm_eval::emacs_core::eval::lifecycle::menu_bar_top_level_items(ctx);
-        let active_maps = collect_active_maps_for_menu_bar(ctx, &roots);
-
-        panes.reserve(top_items.len());
-        let mut next_id: u32 = 1;
-        let symbol_mode = ctx.symbol_mode();
-
-        for (pane_key_val, title) in top_items {
-            roots.keep(pane_key_val);
-            let Some(pane_event_key) = NativeMenuBarEventKey::from_value(pane_key_val, symbol_mode)
-            else {
-                continue;
-            };
-            let pane_key_name = pane_key_val
-                .as_symbol_name(symbol_mode)
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| title.clone());
-            let should_resolve = pane_key.is_none_or(|wanted| wanted == pane_key_name);
-            if !should_resolve {
-                panes.push(NativeMenuBarPane {
-                    key: pane_key_name,
-                    title,
-                    items: None,
-                });
-                continue;
-            }
-            let (items, direct_command) = resolve_pane_items(
-                ctx,
-                &active_maps,
-                pane_key_val,
-                pane_event_key,
-                &mut next_id,
-                &mut dispatch,
-                &roots,
-            );
-            if items.is_empty() && direct_command.is_none() {
-                // Skip invisible top-level panes (e.g. `:visible nil`).
-                continue;
-            }
-            if pane_key.is_some() {
-                resolved_pane_key = Some(pane_key_name.clone());
-            }
-            let pane_items = if let Some(cmd_item) = direct_command {
-                vec![cmd_item]
-            } else {
-                items
-            };
-            panes.push(NativeMenuBarPane {
-                key: pane_key_name,
-                title,
-                items: Some(pane_items),
-            });
-        }
-
-        drop(roots);
-    }
-
-    // Always restore buffer, match data, and specpdl bindings.
-    if let Some(prev) = prev_buffer {
+                let panes: Vec<NativeMenuBarPane> =
+                    if let Some(ref shallow_headings) = recorded_headings {
+                        // The recorded shallow list is the bar's slot list: fill the exact
+                        // slots the shallow generation published, keyed by pane key.
+                        let mut by_key: HashMap<String, TopLevelPane> = top_panes
+                            .into_iter()
+                            .map(|pane| (pane.key_name.clone(), pane))
+                            .collect();
+                        shallow_headings
+                            .iter()
+                            .map(|(key, title)| {
+                                let items = by_key.remove(key).map_or_else(Vec::new, |pane| {
+                                    resolve_top_level_pane_items(
+                                        ctx,
+                                        pane,
+                                        &mut next_id,
+                                        &mut dispatch,
+                                        &roots,
+                                    )
+                                });
+                                NativeMenuBarPane {
+                                    key: key.clone(),
+                                    title: title.clone(),
+                                    items,
+                                }
+                            })
+                            .collect()
+                    } else {
+                        // A deep pass before any shallow snapshot on this frame (e.g.
+                        // `select-frame` with no intervening redisplay): the freshly
+                        // derived list is the bar, and no empty pane is dropped.
+                        top_panes
+                            .into_iter()
+                            .map(|pane| {
+                                let key = pane.key_name.clone();
+                                let title = pane.title.clone();
+                                let items = resolve_top_level_pane_items(
+                                    ctx,
+                                    pane,
+                                    &mut next_id,
+                                    &mut dispatch,
+                                    &roots,
+                                );
+                                NativeMenuBarPane { key, title, items }
+                            })
+                            .collect()
+                    };
+                Ok((panes, dispatch))
+            })
+        },
+    );
+    let (panes, dispatch) = built?;
+    if let Some(prev) = previous_buffer {
         let _ = ctx.set_current_buffer_unrecorded(prev);
     }
-    ctx.match_data = saved_match_data;
-    ctx.unbind_to(specpdl_count);
 
     let generation = ctx.next_native_menu_bar_generation();
-    let shallow_headings: Vec<(String, String)> = panes
-        .iter()
-        .map(|pane| (pane.key.clone(), pane.title.clone()))
-        .collect();
-    ctx.set_native_menu_bar_shallow_signature(fid.0, true, shallow_headings);
-    ctx.update_native_menu_bar_dispatch(generation, fid.0, resolved_pane_key, dispatch);
-    NativeMenuBarSnapshot {
+    let shallow_headings: Vec<(String, String)> = recorded_headings.unwrap_or_else(|| {
+        panes
+            .iter()
+            .map(|pane| (pane.key.clone(), pane.title.clone()))
+            .collect()
+    });
+    let rebuild_generation = ctx.menu_bar_rebuild_generation();
+    let buffer_modified = selected_window_buffer_modified(ctx, frame);
+    ctx.set_native_menu_bar_shallow_signature(
+        frame,
+        true,
+        rebuild_generation,
+        buffer_modified,
+        shallow_headings,
+    );
+    // All panes in this snapshot are filled and share unique item IDs under
+    // `generation`, so dispatch accepts selections from any pane at this
+    // generation. The items are the next ones AppKit displays, so this table
+    // stays displayed until the AppKit side discards it (GH #983 N2).
+    ctx.publish_native_menu_bar_deep_dispatch(generation, frame, dispatch);
+    Ok(NativeMenuBarSnapshot {
         generation,
-        frame_id: fid.0,
+        frame_id: frame,
         enabled: true,
-        panes,
-    }
+        update: NativeMenuBarUpdate::Deep(panes),
+    })
 }
 
 fn collect_active_maps_for_menu_bar(ctx: &mut Context, roots: &MenuRoots) -> Vec<Value> {
+    if !ctx.obarray().fboundp("current-active-maps") {
+        return Vec::new();
+    }
     let mut maps = Vec::new();
     let raw = ctx
         .safe_funcall(Value::symbol("current-active-maps"), vec![])
@@ -276,102 +474,193 @@ fn collect_active_maps_for_menu_bar(ctx: &mut Context, roots: &MenuRoots) -> Vec
     maps
 }
 
-fn resolve_pane_items(
+/// Collect the authoritative top-level menu-bar panes with GNU `menu_bar_items`
+/// semantics (`src/keyboard.c:8638-8853, 8896-9091`).
+///
+/// Evaluates `:visible`, dynamic labels, `:filter`, and `:enable` on Main,
+/// honours `undefined` removals and per-keymap deduplication, merges stacked
+/// keymaps for the same key, preserves empty keymap panes, and reorders
+/// `menu-bar-final-items` to the end.
+fn collect_top_level_panes(
     ctx: &mut Context,
     active_maps: &[Value],
-    pane_key_val: Value,
-    pane_event_key: NativeMenuBarEventKey,
-    next_id: &mut u32,
-    dispatch: &mut BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
     roots: &MenuRoots,
-) -> (Vec<NativeMenuBarItem>, Option<NativeMenuBarItem>) {
+) -> Vec<TopLevelPane> {
     let symbol_mode = ctx.symbol_mode();
+    let swp = ctx.symbols_with_pos_enabled;
     let menu_bar_sym = Value::symbol("menu-bar");
-    let mut child_maps = Vec::new();
-    let mut direct_command = None;
+    let mut panes: Vec<TopLevelPane> = Vec::new();
 
-    for &active_map in active_maps {
+    // GNU `keyboard.c:8718`: walk active keymaps from lowest priority
+    // (global) to highest priority (local/minor), matching `menu_bar_items`.
+    for &active_map in active_maps.iter().rev() {
         let raw_menu = keymap::list_keymap_lookup_one_in_obarray(
             &active_map,
             &menu_bar_sym,
             ctx.obarray(),
             symbol_mode,
         );
-        let Ok(menu_map) = keymap::get_keymap_in_runtime(ctx, &raw_menu, false, false) else {
+        let Ok(menu_map) = keymap::get_keymap_in_runtime(ctx, &raw_menu, false, true) else {
             continue;
         };
         if !keymap::is_list_keymap(&menu_map, symbol_mode) {
             continue;
         }
         roots.keep(menu_map);
-        let raw_def = keymap::list_keymap_lookup_one_unresolved_in_obarray(
+
+        let mut bindings: Vec<(Value, Value)> = Vec::new();
+        keymap::list_keymap_for_each_binding_recursive(
             &menu_map,
-            &pane_key_val,
-            ctx.obarray(),
+            Some(ctx.obarray()),
+            |key, def| {
+                bindings.push((key, def));
+            },
             symbol_mode,
         );
-        if raw_def.is_nil() {
-            continue;
+        for &(key, def) in &bindings {
+            roots.keep(key);
+            roots.keep(def);
         }
-        roots.keep(raw_def);
-        match resolve::parse(ctx, raw_def, 0, false, roots) {
-            Ok(Some((entry, Some(child_map)))) => {
-                if entry.enabled() {
-                    child_maps.push(roots.keep(child_map));
-                }
+
+        let mut seen_in_map: Vec<Value> = Vec::new();
+        for (key, def) in bindings {
+            if def.as_symbol_name(symbol_mode) == Some("undefined") {
+                panes.retain(|pane| !eq_value_swp(&pane.key_val, &key, swp));
+                continue;
             }
-            Ok(Some((entry, None))) if child_maps.is_empty() && direct_command.is_none() => {
-                if let MenuItemKind::Command {
-                    availability,
-                    indicator,
-                } = entry.kind
-                {
-                    let id = *next_id;
-                    *next_id = next_id.saturating_add(1);
-                    dispatch.insert(id, vec![pane_event_key]);
-                    let check_state = match indicator {
-                        MenuIndicator::Toggle(s) | MenuIndicator::Radio(s) => s,
-                        MenuIndicator::None => MenuCheckState::Off,
-                    };
-                    direct_command = Some(NativeMenuBarItem {
-                        id,
-                        label: entry.label,
-                        shortcut: (!entry.shortcut.is_empty()).then_some(entry.shortcut),
-                        enabled: availability == MenuAvailability::Enabled,
-                        check_state,
-                        help: entry.help,
-                        kind: NativeMenuBarItemKind::Action,
-                    });
-                }
+            if seen_in_map.iter().any(|seen| eq_value_swp(seen, &key, swp)) || def.is_nil() {
+                continue;
             }
-            Ok(None) | Ok(Some(_)) | Err(_) => {}
+            seen_in_map.push(key);
+
+            let Ok(Some((entry, child_map))) = resolve::parse(ctx, def, 0, false, roots) else {
+                continue;
+            };
+            // GNU `parse_menu_item(..., inmenubar = 1)` (`keyboard.c:9066-9091`):
+            // ignore disabled top-level items and nil/label/separator defs.
+            if !entry.enabled() {
+                continue;
+            }
+            if child_map.is_none() && !matches!(entry.kind, MenuItemKind::Command { .. }) {
+                continue;
+            }
+            let Some(event_key) = NativeMenuBarEventKey::from_value(key, symbol_mode) else {
+                continue;
+            };
+            let key_name = key
+                .as_symbol_name(symbol_mode)
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| entry.label.clone());
+
+            if let Some(existing) = panes
+                .iter_mut()
+                .find(|pane| eq_value_swp(&pane.key_val, &key, swp))
+            {
+                // GNU `keyboard.c:8844-8852`: when both maps bind a keymap,
+                // prepend the higher-priority map; otherwise the newer binding
+                // replaces the old one.
+                if let Some(child_map) = child_map {
+                    let rooted = roots.keep(child_map);
+                    if !existing.child_maps.is_empty() {
+                        existing.child_maps.insert(0, rooted);
+                    } else {
+                        existing.child_maps = vec![rooted];
+                        existing.direct_entry = None;
+                    }
+                } else {
+                    existing.child_maps.clear();
+                    existing.direct_entry = Some(entry);
+                }
+            } else {
+                let title = entry.label.clone();
+                let (child_maps, direct_entry) = match child_map {
+                    Some(map) => (vec![roots.keep(map)], None),
+                    None => (Vec::new(), Some(entry)),
+                };
+                panes.push(TopLevelPane {
+                    key_val: key,
+                    key_name,
+                    event_key,
+                    title,
+                    child_maps,
+                    direct_entry,
+                });
+            }
         }
     }
 
-    if child_maps.is_empty() {
-        return (Vec::new(), direct_command);
+    // GNU `keyboard.c:8732-8757`: move `menu-bar-final-items` to the end in
+    // declared order.
+    if let Some(mut final_items) = ctx.builtin_var_value_by_name("menu-bar-final-items") {
+        while final_items.is_cons() {
+            let key = final_items.cons_car();
+            if let Some(index) = panes
+                .iter()
+                .position(|pane| eq_value_swp(&pane.key_val, &key, swp))
+            {
+                let pane = panes.remove(index);
+                panes.push(pane);
+            }
+            final_items = final_items.cons_cdr();
+        }
     }
 
-    let menu_arg = if child_maps.len() == 1 {
-        child_maps[0]
-    } else {
-        roots.keep(Value::list(child_maps))
-    };
-    let Ok(resolved) = resolve_popup(ctx, menu_arg, false, false) else {
-        return (Vec::new(), None);
-    };
-    let mut cursor = 0;
-    let items = build_items_from_resolved(
-        pane_event_key,
-        resolved.entries(),
-        resolved.events(),
-        &mut cursor,
-        0,
-        next_id,
-        dispatch,
-        symbol_mode,
-    );
-    (items, None)
+    panes
+}
+
+fn resolve_top_level_pane_items(
+    ctx: &mut Context,
+    pane: TopLevelPane,
+    next_id: &mut u32,
+    dispatch: &mut BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    roots: &MenuRoots,
+) -> Vec<NativeMenuBarItem> {
+    let symbol_mode = ctx.symbol_mode();
+    if !pane.child_maps.is_empty() {
+        let menu_arg = if pane.child_maps.len() == 1 {
+            pane.child_maps[0]
+        } else {
+            roots.keep(Value::list(pane.child_maps))
+        };
+        let Ok(resolved) = resolve_popup(ctx, menu_arg, false, false) else {
+            return Vec::new();
+        };
+        let mut cursor = 0;
+        return build_items_from_resolved(
+            pane.event_key,
+            resolved.entries(),
+            resolved.events(),
+            &mut cursor,
+            0,
+            next_id,
+            dispatch,
+            symbol_mode,
+        );
+    }
+    if let Some(entry) = pane.direct_entry
+        && let MenuItemKind::Command {
+            availability,
+            indicator,
+        } = entry.kind
+    {
+        let id = *next_id;
+        *next_id = next_id.saturating_add(1);
+        dispatch.insert(id, vec![pane.event_key]);
+        let check_state = match indicator {
+            MenuIndicator::Toggle(s) | MenuIndicator::Radio(s) => s,
+            MenuIndicator::None => MenuCheckState::Off,
+        };
+        return vec![NativeMenuBarItem {
+            id,
+            label: entry.label,
+            shortcut: (!entry.shortcut.is_empty()).then_some(entry.shortcut),
+            enabled: availability == MenuAvailability::Enabled,
+            check_state,
+            help: entry.help,
+            kind: NativeMenuBarItemKind::Action,
+        }];
+    }
+    Vec::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,6 +788,8 @@ mod tests {
     #[test]
     fn dispatch_table_rejects_stale_generations_and_wrong_frames() {
         let mut table = NativeMenuBarDispatchTable::default();
+        let frame_100 = FrameId(100);
+        let frame_200 = FrameId(200);
         let g1 = table.next_generation();
         let mut entries = BTreeMap::new();
         entries.insert(
@@ -508,9 +799,9 @@ mod tests {
                 NativeMenuBarEventKey::Symbol(intern("item")),
             ],
         );
-        table.update(g1, 100, Some("test".to_owned()), entries);
+        table.update(g1, frame_100, Some("test".to_owned()), entries);
         assert_eq!(
-            table.lookup(g1, 100, "test", 7),
+            table.lookup(g1, frame_100, "test", 7),
             Some(
                 [
                     NativeMenuBarEventKey::Symbol(intern("test")),
@@ -520,43 +811,112 @@ mod tests {
             )
         );
         assert_eq!(
-            table.lookup(g1, 100, "edit", 7),
+            table.lookup(g1, frame_100, "edit", 7),
             None,
             "wrong pane must be rejected"
         );
         assert_eq!(
-            table.lookup(g1, 200, "test", 7),
+            table.lookup(g1, frame_200, "test", 7),
             None,
             "wrong frame must be rejected"
         );
         assert_eq!(
-            table.lookup(0, 100, "test", 7),
+            table.lookup(
+                neomacs_display_protocol::menu::MenuBarGeneration::ZERO,
+                frame_100,
+                "test",
+                7
+            ),
             None,
             "zero generation must be rejected"
         );
 
-        // Switching focus to frame 200 bumps generation and clears frame 100's entries.
+        // A recompute for frame 200 bumps the generation and replaces the
+        // table: frame 100's entries are no longer the newest ones.
         let g2 = table.next_generation();
-        table.update(g2, 200, None, BTreeMap::new());
+        assert!(g2 > g1);
+        table.update(g2, frame_200, None, BTreeMap::new());
         assert_eq!(
-            table.lookup(g1, 100, "test", 7),
+            table.lookup(g1, frame_100, "test", 7),
             None,
             "stale generation from previous frame must be rejected"
         );
     }
 
     #[test]
-    fn shallow_signature_diff_skips_unchanged_and_invalidates_on_frame_or_mode_change() {
-        let mut table = NativeMenuBarDispatchTable::default();
-        let headings = vec![
-            ("file".to_owned(), "File".to_owned()),
-            ("help-menu".to_owned(), "Help".to_owned()),
-        ];
-        assert!(table.record_shallow_if_changed(100, true, &headings));
-        assert!(!table.record_shallow_if_changed(100, true, &headings));
-        assert!(table.record_shallow_if_changed(100, false, &[]));
-        assert!(!table.record_shallow_if_changed(100, false, &[]));
-        assert!(table.record_shallow_if_changed(200, true, &headings));
+    fn shallow_signature_diff_skips_unchanged_and_invalidates_on_recompute_boundary() {
+        use crate::window::DisplayFrameManagerExt;
+
+        crate::test_utils::init_test_tracing();
+        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+        let buf = ctx.buffer_manager_mut().create_buffer("nsmenu-recompute");
+        let frame_id = ctx
+            .frame_manager_mut()
+            .create_frame("nsmenu-recompute", 800, 600, buf);
+
+        let published = |ctx: &mut Context, enabled| {
+            update_shallow_snapshot_if_changed(ctx, frame_id, enabled)
+                .expect("no hook throws in this test")
+                .is_some()
+        };
+
+        // First publish succeeds; unchanged steady-state redisplay is skipped.
+        assert!(published(&mut ctx, true));
+        assert!(!published(&mut ctx, true));
+
+        // Crossing GNU `update_menu_bar`'s rebuild boundary (`windows_or_buffers_changed` /
+        // `update_mode_lines`) invalidates even when top-level headings are identical.
+        ctx.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
+        );
+        assert!(published(&mut ctx, true));
+        assert!(!published(&mut ctx, true));
+
+        // Flipping the selected window's buffer modified state (`window_buffer_changed`)
+        // also crosses the boundary and marks slots stale.
+        ctx.buffer_manager_mut()
+            .get_mut(buf)
+            .unwrap()
+            .insert("dirty");
+        assert!(published(&mut ctx, true));
+        assert!(!published(&mut ctx, true));
+
+        // `inhibit-menubar-update` (GH #983 r3): GNU returns before it looks
+        // at the boundary (`src/xdisp.c:14404`), and that redisplay clears the
+        // boundary anyway (`src/xdisp.c:18141-18142`), so the crossing is
+        // over without a recompute. Only a new crossing recomputes.
+        ctx.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::UpdateModeLines,
+        );
+        ctx.set_variable("inhibit-menubar-update", Value::T);
+        assert!(!published(&mut ctx, true));
+        ctx.set_variable("inhibit-menubar-update", Value::NIL);
+        assert!(
+            !published(&mut ctx, true),
+            "an inhibited crossing is not retried by the next redisplay"
+        );
+        ctx.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::UpdateModeLines,
+        );
+        assert!(published(&mut ctx, true));
+
+        // Disabling and switching frames also trigger shallow updates.
+        assert!(published(&mut ctx, false));
+        assert!(!published(&mut ctx, false));
+        let other = ctx
+            .frame_manager_mut()
+            .create_frame("nsmenu-other", 800, 600, buf);
+        assert!(
+            update_shallow_snapshot_if_changed(&mut ctx, other, true)
+                .expect("no hook throws in this test")
+                .is_some()
+        );
+        // A frame that never existed has no menu bar to publish for.
+        assert!(
+            update_shallow_snapshot_if_changed(&mut ctx, FrameId(frame_id.0 + 1000), true)
+                .expect("no hook throws in this test")
+                .is_none()
+        );
     }
 
     #[test]

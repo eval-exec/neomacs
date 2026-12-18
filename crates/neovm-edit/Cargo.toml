@@ -22,6 +22,7 @@ redisplay-test-policy = []
 [dependencies]
 neovm-value = { path = "../neovm-value", default-features = false }
 libc.workspace = true
+neomacs-atomic-publish.workspace = true
 malachite.workspace = true
 memchr.workspace = true
 num_enum.workspace = true

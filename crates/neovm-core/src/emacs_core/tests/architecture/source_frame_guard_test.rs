@@ -108,7 +108,7 @@ const OTHER_FRAME_SITES: &[(&str, &[&str])] = &[
     ),
     (
         "neovm-eval/src/emacs_core/runtime/eval/signal_dispatch.rs",
-        &["dispatch_signal"],
+        &["dispatch_signal_inner"],
     ),
     (
         "neovm-eval/src/emacs_core/runtime/eval/sort_predicate.rs",

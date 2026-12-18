@@ -1,0 +1,5 @@
+error[E0599]: no method named `in_frame_space` found for struct `TextAreaPx` in the current scope
+ --> tests/posn_pixel_space_ui/window_px_read_as_frame_space_is_not_public.rs:7:47
+  |
+7 |     let _x = TextAreaPx::from_lisp_payload(5).in_frame_space();
+  |                                               ^^^^^^^^^^^^^^ method not found in `TextAreaPx`

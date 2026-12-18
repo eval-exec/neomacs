@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Native precise scroll diagnostic on an isolated headless Wayland compositor.
 //! This exercises the shared PixelDelta path, not AppKit's event generation.
 #![cfg(target_os = "linux")]

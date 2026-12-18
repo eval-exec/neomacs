@@ -64,12 +64,7 @@ impl<'a> CargoProfileName<'a> {
         out_dir: &'a Path,
         explicitly_selected_profile: Option<&'a str>,
     ) -> Option<Self> {
-        let artifact_directory = out_dir
-            .ancestors()
-            .nth(3)?
-            .file_name()?
-            .to_str()
-            .filter(|name| !name.is_empty())?;
+        let artifact_directory = artifact_directory_from_out_dir(out_dir)?;
 
         if let Some(profile) = explicitly_selected_profile.filter(|profile| !profile.is_empty()) {
             let expected_artifact_directory = match profile {
@@ -95,6 +90,33 @@ impl<'a> CargoProfileName<'a> {
     pub(crate) const fn as_str(self) -> &'a str {
         self.0
     }
+}
+
+/// Extract Cargo's profile artifact directory from a build-script `OUT_DIR`.
+///
+/// Cargo <= 1.99 used `<profile>/build/<package-hash>/out`; newer Cargo also
+/// uses `<profile>/build/<package>/<hash>/out`. Both place `out` at the end
+/// of the same relative path shape, so match the `build` component from the
+/// right instead of assuming a fixed ancestor depth.
+fn artifact_directory_from_out_dir(out_dir: &Path) -> Option<&str> {
+    let components: Vec<_> = out_dir.components().collect();
+    let is_build = |index: usize| {
+        matches!(
+            components.get(index),
+            Some(std::path::Component::Normal(name)) if *name == std::ffi::OsStr::new("build")
+        )
+    };
+    let profile_index = if components.len() >= 5 && is_build(components.len() - 4) {
+        components.len() - 5
+    } else if components.len() >= 4 && is_build(components.len() - 3) {
+        components.len() - 4
+    } else {
+        return None;
+    };
+    let std::path::Component::Normal(name) = components.get(profile_index)? else {
+        return None;
+    };
+    name.to_str().filter(|name| !name.is_empty())
 }
 
 /// Where the commit that `HEAD` names is recorded.  This decides what Cargo

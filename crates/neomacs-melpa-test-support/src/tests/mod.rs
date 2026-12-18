@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Tests about the crate as a whole rather than one module.
 
 use std::ffi::OsStr;

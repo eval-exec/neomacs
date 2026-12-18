@@ -19,7 +19,7 @@
 //! The default rustls backend uses Mozilla roots and augments them with any
 //! GNU-compatible `:trustfiles` supplied by Lisp.
 
-use crate::emacs_core::callproc::{ChildStdio, SpawnedChild};
+use crate::emacs_core::callproc::ChildStdio;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_min_args};
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};

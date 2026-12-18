@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crate::buffer::{
     Buffer, BufferId, BufferManager, CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos,
-    EmacsByteRange, LispBytePos1, LispCharPos1, TextChange, TextEditRange, TextExtent,
+    EmacsByteRange, LispBytePos1, LispCharPos1, TextChange, TextEditRange,
 };
 use neovm_value::emacs_char::EmacsChar;
 use neovm_value::tagged::value::SymbolMode;
@@ -2447,24 +2447,6 @@ impl InsertPiece {
     }
 }
 
-fn insert_pieces_extent(pieces: &[InsertPiece]) -> TextExtent {
-    TextExtent::new(
-        CharLen::new(pieces.iter().map(|piece| piece.text.schars()).sum()),
-        EmacsByteLen::new(pieces.iter().map(|piece| piece.text.sbytes()).sum()),
-    )
-}
-
-fn current_empty_text_change_at_emacs_byte_pos(
-    buffers: &BufferManager,
-    current_id: BufferId,
-    byte_pos: EmacsBytePos,
-    new_extent: TextExtent,
-) -> Result<TextChange, Flow> {
-    super::editfns::text_change_for_empty_insertion_at_emacs_byte_pos(
-        buffers, current_id, byte_pos, new_extent,
-    )
-}
-
 #[doc(hidden)]
 pub fn current_buffer_multibyte(buffers: &BufferManager) -> Result<bool, Flow> {
     let current_id = buffers
@@ -2566,17 +2548,49 @@ fn buffer_insert_char_codes(
     codes
 }
 
+/// Stack-encoded Emacs character ready for direct buffer insertion without
+/// allocating a `Vec<u8>` or temporary `LispString`.
+///
+/// Mirrors GNU `unsigned char str[MAX_MULTIBYTE_LENGTH]; len = CHAR_STRING (c, str);`
+/// (`src/editfns.c:1323-1333`, `src/cmds.c:322-343`).
+#[derive(Clone, Copy, Debug)]
+struct EncodedBufferChar {
+    bytes: [u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH],
+    len: u8,
+}
+
+impl EncodedBufferChar {
+    #[inline]
+    fn encode(code: u32, multibyte: bool) -> Option<Self> {
+        if code > neovm_value::emacs_char::MAX_CHAR {
+            return None;
+        }
+        let mut bytes = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+        let len = if multibyte {
+            neovm_value::emacs_char::char_string(code, &mut bytes)
+        } else {
+            bytes[0] = (code & 0xFF) as u8;
+            1
+        };
+        Some(Self {
+            bytes,
+            len: len as u8,
+        })
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len as usize]
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+}
+
 fn encode_char_code_for_buffer_bytes(code: u32, multibyte: bool) -> Option<Vec<u8>> {
-    if code > neovm_value::emacs_char::MAX_CHAR {
-        return None;
-    }
-    if multibyte {
-        let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-        let len = neovm_value::emacs_char::char_string(code, &mut buf);
-        Some(buf[..len].to_vec())
-    } else {
-        Some(vec![(code & 0xFF) as u8])
-    }
+    EncodedBufferChar::encode(code, multibyte).map(|encoded| encoded.as_bytes().to_vec())
 }
 
 #[doc(hidden)]
@@ -2882,36 +2896,32 @@ pub fn remap_old_byte_to_new_boundary(
 
 /// Convert the CHARACTER arm of one `insert` argument into buffer text, as
 /// GNU's `general_insert_function` does with `CHAR_STRING (c, str)` /
-/// `CHAR_TO_BYTE8 (c)` (src/editfns.c:1320-1333).
+/// Encode a single character argument on the stack (`CHAR_STRING (c, str)` /
+/// `CHAR_TO_BYTE8 (c)`, GNU `src/editfns.c:1320-1333`).
 ///
 /// GNU converts and inserts one argument at a time, so this deliberately takes
 /// a single argument: hoisting the conversion of the whole argument vector
 /// above the first insertion is exactly what made a valid prefix disappear when
 /// a later argument was neither a character nor a string.
 ///
-/// This is the only arm converted before the change hook, and the signature
+/// This is the only arm validated before the change hook, and the signature
 /// says why: a `Fixnum` code point is a value, not a heap object, so there is
-/// nothing here for `before-change-functions` to mutate.  The string arm is
-/// `PendingInsert::materialize`, deliberately after the hook.
-fn insert_piece_from_char_arg(
+/// nothing here for `before-change-functions` to mutate.
+#[inline]
+fn encoded_char_from_arg(
     code_point: i64,
     arg: Value,
     target_multibyte: bool,
-) -> Result<InsertPiece, Flow> {
-    let text = u32::try_from(code_point)
+) -> Result<(u32, EncodedBufferChar), Flow> {
+    u32::try_from(code_point)
         .ok()
-        .and_then(|code| encode_char_code_for_buffer_bytes(code, target_multibyte))
-        .map(|bytes| lisp_string_from_buffer_bytes(bytes, target_multibyte))
+        .and_then(|code| EncodedBufferChar::encode(code, target_multibyte).map(|enc| (code, enc)))
         .ok_or_else(|| {
             signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("char-or-string-p"), arg],
             )
-        })?;
-    Ok(InsertPiece {
-        text,
-        text_props: None,
-    })
+        })
 }
 
 pub(crate) fn apply_inherited_text_properties<'a, Vars: EditVariableRead<'a>>(
@@ -3047,10 +3057,14 @@ fn general_insert_function<H: EditHost>(
 /// disagree with GNU.  Deferring the borrow to `materialize`, past the
 /// safepoint, is what lets both properties hold at once.
 enum PendingInsert {
-    /// A character argument, converted eagerly exactly as GNU does
-    /// (`CHAR_STRING (c, str)`, src/editfns.c:1327).  A fixnum has no bytes a
-    /// hook could reach, so there is nothing to defer.
-    Char(InsertPiece),
+    /// A character argument, stack-encoded eagerly as GNU does
+    /// (`CHAR_STRING (c, str)`, src/editfns.c:1327). A fixnum has no heap
+    /// payload a hook could mutate or relocate.
+    Char {
+        code: u32,
+        encoded: EncodedBufferChar,
+        multibyte: bool,
+    },
     /// A string argument, held the way GNU holds it: as the Lisp object, to be
     /// read after the hook.
     Str(Value),
@@ -3064,6 +3078,7 @@ impl PendingInsert {
     /// before `prepare_to_modify_buffer`, so an empty argument runs no hook at
     /// all.  A character always yields at least one byte, so it is never
     /// `None`.
+    #[inline]
     fn classify(arg: Value, target_multibyte: bool) -> Result<Option<Self>, Flow> {
         match arg.kind() {
             ValueKind::String => {
@@ -3075,42 +3090,18 @@ impl PendingInsert {
                 }
                 Ok(Some(Self::Str(arg)))
             }
-            ValueKind::Fixnum(code_point) => Ok(Some(Self::Char(insert_piece_from_char_arg(
-                code_point,
-                arg,
-                target_multibyte,
-            )?))),
+            ValueKind::Fixnum(code_point) => {
+                let (code, encoded) = encoded_char_from_arg(code_point, arg, target_multibyte)?;
+                Ok(Some(Self::Char {
+                    code,
+                    encoded,
+                    multibyte: target_multibyte,
+                }))
+            }
             _other => Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("char-or-string-p"), arg],
             )),
-        }
-    }
-
-    /// The Lisp object that must stay reachable across the change hook, which
-    /// is what stands in for GNU's conservatively-scanned C frame.
-    fn source_root(&self) -> Value {
-        match self {
-            Self::Char(_) => Value::NIL,
-            Self::Str(value) => *value,
-        }
-    }
-
-    /// Replace a string argument with the value the collector wrote back into
-    /// its root. A character is a fixnum and has no heap payload to re-read.
-    fn reread(self, rooted: Value) -> Self {
-        match self {
-            Self::Char(piece) => Self::Char(piece),
-            Self::Str(_) => Self::Str(rooted),
-        }
-    }
-
-    /// The post-hook half: read the bytes and the intervals now, the way GNU's
-    /// `copy_text` and `string_intervals (string)` do.
-    fn materialize(self, target_multibyte: bool) -> Result<InsertPiece, Flow> {
-        match self {
-            Self::Char(piece) => Ok(piece),
-            Self::Str(value) => buffer_insert_piece_from_string(value, target_multibyte),
         }
     }
 }
@@ -3144,121 +3135,237 @@ fn insert_one_pending<H: EditHost>(
             .buffers
             .get(current_id)
             .map(|buf| (buf.point_char_pos(), buf.point_emacs_byte_pos()));
-        let (opoint, insert_pos) = point.unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO));
-        (opoint, insert_pos)
+        point.unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO))
     };
 
-    // Root the SOURCE, which is the only thing that has to survive the hook,
-    // and which subsumes everything derived from it.
-    //
-    // GNU's `string` survives `prepare_to_modify_buffer` because it is a
-    // rooted `Lisp_Object`; this states the same guarantee explicitly instead
-    // of inheriting it from a conservative stack scan.  It also replaces the
-    // list of interval plists this function used to cons up before signalling:
-    // the piece's `TextPropertyTable` clone shares the source string's plist
-    // spines, and while the source is rooted those spines are reachable
-    // through it, exactly as GNU reaches them through `string_intervals
-    // (string)` (src/insdel.c:1093).  Rooting them separately was only
-    // necessary while the clone was taken BEFORE the hook, where a
-    // `set-text-properties` on the source could unlink a spine the clone still
-    // pointed at.  Materializing after the hook closes that window, so one
-    // root replaces a per-property cons chain on every propertized insert.
-    let piece_root_scope = host.save_specpdl_roots();
-    let source_root = pending.source_root();
-    // Updatable slot: the collector writes the moved object back here, not
-    // into the `Value` copied onto this stack (gc visits `GcRoot` by copy).
-    let source_slot = if source_root.is_heap_object() {
-        Some(host.push_specpdl_root_slot(source_root))
-    } else {
-        None
-    };
-    let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+    match pending {
+        PendingInsert::Char {
+            code,
+            encoded,
+            multibyte,
+        } => {
+            // A character is a fixnum — no heap object to root across the hook.
+            let permit =
+                super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                edit.buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::get_multibyte)
+                    .unwrap_or(target_multibyte)
+            };
+            let encoded = if live_multibyte == multibyte {
+                encoded
+            } else {
+                let effective_code = effective_pre_hook_char_code(code, multibyte);
+                EncodedBufferChar::encode(effective_code, live_multibyte)
+                    .expect("validated character must re-encode after multibyte switch")
+            };
+            let mode = host.symbol_mode();
+            {
+                let (edit, vars) = host.edit_and_vars();
+                insert_measured_bytes_in_state(
+                    vars,
+                    &[],
+                    &mut edit.buffers,
+                    &permit,
+                    encoded.as_bytes(),
+                    CharLen::new(1),
+                    None,
+                    marker_placement,
+                    property_mode,
+                    mode,
+                )?;
+            }
+            let lenins = {
+                let (edit, _) = host.edit_and_vars();
+                let pt = edit
+                    .buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::point_char_pos)
+                    .unwrap_or(opoint);
+                pt.get() as i64 - opoint.get() as i64
+            };
+            super::editfns::signal_after_change_chars(
+                host,
+                opoint,
+                CharLen::ZERO,
+                CharLen::new(lenins.max(0) as usize),
+            )?;
+            Ok(Value::NIL)
+        }
+        PendingInsert::Str(value) => {
+            // Root the SOURCE, which is the only thing that has to survive the hook,
+            // and which subsumes everything derived from it.
+            //
+            // GNU's `string` survives `prepare_to_modify_buffer` because it is a
+            // rooted `Lisp_Object`; this states the same guarantee explicitly instead
+            // of inheriting it from a conservative stack scan.
+            let piece_root_scope = host.save_specpdl_roots();
+            let source_slot = if value.is_heap_object() {
+                Some(host.push_specpdl_root_slot(value))
+            } else {
+                None
+            };
+            let permit =
+                super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
 
-    // Past the safepoint: re-read the rooted object, then its bytes and intervals.
-    // Multibyteness is the buffer the insertion will land in. A hook may have
-    // selected it.
-    let pending = match source_slot.as_ref() {
-        Some(slot) => pending.reread(host.specpdl_root_value(slot)),
-        None => pending,
-    };
-    let target_multibyte = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers
-            .get(permit.buffer_id())
-            .map(Buffer::get_multibyte)
-            .unwrap_or(target_multibyte)
-    };
-    let pieces = vec![pending.materialize(target_multibyte)?];
-    let insert_extent = insert_pieces_extent(&pieces);
-    if insert_extent.is_empty() {
-        // GNU cannot reach this -- `Faset` cannot empty a string -- but a
-        // conversion that produced no bytes must not be handed to the after
-        // signal as a zero-width insertion that already ran a before signal.
-        host.restore_specpdl_roots(piece_root_scope);
-        return Ok(Value::NIL);
+            // Past the safepoint: re-read the rooted object, then borrow its
+            // bytes (or convert only on a multibyteness mismatch) and intervals.
+            let rooted = match source_slot.as_ref() {
+                Some(slot) => host.specpdl_root_value(slot),
+                None => value,
+            };
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                edit.buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::get_multibyte)
+                    .unwrap_or(target_multibyte)
+            };
+            let mode = host.symbol_mode();
+            let inserted = {
+                let source = rooted.as_lisp_string().ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), rooted],
+                    )
+                })?;
+                let text_props = if source.has_intervals() {
+                    get_string_text_properties_table_for_value(rooted)
+                        .filter(|table| !table.is_empty())
+                } else {
+                    None
+                };
+                if source.is_multibyte() == live_multibyte {
+                    let bytes = source.as_bytes();
+                    let char_len = CharLen::new(source.schars());
+                    if bytes.is_empty() {
+                        false
+                    } else {
+                        let (edit, vars) = host.edit_and_vars();
+                        insert_measured_bytes_in_state(
+                            vars,
+                            &[],
+                            &mut edit.buffers,
+                            &permit,
+                            bytes,
+                            char_len,
+                            text_props,
+                            marker_placement,
+                            property_mode,
+                            mode,
+                        )?;
+                        true
+                    }
+                } else {
+                    let converted =
+                        buffer_insert_lisp_string_from_lisp_string(source, live_multibyte);
+                    if converted.is_empty() {
+                        false
+                    } else {
+                        let (edit, vars) = host.edit_and_vars();
+                        insert_measured_bytes_in_state(
+                            vars,
+                            &[],
+                            &mut edit.buffers,
+                            &permit,
+                            converted.as_bytes(),
+                            CharLen::new(converted.schars()),
+                            text_props,
+                            marker_placement,
+                            property_mode,
+                            mode,
+                        )?;
+                        true
+                    }
+                }
+            };
+            if !inserted {
+                // GNU cannot reach this -- `Faset` cannot empty a string -- but a
+                // conversion that produced no bytes must not be handed to the after
+                // signal as a zero-width insertion that already ran a before signal.
+                host.restore_specpdl_roots(piece_root_scope);
+                return Ok(Value::NIL);
+            }
+            let lenins = {
+                let (edit, _) = host.edit_and_vars();
+                let pt = edit
+                    .buffers
+                    .get(permit.buffer_id())
+                    .map(Buffer::point_char_pos)
+                    .unwrap_or(opoint);
+                pt.get() as i64 - opoint.get() as i64
+            };
+            super::editfns::signal_after_change_chars(
+                host,
+                opoint,
+                CharLen::ZERO,
+                CharLen::new(lenins.max(0) as usize),
+            )?;
+            host.restore_specpdl_roots(piece_root_scope);
+            Ok(Value::NIL)
+        }
     }
-    let mode = host.symbol_mode();
-    // Edit phase: `mode` (Copy, captured above as before) and the moved
-    // `pieces` cross the boundary; the rooted source stays rooted by the
-    // specpdl mark restored below.
-    {
-        let (edit, vars) = host.edit_and_vars();
-        insert_pieces_in_state(
-            vars,
-            &[],
-            &mut edit.buffers,
-            &permit,
-            pieces,
-            marker_placement,
-            property_mode,
-            mode,
-        )?;
-    }
-    let lenins = {
-        let (edit, _) = host.edit_and_vars();
-        let pt = edit
-            .buffers
-            .get(permit.buffer_id())
-            .map(Buffer::point_char_pos)
-            .unwrap_or(opoint);
-        pt.get() as i64 - opoint.get() as i64
-    };
-    super::editfns::signal_after_change_chars(
-        host,
-        opoint,
-        CharLen::ZERO,
-        CharLen::new(lenins.max(0) as usize),
-    )?;
-    host.restore_specpdl_roots(piece_root_scope);
-    Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-pub fn builtin_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::AfterMarkers,
         InsertPiecePropertyMode::SourceOnly,
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_before_markers<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_insert_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_before_markers_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::BeforeMarkers,
         InsertPiecePropertyMode::SourceOnly,
     )
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_and_inherit<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub fn builtin_insert_before_markers<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_insert_before_markers_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_and_inherit_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     general_insert_function(
         host,
-        &args,
+        args,
         InsertPieceMarkerPlacement::AfterMarkers,
+        InsertPiecePropertyMode::InheritAdjoining,
+    )
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_and_inherit<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_insert_and_inherit_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_before_markers_and_inherit_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    general_insert_function(
+        host,
+        args,
+        InsertPieceMarkerPlacement::BeforeMarkers,
         InsertPiecePropertyMode::InheritAdjoining,
     )
 }
@@ -3268,25 +3375,23 @@ pub fn builtin_insert_before_markers_and_inherit<H: EditHost>(
     host: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    general_insert_function(
-        host,
-        &args,
-        InsertPieceMarkerPlacement::BeforeMarkers,
-        InsertPiecePropertyMode::InheritAdjoining,
-    )
+    builtin_insert_before_markers_and_inherit_slice(host, &args)
 }
 
-fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
+#[allow(clippy::too_many_arguments)]
+fn insert_measured_bytes_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
     permit: &crate::buffer::ModificationPermit,
-    pieces: Vec<InsertPiece>,
+    bytes: &[u8],
+    char_len: CharLen,
+    text_props: Option<crate::buffer::text_props::TextPropertyTable>,
     marker_placement: InsertPieceMarkerPlacement,
     property_mode: InsertPiecePropertyMode,
     mode: SymbolMode,
 ) -> EvalResult {
-    if pieces.iter().all(|piece| piece.text.is_empty()) {
+    if bytes.is_empty() {
         return Ok(Value::NIL);
     }
 
@@ -3304,56 +3409,52 @@ fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
         ));
     }
 
-    for piece in pieces {
-        if piece.text.is_empty() {
-            continue;
+    let (insert_pos, insert_char_pos) = buffers
+        .get(current_id)
+        .map(|buf| (buf.point_emacs_byte_pos(), buf.point_char_pos()))
+        .unwrap_or((EmacsBytePos::ZERO, CharPos0::ZERO));
+    match marker_placement {
+        InsertPieceMarkerPlacement::AfterMarkers => {
+            let _ = buffers.insert_measured_emacs_bytes_into_buffer(permit, bytes, char_len);
         }
-        let (insert_pos, insert_char_pos) = buffers
-            .get(current_id)
-            .map(|buf| (buf.point_emacs_byte_pos(), buf.point_char_pos()))
-            .unwrap_or((EmacsBytePos::ZERO, CharPos0::ZERO));
-        match marker_placement {
-            InsertPieceMarkerPlacement::AfterMarkers => {
-                let _ = buffers.insert_lisp_string_into_buffer(permit, &piece.text);
-            }
-            InsertPieceMarkerPlacement::BeforeMarkers => {
-                let _ = buffers.insert_lisp_string_into_buffer_before_markers(permit, &piece.text);
-            }
+        InsertPieceMarkerPlacement::BeforeMarkers => {
+            let _ = buffers
+                .insert_measured_emacs_bytes_into_buffer_before_markers(permit, bytes, char_len);
         }
-        let inserted_end = insert_pos.add_len(EmacsByteLen::new(piece.text.sbytes()));
-        if property_mode == InsertPiecePropertyMode::SourceOnly && piece.text_props.is_none() {
-            // The inserted text occupies char range [insert_char_pos,
-            // insert_char_pos + schars); use it directly to avoid the
-            // byte->char reconversion of [insert_pos, inserted_end].
-            let _ = buffers.clear_inserted_plain_text_properties_in_char_range(
+    }
+    let inserted_end = insert_pos.add_len(EmacsByteLen::new(bytes.len()));
+    if property_mode == InsertPiecePropertyMode::SourceOnly && text_props.is_none() {
+        // The inserted text occupies char range [insert_char_pos,
+        // insert_char_pos + char_len); use it directly to avoid the
+        // byte->char reconversion of [insert_pos, inserted_end].
+        let _ = buffers.clear_inserted_plain_text_properties_in_char_range(
+            current_id,
+            CharRange::from_start_len(insert_char_pos, char_len),
+        );
+    }
+    if property_mode == InsertPiecePropertyMode::InheritAdjoining {
+        apply_inherited_text_properties(
+            vars,
+            dynamic,
+            buffers,
+            current_id,
+            insert_pos.get(),
+            bytes.len(),
+            mode,
+        );
+        if text_props.is_none() {
+            let _ = buffers.merge_adjacent_equal_buffer_text_properties(
                 current_id,
-                CharRange::from_start_len(insert_char_pos, CharLen::new(piece.text.schars())),
+                EmacsByteRange::new(insert_pos, inserted_end),
             );
         }
+    }
+    if let Some(str_table) = text_props {
         if property_mode == InsertPiecePropertyMode::InheritAdjoining {
-            apply_inherited_text_properties(
-                vars,
-                dynamic,
-                buffers,
-                current_id,
-                insert_pos.get(),
-                piece.text.sbytes(),
-                mode,
-            );
-            if piece.text_props.is_none() {
-                let _ = buffers.merge_adjacent_equal_buffer_text_properties(
-                    current_id,
-                    EmacsByteRange::new(insert_pos, inserted_end),
-                );
-            }
-        }
-        if let Some(str_table) = piece.text_props {
-            if property_mode == InsertPiecePropertyMode::InheritAdjoining {
-                let _ = buffers
-                    .merge_missing_buffer_text_properties(current_id, &str_table, insert_pos);
-            } else {
-                let _ = buffers.append_buffer_text_properties(current_id, &str_table, insert_pos);
-            }
+            let _ =
+                buffers.merge_missing_buffer_text_properties(current_id, &str_table, insert_pos);
+        } else {
+            let _ = buffers.append_buffer_text_properties(current_id, &str_table, insert_pos);
         }
     }
     Ok(Value::NIL)
@@ -3370,16 +3471,359 @@ pub(crate) fn insert_string_value_in_current_buffer<'a, Vars: EditVariableRead<'
     mode: SymbolMode,
 ) -> EvalResult {
     let target_multibyte = current_buffer_multibyte(buffers)?;
-    let piece = buffer_insert_piece_from_string(value, target_multibyte)?;
-    insert_pieces_in_state(
-        vars,
-        dynamic,
-        buffers,
-        permit,
-        vec![piece],
-        marker_placement,
-        property_mode,
-        mode,
+    let source = value.as_lisp_string().ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), value],
+        )
+    })?;
+    let text_props = if source.has_intervals() {
+        get_string_text_properties_table_for_value(value).filter(|table| !table.is_empty())
+    } else {
+        None
+    };
+    if source.is_multibyte() == target_multibyte {
+        insert_measured_bytes_in_state(
+            vars,
+            dynamic,
+            buffers,
+            permit,
+            source.as_bytes(),
+            CharLen::new(source.schars()),
+            text_props,
+            marker_placement,
+            property_mode,
+            mode,
+        )
+    } else {
+        let converted = buffer_insert_lisp_string_from_lisp_string(source, target_multibyte);
+        insert_measured_bytes_in_state(
+            vars,
+            dynamic,
+            buffers,
+            permit,
+            converted.as_bytes(),
+            CharLen::new(converted.schars()),
+            text_props,
+            marker_placement,
+            property_mode,
+            mode,
+        )
+    }
+}
+
+/// Insert one pre-measured plain byte slice (containing `repeat_count` copies
+/// of `code`, encoded under `encoded_multibyte`) with full GNU before/after
+/// change signaling, read-only enforcement, and text-property policy.
+///
+/// Re-encodes on the stack/heap only in the rare case that a
+/// `before-change-functions` hook switches to a buffer with different
+/// multibyteness.
+fn insert_repeated_char_run_with_change_hooks<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    repeat_count: usize,
+    bytes: &[u8],
+    encoded_multibyte: bool,
+    property_mode: InsertPiecePropertyMode,
+) -> EvalResult {
+    if repeat_count == 0 {
+        return Ok(Value::NIL);
+    }
+    let insert_pos = {
+        let (edit, _) = host.edit_and_vars();
+        let current_id = edit
+            .buffers
+            .current_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        edit.buffers
+            .get(current_id)
+            .map(Buffer::point_emacs_byte_pos)
+            .unwrap_or(EmacsBytePos::ZERO)
+    };
+    let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+    let live_multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        edit.buffers
+            .get(permit.buffer_id())
+            .map(Buffer::get_multibyte)
+            .unwrap_or(encoded_multibyte)
+    };
+    let mode = host.symbol_mode();
+    let char_len = CharLen::new(repeat_count);
+    if live_multibyte == encoded_multibyte {
+        let (edit, vars) = host.edit_and_vars();
+        insert_measured_bytes_in_state(
+            vars,
+            &[],
+            &mut edit.buffers,
+            &permit,
+            bytes,
+            char_len,
+            None,
+            InsertPieceMarkerPlacement::AfterMarkers,
+            property_mode,
+            mode,
+        )?;
+    } else {
+        let reencoded = EncodedBufferChar::encode(code, live_multibyte)
+            .expect("validated character must re-encode after multibyte switch");
+        let unit = reencoded.as_bytes();
+        let mut owned = Vec::with_capacity(unit.len().saturating_mul(repeat_count));
+        for _ in 0..repeat_count {
+            owned.extend_from_slice(unit);
+        }
+        let (edit, vars) = host.edit_and_vars();
+        insert_measured_bytes_in_state(
+            vars,
+            &[],
+            &mut edit.buffers,
+            &permit,
+            &owned,
+            char_len,
+            None,
+            InsertPieceMarkerPlacement::AfterMarkers,
+            property_mode,
+            mode,
+        )?;
+    }
+    // Match GNU `insert` / `insert_and_inherit` (`src/insdel.c:687-705`):
+    // report the live insertion start (`PT - len`) and committed char count
+    // even if a `before-change-functions` hook moved point.
+    let after_pt = {
+        let (edit, _) = host.edit_and_vars();
+        edit.buffers
+            .get(permit.buffer_id())
+            .map(Buffer::point_char_pos)
+            .unwrap_or(CharPos0::new(repeat_count))
+    };
+    let after_start = CharPos0::new(after_pt.get().saturating_sub(repeat_count));
+    super::editfns::signal_after_change_chars(
+        host,
+        after_start,
+        CharLen::ZERO,
+        CharLen::new(repeat_count),
+    )?;
+    Ok(Value::NIL)
+}
+
+/// Fill `buf` with `repeat_count` copies of `unit` and return the filled prefix.
+#[inline]
+fn fill_repeated_unit<'a>(buf: &'a mut [u8], unit: &[u8], repeat_count: usize) -> &'a [u8] {
+    let total = unit.len() * repeat_count;
+    if unit.len() == 1 {
+        buf[..total].fill(unit[0]);
+    } else {
+        let mut offset = 0;
+        for _ in 0..repeat_count {
+            buf[offset..offset + unit.len()].copy_from_slice(unit);
+            offset += unit.len();
+        }
+    }
+    &buf[..total]
+}
+
+/// Effective pre-hook character code: when insertion starts in a unibyte
+/// buffer, GNU encodes `c` as the single byte `c & 0xFF` before calling the
+/// insertion primitive (so high bits are already discarded, and bytes `>= 128`
+/// keep raw-byte identity if a hook switches to a multibyte buffer).
+#[inline]
+fn effective_pre_hook_char_code(code: u32, initial_multibyte: bool) -> u32 {
+    if initial_multibyte {
+        code
+    } else {
+        neovm_value::emacs_char::unibyte_to_char((code & 0xFF) as u8)
+    }
+}
+
+/// GNU `Finsert_char`'s 4000-byte stack-buffered chunk loop (`src/editfns.c:1484-1518`).
+///
+/// Inserts `count` copies of `code` in chunks of at most 4000 bytes with zero
+/// heap allocations, matching GNU's per-chunk `insert` / `insert_and_inherit`
+/// change-hook cadence. Small counts avoid zero-initializing a 4000-byte stack
+/// array on every call.
+fn insert_repeated_char_chunks<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    count: usize,
+    property_mode: InsertPiecePropertyMode,
+) -> EvalResult {
+    const SMALL_STACK_BUF_LEN: usize = 256;
+    const CHUNK_BUF_LEN: usize = 4000;
+    if count == 0 {
+        return Ok(Value::NIL);
+    }
+    let mut multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        current_buffer_multibyte(&edit.buffers)?
+    };
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
+    let mut encoded = EncodedBufferChar::encode(effective_code, multibyte)
+        .expect("caller must validate character code before chunked insertion");
+    if count == 1 {
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            1,
+            encoded.as_bytes(),
+            multibyte,
+            property_mode,
+        );
+    }
+    if let Some(total) = encoded.len().checked_mul(count)
+        && total <= SMALL_STACK_BUF_LEN
+    {
+        let mut small_buf = [0u8; SMALL_STACK_BUF_LEN];
+        let filled = fill_repeated_unit(&mut small_buf, encoded.as_bytes(), count);
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            count,
+            filled,
+            multibyte,
+            property_mode,
+        );
+    }
+    let mut stack_buf = [0u8; CHUNK_BUF_LEN];
+    let mut max_chunk_chars = (CHUNK_BUF_LEN / encoded.len()).max(1);
+    let mut filled_chars = count.min(max_chunk_chars);
+    let _ = fill_repeated_unit(&mut stack_buf, encoded.as_bytes(), filled_chars);
+
+    let mut remaining = count;
+    while remaining > 0 {
+        // Match GNU `Finsert_char` (`src/editfns.c:1505-1518`): poll
+        // `maybe_quit` before each full chunk when another chunk follows, then
+        // insert the final chunk without polling.
+        let polled_quit = if remaining > filled_chars {
+            host.maybe_quit()?;
+            true
+        } else {
+            false
+        };
+        // Re-check buffer multibyteness if a previous chunk's change hook or a
+        // quit poll could have switched buffers or toggled multibyteness.
+        if polled_quit || remaining < count {
+            let live_multibyte = {
+                let (edit, _) = host.edit_and_vars();
+                current_buffer_multibyte(&edit.buffers)?
+            };
+            if live_multibyte != multibyte {
+                multibyte = live_multibyte;
+                encoded = EncodedBufferChar::encode(effective_code, multibyte)
+                    .expect("validated character must re-encode for buffer multibyte mode");
+                max_chunk_chars = (CHUNK_BUF_LEN / encoded.len()).max(1);
+                filled_chars = remaining.min(max_chunk_chars);
+                let _ = fill_repeated_unit(&mut stack_buf, encoded.as_bytes(), filled_chars);
+            }
+        }
+        let chunk_chars = remaining.min(filled_chars);
+        let chunk_bytes = &stack_buf[..chunk_chars * encoded.len()];
+        insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            chunk_chars,
+            chunk_bytes,
+            multibyte,
+            property_mode,
+        )?;
+        remaining -= chunk_chars;
+    }
+    Ok(Value::NIL)
+}
+
+/// Direct zero-allocation insertion for `self-insert-command` when
+/// `chars_to_delete == 0 && spaces_to_insert == 0`.
+///
+/// Mirrors GNU `internal_self_insert` (`src/cmds.c:464-475`): encodes on the
+/// stack for `repeat_count == 1` or small repeats (`<= 4096` bytes) and
+/// performs a single `insert_and_inherit` with one before/after-change pair.
+#[doc(hidden)]
+pub fn insert_repeated_char_and_inherit<H: EditHost>(
+    host: &mut H,
+    code: u32,
+    repeat_count: usize,
+) -> EvalResult {
+    const SMALL_STACK_BUF_LEN: usize = 256;
+    const SELF_INSERT_STACK_BUF_LEN: usize = 4096;
+    if repeat_count == 0 {
+        return Ok(Value::NIL);
+    }
+    let multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        current_buffer_multibyte(&edit.buffers)?
+    };
+    let encoded = EncodedBufferChar::encode(code, multibyte).ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("characterp"), Value::fixnum(code as i64)],
+        )
+    })?;
+    let effective_code = effective_pre_hook_char_code(code, multibyte);
+    let unit = encoded.as_bytes();
+    if repeat_count == 1 {
+        return insert_repeated_char_run_with_change_hooks(
+            host,
+            effective_code,
+            1,
+            unit,
+            multibyte,
+            InsertPiecePropertyMode::InheritAdjoining,
+        );
+    }
+    let total_bytes = unit.len().checked_mul(repeat_count);
+    if let Some(total) = total_bytes {
+        if total <= SMALL_STACK_BUF_LEN {
+            let mut small_buf = [0u8; SMALL_STACK_BUF_LEN];
+            let filled = fill_repeated_unit(&mut small_buf, unit, repeat_count);
+            return insert_repeated_char_run_with_change_hooks(
+                host,
+                effective_code,
+                repeat_count,
+                filled,
+                multibyte,
+                InsertPiecePropertyMode::InheritAdjoining,
+            );
+        }
+        if total <= SELF_INSERT_STACK_BUF_LEN {
+            let mut stack_buf = [0u8; SELF_INSERT_STACK_BUF_LEN];
+            let filled = fill_repeated_unit(&mut stack_buf, unit, repeat_count);
+            return insert_repeated_char_run_with_change_hooks(
+                host,
+                effective_code,
+                repeat_count,
+                filled,
+                multibyte,
+                InsertPiecePropertyMode::InheritAdjoining,
+            );
+        }
+    }
+    // Reject an already read-only buffer before reserving/filling a large
+    // heap repeat buffer (honoring `inhibit-read-only`); the post-preparation
+    // check inside `signal_before_insertion_at_emacs_byte_pos` still catches
+    // read-only changes made by hooks.
+    {
+        let (edit, vars) = host.edit_and_vars();
+        super::editfns::ensure_current_buffer_writable_in_state(vars, &[], &edit.buffers)?;
+    }
+    let total = total_bytes.ok_or_else(neovm_value::alloc::memory_exhausted)?;
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(total)
+        .map_err(|_| neovm_value::alloc::memory_exhausted())?;
+    if unit.len() == 1 {
+        owned.resize(total, unit[0]);
+    } else {
+        for _ in 0..repeat_count {
+            owned.extend_from_slice(unit);
+        }
+    }
+    insert_repeated_char_run_with_change_hooks(
+        host,
+        effective_code,
+        repeat_count,
+        &owned,
+        multibyte,
+        InsertPiecePropertyMode::InheritAdjoining,
     )
 }
 
@@ -3394,39 +3838,44 @@ pub(crate) fn insert_char_code_from_value(value: &Value) -> Result<i64, Flow> {
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("insert-char", &args, 1, 3)?;
-    let char_code = insert_char_code_from_value(&args[0])?;
-    let count = match args.get(1) {
-        None => 1,
-        Some(value) if value.is_nil() => 1,
-        Some(value) => expect_fixnum(value)?,
+pub fn builtin_insert_char_3<H: EditHost>(
+    host: &mut H,
+    char_arg: Value,
+    count_arg: Value,
+    inherit_arg: Value,
+) -> EvalResult {
+    let char_code = insert_char_code_from_value(&char_arg)?;
+    let code = u32::try_from(char_code)
+        .ok()
+        .filter(|&c| c <= neovm_value::emacs_char::MAX_CHAR)
+        .ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), char_arg],
+            )
+        })?;
+    let count = if count_arg.is_nil() {
+        1
+    } else {
+        expect_fixnum(&count_arg)?
     };
-
     if count <= 0 {
         return Ok(Value::NIL);
     }
 
-    let multibyte = {
+    let (multibyte, existing) = {
         let (edit, _) = host.edit_and_vars();
-        current_buffer_multibyte(&edit.buffers)?
-    };
-    let unit = if let Some(bytes) = encode_char_code_for_buffer_bytes(char_code as u32, multibyte) {
-        bytes
-    } else {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("characterp"), args[0]],
-        ));
-    };
-    let existing = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers
+        let multibyte = current_buffer_multibyte(&edit.buffers)?;
+        let existing = edit
+            .buffers
             .current_buffer()
-            .map_or(0, |buffer| buffer.total_emacs_byte_len().get())
+            .map_or(0, |buffer| buffer.total_emacs_byte_len().get());
+        (multibyte, existing)
     };
-    let length = neovm_value::alloc::BufferByteLen::repeated(
-        unit.len(),
+    let encoded = EncodedBufferChar::encode(code, multibyte)
+        .expect("validated character must encode for buffer");
+    let _length = neovm_value::alloc::BufferByteLen::repeated(
+        encoded.len(),
         neovm_value::alloc::RepeatCount::try_from(count).map_err(
             |neovm_value::alloc::RepeatCountError::OutOfRange| {
                 neovm_value::alloc::buffer_overflow()
@@ -3434,133 +3883,63 @@ pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         )?,
         existing,
     )?;
-    let mut bytes = length.reserved_bytes()?;
-    for _ in 0..count {
-        bytes.extend_from_slice(&unit);
-    }
-    let to_insert = lisp_string_from_buffer_bytes(bytes, multibyte);
-    let (current_id, read_only) = {
-        let (edit, vars) = host.edit_and_vars();
-        let current_id = edit
-            .buffers
-            .current_buffer_id()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let read_only = edit
-            .buffers
-            .get(current_id)
-            .is_some_and(|buf| super::editfns::buffer_read_only_active_in_state(vars, &[], buf));
-        (current_id, read_only)
-    };
-    if read_only {
-        return Err(signal(
-            LispCondition::BufferReadOnly,
-            vec![Value::make_buffer(current_id)],
-        ));
-    }
 
-    let (insert_pos, change) = {
-        let (edit, _) = host.edit_and_vars();
-        let insert_pos = edit
-            .buffers
-            .get(current_id)
-            .map(Buffer::point_emacs_byte_pos)
-            .unwrap_or(EmacsBytePos::ZERO);
-        let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-        let change = current_empty_text_change_at_emacs_byte_pos(
-            &edit.buffers,
-            current_id,
-            insert_pos,
-            text_extent,
-        )?;
-        (insert_pos, change)
+    let property_mode = if inherit_arg.is_truthy() {
+        InsertPiecePropertyMode::InheritAdjoining
+    } else {
+        InsertPiecePropertyMode::SourceOnly
     };
-    let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-    let text_len = text_extent.emacs_bytes();
-    let permit = super::editfns::signal_before_text_change(host, change)?;
-    {
-        let (edit, _) = host.edit_and_vars();
-        let _ = edit
-            .buffers
-            .insert_lisp_string_into_buffer(&permit, &to_insert);
-    }
-    if args.get(2).is_some_and(|value| value.is_truthy()) {
-        let mode = host.symbol_mode();
-        // Edit phase: only Copy values captured above cross it.
-        let (edit, vars) = host.edit_and_vars();
-        apply_inherited_text_properties(
-            vars,
-            &[],
-            &mut edit.buffers,
-            current_id,
-            insert_pos.get(),
-            text_len.get(),
-            mode,
-        );
-        let _ = edit.buffers.merge_adjacent_equal_buffer_text_properties(
-            current_id,
-            EmacsByteRange::from_start_len(insert_pos, text_len),
-        );
-    }
-    super::editfns::signal_after_text_change(host, change)?;
-    Ok(Value::NIL)
+    insert_repeated_char_chunks(host, code, count as usize, property_mode)
 }
 
 #[doc(hidden)]
-pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("insert-byte", &args, 2, 3)?;
-    let byte = expect_fixnum(&args[0])?;
+pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    expect_args_range("insert-char", &args, 1, 3)?;
+    builtin_insert_char_3(
+        host,
+        args[0],
+        args.get(1).copied().unwrap_or(Value::NIL),
+        args.get(2).copied().unwrap_or(Value::NIL),
+    )
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_byte_3<H: EditHost>(
+    host: &mut H,
+    byte_arg: Value,
+    count_arg: Value,
+    inherit_arg: Value,
+) -> EvalResult {
+    let byte = expect_fixnum(&byte_arg)?;
     if !(0..=255).contains(&byte) {
         return Err(signal(
             LispCondition::ArgsOutOfRange,
             vec![Value::fixnum(byte), Value::fixnum(0), Value::fixnum(255)],
         ));
     }
-    let count = expect_fixnum(&args[1])?;
+    let count = expect_fixnum(&count_arg)?;
     if count <= 0 {
         return Ok(Value::NIL);
     }
 
-    let (current_id, multibyte, read_only) = {
-        let (edit, vars) = host.edit_and_vars();
-        let current_id = edit
-            .buffers
-            .current_buffer_id()
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let multibyte = edit
-            .buffers
-            .get(current_id)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-            .get_multibyte();
-        let read_only = edit
-            .buffers
-            .get(current_id)
-            .is_some_and(|buf| super::editfns::buffer_read_only_active_in_state(vars, &[], buf));
-        (current_id, multibyte, read_only)
-    };
-    if read_only {
-        return Err(signal(
-            LispCondition::BufferReadOnly,
-            vec![Value::make_buffer(current_id)],
-        ));
-    }
-
-    let unit = encode_char_code_for_buffer_bytes(
-        if multibyte {
-            neovm_value::emacs_char::unibyte_to_char(byte as u8)
-        } else {
-            byte as u32
-        },
-        multibyte,
-    )
-    .expect("insert-byte must produce a valid buffer encoding");
-    let existing = {
+    let (multibyte, existing) = {
         let (edit, _) = host.edit_and_vars();
-        edit.buffers
+        let multibyte = current_buffer_multibyte(&edit.buffers)?;
+        let existing = edit
+            .buffers
             .current_buffer()
-            .map_or(0, |buffer| buffer.total_emacs_byte_len().get())
+            .map_or(0, |buffer| buffer.total_emacs_byte_len().get());
+        (multibyte, existing)
     };
-    let length = neovm_value::alloc::BufferByteLen::repeated(
-        unit.len(),
+    // Preserve raw-byte identity (`0x3FFF80..=0x3FFFFF` for 128..=255) so a
+    // before-change hook switching from unibyte to multibyte still inserts the
+    // raw-byte character rather than Unicode U+0080..U+00FF, while an unchanged
+    // unibyte buffer encodes `(code & 0xFF) as u8`.
+    let code = neovm_value::emacs_char::unibyte_to_char(byte as u8);
+    let encoded = EncodedBufferChar::encode(code, multibyte)
+        .expect("insert-byte must produce a valid buffer encoding");
+    let _length = neovm_value::alloc::BufferByteLen::repeated(
+        encoded.len(),
         neovm_value::alloc::RepeatCount::try_from(count).map_err(
             |neovm_value::alloc::RepeatCountError::OutOfRange| {
                 neovm_value::alloc::buffer_overflow()
@@ -3568,56 +3947,24 @@ pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         )?,
         existing,
     )?;
-    let mut bytes = length.reserved_bytes()?;
-    for _ in 0..count {
-        bytes.extend_from_slice(&unit);
-    }
-    let to_insert = lisp_string_from_buffer_bytes(bytes, multibyte);
-    let (insert_pos, change) = {
-        let (edit, _) = host.edit_and_vars();
-        let insert_pos = edit
-            .buffers
-            .get(current_id)
-            .map(Buffer::point_emacs_byte_pos)
-            .unwrap_or(EmacsBytePos::ZERO);
-        let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-        let change = current_empty_text_change_at_emacs_byte_pos(
-            &edit.buffers,
-            current_id,
-            insert_pos,
-            text_extent,
-        )?;
-        (insert_pos, change)
+
+    let property_mode = if inherit_arg.is_truthy() {
+        InsertPiecePropertyMode::InheritAdjoining
+    } else {
+        InsertPiecePropertyMode::SourceOnly
     };
-    let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
-    let text_len = text_extent.emacs_bytes();
-    let permit = super::editfns::signal_before_text_change(host, change)?;
-    {
-        let (edit, _) = host.edit_and_vars();
-        let _ = edit
-            .buffers
-            .insert_lisp_string_into_buffer(&permit, &to_insert);
-    }
-    if args.get(2).is_some_and(|value| value.is_truthy()) {
-        let mode = host.symbol_mode();
-        // Edit phase: only Copy values captured above cross it.
-        let (edit, vars) = host.edit_and_vars();
-        apply_inherited_text_properties(
-            vars,
-            &[],
-            &mut edit.buffers,
-            current_id,
-            insert_pos.get(),
-            text_len.get(),
-            mode,
-        );
-        let _ = edit.buffers.merge_adjacent_equal_buffer_text_properties(
-            current_id,
-            EmacsByteRange::from_start_len(insert_pos, text_len),
-        );
-    }
-    super::editfns::signal_after_text_change(host, change)?;
-    Ok(Value::NIL)
+    insert_repeated_char_chunks(host, code, count as usize, property_mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    expect_args_range("insert-byte", &args, 2, 3)?;
+    builtin_insert_byte_3(
+        host,
+        args[0],
+        args[1],
+        args.get(2).copied().unwrap_or(Value::NIL),
+    )
 }
 
 /// Validated substitution characters in the buffer's encoding domain.

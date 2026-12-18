@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU font.c:5362–5489 returns per-character metrics from the opened font.
 //! Compare the complete result against live GNU, with both GUI backends using
 //! the same pinned font file and calibrated pixel size. Ranges, complete error

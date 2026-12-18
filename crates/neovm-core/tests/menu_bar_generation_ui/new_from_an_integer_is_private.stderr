@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/menu_bar_generation_ui/new_from_an_integer_is_private.rs:7:37
+  |
+7 |     let forged = MenuBarGeneration::new(5);
+  |                                     ^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neomacs-display-protocol/src/menu.rs
+  |
+  |     const fn new(index: u64) -> Self {
+  |     -------------------------------- private associated function defined here

@@ -470,6 +470,7 @@ fn bounded_native_maintenance_wait(
     eval.wait_for_command_input_with_idle_policy(
         Some(std::time::Instant::now() + Duration::from_secs(1)),
         IdleTransitionPolicy::Manage,
+        false,
     )
 }
 

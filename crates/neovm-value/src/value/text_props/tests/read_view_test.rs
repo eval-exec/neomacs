@@ -825,7 +825,15 @@ fn graft_of_exposed_spine_reconciles_an_ordinary_destination() {
     let mut destination = make_table(&[(0, 6, Value::list(vec![face, Value::T]))]);
     assert!(!destination.intervals.has_tracking());
     destination.append_shifted_at_char_offset(&source, CharLen::new(1));
-    assert!(destination.intervals.has_unindexed_plists());
+    assert!(destination.intervals.has_tracking());
+    assert!(
+        destination
+            .intervals
+            .tracked_plists
+            .borrow()
+            .as_deref()
+            .is_some_and(|tracked| !tracked.pending_copies.is_empty())
+    );
     assert!(!destination.intervals.has_exposed_nodes());
 
     live.set_car(face);
@@ -1126,4 +1134,32 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
         PropertyNamePresence::DefinitelyAbsent
     );
     assert_eq!(view.get_property_at_char_pos(pos, spliced), None);
+}
+
+#[test]
+fn point_absence_proof_requires_current_family_revisions() {
+    let first = Value::symbol("revision-first-key");
+    let second = Value::symbol("revision-second-key");
+    let third = Value::symbol("revision-third-key");
+    let range = CharRange::from_usize(0, 2);
+    let mut table = make_table(&[(0, 2, Value::list(vec![first, Value::T]))]);
+    let mut sibling = table.clone();
+
+    assert!(sibling.can_prove_name_absent_without_plist_read(third));
+
+    // A publication through the original moves the family's write revision;
+    // the sibling's index is stale, so it cannot prove even an indexed-absent
+    // name absent.
+    assert!(table.put_property_appending_new_in_char_range(range, second, Value::T));
+    assert!(!sibling.can_prove_name_absent_without_plist_read(third));
+
+    // Reconciliation observes the family, but the published shared spine is
+    // still outside the point proof's trust set.
+    let _ = sibling.plist_facts_are_current();
+    assert!(!sibling.can_prove_name_absent_without_plist_read(third));
+
+    // An exposed spine stays outside the point-read proof.
+    let mut exposed = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
+    exposed.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(!exposed.can_prove_name_absent_without_plist_read(third));
 }

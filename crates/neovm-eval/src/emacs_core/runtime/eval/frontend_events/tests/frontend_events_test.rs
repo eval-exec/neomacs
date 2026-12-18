@@ -270,8 +270,8 @@ fn every_transport_variant_has_locked_down_semantics() {
             emacs_frame_id: 0,
         },
         InputEvent::NativeMenuBarSelection {
-            generation: 1,
-            frame_id: 0,
+            generation: neomacs_display_protocol::menu::MenuBarGeneration::ZERO,
+            frame_id: neovm_value::display_vocab::FrameId(0),
             pane_key: "file".to_string(),
             item_id: 1,
         },
@@ -347,8 +347,8 @@ fn every_transport_variant_has_locked_down_semantics() {
     );
     assert_policy(
         InputEvent::NativeMenuBarRefreshRequest {
-            generation: 1,
-            frame_id: 0,
+            generation: neomacs_display_protocol::menu::MenuBarGeneration::ZERO,
+            frame_id: neovm_value::display_vocab::FrameId(0),
             pane_key: Some("file".to_string()),
             reply_tx: crossbeam_channel::bounded(1).0,
         },
@@ -744,12 +744,22 @@ fn native_menu_bar_dispatch_table_roots_uninterned_sym_ids_for_gc() {
             NativeMenuBarEventKey::Fixnum(9),
         ],
     );
-    eval.global_state_mut().native_menu_bar_dispatch.update(
-        1,
-        1,
-        Some("ephemeral".to_string()),
-        entries,
-    );
+    {
+        // Entries enter through the producer, as a published deep snapshot's do.
+        let table = &mut eval.global_state_mut().native_menu_bar_dispatch;
+        let generation = table.next_generation();
+        table.publish_deep(generation, neovm_value::display_vocab::FrameId(1), entries);
+        // A newer recompute becomes the current table and leaves the deep one
+        // displayed (GH #983 N2): the displayed table must still be traced.
+        let recompute = table.next_generation();
+        table.update(
+            recompute,
+            neovm_value::display_vocab::FrameId(1),
+            None,
+            BTreeMap::new(),
+        );
+        assert_eq!(table.displayed_generation(), Some(generation));
+    }
 
     let mut found = false;
     eval.trace_roots(0, |_| {}, &mut |_| {}, &mut |v| {

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::{
     BuildProfile, BuildProfileEpoch, BuildProvenance, PgoInstrumentation, SourceRevision,
     WorktreeState, usable_embedded_value,
@@ -176,6 +178,15 @@ fn cargo_profile_name_preserves_custom_profiles_and_names_shared_builtin_classes
         ),
         ("target/release-fast/build/neomacs-hash/out", "release-fast"),
         ("target/profiling/build/neomacs-hash/out", "profiling"),
+        // Cargo 1.100 uses <package>/<hash> beneath build/.
+        (
+            "target/release-fast/build/neomacs/25b308b8560e1a02/out",
+            "release-fast",
+        ),
+        (
+            "target/debug/build/neomacs/25b308b8560e1a02/out",
+            "dev/test",
+        ),
     ];
 
     for (out_dir, expected) in cases {
@@ -203,6 +214,12 @@ fn explicit_profile_disambiguates_test_and_bench_and_must_match_the_artifact_dir
         Some("bench"),
     )
     .expect("bench uses Cargo's release artifact directory");
+    let new_layout = build_support::CargoProfileName::from_build_inputs(
+        Path::new("target/release-fast/build/neomacs/25b308b8560e1a02/out"),
+        Some("release-fast"),
+    )
+    .expect("Cargo 1.100 nested package/hash layout keeps the profile directory");
+    assert_eq!(new_layout.as_str(), "release-fast");
 
     assert_eq!(test.as_str(), "test");
     assert_eq!(bench.as_str(), "bench");

@@ -1117,6 +1117,7 @@ impl ChromeResizeFixture {
                     visibility,
                     decorated: true,
                     fullscreen: None,
+                    override_redirect: false,
                 })
             })
             .unwrap()
@@ -2958,20 +2959,27 @@ fn p1_row1_frame_after_make_frame_and_display_images_p_on_parallel_owner() {
     let finished = host.finished.clone();
     eval.set_display_host(Box::new(host));
 
-    let main_preds = eval
-        .eval_str("(list (display-graphic-p) (display-images-p))")
+    // A Rust `Value` is not a GC root. The parallel eval reaches a safe
+    // point that can sweep, so both results have to stay in symbol values,
+    // which the collector scans. Holding them only in locals is a
+    // use-after-sweep once a cycle finishes inside this test.
+    eval.eval_str("(setq p1-main-preds (list (display-graphic-p) (display-images-p)))")
         .expect("main display predicates from real lisp/frame.el");
-    let par_out = eval
-        .eval_str(
-            "(let* ((th (neomacs-make-parallel-thread
-                          (lambda ()
-                            (let ((after (frame-after-make-frame (selected-frame) t)))
-                              (list after (display-graphic-p) (display-images-p))))
-                          \"p1-fmf-par\"))
-                    (is-par (neomacs-thread-parallel-p th)))
-               (list is-par (thread-join th)))",
-        )
-        .expect("parallel frame-after-make-frame + display-images-p");
+    eval.eval_str(
+        "(setq p1-par-out
+           (let* ((th (neomacs-make-parallel-thread
+                        (lambda ()
+                          (let ((after (frame-after-make-frame (selected-frame) t)))
+                            (list after (display-graphic-p) (display-images-p))))
+                        \"p1-fmf-par\"))
+                  (is-par (neomacs-thread-parallel-p th)))
+             (list is-par (thread-join th))))",
+    )
+    .expect("parallel frame-after-make-frame + display-images-p");
+    let par_out = eval.eval_str("p1-par-out").expect("rooted parallel result");
+    let main_preds = eval
+        .eval_str("p1-main-preds")
+        .expect("rooted main predicates");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&par_out),
         format!(

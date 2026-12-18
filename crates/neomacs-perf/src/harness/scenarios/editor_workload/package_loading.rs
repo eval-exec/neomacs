@@ -18,6 +18,7 @@ pub(crate) fn scenario_load_suffixes(scenario: ScenarioId) -> LoadSuffixes {
         scenario,
         ScenarioId::MagitStatusCompiled
             | ScenarioId::OrgJournalOpenCompiled
+            | ScenarioId::OrgJournalTyping
             | ScenarioId::MagitStatusHeavy
             | ScenarioId::MagitLogDoubling
     ) {

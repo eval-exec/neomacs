@@ -70,3 +70,36 @@ fn oracle_catch_tag_quote_is_caught() {
         crate::common::eval_oracle_and_neovm_expect(r#"(catch 'tag (throw 'tag 'caught))"#, expect);
     assert_ok_eq("caught", &o, &n);
 }
+
+/// Issue #1012: GNU `unwind_to_catch` runs `unbind_to (handler->pdlcount)`
+/// before popping each handler, so an `unwind-protect` cleanup in a bytecode
+/// frame still sees same-frame catch/condition-case handlers.
+#[test]
+fn oracle_byte_compiled_unwind_protect_cleanup_sees_enclosing_handlers() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = expect_test::expect![[
+        r#""OK ((from-cleanup (arith-error \"cleanup-wins\") cleanup-rescued) (from-cleanup (arith-error \"cleanup-wins\") cleanup-rescued))""#
+    ]];
+    let form = r#"(progn
+  (defun neovm--issue1012-oracle ()
+    (list
+     (catch 'outer
+       (catch 'inner
+         (unwind-protect
+             (throw 'inner 'from-body)
+           (throw 'outer 'from-cleanup))))
+     (condition-case e
+         (catch 'tag
+           (unwind-protect
+               (throw 'tag 'ignored)
+             (signal 'arith-error '("cleanup-wins"))))
+       (error e))
+     (catch 'rescue
+       (unwind-protect
+           (signal 'error '("orig-err"))
+         (throw 'rescue 'cleanup-rescued)))))
+  (let ((interpreted (neovm--issue1012-oracle)))
+    (byte-compile 'neovm--issue1012-oracle)
+    (list interpreted (neovm--issue1012-oracle))))"#;
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

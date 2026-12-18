@@ -1,3 +1,8 @@
+#![cfg_attr(
+    unix,
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 use super::super::frame_layout::{
     current_layout_frame_id, install_tty_redisplay_callback as maybe_install_tty_redisplay_callback,
 };
@@ -3475,9 +3480,95 @@ fn raw_dump_loadup_invocation_owns_mode_and_build_argv() {
 /// run.
 struct StartupGuiDisplayHost {
     identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+    selections: std::collections::HashMap<
+        neomacs_display_protocol::SelectionName,
+        Arc<neomacs_display_protocol::SelectionOfferData>,
+    >,
+    selection_writes: Vec<neomacs_display_protocol::SelectionName>,
 }
 
 impl DisplayHost for StartupGuiDisplayHost {
+    fn selection_set(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        offer: Option<Arc<neomacs_display_protocol::SelectionOfferData>>,
+    ) -> Result<(), neomacs_display_protocol::SelectionError> {
+        self.selection_writes.push(selection.clone());
+        if let Some(offer) = offer {
+            self.selections.insert(selection, offer);
+        } else {
+            self.selections.remove(&selection);
+        }
+        Ok(())
+    }
+
+    fn selection_get(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        request: neomacs_display_protocol::SelectionRequest,
+    ) -> Result<neomacs_display_protocol::SelectionReply, neomacs_display_protocol::SelectionError>
+    {
+        let Some(offer) = self.selections.get(&selection) else {
+            return Ok(neomacs_display_protocol::SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::NoSelection,
+            ));
+        };
+        match request {
+            neomacs_display_protocol::SelectionRequest::Targets => {
+                Ok(neomacs_display_protocol::SelectionReply::Targets(
+                    neomacs_display_protocol::TargetList::new(
+                        offer
+                            .entries()
+                            .iter()
+                            .map(|entry| entry.advertised().clone()),
+                    ),
+                ))
+            }
+            neomacs_display_protocol::SelectionRequest::Timestamp => {
+                Ok(neomacs_display_protocol::SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                ))
+            }
+            neomacs_display_protocol::SelectionRequest::Target(target) => {
+                match offer.entry_for(&target) {
+                    Some(entry) => Ok(neomacs_display_protocol::SelectionReply::Data(
+                        neomacs_display_protocol::SelectionValue::Data(entry.data().clone()),
+                    )),
+                    None => Ok(neomacs_display_protocol::SelectionReply::Absent(
+                        neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                    )),
+                }
+            }
+        }
+    }
+
+    fn selection_exists(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+    ) -> Result<
+        neomacs_display_protocol::SelectionExistence,
+        neomacs_display_protocol::SelectionError,
+    > {
+        let present = self.selections.contains_key(&selection);
+        Ok(if present {
+            neomacs_display_protocol::SelectionExistence::Present
+        } else {
+            neomacs_display_protocol::SelectionExistence::Absent
+        })
+    }
+
+    fn selection_owner(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+    ) -> Result<SelectionOwner, neomacs_display_protocol::SelectionError> {
+        let owned = self.selections.contains_key(&selection);
+        Ok(if owned {
+            SelectionOwner::ThisProcess
+        } else {
+            SelectionOwner::None
+        })
+    }
+
     fn graphical_connection_identity(
         &self,
         display: Option<&str>,
@@ -3533,7 +3624,15 @@ fn install_synthetic_startup_display(eval: &mut Context) {
     ))
     .expect("pin the fixture's synthetic display in process-environment");
     eval.set_variable("x-display-name", Value::string(identity.terminal_name()));
-    eval.set_display_host(Box::new(StartupGuiDisplayHost { identity }));
+    eval.set_variable(
+        "neomacs--native-window-system",
+        Value::symbol(gui_display().window_system_symbol().unwrap_or("neo")),
+    );
+    eval.set_display_host(Box::new(StartupGuiDisplayHost {
+        identity,
+        selections: std::collections::HashMap::new(),
+        selection_writes: Vec::new(),
+    }));
 }
 
 /// A real frame for the configure_gnu_startup_state tests. A frame object
@@ -3659,6 +3758,8 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3696,6 +3797,7 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
                 height_inc: 16,
             },
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("adopt opening gui frame");
@@ -3746,6 +3848,8 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3783,6 +3887,7 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
                 height_inc: 16,
             },
             fullscreen: Some(FrameFullscreen::Maximized),
+            override_redirect: false,
         },
     )
     .expect("adopt opening gui frame");
@@ -3811,6 +3916,8 @@ fn primary_display_host_destroy_gui_frame_routes_primary_and_secondary_windows()
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::from([
             (FrameId(0x100000001), LispString::from_utf8("primary")),
             (FrameId(0x100000002), LispString::from_utf8("secondary")),
@@ -3870,6 +3977,8 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3960,6 +4069,8 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4205,6 +4316,8 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
             font_sizing: FontSizing::gnu_x11_fallback(),
             primary_frame: PrimaryFrame::Awaiting,
             gui_startup: None,
+            native_window_ids: Default::default(),
+            x11_backend: false,
             last_window_titles: Mutex::new(std::collections::HashMap::new()),
             last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
             display_identity: None,
@@ -4273,6 +4386,8 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4350,6 +4465,8 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4463,6 +4580,8 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4545,7 +4664,7 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         let neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(failed) =
             neovm_core::emacs_core::DisplayHost::resolve_image_sync(
                 &host,
-                request.clone(),
+                &request,
                 ImageSizeLimit::UNLIMITED,
                 std::time::Duration::from_secs(1),
             )
@@ -4589,6 +4708,8 @@ fn primary_display_host_request_video_reuses_supported_handle_or_reports_unavail
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4691,6 +4812,8 @@ fn primary_display_host_request_video_uri_preserves_supported_source_or_reports_
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4756,6 +4879,8 @@ fn primary_display_host_video_session_lifecycle_respects_compiled_capability() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4854,6 +4979,8 @@ fn primary_display_host_request_webkit_queues_create_and_load_once_with_stable_i
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4914,6 +5041,8 @@ fn primary_display_host_preserves_file_navigation_as_a_typed_path() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4964,6 +5093,8 @@ fn primary_display_host_xwidget_lifecycle_uses_explicit_xwidget_id() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5044,6 +5175,8 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5118,6 +5251,8 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5156,6 +5291,7 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
                 height_inc: 31,
             },
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("primary resize should succeed");
@@ -5194,6 +5330,8 @@ fn primary_window_display_host_forwards_visual_config_to_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5242,6 +5380,8 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5284,9 +5424,9 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
 fn primary_window_display_host_round_trips_clipboard_requests_through_renderer() {
     let (cmd_tx, cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
     let worker = std::thread::spawn(move || {
-        let RenderCommand::Clipboard(ClipboardCommand::SetText {
+        let RenderCommand::Clipboard(ClipboardCommand::SetSelection {
             selection,
-            text,
+            offer,
             reply,
             ..
         }) = cmd_rx.recv().unwrap()
@@ -5294,20 +5434,31 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
             panic!("expected clipboard set command");
         };
         assert_eq!(selection, ClipboardSelection::Clipboard);
-        assert_eq!(text.as_deref(), Some("copied"));
+        assert_eq!(offer.text_payload().as_deref(), Some("copied"));
         reply.send(Ok(())).unwrap();
 
-        let RenderCommand::Clipboard(ClipboardCommand::GetText {
-            selection, reply, ..
+        let RenderCommand::Clipboard(ClipboardCommand::GetSelection {
+            selection,
+            request,
+            reply,
+            ..
         }) = cmd_rx.recv().unwrap()
         else {
             panic!("expected PRIMARY get command");
         };
         assert_eq!(selection, ClipboardSelection::Primary);
+        assert_eq!(
+            request,
+            neomacs_display_protocol::SelectionRequest::Target(
+                neomacs_display_protocol::SelectionTarget::from_known(
+                    neomacs_display_protocol::KnownTarget::Utf8String
+                )
+            )
+        );
         reply
-            .send(Ok(Some(neomacs_display_protocol::SelectionValue::decoded(
-                "selected",
-            ))))
+            .send(Ok(neomacs_display_protocol::SelectionReply::Data(
+                neomacs_display_protocol::SelectionValue::decoded("selected"),
+            )))
             .unwrap();
 
         let RenderCommand::Clipboard(ClipboardCommand::GetOwnership {
@@ -5330,6 +5481,8 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5410,6 +5563,8 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5465,6 +5620,8 @@ fn frame_host_title_formats_the_restored_runtime_system_name() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -6395,7 +6552,7 @@ fn gui_startup_hidden_terminal_frame_matches_tty_face_specs() {
 
     assert_eq!(
         print_value_with_eval(&eval, &result),
-        "(neo t t nil 0 (:foreground \"blue\") \"Window system frame should be used\")",
+        "(x t t nil 0 (:foreground \"blue\") \"Window system frame should be used\")",
         "hidden startup terminal frame must use tty display queries without weakening explicit X errors"
     );
 }
@@ -7436,6 +7593,8 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -7481,6 +7640,151 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
     assert_eq!(picked.as_deref(), Some("/tmp/roundtrip.txt"));
     DisplayHost::ns_show_panel(&mut host, NsPanelKind::ColorPanel);
     responder.join().expect("responder thread");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_x_file_dialog_and_next_read_file_uses_dialog_p_dispatch_to_ns_panel() {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest};
+
+    struct RecordingFilePanelHost {
+        file_requests: std::sync::Arc<std::sync::Mutex<Vec<NsFilePanelRequest>>>,
+        file_replies: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Option<String>>>>,
+    }
+
+    impl DisplayHost for RecordingFilePanelHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ns_read_file_name(
+            &mut self,
+            request: &NsFilePanelRequest,
+        ) -> Result<Option<String>, String> {
+            self.file_requests.lock().unwrap().push(request.clone());
+            Ok(self.file_replies.lock().unwrap().pop_front().flatten())
+        }
+    }
+
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    // 1. Non-GUI frame: `next-read-file-uses-dialog-p` must be nil.
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    let non_gui = eval
+        .eval_str("(let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog t)) (next-read-file-uses-dialog-p))")
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(non_gui, "nil");
+
+    // 2. Active GUI frame: `next-read-file-uses-dialog-p` follows GNU `fileio.c:6556-6572`,
+    //    and `x-file-dialog` delegates to `ns-read-file-name` (swapping default-filename / mustmatch).
+    let file_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let file_replies =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Some("/tmp/opened.el".to_owned()),
+            Some("/var/saved.txt".to_owned()),
+            Some("/tmp/chosen-dir".to_owned()),
+            None,
+            Some("/tmp/from-read-file-name.el".to_owned()),
+        ])));
+    eval.set_display_host(Box::new(RecordingFilePanelHost {
+        file_requests: std::sync::Arc::clone(&file_requests),
+        file_replies: std::sync::Arc::clone(&file_replies),
+    }));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let scratch = eval
+        .buffer_manager_view_mut()
+        .create_buffer("*x-file-dialog-test*");
+    let gui_frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 960, 640, scratch);
+    eval.frame_manager_mut()
+        .get_mut(gui_frame_id)
+        .expect("GUI frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    let _ = eval.frame_manager_mut().select_frame(gui_frame_id);
+
+    let predicate_matrix = eval
+        .eval_str(
+            r#"
+        (list
+         (let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event '(mouse-1 ())) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event ?f) (use-dialog-box t) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event nil) (use-dialog-box nil) (use-file-dialog t))
+           (next-read-file-uses-dialog-p))
+         (let ((last-nonmenu-event nil) (use-dialog-box t) (use-file-dialog nil))
+           (next-read-file-uses-dialog-p)))
+        "#,
+        )
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(predicate_matrix, "(t t nil nil nil)");
+
+    let dialog_results = eval
+        .eval_str(
+            r#"
+        (let ((last-nonmenu-event '(mouse-1 ()))
+              (use-dialog-box t)
+              (use-file-dialog t))
+          (list
+           (x-file-dialog "Open" "/tmp" "init.el" t nil)
+           (x-file-dialog "Save As" "/var" "saved.txt" nil nil)
+           (x-file-dialog "Dir" "/tmp" nil nil t)
+           (x-file-dialog "Cancel" "/tmp" nil t nil)
+           (read-file-name "Find file: " "/tmp/" nil t)))
+        "#,
+        )
+        .map(|v| print_value_with_eval(&eval, &v))
+        .unwrap_or_else(|e| format!("{e:?}"));
+    assert_eq!(
+        dialog_results,
+        "(\"/tmp/opened.el\" \"/var/saved.txt\" \"/tmp/chosen-dir\" nil \"/tmp/from-read-file-name.el\")",
+    );
+    assert_eq!(
+        *file_requests.lock().unwrap(),
+        vec![
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Open".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: Some("init.el".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::Save,
+                prompt: Some("Save As".to_owned()),
+                directory: Some("/var".to_owned()),
+                initial_name: Some("saved.txt".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenDirectory,
+                prompt: Some("Dir".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: None,
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Cancel".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: None,
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Find file: ".to_owned()),
+                directory: Some("/tmp/".to_owned()),
+                initial_name: None,
+            },
+        ]
+    );
 }
 
 #[test]
@@ -7642,13 +7946,12 @@ fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_cust
                        (select-enable-clipboard t)
                        (select-enable-primary t)
                        calls)
-                   (cl-letf (((symbol-function 'neomacs-clipboard-set)
-                              (lambda (value) (push (list 'clipboard value) calls)))
-                             ((symbol-function 'neomacs-primary-selection-set)
-                              (lambda (value) (push (list 'primary value) calls))))
+                   (cl-letf (((symbol-function 'neomacs-selection-set)
+                              (lambda (selection offer &optional _request-time _generation)
+                                (push (list selection (and offer t)) calls))))
                      (gui-select-text "copied")
                      (equal (nreverse calls)
-                            '((primary "copied") (clipboard "copied"))))))))
+                            '((PRIMARY t) (CLIPBOARD t))))))))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
@@ -7671,10 +7974,9 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
           (let ((window-system 'neo)
                 (system-type 'gnu/linux)
                 (calls nil))
-            (cl-letf (((symbol-function 'neomacs-clipboard-set)
-                       (lambda (value) (push (list 'clipboard value) calls)))
-                      ((symbol-function 'neomacs-primary-selection-set)
-                       (lambda (value) (push (list 'primary value) calls))))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (selection value &optional _request-time _generation)
+                         (push (list selection value) calls))))
               (gui-backend-set-selection 'CLIPBOARD nil)
               (gui-backend-set-selection 'PRIMARY nil))
             (nreverse calls)))
@@ -7683,12 +7985,11 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "((clipboard nil) (primary nil))");
+    assert_eq!(rendered, "((CLIPBOARD nil) (PRIMARY nil))");
 }
 
 #[test]
-fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects_unsupported_targets()
- {
+fn neo_selection_backend_preserves_own_object_and_answers_local_targets() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
 
@@ -7701,49 +8002,224 @@ fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects
           (let* ((window-system 'neo)
                  (system-type 'gnu/linux)
                  (selection-coding-system nil)
-                 (host-clip nil)
-                 (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler)))
-                 (foreign-raw (propertize
-                               (encode-coding-string "h\u00e9llo\r\nworld\r\n" 'utf-8-unix)
-                               'foreign-selection 'UTF8_STRING)))
-            (cl-letf (((symbol-function 'neomacs-clipboard-set)
-                       (lambda (value) (setq host-clip value)))
-                      ((symbol-function 'neomacs-clipboard-get)
-                       (lambda () host-clip)))
+                 (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler))))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (_selection _offer &optional _request-time _generation) nil))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'this-process)))
               (gui-set-selection 'CLIPBOARD stored)
               (let ((own-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
                     (own-str (gui-get-selection 'CLIPBOARD 'STRING))
                     (own-targets (gui-get-selection 'CLIPBOARD 'TARGETS))
                     (own-image (gui-get-selection 'CLIPBOARD 'image/png)))
-                (setq host-clip foreign-raw)
-                (let ((foreign-str (gui-get-selection 'CLIPBOARD 'STRING))
-                      (foreign-text (gui-get-selection 'CLIPBOARD 'TEXT))
-                      (foreign-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
-                      (foreign-inhibit (let ((inhibit-eol-conversion t))
-                                         (gui-get-selection 'CLIPBOARD 'STRING)))
-                      (foreign-unix (let ((selection-coding-system 'utf-8-unix))
-                                      (gui-get-selection 'CLIPBOARD 'STRING)))
-                      (foreign-targets (gui-get-selection 'CLIPBOARD 'TARGETS)))
-                  (list
-                   (eq own-utf8 stored)
-                   (eq own-str stored)
-                   (equal (get-text-property 0 'yank-handler own-utf8) '(my-handler))
-                   own-targets
-                   own-image
-                   (equal foreign-str "h\u00e9llo\nworld\n")
-                   (equal foreign-text "h\u00e9llo\nworld\n")
-                   (get-text-property 0 'foreign-selection foreign-str)
-                   (equal foreign-utf8 "h\u00e9llo\nworld\n")
-                   (equal foreign-inhibit "h\u00e9llo\r\nworld\r\n")
-                   (equal foreign-unix "h\u00e9llo\r\nworld\r\n")
-                   foreign-targets
-                   (assq 'CLIPBOARD neo--local-selection-alist)))))))
+                (list
+                 (eq own-utf8 stored)
+                 (eq own-str stored)
+                 (equal (get-text-property 0 'yank-handler own-utf8) '(my-handler))
+                 (equal own-targets
+                        '[TIMESTAMP MULTIPLE TEXT COMPOUND_TEXT STRING UTF8_STRING
+                          text/plain text/plain\;charset=utf-8 TARGETS LENGTH DELETE
+                          FILE_NAME CHARACTER_POSITION LINE_NUMBER COLUMN_NUMBER
+                          OWNER_OS HOST_NAME USER CLASS NAME ATOM INTEGER SAVE_TARGETS])
+                 own-image)))))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "(t t t nil nil t t nil t t t nil nil)");
+    assert_eq!(rendered, "(t t t t nil)");
+}
+
+#[test]
+fn neo_selection_backend_reads_foreign_targets_and_binary_mime_data() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (png (unibyte-string 137 80 78 71 13 10 26 10))
+                 (foreign-raw (propertize
+                               (encode-coding-string "h\u00e9llo\r\nworld\r\n" 'utf-8-unix)
+                               'foreign-selection 'UTF8_STRING)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (_selection _offer &optional _request-time _generation) nil))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (_selection target)
+                         (cond
+                          ((eq target 'TARGETS)
+                           (vector 'image/png 'text/html 'UTF8_STRING))
+                          ((eq target 'image/png)
+                           (propertize png 'foreign-selection 'STRING))
+                          ((memq target '(UTF8_STRING STRING TEXT))
+                           foreign-raw)
+                          (t nil)))))
+              (gui-backend-set-selection 'CLIPBOARD "own")
+              (gui-backend-set-selection 'CLIPBOARD nil)
+              (let ((foreign-str (gui-get-selection 'CLIPBOARD 'STRING))
+                    (foreign-text (gui-get-selection 'CLIPBOARD 'TEXT))
+                    (foreign-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+                    (foreign-targets (gui-get-selection 'CLIPBOARD 'TARGETS))
+                    (foreign-image (gui-get-selection 'CLIPBOARD 'image/png)))
+                (list
+                 (equal foreign-str "h\u00e9llo\nworld\n")
+                 (equal foreign-text "h\u00e9llo\nworld\n")
+                 (equal foreign-utf8 "h\u00e9llo\nworld\n")
+                 (null (get-text-property 0 'foreign-selection foreign-str))
+                 (equal foreign-targets (vector 'image/png 'text/html 'UTF8_STRING))
+                 (equal foreign-image png)
+                 (get-text-property 0 'foreign-selection foreign-image))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t t image/png)");
+}
+
+#[test]
+fn neo_selection_offer_carries_decoded_text_for_string_converter() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil)
+                captured)
+            (let ((selection-converter-alist
+                   (list (assq 'STRING selection-converter-alist))))
+              (cl-letf (((symbol-function 'neomacs-selection-set)
+                         (lambda (_selection offer &optional _request-time _generation)
+                           (setq captured offer))))
+                (gui-backend-set-selection 'CLIPBOARD "\u00e9")
+                (let ((sentinel (assq '_NEOMACS_DECODED_TEXT captured))
+                      (string-entry (assq 'STRING captured)))
+                  (list
+                   (equal (cdr sentinel)
+                          (encode-coding-string "\u00e9" 'utf-8))
+                   (equal (cdr (cdr string-entry)) (unibyte-string 233))))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t)");
+}
+
+#[test]
+fn neo_selection_offer_metadata_handles_raw_bytes_and_target_overrides() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (let ((raw-ok
+                   (let (raw-captured)
+                     (cl-letf (((symbol-function 'neomacs-selection-set)
+                                (lambda (_selection offer &optional _request-time _generation)
+                                  (setq raw-captured offer))))
+                       (gui-backend-set-selection 'CLIPBOARD
+                                                  (unibyte-string 233))
+                       (null (assq '_NEOMACS_DECODED_TEXT raw-captured))))))
+              (gui-backend-set-selection
+               'CLIPBOARD
+               (propertize "A" 'STRING "B" 'UTF8_STRING "A"))
+              (list
+               raw-ok
+               (equal (neomacs-selection-get 'CLIPBOARD 'STRING) "B")
+               (equal (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING) "A")))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
+fn neo_selection_backend_keeps_local_meta_targets_when_owner_unknown() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (cl-letf (((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'unknown)))
+              (gui-backend-set-selection 'CLIPBOARD "own")
+              (let* ((before (gui-get-selection 'CLIPBOARD 'TARGETS))
+                     (stamp (gui-get-selection 'CLIPBOARD 'TIMESTAMP))
+                     (missing (gui-get-selection 'CLIPBOARD 'image/png))
+                     (after (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                (list
+                 (vectorp before)
+                 (and (cl-find 'UTF8_STRING before) t)
+                 (integerp stamp)
+                 (null missing)
+                 (equal before after))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t)");
+}
+
+#[test]
+fn neo_selection_backend_decodes_exact_string_reply_by_wire_tag() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (latin1 (propertize (unibyte-string 99 233)
+                                     'foreign-selection 'STRING)))
+            (cl-letf (((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'other-process))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (_selection target)
+                         (when (eq target 'STRING) latin1))))
+              (equal (gui-get-selection 'CLIPBOARD 'STRING) "c\u00e9"))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "t");
 }
 
 #[test]
@@ -7760,10 +8236,10 @@ fn neo_selection_backend_uses_backend_owned_primary_ownership_state() {
           (let ((window-system 'neo)
                 (system-type 'gnu/linux)
                 (native-owner 'this-process))
-            (cl-letf (((symbol-function 'neomacs-primary-selection-set)
-                       (lambda (_value) nil))
-                      ((symbol-function 'neomacs-primary-selection-owner)
-                       (lambda () native-owner)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) native-owner)))
               (gui-backend-set-selection 'PRIMARY "selected")
               (list
                (and (gui-backend-selection-owner-p 'PRIMARY) t)
@@ -7795,17 +8271,516 @@ fn neo_selection_backend_treats_an_owned_empty_primary_as_existing() {
         (progn
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
-          (let ((window-system 'neo)
-                (system-type 'gnu/linux))
-            (cl-letf (((symbol-function 'neomacs-primary-selection-get)
-                       (lambda () "")))
-              (and (gui-backend-selection-exists-p 'PRIMARY) t))))
+          (condition-case err
+              (let ((window-system 'neo)
+                    (system-type 'gnu/linux)
+                    (native-owner 'this-process))
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-exists-p)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-owner)
+                           (lambda (&rest _) native-owner)))
+                  (gui-backend-set-selection 'PRIMARY "")
+                  (list
+                   (and (gui-backend-selection-exists-p 'PRIMARY) t)
+                   (progn
+                     (setq native-owner 'none)
+                     (and (gui-backend-selection-exists-p 'PRIMARY) t)))))
+            (error (list 'caught err))))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "t");
+    assert_eq!(rendered, "(t nil)");
+}
+
+#[test]
+fn neo_selection_backend_reconciles_native_owner_and_local_conversion_edges() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (owner 'this-process)
+                 (png (unibyte-string 137 80 78 71))
+                 (foreign (propertize "foreign" 'foreign-selection 'UTF8_STRING)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (_selection target)
+                         (cond ((eq target 'UTF8_STRING) foreign)
+                               ((eq target 'image/png) (cons 'image/png png))
+                               (t nil))))
+                      ((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) owner))
+                      ((symbol-function 'neomacs-selection-exists-p)
+                       (lambda (&rest _) nil)))
+              (let* ((stored (copy-sequence "keep"))
+                     (mutation-converter
+                      (lambda (_selection _type input)
+                        (when (stringp input)
+                          (remove-text-properties 0 (length input)
+                                                  '(composition nil) input))
+                        (cons 'STRING input))))
+                (put-text-property 0 4 'composition 'marker stored)
+                (let ((selection-converter-alist
+                       (cons (cons 'STRING mutation-converter)
+                             selection-converter-alist)))
+                  (gui-backend-set-selection 'CLIPBOARD stored)
+                  (let ((preserved (not (null (get-text-property
+                                               0 'composition stored)))))
+                    (let ((selection-converter-alist
+                           (cons (cons 'image/png
+                                       (lambda (_selection _type _input)
+                                         (cons 'image/png png)))
+                                 selection-converter-alist)))
+                      (let ((unwrapped-image (gui-get-selection 'CLIPBOARD 'image/png)))
+                        (setq owner 'other-process)
+                        (let ((foreign-value (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+                          (gui-backend-set-selection 'PRIMARY "p")
+                          (setq owner 'none)
+                          (list
+                           preserved
+                           (equal unwrapped-image png)
+                           (equal foreign-value "foreign")
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (gui-backend-selection-exists-p 'PRIMARY)
+                           (progn
+                             (setq owner 'unknown)
+                             (gui-backend-set-selection 'CLIPBOARD "stale")
+                             (list
+                              (equal (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                                     "foreign")
+                              (null (assq 'CLIPBOARD
+                                          neo--local-selection-alist))))))))))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t nil (t t))");
+}
+
+#[test]
+fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (let ((png (unibyte-string 137 80 78 71 13 10 26 10)))
+          (list
+           (neomacs-selection-set
+            'CLIPBOARD
+            (list (cons 'UTF8_STRING "hello")
+                  (cons 'image/png png)))
+           (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)
+           (equal (neomacs-selection-get 'CLIPBOARD 'image/png) png)
+           (equal (neomacs-selection-get 'CLIPBOARD 'TARGETS)
+                  '[UTF8_STRING image/png])
+           (and (neomacs-selection-exists-p 'CLIPBOARD) t)
+           (neomacs-selection-owner 'CLIPBOARD)
+           (neomacs-selection-owner 'PRIMARY)
+           (progn
+             (neomacs-selection-set 'SECONDARY
+                                    (list (cons 'image/png png)))
+             (list (equal (neomacs-selection-get 'SECONDARY 'image/png) png)
+                   (equal (neomacs-selection-get 'SECONDARY 'TARGETS)
+                          '[image/png])
+                   (and (neomacs-selection-exists-p 'SECONDARY) t)
+                   (neomacs-selection-owner 'SECONDARY)))
+           (progn
+             (neomacs-selection-set 'CLIPBOARD nil)
+             (list (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)
+                   (neomacs-selection-exists-p 'CLIPBOARD)))
+           (condition-case err
+               (neomacs-selection-set
+                'CLIPBOARD
+                (list (cons 'UTF8_STRING "h\u00e9llo")))
+             (error (car err)))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        rendered,
+        "(nil \"hello\" t t t this-process none (t t t this-process) (nil nil) error)"
+    );
+}
+
+#[test]
+fn neo_selection_generation_rejects_stale_loss_and_refresh() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (lost nil)
+                 (hook (lambda (selection) (push selection lost))))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (_selection offer &optional _request-time generation)
+                         (setq captured (list offer generation))
+                         nil)))
+              (let ((neo--selection-generation-counter 0)
+                    (neo--local-selection-alist nil))
+                (add-hook 'x-lost-selection-functions hook)
+                (unwind-protect
+                    (progn
+                      (gui-backend-set-selection 'CLIPBOARD "one")
+                      (let* ((entry (assq 'CLIPBOARD neo--local-selection-alist))
+                             (generation (nth 4 entry))
+                             (stale-generation (1+ generation)))
+                        (neo--handle-lost-selection 'CLIPBOARD stale-generation)
+                        (let ((after-stale
+                               (and (assq 'CLIPBOARD neo--local-selection-alist) t))
+                              (bad-refresh
+                               (neo--selection-refresh-offer 'CLIPBOARD stale-generation))
+                              (good-refresh
+                               (neo--selection-refresh-offer 'CLIPBOARD generation))
+                              (captured-generation (nth 1 captured))
+                              (captured-offer (car captured)))
+                          (neo--handle-lost-selection 'CLIPBOARD generation)
+                          (list
+                           (and (integerp generation) (> generation 0))
+                           after-stale
+                           (null bad-refresh)
+                           (and good-refresh (assq 'UTF8_STRING good-refresh) t)
+                           (eql captured-generation generation)
+                           (null (assq '_NEOMACS_OWNERSHIP_GENERATION captured-offer))
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (equal (nreverse lost) '(CLIPBOARD))))))
+                  (remove-hook 'x-lost-selection-functions hook))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t t t t)");
+}
+
+#[test]
+fn neo_selection_dynamic_target_property_and_owned_read_refresh_locally() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (buffer (generate-new-buffer " *neo-dynamic-target*")))
+            (unwind-protect
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (_selection offer &optional request-time _generation)
+                             (setq captured (list offer request-time))
+                             nil)))
+                  (let ((markers (with-current-buffer buffer
+                                   (insert "before")
+                                   (cons (copy-marker (point-min))
+                                         (copy-marker (point-max) t))))
+                        (stored (propertize "static" 'UTF8_STRING nil)))
+                    (setq stored (with-current-buffer buffer
+                                   (propertize "static" 'UTF8_STRING markers)))
+                    (gui-backend-set-selection 'CLIPBOARD stored)
+                    (let ((property-dynamic (nth 1 captured)))
+                      (gui-backend-set-selection 'PRIMARY markers)
+                      (with-current-buffer buffer
+                        (goto-char (point-max))
+                        (insert " and after"))
+                      (let ((read (neomacs-selection-get 'PRIMARY 'UTF8_STRING)))
+                        (list
+                         (and property-dynamic t)
+                         (equal read "before and after"))))))
+              (kill-buffer buffer))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t)");
+}
+
+#[test]
+fn neo_selection_nested_target_strings_are_static() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (markers (cons (copy-marker 1) (copy-marker 2)))
+                 (inner (propertize "inner" 'UTF8_STRING markers))
+                 (outer (propertize "outer" 'UTF8_STRING inner))
+                 (direct (propertize "direct" 'UTF8_STRING markers)))
+            (list
+             (and (neo--dynamic-selection-value-p inner) t)
+             (not (neo--dynamic-selection-value-p outer))
+             (and (neo--dynamic-selection-value-p direct) t))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
+fn neo_selection_owned_target_read_ignores_unrelated_converter() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (selection-converter-alist
+                  (cons (cons 'image/png
+                              (cons (lambda (&rest _) t)
+                                    (lambda (_selection _type _value)
+                                      (current-buffer))))
+                        selection-converter-alist)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (&rest _) nil)))
+              (gui-backend-set-selection 'CLIPBOARD "ok")
+              (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "\"ok\"");
+}
+
+#[test]
+fn neo_selection_direct_set_and_clear_override_older_lisp_entry() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (gui-backend-set-selection 'CLIPBOARD "A")
+            (neomacs-selection-set
+             'CLIPBOARD
+             (list (cons 'UTF8_STRING "B")))
+            (let ((after-set (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)))
+              (neomacs-selection-set 'CLIPBOARD nil)
+              (list
+               (equal after-set "B")
+               (null (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING))
+               (null (neomacs-selection-get 'CLIPBOARD 'TARGETS))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
+fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (buffer (generate-new-buffer " *neo-dynamic-selection*")))
+            (unwind-protect
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (_selection offer &optional request-time _generation)
+                             (setq captured (list offer request-time))
+                             nil))
+                          ((symbol-function 'neomacs-selection-get)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-owner)
+                           (lambda (&rest _) 'this-process)))
+                  (let ((markers (with-current-buffer buffer
+                                   (insert "before")
+                                   (cons (copy-marker (point-min))
+                                         (copy-marker (point-max) t)))))
+                    (gui-backend-set-selection 'CLIPBOARD markers)
+                    (let* ((offer (car captured))
+                           (dynamic (nth 1 captured))
+                           (initial (cdr (cdr (assq 'UTF8_STRING offer)))))
+                      (with-current-buffer buffer
+                        (goto-char (point-max))
+                        (insert " and after"))
+                      (let* ((refreshed (neo--selection-refresh-offer 'CLIPBOARD))
+                             (updated (cdr (cdr (assq 'UTF8_STRING refreshed)))))
+                        (gui-backend-set-selection 'CLIPBOARD "fixed")
+                        (let* ((fixed-offer (car captured))
+                               (fixed-dynamic (nth 1 captured))
+                               (fixed-text (cdr (cdr (assq 'UTF8_STRING
+                                                           fixed-offer))))
+                               (lost nil)
+                               (hook (lambda (selection)
+                                       (setq lost selection))))
+                          (add-hook 'x-lost-selection-functions hook)
+                          (unwind-protect
+                              (neo--handle-lost-selection 'CLIPBOARD)
+                            (remove-hook 'x-lost-selection-functions hook))
+                          (list
+                           (and dynamic t)
+                           (equal initial "before")
+                           (and refreshed
+                                (equal updated "before and after"))
+                           (not fixed-dynamic)
+                           (equal fixed-text "fixed")
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (and (eq lost 'CLIPBOARD) t)))))))
+              (kill-buffer buffer))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t t t)");
+}
+
+#[test]
+fn startup_gui_selection_host_keeps_offers_per_selection_name() {
+    use neomacs_display_protocol::{
+        SelectionName, SelectionOfferData, SelectionReply, SelectionRequest,
+    };
+
+    let mut host = StartupGuiDisplayHost {
+        identity: gui_display_identity(),
+        selections: std::collections::HashMap::new(),
+        selection_writes: Vec::new(),
+    };
+    let primary = Arc::new(SelectionOfferData::text("primary").expect("primary offer"));
+    let clipboard = Arc::new(SelectionOfferData::text("clipboard").expect("clipboard offer"));
+    host.selection_set(SelectionName::primary(), Some(primary.clone()))
+        .expect("set primary");
+    host.selection_set(SelectionName::clipboard(), Some(clipboard.clone()))
+        .expect("set clipboard");
+
+    assert_eq!(
+        host.selection_exists(SelectionName::primary())
+            .expect("primary exists"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    assert_eq!(
+        host.selection_exists(SelectionName::clipboard())
+            .expect("clipboard exists"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    let reply = host
+        .selection_get(
+            SelectionName::primary(),
+            SelectionRequest::Target(
+                neomacs_display_protocol::SelectionTarget::new("UTF8_STRING").expect("target"),
+            ),
+        )
+        .expect("read primary");
+    assert!(
+        matches!(reply, SelectionReply::Data(neomacs_display_protocol::SelectionValue::Data(data)) if data == primary.entry_for(&neomacs_display_protocol::SelectionTarget::new("UTF8_STRING").expect("target")).expect("entry").data().clone())
+    );
+
+    host.selection_set(SelectionName::primary(), None)
+        .expect("clear primary");
+    assert_eq!(
+        host.selection_exists(SelectionName::primary())
+            .expect("primary absent"),
+        neomacs_display_protocol::SelectionExistence::Absent
+    );
+    assert_eq!(
+        host.selection_exists(SelectionName::clipboard())
+            .expect("clipboard remains"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    assert_eq!(
+        host.selection_writes,
+        vec![
+            SelectionName::primary(),
+            SelectionName::clipboard(),
+            SelectionName::primary()
+        ]
+    );
+}
+
+#[test]
+fn neo_selection_backend_routes_x11_frames_to_native_clipboard() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    install_synthetic_startup_display(&mut eval);
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win" nil t)
+          (condition-case err
+              (let* ((frame (selected-frame))
+                     (system-type 'gnu/linux)
+                     (select-enable-clipboard t)
+                     (select-enable-primary nil))
+                (gui-select-text "copied")
+                (list (window-system)
+                      (window-system (selected-frame))
+                      (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                      (and (gui-backend-selection-owner-p 'CLIPBOARD) t)
+                      (and (gui-backend-selection-exists-p 'CLIPBOARD) t)
+                      (and (gui-backend-selection-exists-p 'PRIMARY) t)
+                      (frame-parameter frame 'window-system)
+                      (frame-parameter frame 'display)))
+            (error (list 'error err))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(x x \"copied\" t t nil x \":42\")");
 }
 
 #[test]
@@ -8343,10 +9318,7 @@ fn bootstrap_buffers_reuses_selected_startup_frame_when_one_already_exists() {
     assert_eq!(selected.id, old_frame);
     assert_eq!(selected.width, 960);
     assert_eq!(selected.height, 640);
-    assert_eq!(
-        selected.effective_window_system(),
-        Some(Value::symbol("neo"))
-    );
+    assert_eq!(selected.effective_window_system(), Some(Value::symbol("x")));
     assert_eq!(selected.name_runtime_string_owned(), "F1");
     assert_eq!(selected.title_runtime_string_owned(), None);
     let minibuffer_height = selected
@@ -8378,10 +9350,7 @@ fn bootstrap_buffers_reuses_cached_surrogate_frame_when_it_is_the_only_selected_
     assert_eq!(selected.id, surrogate);
     assert_eq!(selected.width, 960);
     assert_eq!(selected.height, 640);
-    assert_eq!(
-        selected.effective_window_system(),
-        Some(Value::symbol("neo"))
-    );
+    assert_eq!(selected.effective_window_system(), Some(Value::symbol("x")));
 }
 
 /// GNU `make_initial_frame` assigns the user-visible name `F1` from its
@@ -8626,6 +9595,35 @@ fn gnu_startup_keeps_bootstrap_gui_frame_instead_of_creating_replacement_frame()
         frame_id,
         "startup probe={} shutdown_request={shutdown_request:?}",
         print_value_with_eval(&eval, &startup_probe),
+    );
+}
+
+#[test]
+fn x11_neo_window_system_initialization_reports_x_and_marks_both_names_initialized() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    install_synthetic_startup_display(&mut eval);
+    load_neomacs_gui_term_layer(&mut eval);
+
+    let result = eval
+        .eval_str(
+            r#"(progn
+         (setq neomacs-initialized nil
+               initial-window-system 'neo)
+         (let ((window-system 'neo)
+               (neomacs--native-window-system 'x))
+           (window-system-initialization)
+           (list initial-window-system
+                 (get 'neo 'window-system-initialized)
+                 (get 'x 'window-system-initialized)
+                 window-system)))"#,
+        )
+        .expect("X11 window-system initialization probe should evaluate");
+    assert_eq!(
+        print_value_with_eval(&eval, &result),
+        "(x t t neo)",
+        "X11 startup must expose x to clients and keep plain (make-frame) on \
+         an already-initialized neo window-system-initialization method"
     );
 }
 
@@ -9695,6 +10693,8 @@ fn gnu_startup_next_line_moves_point_on_live_gui_frame() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(frame_id),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -9900,7 +10900,7 @@ fn dark_gui_frame_current_background_mode_completes() {
         .expect("current background mode debug probe should evaluate");
     assert_eq!(
         print_value_with_eval(&eval, &debug_result),
-        "(\"#000000\" light nil nil neo nil (0 0 0) dark)"
+        "(\"#000000\" light nil nil x nil (0 0 0) dark)"
     );
     assert_eq!(result, Value::symbol("dark"));
 }
@@ -9993,12 +10993,12 @@ fn gnu_startup_seeds_light_gui_chrome_faces_from_faces_el() {
         .map(|value| print_value_with_eval(&eval, value))
         .collect();
     assert_eq!(
-        rendered[0], "neo",
-        "chrome probe should still report a GUI backend: {rendered:?}"
+        rendered[0], "x",
+        "chrome probe should still report the X11 GUI backend: {rendered:?}"
     );
     assert_eq!(
-        rendered[1], "neo",
-        "frame backend should stay on neo during startup: {rendered:?}"
+        rendered[1], "x",
+        "frame backend should present X11 as x during startup: {rendered:?}"
     );
     assert_eq!(
         rendered[2], "t",
@@ -10329,6 +11329,8 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -10416,6 +11418,8 @@ fn primary_display_host_routes_typed_terminal_requests_to_the_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -10785,6 +11789,8 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -10840,6 +11846,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_a,
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("realize primary frame");
@@ -10894,6 +11901,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_c,
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("resize frame");
@@ -12351,5 +13359,138 @@ fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
     assert_ne!(
         fp2, fp1,
         "JIT inline setcdr (fixnum) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
+    );
+}
+
+#[test]
+fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let buf_id = eval
+        .buffer_manager_view_mut()
+        .create_buffer("*neo-ws-check*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("neo-ws-check", 800, 600, buf_id);
+    eval.frame_manager_mut().select_frame(frame_id);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.set_parameter(Value::symbol("display-type"), Value::symbol("color"));
+    }
+
+    let tmp_dir = tempfile::tempdir().expect("tempdir for bitmap probe");
+    std::fs::write(tmp_dir.path().join("probe.xbm"), "").expect("dummy bitmap");
+    eval.set_variable(
+        "neo-ws-test-bitmap-dir",
+        Value::string(tmp_dir.path().to_string_lossy().as_ref()),
+    );
+
+    let form = r#"
+        (progn
+          (require 'cl-lib)
+          (require 'cus-edit)
+          (require 'icons)
+          (require 'eww)
+          (require 'select)
+          (let* ((f (selected-frame))
+                 (check-gui-face
+                  (lambda (face)
+                    (let* ((spec (get face 'face-defface-spec))
+                           (matching (cl-find-if
+                                      (lambda (entry)
+                                        (and (listp (car entry))
+                                             (assq 'type (car entry))
+                                             (face-spec-set-match-display (car entry) f)))
+                                      spec)))
+                      (and matching (plist-get (cdr matching) :box) t))))
+                 (check-mono-fallback
+                  (lambda (face)
+                    (let ((spec (get face 'face-defface-spec)))
+                      (cl-every
+                       (lambda (entry)
+                         (let ((disp (car entry)))
+                           (or (not (and (listp disp) (assq 'type disp)))
+                               (and (memq 'neo (cdr (assq 'type disp))) t))))
+                       spec))))
+                 (widget-has-neo
+                  (let* ((type-def (get 'custom-display 'widget-type))
+                         (walk nil))
+                    (setq walk
+                          (lambda (node)
+                            (cond
+                             ((eq node 'neo) t)
+                             ((consp node) (or (funcall walk (car node))
+                                               (funcall walk (cdr node))))
+                             (t nil))))
+                    (funcall walk type-def)))
+                 (mule-entry (cdr (assq 'set-terminal-coding-system set-coding-system-map)))
+                 (mule-enable-form (plist-get (nthcdr 3 mule-entry) :enable))
+                 (mule-enabled-neo (let ((initial-window-system 'neo))
+                                     (eval mule-enable-form)))
+                 (mule-enabled-tty (let ((initial-window-system nil))
+                                     (eval mule-enable-form)))
+                 (stipple-neo (let ((x-bitmap-file-path (list neo-ws-test-bitmap-dir)))
+                                (and (cl-some (lambda (pair)
+                                                (string-suffix-p "probe.xbm" (car pair)))
+                                              (face-valid-attribute-values :stipple f))
+                                     t)))
+                 (probe-select
+                  (lambda (sys req-override)
+                    (let ((window-system 'neo)
+                          (system-type sys)
+                          (x-select-request-type req-override)
+                          (gui-last-cut-in-clipboard nil)
+                          (reqs nil))
+                      (cl-letf (((symbol-function 'gui-get-selection)
+                                 (lambda (_type data-type)
+                                   (push data-type reqs)
+                                   nil)))
+                        (gui--selection-value-internal 'CLIPBOARD))
+                      (nreverse reqs))))
+                 (probe-yank-media
+                  (lambda (sys)
+                    (let ((window-system 'neo)
+                          (system-type sys))
+                      (makunbound 'yank-media-preferred-types)
+                      (load "yank-media" nil t)
+                      (and (cl-some (lambda (item)
+                                      (and (functionp item)
+                                           (funcall item '(x-special/gnome-copied-files))))
+                                    yank-media-preferred-types)
+                           t)))))
+            (list
+             (cons 'custom-button (and (funcall check-gui-face 'custom-button)
+                                       (funcall check-mono-fallback 'custom-button)))
+             (cons 'custom-button-mouse (and (funcall check-gui-face 'custom-button-mouse)
+                                             (funcall check-mono-fallback 'custom-button-mouse)))
+             (cons 'custom-button-pressed (and (funcall check-gui-face 'custom-button-pressed)
+                                               (funcall check-mono-fallback 'custom-button-pressed)))
+             (cons 'custom-face-edit-widget widget-has-neo)
+             (cons 'icon-button (funcall check-gui-face 'icon-button))
+             (cons 'eww-form-submit (funcall check-gui-face 'eww-form-submit))
+             (cons 'eww-form-file (funcall check-gui-face 'eww-form-file))
+             (cons 'eww-form-checkbox (funcall check-gui-face 'eww-form-checkbox))
+             (cons 'eww-form-select (funcall check-gui-face 'eww-form-select))
+             (cons 'mule-enabled-neo mule-enabled-neo)
+             (cons 'mule-enabled-tty mule-enabled-tty)
+             (cons 'stipple-neo stipple-neo)
+             (cons 'select-linux (funcall probe-select 'gnu/linux nil))
+             (cons 'select-linux-override (funcall probe-select 'gnu/linux 'UTF8_STRING))
+             (cons 'select-darwin (funcall probe-select 'darwin nil))
+             (cons 'select-windows (funcall probe-select 'windows-nt nil))
+             (cons 'yank-media-linux (funcall probe-yank-media 'gnu/linux))
+             (cons 'yank-media-darwin (funcall probe-yank-media 'darwin))
+             (cons 'yank-media-windows (funcall probe-yank-media 'windows-nt)))))
+        "#;
+
+    let rendered = eval
+        .eval_str(form)
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        rendered,
+        "((custom-button . t) (custom-button-mouse . t) (custom-button-pressed . t) (custom-face-edit-widget . t) (icon-button . t) (eww-form-submit . t) (eww-form-file . t) (eww-form-checkbox . t) (eww-form-select . t) (mule-enabled-neo) (mule-enabled-tty . t) (stipple-neo . t) (select-linux UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-linux-override UTF8_STRING) (select-darwin UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-windows STRING) (yank-media-linux . t) (yank-media-darwin) (yank-media-windows))"
     );
 }

@@ -735,6 +735,10 @@ fn write_reference(path: &Path, rows: &[(String, String, Option<String>)]) -> st
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "soak reference table under the run's own directory, read by the soak orchestrator; not a published artifact."
+    )]
     let mut file = fs::File::create(path)?;
     writeln!(file, "scenario\tsim_state\tgnu_state")?;
     for (scenario, sim_state, gnu_state) in rows {
@@ -797,6 +801,16 @@ fn run_row(config: &Config, scenario: &Scenario, arm: Arm, gnu: bool) -> Run {
     } else {
         command.arg(config.bin.join("neomacs"));
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "soak run stdout in this run's own directory, read by the soak orchestrator; not a published artifact."
+    )]
+    let stdout_file = fs::File::create(&stdout_path).expect("stdout file");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "soak run stderr in this run's own directory, read by the soak orchestrator; not a published artifact."
+    )]
+    let stderr_file = fs::File::create(&stderr_path).expect("stderr file");
     command
         .arg("-Q")
         .arg("--batch")
@@ -807,12 +821,8 @@ fn run_row(config: &Config, scenario: &Scenario, arm: Arm, gnu: bool) -> Run {
         .env("SANDBOX_MEM_GB", config.mem_gb_for(scenario).to_string())
         // The launcher refuses SOAK_MODE=arm without a memory-capped scope.
         .env("SOAK_MODE", &config.mode)
-        .stdout(Stdio::from(
-            fs::File::create(&stdout_path).expect("stdout file"),
-        ))
-        .stderr(Stdio::from(
-            fs::File::create(&stderr_path).expect("stderr file"),
-        ));
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file));
     for &(key, value) in scenario.row_env {
         command.env(key, value);
     }
@@ -1058,6 +1068,10 @@ fn write_curve(dir: &Path, tag: &str, samples: &[(u128, u64)], progress: &[Progr
             num(mark.and_then(|m| m.thread_objs)),
         ));
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "soak curve table under the run's own directory, read by the soak orchestrator; not a published artifact."
+    )]
     let _ = fs::write(dir.join(format!("{tag}.curve.tsv")), text);
 }
 
@@ -1469,6 +1483,10 @@ fn write_receipt(config: &Config, runs: &[Run], failures: &[String]) -> std::io:
     if let Some(parent) = config.receipt.parent() {
         fs::create_dir_all(parent)?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "soak receipt under the run's own directory, read by the soak orchestrator; not a published artifact."
+    )]
     let mut file = fs::File::create(&config.receipt)?;
     writeln!(
         file,

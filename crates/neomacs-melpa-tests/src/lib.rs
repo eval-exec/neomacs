@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Package ecosystem compatibility harness for Neomacs.
 //!
 //! A scenario installs packages into an isolated, workspace-local sandbox,

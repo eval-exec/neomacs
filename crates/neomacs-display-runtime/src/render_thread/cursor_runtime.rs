@@ -21,16 +21,16 @@ impl RenderApp {
         };
 
         let scale_factor = window_state.scale_factor();
+        // winit's `ImeRequestData::with_cursor_area(position, size)` expects
+        // `position` to be the top-left corner of the cursor editing area;
+        // each platform backend (AppKit, Wayland, X11, Win32) uses `size`
+        // for the cursor's extent from that corner.
+        let frame_x = target.x + ime_off_x as f32;
+        let frame_y = target.y + ime_off_y as f32;
         let (x, y) = window_state
             .render
-            .surface_point_from_frame(
-                target.x + ime_off_x as f32,
-                target.y + target.height + ime_off_y as f32,
-            )
-            .unwrap_or((
-                target.x + ime_off_x as f32,
-                target.y + target.height + ime_off_y as f32,
-            ));
+            .surface_point_from_frame(frame_x, frame_y)
+            .unwrap_or((frame_x, frame_y));
 
         ImeCursorArea {
             x: (x as f64 * scale_factor).round() as i32,

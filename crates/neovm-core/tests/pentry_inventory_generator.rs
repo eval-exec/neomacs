@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture gate and negative fixtures for the explicit source scanner.
 //!
 //! Inputs are syntax fixtures, not alternative native implementations. The

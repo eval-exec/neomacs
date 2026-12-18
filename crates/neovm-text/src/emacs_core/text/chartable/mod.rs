@@ -63,7 +63,9 @@ const MAX_CHAR: i64 = 0x3F_FFFF;
 #[doc(hidden)]
 pub use neovm_value::boolvec::{bool_vector_length, is_bool_vector};
 #[doc(hidden)]
-pub use neovm_value::value::{bump_char_table_write_tick, char_table_write_tick};
+pub use neovm_value::value::{
+    bump_char_table_write_tick, char_table_write_tick, syntax_cons_write_tick,
+};
 /// Extract an integer (Int or Char), signal otherwise.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn expect_int(value: &Value) -> Result<i64, Flow> {

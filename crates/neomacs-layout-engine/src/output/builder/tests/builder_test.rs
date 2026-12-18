@@ -640,6 +640,7 @@ fn builder_preserves_phys_cursor() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -682,6 +683,7 @@ fn builder_preserves_high_window_id_phys_cursor() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -806,6 +808,7 @@ fn builder_remaps_phys_cursor_to_visual_bidi_column() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -892,6 +895,7 @@ fn phys_cursor_slot_col_accounts_for_line_number_gutter() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -990,6 +994,7 @@ fn phys_cursor_slot_resolution_preserves_exact_layout_x_on_empty_gutter_row() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1048,6 +1053,7 @@ fn glyph_row_resolved_phys_cursor_preserves_display_string_cursor_slot() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1104,6 +1110,7 @@ fn phys_cursor_on_hidden_prefix_resolves_to_first_visible_glyph() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1180,6 +1187,7 @@ fn set_phys_cursor_leaves_window_cursors_untouched() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1575,6 +1583,78 @@ fn resolve_empty_line_cursor_preserves_gutter_before_line_end_fill() {
         CursorVisualColumnResolutionRequest::new(1, 0, 4)
             .resolve(builder.cursor_visual_column_context()),
         Some(3)
+    );
+    builder.end_window();
+}
+
+#[test]
+fn resolve_empty_line_cursor_excludes_fill_column_indicator_fill() {
+    // GNU set_cursor_from_row trims every trailing glyph whose object is nil
+    // and charpos <= 0 (src/xdisp.c:18665-18670), which includes the whole
+    // fill-column-indicator run: gap stretch, indicator character, and any
+    // `:extend` tail. The trailing indicator character is an ordinary Char,
+    // not a stretch, so provenance (not glyph shape or face) decides what is
+    // redisplay-owned line-end fill.
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
+    builder.begin_row(0, GlyphRowRole::Text);
+    write_stretch_to_current_row(&mut builder, 4, FaceId::new(1));
+    write_char_to_current_row_with_provenance(
+        &mut builder,
+        '|',
+        FaceId::new(2),
+        GlyphProvenance::line_end(),
+    );
+    builder
+        .edit_current_row_for_test(|row| {
+            row.glyphs[GlyphArea::Text.index()][0].provenance = GlyphProvenance::line_end();
+            row.start_charpos = 4;
+            row.end_charpos = 5;
+        })
+        .expect("current row");
+    builder.end_row();
+
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 4)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(0),
+        "the blank-line cursor must stay at column 0, not move to the indicator fill"
+    );
+    builder.end_window();
+}
+
+#[test]
+fn resolve_line_end_cursor_excludes_fill_column_indicator_after_text_and_gutter() {
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
+    builder.begin_row(0, GlyphRowRole::Text);
+    write_left_margin_char_to_current_row(&mut builder, '1', FaceId::new(1));
+    write_left_margin_char_to_current_row(&mut builder, '2', FaceId::new(1));
+    write_left_margin_stretch_to_current_row(&mut builder, 1, FaceId::new(1));
+    write_char_to_current_row(&mut builder, 'a', FaceId::new(0), 0);
+    write_stretch_to_current_row(&mut builder, 4, FaceId::new(1));
+    write_char_to_current_row_with_provenance(
+        &mut builder,
+        '|',
+        FaceId::new(2),
+        GlyphProvenance::line_end(),
+    );
+    builder
+        .edit_current_row_for_test(|row| {
+            let text = &mut row.glyphs[GlyphArea::Text.index()];
+            text[1].provenance = GlyphProvenance::line_end();
+            text[2].provenance = GlyphProvenance::line_end();
+            row.start_charpos = 0;
+            row.end_charpos = 1;
+        })
+        .expect("current row");
+    builder.end_row();
+
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 1)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(4),
+        "the EOL cursor must sit after the 3-column LeftMargin gutter and text, before the fill"
     );
     builder.end_window();
 }
@@ -2665,6 +2745,7 @@ fn source_attempt_checkpoint_preserves_prior_frame_artifacts_and_discards_failed
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     };
     fn add_artifacts(builder: &mut DisplayOutputBuilder, window_id: i64, bounds: Rect) {
         builder.add_output_background(bounds, Color::BLACK);

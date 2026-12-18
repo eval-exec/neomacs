@@ -1418,6 +1418,7 @@ fn materialize_includes_cursors() {
         cursor_fg: Color::WHITE,
         ascent: 12.0,
         clip_window_id: None,
+        anchor: None,
     });
     let buf = state.materialize();
     assert!(buf.glyphs.is_empty());
@@ -1452,6 +1453,7 @@ fn presented_cursor_for_window_selects_typed_caret_after_decoration() {
         cursor_fg: Color::WHITE,
         ascent: 12.0,
         clip_window_id: None,
+        anchor: None,
     });
     state.cursors.push(CursorItem {
         window_id,
@@ -1466,6 +1468,7 @@ fn presented_cursor_for_window_selects_typed_caret_after_decoration() {
         cursor_fg: Color::BLACK,
         ascent: 13.0,
         clip_window_id: None,
+        anchor: None,
     });
 
     let cursor = state
@@ -1499,6 +1502,7 @@ fn decorative_cursor_paint_round_trips_without_losing_inverse_foreground() {
         ascent: 12.0,
         active: false,
         clip_window_id: None,
+        placement: None,
     });
 
     let state = FrameDisplayState::from_frame_glyph_buffer(&input);
@@ -1506,6 +1510,86 @@ fn decorative_cursor_paint_round_trips_without_losing_inverse_foreground() {
 
     assert_eq!(output.window_cursors.len(), 1);
     assert_eq!(output.window_cursors[0].cursor_fg, Color::WHITE);
+}
+
+#[test]
+fn materialize_preserves_clipped_anchor_and_rejects_mismatched_window() {
+    let window = DisplayWindowId::new(1);
+    let mut state = FrameDisplayState::new(10, 1, 8.0, 16.0);
+    let body = Rect::new(0.0, 0.0, 80.0, 16.0);
+    install_complete_window_geometry(&mut state, window, body);
+    state.faces.insert(FaceId::new(0), Face::default());
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.enabled = true;
+    row.height_px = 16.0;
+    row.ascent_px = 12.0;
+    row.glyphs[GlyphArea::Text.index()]
+        .push(Glyph::char('x', FaceId::new(0), 0).with_pixel_width(8.0));
+    let plan = RowSlotPlan::try_new(&row, window, RowIndex::new(0)).expect("row plan");
+    let clipped = plan.horizontally_clipped_anchor(VisualCol::new(0));
+    assert!(plan.content_cell_at_col(VisualCol::new(0)).is_some());
+    let mut matrix = GlyphMatrix::new(1, 10);
+    matrix.rows[0] = crate::glyph_matrix::MatrixRow::new(row);
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: window,
+        matrix,
+        pixel_bounds: body,
+        text_pixel_bounds: body,
+        text_clip_bounds: None,
+        selected: false,
+    });
+    state.cursors.push(CursorItem {
+        window_id: window,
+        role: CursorItemRole::WindowCaret { charpos: 0 },
+        slot_id: DisplaySlotId {
+            window_id: window,
+            row: 0,
+            col: 0,
+        },
+        x: 0.0,
+        y: 0.0,
+        width: 8.0,
+        height: 16.0,
+        style: CursorStyle::FilledBox,
+        color: Color::WHITE,
+        cursor_fg: Color::BLACK,
+        ascent: 12.0,
+        clip_window_id: None,
+        anchor: Some(clipped),
+    });
+    state.cursors.push(CursorItem {
+        window_id: window,
+        role: CursorItemRole::WindowCaret { charpos: 0 },
+        slot_id: DisplaySlotId {
+            window_id: DisplayWindowId::new(9),
+            row: 0,
+            col: 0,
+        },
+        x: 0.0,
+        y: 0.0,
+        width: 8.0,
+        height: 16.0,
+        style: CursorStyle::FilledBox,
+        color: Color::WHITE,
+        cursor_fg: Color::BLACK,
+        ascent: 12.0,
+        clip_window_id: None,
+        anchor: None,
+    });
+
+    let buf = state.materialize();
+    let placements: Vec<_> = buf
+        .window_cursors
+        .iter()
+        .filter_map(|cursor| cursor.placement.clone())
+        .collect();
+    assert_eq!(placements.len(), 1);
+    assert!(
+        placements[0].anchor().is_horizontally_clipped(),
+        "materialization must preserve the layout's clipped anchor kind"
+    );
+    assert_eq!(placements[0].content_cell(), None);
+    assert!(buf.window_cursors[1].placement.is_none());
 }
 
 #[test]
@@ -1529,6 +1613,7 @@ fn materialize_preserves_phys_cursor() {
             col: 5,
         },
         cursor_fg: Color::WHITE,
+        anchor: None,
     });
 
     let buf = state.materialize();
@@ -2768,6 +2853,7 @@ fn materialize_mixed_grid_and_nongrid_items() {
         cursor_fg: Color::BLACK,
         ascent: 12.0,
         clip_window_id: None,
+        anchor: None,
     });
 
     let buf = state.materialize();
@@ -3334,10 +3420,25 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
 fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
     let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
     buf.scroll_input_policy.x11_delta_factor = 0.25;
+    buf.scroll_input_policy.ns_delta_factor = 0.5;
+    buf.scroll_input_policy.ns_use_mwheel_momentum = false;
     let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
     assert_eq!(
         state.materialize().scroll_input_policy,
         buf.scroll_input_policy
+    );
+    let mut partial_json = serde_json::to_value(&state).unwrap();
+    let policy_obj = partial_json["scroll_input_policy"].as_object_mut().unwrap();
+    policy_obj.remove("ns_delta_factor");
+    policy_obj.remove("ns_use_mwheel_momentum");
+    let partial_restored: super::FrameDisplayState = serde_json::from_value(partial_json).unwrap();
+    assert_eq!(
+        partial_restored.scroll_input_policy,
+        crate::ScrollInputPolicy {
+            x11_delta_factor: 0.25,
+            ns_delta_factor: 1.0,
+            ns_use_mwheel_momentum: true,
+        }
     );
     let mut json = serde_json::to_value(&state).unwrap();
     json.as_object_mut().unwrap().remove("scroll_input_policy");

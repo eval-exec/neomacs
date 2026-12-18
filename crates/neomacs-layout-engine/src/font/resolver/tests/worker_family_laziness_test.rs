@@ -66,6 +66,7 @@ fn inherited_first_winner_never_resolves_unused_large_family_alternatives() {
         ch: '好',
         families: CapturedFontFamilyPolicy::Inherited(families),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         weight: 400,
         slant: FontSlant::Normal,

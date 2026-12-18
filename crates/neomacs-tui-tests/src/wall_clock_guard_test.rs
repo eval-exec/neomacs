@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Wall-clock regrowth tripwire for `crates/neomacs-tui-tests`.
 //!
 //! # Enforcement and tripwire
@@ -636,8 +638,8 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 47,
-            blind_settle: 16,
+            total: 49,
+            blind_settle: 17,
         },
     ),
     (

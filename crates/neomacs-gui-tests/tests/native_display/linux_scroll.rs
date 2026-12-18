@@ -1,5 +1,7 @@
 //! Compare actual text displacement on owned Linux displays, including 2x output.
 
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use image::RgbaImage;
 use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiRunOptions, GuiRunResult, GuiScenario,

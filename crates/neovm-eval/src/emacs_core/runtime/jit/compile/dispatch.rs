@@ -3830,12 +3830,12 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
                     match ctx_ref
                         .match_data
                         .as_ref()
-                        .and_then(|md| md.group(index as usize))
+                        .and_then(|md| md.lisp_group(index as usize))
                     {
-                        Some(group) if which == CBSYM_A_MATCH_BEGINNING => {
-                            Value::fixnum(group.start() as i64)
+                        Some(endpoints) if which == CBSYM_A_MATCH_BEGINNING => {
+                            Value::fixnum(endpoints.start())
                         }
-                        Some(group) => Value::fixnum(group.end() as i64),
+                        Some(endpoints) => Value::fixnum(endpoints.end()),
                         None => Value::NIL,
                     },
                 ),
@@ -4284,10 +4284,9 @@ pub(crate) unsafe extern "C" fn neovm_jit_match_handler(
             heal_shim_panic_residue_before_match(ctx, ours);
         }
         let mut flow = take_pending_flow().expect("match shim runs only after STATUS_SIGNAL");
-        let mut popped_ordinal_base = 0usize;
+        let mut popped = 0usize;
         'resume: loop {
-            // Frames still ours: `ours` less those popped by earlier passes.
-            let remaining = ours - popped_ordinal_base;
+            let remaining = ours - popped;
             match flow.into_kind() {
                 kind @ (FlowKind::ThreadBlocked(_) | FlowKind::Shutdown(_)) => {
                     stash_pending_flow(Flow::from_kind(kind));
@@ -4298,45 +4297,57 @@ pub(crate) unsafe extern "C" fn neovm_jit_match_handler(
                     let Some(selected) =
                         ctx.matching_catch_resume_with_symbols(&tag, thrown.symbol_mode())
                     else {
-                        // No matching catch anywhere: unwind all our frames and
-                        // propagate `no-catch` (resume_nonlocal parity).
-                        for _ in 0..remaining {
-                            ctx.pop_condition_frame();
-                        }
-                        stash_pending_flow(signal(LispCondition::NoCatch, vec![tag, value]));
-                        return -1;
+                        // GNU `Fthrow` signals `no-catch` at the throw site with
+                        // the handler stack still intact (`eval.c:1472-1480`).
+                        flow = signal(LispCondition::NoCatch, vec![tag, value]);
+                        continue 'resume;
                     };
-                    for m in 0..remaining {
+                    let mut popped_this_pass = 0usize;
+                    while popped_this_pass < remaining {
                         let frame = ctx
-                            .pop_condition_frame()
-                            .expect("JIT handler frames missing from condition stack");
+                            .condition_stack
+                            .last()
+                            .expect("JIT handler frame missing from condition stack")
+                            .clone();
                         let resume = condition_frame_resume(frame);
-                        if resume == selected {
-                            let ResumeTarget::VmCatch {
-                                spec_depth,
-                                bind_stack_len,
-                                ..
-                            } = resume
-                            else {
-                                unreachable!("JIT catch frame carries a VmCatch resume");
-                            };
-                            // unbind_to may run unwind-protect cleanups (lisp ->
-                            // GC); keep the carried values alive across it.
-                            let saved = save_scratch_gc_roots();
-                            push_scratch_gc_root(tag);
-                            push_scratch_gc_root(value);
-                            let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
-                            ctx.jit_bind_stack.truncate(bind_stack_len);
+                        let is_target = resume == selected;
+                        let (ResumeTarget::VmCatch {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        }
+                        | ResumeTarget::VmConditionCase {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        }) = resume
+                        else {
+                            unreachable!("JIT handler frame carries a VM resume");
+                        };
+                        // GNU `unwind_to_catch` unbinds to the handler's
+                        // pdlcount while the handler is still active; only then
+                        // does handlerlist advance past it.
+                        let saved = save_scratch_gc_roots();
+                        push_scratch_gc_root(tag);
+                        push_scratch_gc_root(value);
+                        let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
+                        if let Err(next) = unwind {
                             restore_scratch_gc_roots(saved);
-                            if let Err(next) = unwind {
-                                popped_ordinal_base += m + 1;
-                                flow = next;
-                                continue 'resume;
-                            }
+                            flow = next;
+                            continue 'resume;
+                        }
+                        ctx.pop_condition_frame();
+                        ctx.jit_bind_stack.truncate(bind_stack_len);
+                        let ordinal = popped;
+                        popped += 1;
+                        if is_target {
                             // SAFETY: `out` is the generated code's result slot.
                             unsafe { *out = value.bits() as i64 };
-                            return (popped_ordinal_base + m) as i64;
+                            restore_scratch_gc_roots(saved);
+                            return ordinal as i64;
                         }
+                        restore_scratch_gc_roots(saved);
+                        popped_this_pass += 1;
                     }
                     // The selected catch belongs to an outer frame: ours are all
                     // popped; rethrow for the frame unwind + outer handlers.
@@ -4372,53 +4383,56 @@ pub(crate) unsafe extern "C" fn neovm_jit_match_handler(
                             continue;
                         }
                     };
-                    let Some(selected) = sig.selected_resume().clone() else {
-                        for _ in 0..remaining {
-                            ctx.pop_condition_frame();
-                        }
-                        stash_pending_flow(Flow::signal_boxed(sig));
-                        return -1;
-                    };
-                    for m in 0..remaining {
+                    let selected = sig.selected_resume().clone();
+                    let mut popped_this_pass = 0usize;
+                    while popped_this_pass < remaining {
                         let frame = ctx
-                            .pop_condition_frame()
-                            .expect("JIT handler frames missing from condition stack");
+                            .condition_stack
+                            .last()
+                            .expect("JIT handler frame missing from condition stack")
+                            .clone();
                         let resume = condition_frame_resume(frame);
-                        if resume == selected {
-                            let ResumeTarget::VmConditionCase {
-                                spec_depth,
-                                bind_stack_len,
-                                ..
-                            } = resume
-                            else {
-                                unreachable!(
-                                    "JIT condition-case frame carries a VmConditionCase resume"
-                                );
-                            };
-                            // unbind_to runs cleanups and the error object below
-                            // allocates: root the signal payload throughout.
-                            let saved = save_scratch_gc_roots();
-                            push_scratch_gc_root(Value::from_sym_id(sig.symbol));
-                            for v in sig.data.iter().copied() {
-                                push_scratch_gc_root(v);
-                            }
-                            if let Some(raw) = sig.raw_data {
-                                push_scratch_gc_root(raw);
-                            }
-                            let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
-                            ctx.jit_bind_stack.truncate(bind_stack_len);
-                            if let Err(next) = unwind {
-                                restore_scratch_gc_roots(saved);
-                                popped_ordinal_base += m + 1;
-                                flow = next;
-                                continue 'resume;
-                            }
+                        let is_target = selected.as_ref().is_some_and(|s| *s == resume);
+                        let (ResumeTarget::VmCatch {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        }
+                        | ResumeTarget::VmConditionCase {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        }) = resume
+                        else {
+                            unreachable!("JIT handler frame carries a VM resume");
+                        };
+                        let saved = save_scratch_gc_roots();
+                        push_scratch_gc_root(Value::from_sym_id(sig.symbol));
+                        for v in sig.data.iter().copied() {
+                            push_scratch_gc_root(v);
+                        }
+                        if let Some(raw) = sig.raw_data {
+                            push_scratch_gc_root(raw);
+                        }
+                        let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
+                        if let Err(next) = unwind {
+                            restore_scratch_gc_roots(saved);
+                            flow = next;
+                            continue 'resume;
+                        }
+                        ctx.pop_condition_frame();
+                        ctx.jit_bind_stack.truncate(bind_stack_len);
+                        let ordinal = popped;
+                        popped += 1;
+                        if is_target {
                             let binding = make_signal_binding_value(&sig);
                             restore_scratch_gc_roots(saved);
                             // SAFETY: `out` is the generated code's result slot.
                             unsafe { *out = binding.bits() as i64 };
-                            return (popped_ordinal_base + m) as i64;
+                            return ordinal as i64;
                         }
+                        restore_scratch_gc_roots(saved);
+                        popped_this_pass += 1;
                     }
                     stash_pending_flow(Flow::signal_boxed(sig));
                     return -1;

@@ -123,6 +123,7 @@ pub fn package_preparation_run_id() -> String {
 
 /// Publish a shared preparation failure so concurrent cache callers fail
 /// fast with the same error instead of repeating the doomed install.
+
 pub fn publish_package_preparation_failure(
     failed_marker: &Path,
     failure_prefix: &str,
@@ -130,9 +131,13 @@ pub fn publish_package_preparation_failure(
 ) -> String {
     let marker_tmp = failed_marker.with_extension(format!("{}.tmp", std::process::id()));
     let contents = format!("{failure_prefix}{error}");
-    if let Err(cache_error) = std::fs::write(&marker_tmp, contents)
-        .and_then(|()| std::fs::rename(&marker_tmp, failed_marker))
-    {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "private cache, lock, or generated build input in publish_package_preparation_failure: a run-owned path, not a shipped artifact."
+    )]
+    if let Err(cache_error) = std::fs::write(&marker_tmp, contents).and_then(|()| {
+        neomacs_atomic_publish::publish_staged_path(&marker_tmp, failed_marker).map_err(Into::into)
+    }) {
         return format!(
             "{error}\nfailed to publish shared package preparation failure {}: {cache_error}",
             failed_marker.display()

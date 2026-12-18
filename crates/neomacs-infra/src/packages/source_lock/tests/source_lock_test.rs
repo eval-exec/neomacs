@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -755,6 +757,56 @@ fn telega_frontend_pin_resolves_to_the_pinned_source_and_dependency_closure() {
     assert_eq!(
         names.last(),
         Some(&"telega"),
+        "the install plan must end with the root package: {names:?}"
+    );
+}
+
+/// The EXWM/X11 GUI suite mounts the pinned EXWM window manager and its XELB
+/// dependency from the MELPA source lock.  Both rows must carry the exact
+/// revisions the harness was written against and the dependency closure
+/// EXWM's `Package-Requires` names, so no run resolves a branch or an
+/// unpinned package.
+#[test]
+fn exwm_frontend_pin_resolves_to_the_pinned_source_and_dependency_closure() {
+    use crate::packages::{EXWM_PIN, XELB_PIN};
+
+    let xelb = crate::packages::locked_melpa_source(XELB_PIN)
+        .expect("xelb has a revision-pinned source lock");
+    assert_eq!(
+        xelb.upstream_repository(),
+        "https://github.com/emacs-exwm/xelb"
+    );
+    assert_eq!(
+        xelb.upstream_revision(),
+        "638692fac2e3ef081cd8c39891d6d6e15032ff17"
+    );
+
+    let exwm = crate::packages::locked_melpa_source(EXWM_PIN)
+        .expect("exwm has a revision-pinned source lock");
+    assert_eq!(
+        exwm.upstream_repository(),
+        "https://github.com/emacs-exwm/exwm"
+    );
+    assert_eq!(
+        exwm.upstream_revision(),
+        "5cd76bb639df30a8a7d0f0bbf2edeacd75be0548"
+    );
+
+    let plan =
+        crate::packages::locked_melpa_install_plan(EXWM_PIN).expect("exwm install plan resolves");
+    let names = plan
+        .iter()
+        .map(|locked| locked.package().0)
+        .collect::<Vec<_>>();
+    for dependency in ["compat", "xelb", "exwm"] {
+        assert!(
+            names.contains(&dependency),
+            "exwm install plan is missing {dependency}: {names:?}"
+        );
+    }
+    assert_eq!(
+        names.last(),
+        Some(&"exwm"),
         "the install plan must end with the root package: {names:?}"
     );
 }

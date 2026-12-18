@@ -40,7 +40,7 @@
 use super::jit_layout::CONTEXT_TAGGED_HEAP_OFFSET;
 use super::jit_layout::heap::{
     FLOAT_SLOT_BYTES, HEAP_JIT_BARRIER_LEN, HEAP_JIT_BARRIER_LO, HEAP_JIT_CONS_CUR,
-    HEAP_JIT_CONS_LIM, HEAP_JIT_FLOAT_CUR, HEAP_JIT_FLOAT_LIM,
+    HEAP_JIT_CONS_LIM, HEAP_JIT_CONS_WRITE_TICK, HEAP_JIT_FLOAT_CUR, HEAP_JIT_FLOAT_LIM,
 };
 use super::*;
 
@@ -595,10 +595,24 @@ pub(crate) fn emit_inline_cons_store_known_cons(
     let ptr = iadd_imm_p(fb, cell, -(TAG_CONS as i64));
     let admission = emit_cons_store_barrier(fb, rt, ptr, value, value_proof, is_cdr, slow);
     emit_cons_word_store(fb, admission, value);
+    let heap = heap_ptr(fb, rt);
+    emit_jit_cons_write_tick_bump(fb, heap);
     fb.def_var(res, value);
     fb.ins().jump(merge, &[]);
     #[cfg(debug_assertions)]
     INLINE_HEAP_STORES_EMITTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Advance the per-heap JIT cons-write tick after an inline `setcar`/`setcdr`
+/// store so syntax-table flat ASCII caches invalidate when JIT code mutates a
+/// syntax-entry cons `(CODE+FLAGS . MATCHING-CHAR)` in place without going
+/// through `store_cons_slot`.
+fn emit_jit_cons_write_tick_bump(fb: &mut FunctionBuilder, heap: ClifValue) {
+    let flags = MemFlagsData::trusted();
+    let offset = HEAP_JIT_CONS_WRITE_TICK as i32;
+    let tick = fb.ins().load(types::I64, flags, heap, offset);
+    let next = iadd_imm_p(fb, tick, 1);
+    fb.ins().store(flags, next, heap, offset);
 }
 
 /// Opt-only proof seam. Dynamic or mismatched proofs emit the original main
@@ -697,7 +711,7 @@ fn emit_explicit_cons_hull_admission(
     fb.switch_to_block(hull_store);
     fb.seal_block(hull_store);
     let admission = NativeConsStoreAdmission::new_tagged(cell, is_cdr);
-    emit_direct_admitted_cons_store(fb, admission, value, res, merge);
+    emit_direct_admitted_cons_store(fb, heap, admission, value, res, merge);
 }
 
 /// Address through the tagged SSA cell so each admitted edge can fold the
@@ -705,12 +719,14 @@ fn emit_explicit_cons_hull_admission(
 #[cfg(test)]
 fn emit_direct_admitted_cons_store(
     fb: &mut FunctionBuilder,
+    heap: ClifValue,
     admission: NativeConsStoreAdmission,
     value: ClifValue,
     res: Variable,
     merge: Block,
 ) {
     emit_cons_word_store(fb, admission, value);
+    emit_jit_cons_write_tick_bump(fb, heap);
     fb.def_var(res, value);
     fb.ins().jump(merge, &[]);
 }

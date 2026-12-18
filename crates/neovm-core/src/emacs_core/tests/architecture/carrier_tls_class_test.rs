@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: every production `thread_local!` static has a
 //! carrier TLS class (peer review condition 4).
 //!
@@ -786,17 +788,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     ),
     (
         "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
-        "NEOMACS_CLIPBOARD_TEXT",
-        TlsClass::CarrierIntrinsic,
-    ),
-    (
-        "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
         "NEOMACS_MONITORS",
         TlsClass::CarrierIntrinsic,
     ),
     (
         "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
-        "NEOMACS_PRIMARY_SELECTION_TEXT",
+        "NEOMACS_SELECTION_OFFERS",
         TlsClass::CarrierIntrinsic,
     ),
     (
@@ -983,6 +980,15 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::CarrierIntrinsic,
     ),
     (BINARY_CENSUS, "PROFILER", TlsClass::CarrierIntrinsic),
+    // CarrierIntrinsic: a Cell<u32> generation count. Nested pure-span
+    // resumes snapshot it around their own resume. It holds no Lisp Value,
+    // the hot poll does not read it, and a between-job reset would not
+    // change that before/after comparison, so it is not MustReset.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/poll_due.rs",
+        "QUIT_CONTINUE_COUNT",
+        TlsClass::CarrierIntrinsic,
+    ),
     // Retained AppKit redirect target plus the weak frame->NSView registry:
     // main-thread only, macOS only, absent from the shipped Linux census,
     // no Lisp Values (display-runtime macos_quit_redirect.rs).
@@ -1574,7 +1580,7 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-eval/src/lib.rs",
         file: "neovm-eval/src/emacs_core/runtime/jit/aot.rs",
-        line: 5930,
+        line: 5976,
         cfg: "#[cfg(any(test, feature = \"test-support\"))]",
         module: "emacs_core::jit::aot::test_support",
         resolved_files: &[

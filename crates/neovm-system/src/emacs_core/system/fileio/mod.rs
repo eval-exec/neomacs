@@ -584,6 +584,7 @@ const DEFAULT_FILE_CREATION_MODE: u32 = 0o666;
 /// file keeps its modes.  GNU's MS-DOS/Windows build ignores the computed
 /// bits (`mode = S_IREAD | S_IWRITE`, src/fileio.c:5642-5646), which is the
 /// platform default there.
+
 fn write_bytes_to_file_with_mode(
     content: &[u8],
     filename: &Path,
@@ -614,6 +615,10 @@ fn write_bytes_to_file_with_mode(
             options.create_new(true);
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+    )]
     let mut file = options.open(filename)?;
     if let FileWriteMode::Seek(offset) = mode {
         file.seek(SeekFrom::Start(offset))?;
@@ -901,8 +906,13 @@ pub fn unlink_file_path(path: &Path) -> std::io::Result<()> {
 
 /// Rename file FROM to TO.
 #[cfg(any(test, feature = "test-support"))]
+
 pub fn rename_file(from: &str, to: &str) -> std::io::Result<()> {
     rename_path_with_cross_device_fallback(Path::new(from), Path::new(to), true, |from, to| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Elisp rename-file helper used by tests. This is a user-level move, not artifact publication."
+        )]
         fs::rename(from, to)
     })
 }
@@ -931,6 +941,7 @@ where
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+
 fn rename_regular_file_by_copy_delete(
     from_path: &Path,
     to_path: &Path,
@@ -955,6 +966,10 @@ fn rename_regular_file_by_copy_delete(
         copy_dir_recursive(from_path, to_path)?;
         fs::remove_dir_all(from_path)
     } else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+        )]
         fs::copy(from_path, to_path)?;
         fs::set_permissions(to_path, from_meta.permissions())?;
         fs::remove_file(from_path)
@@ -970,15 +985,24 @@ fn copy_symlink(from_path: &Path, to_path: &Path) -> std::io::Result<()> {
     }
     #[cfg(unix)]
     {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+        )]
         std::os::unix::fs::symlink(&target, to_path)
     }
     #[cfg(windows)]
     {
-        if fs::metadata(from_path).map(|m| m.is_dir()).unwrap_or(false) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU file or process primitive: creates the user-named symbolic link with GNU semantics; not the artifact seam."
+        )]
+        let link = if fs::metadata(from_path).map(|m| m.is_dir()).unwrap_or(false) {
             std::os::windows::fs::symlink_dir(&target, to_path)
         } else {
             std::os::windows::fs::symlink_file(&target, to_path)
-        }
+        };
+        link
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -990,6 +1014,7 @@ fn copy_symlink(from_path: &Path, to_path: &Path) -> std::io::Result<()> {
 /// Recursively copy directory `from` to `to`, preserving directory permissions,
 /// recreating symlinks, and copying regular files — the cross-device rename
 /// fallback's stand-in for GNU's `copy-directory`.
+
 fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     if let Ok(meta) = fs::metadata(from) {
@@ -1005,6 +1030,10 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
         } else if file_type.is_dir() {
             copy_dir_recursive(&src, &dst)?;
         } else {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+            )]
             fs::copy(&src, &dst)?;
         }
     }
@@ -1012,7 +1041,12 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Copy file FROM to TO.
+
 pub fn copy_file(from: &str, to: &str) -> std::io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+    )]
     fs::copy(from, to).map(|_| ())
 }
 
@@ -1667,6 +1701,10 @@ fn make_temp_file_internal_impl(
         // GNU `val = DECODE_FILE (val)` (fileio.c:809): the returned name is the
         // *decoded* multibyte string, so a non-ASCII PREFIX round-trips back to
         // its char form rather than leaking raw file-name bytes.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU make-temp-file primitive: creates the private temp file the caller named, with GNU semantics; not the artifact publication seam."
+        )]
         match kind {
             TempCreateKind::Directory => match create_private_temp_dir(&candidate_path) {
                 Ok(()) => {
@@ -2021,11 +2059,38 @@ pub(crate) fn builtin_make_temp_name(
     Ok(Value::heap_string(path))
 }
 
-/// (next-read-file-uses-dialog-p) -> nil
+/// (next-read-file-uses-dialog-p) -> t or nil
+///
+/// Mirrors GNU `Fnext_read_file_uses_dialog_p` (`src/fileio.c:6556-6572`).
 #[doc(hidden)]
-pub(crate) fn builtin_next_read_file_uses_dialog_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_next_read_file_uses_dialog_p(
+    eval: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args("next-read-file-uses-dialog-p", &args, 0)?;
-    Ok(Value::NIL)
+    let last_nonmenu_event = eval
+        .builtin_var_value_by_name("last-nonmenu-event")
+        .unwrap_or(Value::NIL);
+    if !(last_nonmenu_event.is_nil() || last_nonmenu_event.is_cons()) {
+        return Ok(Value::NIL);
+    }
+    let use_dialog_box = eval
+        .builtin_var_value_by_name("use-dialog-box")
+        .is_some_and(|v| v.is_truthy());
+    if !use_dialog_box {
+        return Ok(Value::NIL);
+    }
+    let use_file_dialog = eval
+        .builtin_var_value_by_name("use-file-dialog")
+        .is_some_and(|v| v.is_truthy());
+    if !use_file_dialog {
+        return Ok(Value::NIL);
+    }
+    let has_window_system = eval
+        .frame_manager()
+        .selected_frame()
+        .is_some_and(|frame| frame.effective_window_system().is_some());
+    Ok(Value::bool_val(has_window_system))
 }
 
 /// (unhandled-file-name-directory FILENAME) -> directory string
@@ -2934,6 +2999,10 @@ fn set_file_times_path(
             FileTimeSymlinks::Follow => FILE_FLAG_BACKUP_SEMANTICS,
             FileTimeSymlinks::NoFollow => FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU set-file-times on Windows: opens the user-named path for a FILE_WRITE_ATTRIBUTES metadata update; not an artifact publication."
+        )]
         let file = fs::OpenOptions::new()
             .access_mode(FILE_WRITE_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -4040,6 +4109,10 @@ fn symlink_errno_attempt(
     target: &LispString,
     link_path: &Path,
 ) -> Result<(), crate::emacs_core::errno::Errno> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU make-temp-file primitive: creates the private temp file the caller named, with GNU semantics; not the artifact publication seam."
+    )]
     std::os::unix::fs::symlink(lisp_file_name_to_path_buf(target), link_path)
         .map_err(|err| crate::emacs_core::errno::Errno::from_io(&err))
 }
@@ -4159,6 +4232,7 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
 /// `(rename-file FROM TO &optional OK-IF-EXISTS)`
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+
 pub(crate) fn builtin_rename_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_min_args("rename-file", &args, 2)?;
     if args.len() > 3 {
@@ -4220,6 +4294,7 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: Vec<Value>) -> EvalR
     }
     let from_path = lisp_file_name_to_path_buf(&from);
     rename_path_with_cross_device_fallback(&from_path, &to_path, ok_if_exists, |from, to| {
+        #[expect(clippy::disallowed_methods, reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam.")]
         fs::rename(from, to)
     })
     .map_err(|err| {
@@ -4287,6 +4362,7 @@ impl CopyTimestampPolicy {
 /// `(copy-file FROM TO &optional OK-IF-EXISTS KEEP-TIME PRESERVE-UID-GID PRESERVE-PERMISSIONS)`
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+
 pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_min_args("copy-file", &args, 2)?;
     if args.len() > 6 {
@@ -4373,6 +4449,10 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
     #[cfg(not(unix))]
     let _ = &from_meta;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+    )]
     fs::copy(&from_path, &to_path).map_err(|err| {
         signal_file_action_error_pair_values(
             err,
@@ -4396,6 +4476,7 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
 /// `(add-name-to-file OLDNAME NEWNAME &optional OK-IF-EXISTS)`
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+
 pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_min_args("add-name-to-file", &args, 2)?;
     if args.len() > 3 {
@@ -4441,6 +4522,10 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: Vec<Value>) -> 
             )
         })?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "direct fn in builtin_add_name_to_file: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+    )]
     fs::hard_link(lisp_file_name_to_path_buf(&oldname), &newname_path).map_err(|err| {
         signal_file_action_error_pair_values(
             err,
@@ -8670,6 +8755,7 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
 /// stream, which silently disables pass-0 recording.  Closing happens at
 /// drop, which runs on every exit from `builtin_do_auto_save` like GNU's
 /// `do_auto_save_unwind`.
+
 fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs::File>, Flow> {
     let mut roots = NativeFileRoots::enter(eval);
     let eval = roots.context();
@@ -8723,6 +8809,10 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
             let _ = made;
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+    )]
     Ok(std::fs::File::create(lisp_file_name_to_path_buf(&listfile)).ok())
 }
 

@@ -10,11 +10,15 @@ use neomacs_display_protocol::font::{
     ResolvedFontIdentity,
 };
 use neomacs_display_protocol::geometry::DeviceScale;
+use neovm_core::emacs_core::display_host::{DriverPixelSize, NonPositivePixelSize};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::fmt::{Display, Formatter};
+use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
 
+#[cfg(any(target_os = "macos", windows))]
+mod candidate_cache;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -117,6 +121,247 @@ impl PlatformFontDesignMetrics {
     }
 }
 
+/// Positive GDI character-em pixel height (`LOGFONTW::lfHeight = -size`) shared
+/// across `LOGFONTW` creation and `GdiTextMetric::cell`.
+///
+/// Bounding at `i32::MAX` makes negation overflow unrepresentable and guarantees
+/// `read_gdi_text_metric` and `gdi_cell_metrics` never round `pixel_size` differently.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct GdiPixelSize(NonZeroU32);
+
+#[cfg(any(windows, test))]
+impl GdiPixelSize {
+    pub(crate) const ONE: Self = Self(NonZeroU32::MIN);
+
+    pub(crate) fn from_pixel_size(pixel_size: f32) -> Self {
+        if !pixel_size.is_finite() || pixel_size <= 0.0 {
+            return Self::ONE;
+        }
+        // `i32::MAX as f32` rounds up to `2^31`, so any float `>= i32::MAX as f32`
+        // would cast to `i32::MIN` and overflow negation; clamp explicitly to `i32::MAX`.
+        let rounded = pixel_size.round();
+        let clamped = if rounded >= i32::MAX as f32 {
+            i32::MAX as u32
+        } else {
+            (rounded as u32).max(1)
+        };
+        Self(NonZeroU32::new(clamped).unwrap_or(NonZeroU32::MIN))
+    }
+
+    pub(crate) const fn as_u32(self) -> u32 {
+        self.0.get()
+    }
+
+    /// GNU `w32font_open_internal` sets `logfont.lfHeight = -size` (`src/w32font.c:1075`).
+    pub(crate) const fn negated_lf_height(self) -> i32 {
+        -(self.0.get() as i32)
+    }
+}
+
+/// GNU `w32font_open_internal`'s `logfont.lfHeight = -size`
+/// (`src/w32font.c:1072-1075`), by the sign of the entity's pixel size.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiLfHeight {
+    /// A positive size: negative `lfHeight`, the character em.
+    CharacterEm(GdiPixelSize),
+    /// Size 0: `lfHeight` 0, which lets GDI's font mapper pick its default
+    /// height.
+    MapperDefault,
+    /// A negative size: positive `lfHeight`, the character-cell height.
+    CellHeight(NonZeroU32),
+}
+
+#[cfg(any(windows, test))]
+impl GdiLfHeight {
+    /// The LOGFONT height w32font asks for when GNU hands it `requested`.
+    pub(crate) fn for_driver_chosen(requested: NonPositivePixelSize) -> Self {
+        match NonZeroU32::new(requested.get().unsigned_abs()) {
+            Some(cell) => Self::CellHeight(cell),
+            None => Self::MapperDefault,
+        }
+    }
+
+    pub(crate) fn lf_height(self) -> i32 {
+        match self {
+            Self::CharacterEm(size) => size.negated_lf_height(),
+            Self::MapperDefault => 0,
+            // `unsigned_abs` of an `i32` fits back into `i32` except for
+            // `i32::MIN`, whose magnitude saturates.
+            Self::CellHeight(cell) => i32::try_from(cell.get()).unwrap_or(i32::MAX),
+        }
+    }
+}
+
+/// Where the `LOGFONTW` passed to `CreateFontIndirectW` originated.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LogfontOrigin {
+    DirectWriteInterop,
+    MatchMetadataFallback,
+}
+
+/// Result of comparing `CreateFontFaceFromHdc(dc)` against the expected DirectWrite face.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HdcFaceProbe {
+    SameFile,
+    DifferentFile,
+    Unavailable,
+}
+
+/// Why GDI's selected font was refused instead of trusting its `TEXTMETRIC` or face.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiRefusalReason {
+    DifferentFile,
+    HdcFaceUnavailableOnDirectWriteLogfont,
+    UnverifiedFallbackLogfont,
+}
+
+/// Authoritative file decision during `DirectWriteBackend::finalize_match`.
+///
+/// When GDI selects a different installed copy of the exact requested face (or
+/// one of its DirectWrite localized Win32 family aliases), finalization rebinds
+/// the `PlatformFontMatch` (`identity` + `asset`) to GDI's `IDWriteFontFace` so
+/// GDI `TEXTMETRIC`, DirectWrite glyph advances, and swash/renderer outlines all
+/// come from one font file.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GdiFinalizationDecision {
+    KeepExactFile,
+    RebindToGdiFile {
+        realized: String,
+    },
+    KeepWhenHdcUnavailable {
+        realized: String,
+    },
+    Refuse {
+        reason: GdiRefusalReason,
+        realized: Option<String>,
+    },
+}
+
+/// Decision when reading GDI `TEXTMETRIC` for an already-finalized `PlatformFontMatch`.
+///
+/// By construction there is NO variant that accepts `HdcFaceProbe::DifferentFile`:
+/// a realized font may never pair GDI metrics from file B with advances/outlines
+/// from file A. Different-file GDI authority must be rebound during `finalize_match`.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GdiMetricDecision {
+    AcceptExactFile,
+    AcceptWhenHdcUnavailable {
+        realized: String,
+    },
+    RefuseDifferentFile {
+        realized: Option<String>,
+    },
+    Refuse {
+        reason: GdiRefusalReason,
+        realized: Option<String>,
+    },
+}
+
+#[cfg(any(windows, test))]
+fn gdi_face_name_matches(accepted_face_names: &[&str], realized_face: Option<&str>) -> bool {
+    let Some(realized) = realized_face.map(str::trim).filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    accepted_face_names.iter().any(|accepted| {
+        let accepted = accepted.trim();
+        !accepted.is_empty() && accepted.eq_ignore_ascii_case(realized)
+    })
+}
+
+#[cfg(any(windows, test))]
+fn gdi_unavailable_refusal(origin: LogfontOrigin) -> GdiRefusalReason {
+    match origin {
+        LogfontOrigin::DirectWriteInterop => {
+            GdiRefusalReason::HdcFaceUnavailableOnDirectWriteLogfont
+        }
+        LogfontOrigin::MatchMetadataFallback => GdiRefusalReason::UnverifiedFallbackLogfont,
+    }
+}
+
+/// Classify GDI face selection during `DirectWriteBackend::finalize_match`.
+#[cfg(any(windows, test))]
+pub(crate) fn classify_gdi_finalization(
+    origin: LogfontOrigin,
+    hdc_probe: HdcFaceProbe,
+    accepted_face_names: &[&str],
+    realized_face: Option<String>,
+) -> GdiFinalizationDecision {
+    match hdc_probe {
+        HdcFaceProbe::SameFile => GdiFinalizationDecision::KeepExactFile,
+        HdcFaceProbe::DifferentFile => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiFinalizationDecision::RebindToGdiFile {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiFinalizationDecision::Refuse {
+                    reason: GdiRefusalReason::DifferentFile,
+                    realized: realized_face,
+                }
+            }
+        }
+        HdcFaceProbe::Unavailable => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiFinalizationDecision::KeepWhenHdcUnavailable {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiFinalizationDecision::Refuse {
+                    reason: gdi_unavailable_refusal(origin),
+                    realized: realized_face,
+                }
+            }
+        }
+    }
+}
+
+/// Classify GDI face selection during `read_gdi_text_metric`.
+///
+/// Refuses `HdcFaceProbe::DifferentFile` unconditionally so cell metrics and
+/// rendered/measured glyphs cannot disagree on which font file they came from.
+#[cfg(any(windows, test))]
+pub(crate) fn classify_gdi_metric_read(
+    origin: LogfontOrigin,
+    hdc_probe: HdcFaceProbe,
+    accepted_face_names: &[&str],
+    realized_face: Option<String>,
+) -> GdiMetricDecision {
+    match hdc_probe {
+        HdcFaceProbe::SameFile => GdiMetricDecision::AcceptExactFile,
+        HdcFaceProbe::DifferentFile => GdiMetricDecision::RefuseDifferentFile {
+            realized: realized_face,
+        },
+        HdcFaceProbe::Unavailable => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiMetricDecision::AcceptWhenHdcUnavailable {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiMetricDecision::Refuse {
+                    reason: gdi_unavailable_refusal(origin),
+                    realized: realized_face,
+                }
+            }
+        }
+    }
+}
+
 /// TEXTMETRIC fields GNU `w32font_open_internal` copies into the font object
 /// (`src/w32font.c` at emacs-31.1 `a360712c9d`).
 ///
@@ -130,6 +375,8 @@ pub(crate) struct GdiTextMetric {
     /// `tmExternalLeading`. The cell height does not include this.
     #[cfg_attr(not(test), allow(dead_code))]
     pub external_leading: i32,
+    /// `tmInternalLeading`: the part of `tmHeight` above the character em.
+    pub internal_leading: i32,
     pub ave_char_width: i32,
     pub max_char_width: i32,
 }
@@ -140,6 +387,13 @@ impl GdiTextMetric {
     /// `height = ascent + descent` (the `tmHeight + tmExternalLeading`
     /// assignment is commented out), `max_width = tmMaxCharWidth`, and
     /// `space_width = average_width = tmAveCharWidth`.
+    /// The character em GDI realized: `tmHeight - tmInternalLeading`,
+    /// where `tmHeight = tmAscent + tmDescent`.
+    pub(crate) fn character_em(self) -> Option<NonZeroU32> {
+        let em = self.ascent + self.descent - self.internal_leading;
+        u32::try_from(em).ok().and_then(NonZeroU32::new)
+    }
+
     pub(crate) fn cell(self, pixel_size: u32) -> crate::font::probe::FontPxMetrics {
         let pixel_size = pixel_size.max(1);
         crate::font::probe::FontPxMetrics {
@@ -541,6 +795,10 @@ pub struct FontCandidateQuery {
     pub scope: FontCandidateScope,
     pub required: RequiredFontCoverage,
     pub charset_ranges: Vec<(u32, u32)>,
+    /// GNU vector `script-representative-chars` constraint (`src/ftfont.c:889-899`,
+    /// `:1043-1056`): `None` is unconstrained; `Some(chars)` requires a candidate
+    /// to cover at least one codepoint in `chars` (an empty vec matches nothing).
+    pub any_of_chars: Option<Vec<u32>>,
     pub languages: Vec<String>,
     pub requested_weight: u16,
     pub requested_slant: FontSlant,
@@ -559,11 +817,21 @@ impl FontCandidateQuery {
         if !self.required.chars().all(|ch| supports(u32::from(ch))) {
             return false;
         }
-        self.charset_ranges.iter().all(|&(first, second)| {
+        if !self.charset_ranges.iter().all(|&(first, second)| {
             let from = first.min(second);
             let to = first.max(second);
             (from..=to).all(|codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
-        })
+        }) {
+            return false;
+        }
+        if let Some(any_of) = self.any_of_chars.as_deref()
+            && !any_of
+                .iter()
+                .any(|&codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
+        {
+            return false;
+        }
+        true
     }
 
     /// Whether a catalog's supported-language list satisfies this query.
@@ -674,6 +942,162 @@ pub struct FontCandidate {
     pub matched: PlatformFontCandidate,
 }
 
+/// How far a [`FontBackend`] supports GNU `fontset_find_font`'s Phase 1
+/// charless (`RequiredFontCoverage::Any`) discovery (`src/fontset.c:660`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CharlessDiscovery {
+    /// Backend `list_candidates` requires a concrete target character (used by
+    /// synthetic test mocks that match only `RequiredFontCoverage::Character`).
+    #[default]
+    CharacterRequired,
+    /// Named-family discovery works charlessly, while `NativeFallback` requires
+    /// a target character (macOS CoreText, Windows DirectWrite).
+    NamedFamilies,
+    /// Both named-family and unconstrained (`NativeFallback`) discovery work
+    /// charlessly (Linux Fontconfig, matching GNU `ftfont.c`).
+    Full,
+}
+
+/// GNU `font_open_entity` retries a font with zero metrics at the next
+/// pixel size, giving up once it passes the request plus 15
+/// (`src/font.c:2968-2979`).
+const GNU_FONT_OPEN_RETRY_SPAN: i32 = 15;
+
+/// What a native driver opens when GNU hands it a pixel size of zero or less.
+///
+/// GNU passes such a size to `driver->open_font` unchanged and keeps the
+/// driver's own `font->pixel_size` (`src/font.c:2935-2985`), so the drivers
+/// disagree: CoreText opens its default size, the Cairo driver yields an
+/// unusable font that `font_open_entity` grows to the first usable size, and
+/// w32font renders at GDI's height for `lfHeight = -size` while reporting the
+/// request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+pub enum DriverChosenOpen {
+    /// The driver opened a size of its own and reports it (`macfont_open`).
+    NativeSize(NonZeroU32),
+    /// `font_open_entity`'s retry loop reached this first usable size.
+    FirstUsable(NonZeroU32),
+    /// The driver rendered `render` but reports the request
+    /// (`w32font_open_internal`).
+    ReportsRequest {
+        render: NonZeroU32,
+        requested: NonPositivePixelSize,
+    },
+    /// No size inside GNU's retry window opens; the open returns nil.
+    Unopenable,
+}
+
+impl DriverChosenOpen {
+    /// GNU's generic path for a driver whose fonts at sizes of zero or less
+    /// have no metrics (`ftcrfont_open`, `src/ftcrfont.c:150-152`): the retry
+    /// loop tries the request through the request plus 16 and opens 1px, the
+    /// first usable outline size, if the window reaches it.
+    pub fn retry_to_first_usable(requested: NonPositivePixelSize) -> Self {
+        if requested.get() >= -GNU_FONT_OPEN_RETRY_SPAN {
+            Self::FirstUsable(NonZeroU32::MIN)
+        } else {
+            Self::Unopenable
+        }
+    }
+
+    /// The size to rasterize and measure, or `None` when nothing opens.
+    pub fn render_px(self) -> Option<NonZeroU32> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(size),
+            Self::ReportsRequest { render, .. } => Some(render),
+            Self::Unopenable => None,
+        }
+    }
+
+    /// GNU `font->pixel_size` for the opened font.
+    pub fn reported(self) -> Option<DriverPixelSize> {
+        match self {
+            Self::NativeSize(size) | Self::FirstUsable(size) => Some(DriverPixelSize::Opened(size)),
+            Self::ReportsRequest { requested, .. } => Some(DriverPixelSize::AsRequested(requested)),
+            Self::Unopenable => None,
+        }
+    }
+}
+
+/// The strike a Lisp font query opens, and the pixel size its driver
+/// reports for it (GNU `font->pixel_size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryOpening {
+    pub render: NonZeroU32,
+    pub reported: DriverPixelSize,
+}
+
+impl QueryOpening {
+    /// An exact size opens and reports itself.
+    pub const fn exact(pixels: NonZeroU32) -> Self {
+        Self {
+            render: pixels,
+            reported: DriverPixelSize::Opened(pixels),
+        }
+    }
+
+    /// GNU `font->pixel_size` once the strike is measured. A driver that
+    /// reports what it opened reports the strike that was actually usable,
+    /// which `font_open_entity`'s retry may have grown past the request
+    /// (`src/ftcrfont.c:207`); a driver that repeats the request keeps it.
+    pub fn reported_for_strike(self, strike: u32) -> DriverPixelSize {
+        match self.reported {
+            DriverPixelSize::Opened(_) => DriverPixelSize::opened_strike(strike),
+            DriverPixelSize::AsRequested(requested) => DriverPixelSize::AsRequested(requested),
+        }
+    }
+
+    /// What a driver opened for a size of zero or less; `None` when nothing
+    /// opens.
+    pub fn driver_chosen(opened: DriverChosenOpen) -> Option<Self> {
+        Some(Self {
+            render: opened.render_px()?,
+            reported: opened.reported()?,
+        })
+    }
+}
+
+/// A face a font listing publishes.
+///
+/// GNU drivers list entities from catalog descriptors and open nothing
+/// until `font_open_entity` (`macfont_list`, `ftfont_list`). Finalization
+/// that only checks a file locator stays eager, so a listed entity is one the
+/// backend can open; work that materializes the font itself waits until the
+/// face is first opened, measured, or queried for coverage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListedFace {
+    Finalized(PlatformFontMatch),
+    /// The native asset is materialized on first use.
+    Deferred(PlatformFontCandidate),
+}
+
+impl ListedFace {
+    pub fn identity(&self) -> &ResolvedFontIdentity {
+        match self {
+            Self::Finalized(matched) => &matched.identity,
+            Self::Deferred(candidate) => &candidate.identity,
+        }
+    }
+
+    pub fn metadata(&self) -> &PlatformFontMetadata {
+        match self {
+            Self::Finalized(matched) => &matched.metadata,
+            Self::Deferred(candidate) => &candidate.metadata,
+        }
+    }
+
+    pub fn family(&self) -> &str {
+        &self.metadata().family
+    }
+
+    pub(crate) fn set_metadata(&mut self, metadata: PlatformFontMetadata) {
+        match self {
+            Self::Finalized(matched) => matched.metadata = metadata,
+            Self::Deferred(candidate) => candidate.metadata = metadata,
+        }
+    }
+}
+
 /// A driver-selected entity must not pass through the list operation's
 /// style filters again. Backends using shared selection provide candidates
 /// instead, preserving their platform-specific enumeration policy.
@@ -741,6 +1165,20 @@ pub trait FontBackend: Send {
         FontDriverMatch::Enumerated(self.list_candidates(query))
     }
 
+    /// Open `matched` at a pixel size of zero or less, as GNU's driver
+    /// `open_font` does when `font_open_entity` passes one on.
+    ///
+    /// The default is GNU's generic path for a driver that, like the Cairo
+    /// driver, yields an unusable font at such a size. Drivers that open a
+    /// usable font of their own choosing (CoreText, w32font) override it.
+    fn open_driver_chosen(
+        &self,
+        _matched: &PlatformFontMatch,
+        requested: NonPositivePixelSize,
+    ) -> DriverChosenOpen {
+        DriverChosenOpen::retry_to_first_usable(requested)
+    }
+
     /// Native platform implementation represented by this adapter.
     fn kind(&self) -> FontBackendKind;
 
@@ -798,6 +1236,12 @@ pub trait FontBackend: Send {
             .collect()
     }
 
+    /// How far this backend supports GNU `fontset_find_font`'s Phase 1 charless
+    /// (`RequiredFontCoverage::Any`) lookup (`src/fontset.c:660`).
+    fn charless_discovery(&self) -> CharlessDiscovery {
+        CharlessDiscovery::CharacterRequired
+    }
+
     /// Check whether an already-opened font covers `ch`, matching GNU
     /// `font_has_char` (`src/font.c:3043-3072`, `src/ftfont.c:1555-1582`,
     /// `src/macfont.m:2849-2875`).
@@ -806,16 +1250,28 @@ pub trait FontBackend: Send {
     /// (cached per backend instance and cleared on catalog generation bumps) so
     /// unseen characters never re-enumerate the entire system font catalog.
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
-        let query = FontCandidateQuery {
+        let mut query = FontCandidateQuery {
             scope: FontCandidateScope::All,
             required: RequiredFontCoverage::Character(ch),
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: matched.weight().unwrap_or(400),
             requested_slant: matched.slant(),
             requested_width: FontWidth::Normal,
             direction: TextDirection::for_char(ch),
         };
+        if let Some(family) = FontFamilyName::new(matched.family()) {
+            query.scope = FontCandidateScope::Family(family);
+            if self
+                .list_candidates_for_identity(&query, &matched.identity)
+                .iter()
+                .any(|candidate| candidate.matched.identity == matched.identity)
+            {
+                return true;
+            }
+            query.scope = FontCandidateScope::All;
+        }
         self.list_candidates_for_identity(&query, &matched.identity)
             .iter()
             .any(|candidate| candidate.matched.identity == matched.identity)
@@ -831,6 +1287,14 @@ pub trait FontBackend: Send {
     /// win or be promoted).
     fn catalog_known_uncovered_char(&self, _ch: char) -> bool {
         false
+    }
+
+    /// Finalize a candidate that a font listing publishes.
+    ///
+    /// The default finalizes now. A backend whose finalization materializes
+    /// the font itself defers that work to first use (see [`ListedFace`]).
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<ListedFace> {
+        self.finalize_match(matched).map(ListedFace::Finalized)
     }
 
     /// Enrich the selected candidate into an exact renderer identity.

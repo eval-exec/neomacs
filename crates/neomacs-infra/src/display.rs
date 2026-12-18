@@ -402,6 +402,7 @@ impl WestonBenchSession {
     /// Start one compositor and wait until it can accept clients: the
     /// Wayland socket exists, and when [`WestonBenchConfig::xwayland`] is
     /// set, weston has reported its X server on a display.
+
     pub fn start(artifact_root: &Path, config: WestonBenchConfig) -> io::Result<Self> {
         if config.width == 0 || config.height == 0 {
             return Err(io::Error::other(
@@ -412,7 +413,7 @@ impl WestonBenchSession {
         let runtime_directory = RuntimeDirectory::new(artifact_root)?;
         let runtime_dir = runtime_directory.address.clone();
         let log_path = artifact_root.join(WESTON_BENCH_LOG_FILE);
-        let log = fs::File::create(&log_path)?;
+        let log = neomacs_atomic_publish::create_diagnostic_log(&log_path)?;
 
         let socket = format!("neomacs-infra-bench-{}", std::process::id());
         let mut command = Command::new("weston");
@@ -893,8 +894,8 @@ fn start_xvfb_on(
     // The server loads every cookie in the file at startup. The client name
     // is added after -displayfd reports the number the server chose.
     xauth_add(&authority_path, "localhost:65535", &cookie)?;
-    let mut stdout_log = fs::File::create(&stdout_path)?;
-    let stderr = fs::File::create(&stderr_path)?;
+    let mut stdout_log = neomacs_atomic_publish::create_diagnostic_log(&stdout_path)?;
+    let stderr = neomacs_atomic_publish::create_diagnostic_log(&stderr_path)?;
     let mut xvfb = Command::new("Xvfb");
     // stdout is the displayfd. The number is one line, then the log copy
     // keeps anything else the server writes.
@@ -1060,13 +1061,18 @@ impl Drop for PendingXvfbSession {
 /// policy, not harness mechanics. Software rendering is the portable default;
 /// set `NEOMACS_GUI_SWAY_RENDERER=gles2` (and, if needed,
 /// `WLR_RENDER_DRM_DEVICE`) for hardware performance measurements.
+
 pub fn start_sway(artifact_root: &Path, config: &str) -> io::Result<DisplaySession> {
     fs::create_dir_all(artifact_root)?;
     set_owner_only_dir_permissions(artifact_root)?;
     let config_path = artifact_root.join("sway.conf");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Private Sway config and renderer request for a compositor this function starts. The files are not a shared published artifact."
+    )]
     fs::write(&config_path, config)?;
     let log_path = artifact_root.join("sway.log");
-    let log = fs::File::create(&log_path)?;
+    let log = neomacs_atomic_publish::create_diagnostic_log(&log_path)?;
     let held_directory = fs::File::open(artifact_root)?;
     #[cfg(target_os = "linux")]
     let runtime = {
@@ -1083,6 +1089,10 @@ pub fn start_sway(artifact_root: &Path, config: &str) -> io::Result<DisplaySessi
     let program = std::env::var_os("NEOMACS_GUI_SWAY").unwrap_or_else(|| "sway".into());
     let renderer =
         std::env::var("NEOMACS_GUI_SWAY_RENDERER").unwrap_or_else(|_| "pixman".to_owned());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Private Sway config and renderer request for a compositor this function starts. The files are not a shared published artifact."
+    )]
     fs::write(artifact_root.join("sway-renderer-request"), &renderer)?;
     let mut pending = PendingCompositorChild::default();
     let child = Command::new(&program)
@@ -1180,12 +1190,13 @@ impl Drop for PendingCompositorChild {
 /// Linux so concurrent test processes never collide on `WAYLAND_DISPLAY` or
 /// exceed `sockaddr_un`'s path limit. Dropping the returned [`DisplaySession`]
 /// kills `labwc`, reaps it, and removes its private runtime directory.
+
 pub fn start_labwc_headless(artifact_root: &Path) -> io::Result<DisplaySession> {
     fs::create_dir_all(artifact_root)?;
     let runtime_directory = RuntimeDirectory::new(artifact_root)?;
     let runtime_dir = runtime_directory.address.clone();
     let log_path = artifact_root.join("labwc-headless.log");
-    let log = fs::File::create(&log_path)?;
+    let log = neomacs_atomic_publish::create_diagnostic_log(&log_path)?;
     let program = std::env::var_os("NEOMACS_GUI_LABWC").unwrap_or_else(|| "labwc".into());
 
     let mut pending = PendingCompositorChild::default();
@@ -1367,6 +1378,10 @@ fn locale_pin() -> (String, String) {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod displayfd_tests {
     use super::*;
 
@@ -1496,6 +1511,10 @@ mod displayfd_tests {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod wait_for_path_tests {
     use super::*;
 

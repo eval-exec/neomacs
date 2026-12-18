@@ -1,0 +1,12 @@
+error[E0502]: cannot borrow `*buf` as mutable because it is also borrowed as immutable
+  --> tests/syntax_scan_admission_ui/edit_while_admission_is_held.rs:13:5
+   |
+ 7 | fn edit_while_admission_is_held<'a>(
+   |                                 -- lifetime `'a` defined here
+...
+12 |     let scan: Option<DirectSyntaxScan<'a>> = buf.direct_syntax_scan(resolver, range);
+   |               ----------------------------   --- immutable borrow occurs here
+   |               |
+   |               type annotation requires that `*buf` is borrowed for `'a`
+13 |     buf.insert("x");
+   |     ^^^^^^^^^^^^^^^ mutable borrow occurs here

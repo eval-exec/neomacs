@@ -743,13 +743,22 @@ impl GuiFrameNativeWindowState {
         let right = to_logical(insets.right);
         let bottom = to_logical(insets.bottom);
         #[cfg(target_os = "macos")]
-        let tool_bar_height = {
-            let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
-                self.window.as_ref(),
-                self.chrome.decorations_enabled,
-                Some(top.saturating_sub(bottom)),
-            );
-            tb_h.min(top.saturating_sub(bottom))
+        let (top, tool_bar_height) = {
+            if top == 0 && self.chrome.decorations_enabled && self.window.fullscreen().is_none() {
+                let (title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    true,
+                    None,
+                );
+                (title_h.saturating_add(tb_h), tb_h)
+            } else {
+                let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                    self.window.as_ref(),
+                    self.chrome.decorations_enabled,
+                    Some(top.saturating_sub(bottom)),
+                );
+                (top, tb_h.min(top.saturating_sub(bottom)))
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let tool_bar_height = 0;
@@ -789,6 +798,7 @@ impl GuiFrameNativeWindowState {
         self.content_insets = crate::window_chrome::WindowChromeController::insets(
             self.window.as_ref(),
             self.chrome.decorations_enabled,
+            self.chrome.transparent_titlebar,
         );
     }
 
@@ -1048,6 +1058,7 @@ pub(crate) struct GuiFrameRenderState {
     /// Last known pointer position in native root-surface logical coordinates.
     pub mouse_pos: (f32, f32),
     pub(super) scroll_input: super::scroll_input::ScrollInput,
+    pub(super) pinch_input: super::pinch_input::PinchInput,
     /// Whether the native window currently owns the pointer. The last position
     /// remains useful for input coordinates after leave, but must not reactivate
     /// a visual range on a captured release.
@@ -1301,6 +1312,7 @@ impl GuiFrameRenderState {
             last_presented_frame: None,
             mouse_pos: (0.0, 0.0),
             scroll_input: super::scroll_input::ScrollInput::default(),
+            pinch_input: super::pinch_input::PinchInput::default(),
             pointer_inside: false,
             native_resize_awaiting: None,
             native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
@@ -2455,13 +2467,19 @@ impl GuiFrameWindowState {
             return None;
         };
         let previous_size = native.content_size();
-        if let Some(frame) = self.render.compositor.current_frame.as_ref() {
-            native.window_chrome.synchronize(
-                native.window.as_ref(),
-                native.chrome.decorations_enabled,
-                frame.background,
-            );
-        }
+        let background = self
+            .render
+            .compositor
+            .current_frame
+            .as_ref()
+            .map(|frame| frame.background);
+        native.window_chrome.synchronize(
+            native.window.as_ref(),
+            native.chrome.decorations_enabled,
+            native.chrome.transparent_titlebar,
+            native.chrome.appearance,
+            background,
+        );
         native.refresh_content_geometry();
         self.render.set_surface_state(native.surface_state());
         let size = native.content_size();
@@ -3177,6 +3195,8 @@ pub(crate) struct GuiFrameWindowManager {
     /// The primary window lives in `windows` under a pending lifecycle, not in
     /// `pending_creates`.
     pub(super) pending_primary_focus: bool,
+    /// Create the primary window override-redirect (GNU `x-no-window-manager`).
+    primary_override_redirect: bool,
     /// Native chrome defaults applied to future secondary frame windows.
     pub(super) chrome_defaults: WindowChrome,
     /// Whether future secondary frame windows should start with FPS enabled.
@@ -3198,11 +3218,17 @@ pub(crate) struct PendingWindow {
     pub height: u32,
     pub title: String,
     pub geometry_hints: GuiFrameGeometryHints,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    pub override_redirect: bool,
     pub visibility: WindowVisibility,
     /// Outer position requested before the native window exists.
     pub position: Option<(i32, i32)>,
     /// Activation requested before the native window exists.
     pub focus: bool,
+    /// Native window appearance requested before the window exists.
+    pub appearance: neomacs_display_protocol::NativeWindowAppearance,
+    /// Explicit transparent titlebar override requested before the window exists.
+    pub transparent_titlebar: Option<bool>,
 }
 
 impl GuiFrameWindowManager {
@@ -3216,6 +3242,7 @@ impl GuiFrameWindowManager {
             pending_creates: Vec::new(),
             pending_destroys: Vec::new(),
             pending_primary_focus: false,
+            primary_override_redirect: false,
             chrome_defaults: WindowChrome::default(),
             fps_enabled: false,
             option_as_alt: neomacs_display_protocol::OptionAsAltShape::Both,
@@ -3328,15 +3355,10 @@ impl GuiFrameWindowManager {
     ) -> Option<CursorTarget> {
         frame.active_cursor().map(|cursor| {
             // Slide toward the exact rect the static cursor is drawn at -- the
-            // shared cursor_draw_rect -- not the grid-approximate cursor
+            // validated layout placement -- not the grid-approximate cursor
             // geometry. Under scaled fonts the two diverge and the animated box
             // would strand itself as a second cursor.
-            let (x, y, width, height) = frame.cursor_draw_rect(
-                cursor.slot_id,
-                cursor.style,
-                cursor.ascent,
-                (cursor.x, cursor.y, cursor.width, cursor.height),
-            );
+            let (x, y, width, height) = frame.resolved_cursor_rect(cursor);
             CursorTarget {
                 window_id: cursor.window_id.get(),
                 x,
@@ -3387,6 +3409,14 @@ impl GuiFrameWindowManager {
 
     pub(super) fn primary_window_mut(&mut self) -> Option<&mut GuiFrameWindowState> {
         self.windows.get_mut(&self.primary_frame_key())
+    }
+
+    pub(super) fn set_primary_override_redirect(&mut self, override_redirect: bool) {
+        self.primary_override_redirect = override_redirect;
+    }
+
+    pub(super) fn primary_override_redirect(&self) -> bool {
+        self.primary_override_redirect
     }
 
     pub(super) fn set_primary_pending(&mut self, mut window_state: GuiFrameWindowState) {
@@ -3486,6 +3516,7 @@ impl GuiFrameWindowManager {
         height: u32,
         title: String,
         geometry_hints: GuiFrameGeometryHints,
+        override_redirect: bool,
         visibility: WindowVisibility,
     ) {
         self.pending_creates.push(PendingWindow {
@@ -3494,9 +3525,12 @@ impl GuiFrameWindowManager {
             height,
             title,
             geometry_hints,
+            override_redirect,
             visibility,
             position: None,
             focus: false,
+            appearance: self.chrome_defaults.appearance,
+            transparent_titlebar: self.chrome_defaults.transparent_titlebar,
         });
     }
 
@@ -3541,6 +3575,70 @@ impl GuiFrameWindowManager {
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
             pending.visibility = visibility;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn set_appearance(
+        &mut self,
+        emacs_frame_id: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().appearance = appearance;
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().appearance = appearance;
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.appearance = appearance;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn set_transparent_titlebar(
+        &mut self,
+        emacs_frame_id: u64,
+        transparent: bool,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        if let Some(window) = self.get_mut(emacs_frame_id) {
+            window.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = window.render.emacs_frame_id;
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().transparent_titlebar = Some(transparent);
+            let target_fid = primary.render.emacs_frame_id;
+            primary.synchronize_window_chrome_and_publish(comms, target_fid);
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.transparent_titlebar = Some(transparent);
             found = true;
         }
         found
@@ -3668,11 +3766,13 @@ impl GuiFrameWindowManager {
             let attrs = crate::window_chrome::WindowChromeController::prepare(
                 attrs,
                 self.chrome_defaults.decorations_enabled,
+                req.transparent_titlebar,
             );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
                 event_loop,
                 &self.window_identity,
+                req.override_redirect,
             );
 
             match event_loop.create_window(attrs) {
@@ -3681,13 +3781,18 @@ impl GuiFrameWindowManager {
                     if matches!(req.visibility, WindowVisibility::Iconified) {
                         window.set_minimized(true);
                     }
-                    window_icon.apply(window.as_ref(), event_loop.owned_display_handle());
+                    window_icon.apply(
+                        req.emacs_frame_id,
+                        window.as_ref(),
+                        Some(event_loop.owned_display_handle()),
+                    );
                     let raw_scale_factor = window.scale_factor();
                     let scale_factor = effective_window_scale_factor(raw_scale_factor);
                     let phys =
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             self.chrome_defaults.decorations_enabled,
+                            req.transparent_titlebar,
                             window_size_from_emacs_pixels(req.width, req.height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -3754,6 +3859,13 @@ impl GuiFrameWindowManager {
                     }
 
                     let winit_id = window.id();
+                    // Publish this frame's X11 window ids (if any) before the
+                    // window moves into the lifecycle state.
+                    crate::thread_comm::record_native_window_ids(
+                        &comms.native_window_ids,
+                        req.emacs_frame_id,
+                        window.as_ref(),
+                    );
                     tracing::info!(
                         "Created window for frame {} (winit {:?}, {}x{}, raw_scale={}, effective_scale={})",
                         req.emacs_frame_id,
@@ -3767,6 +3879,8 @@ impl GuiFrameWindowManager {
                     self.winit_to_emacs.insert(winit_id, req.emacs_frame_id);
                     let chrome = WindowChrome {
                         title: req.title.clone(),
+                        appearance: req.appearance,
+                        transparent_titlebar: req.transparent_titlebar,
                         titlebar_hover: 0,
                         resize_edge: None,
                         last_titlebar_click: None,
@@ -3839,6 +3953,13 @@ impl GuiFrameWindowManager {
                                 &mut native.macos_tool_bar,
                             );
                         }
+                        native.window_chrome.synchronize(
+                            native.window.as_ref(),
+                            native.chrome.decorations_enabled,
+                            native.chrome.transparent_titlebar,
+                            native.chrome.appearance,
+                            None,
+                        );
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);

@@ -34,10 +34,11 @@ pub use install::{
 };
 pub use seal::{ProvisionedSealReport, verify_provisioned};
 pub use source_lock::{
-    CLATTER_PIN, LockedPackageSource, MirrorRepository, PreparedSourceInstall, SourceAcquisition,
-    SourceBuild, SourceOrigin, SourceUnavailable, TELEGA_PIN, locked_melpa_install_plan,
-    locked_melpa_source, locked_melpa_sources, preflight_locked_melpa_packages,
-    prepare_cached_locked_melpa_package, prepare_cached_locked_package_plan,
+    CLATTER_PIN, EXWM_PIN, LockedPackageSource, MirrorRepository, PreparedSourceInstall,
+    SourceAcquisition, SourceBuild, SourceOrigin, SourceUnavailable, TELEGA_PIN, XELB_PIN,
+    locked_melpa_install_plan, locked_melpa_source, locked_melpa_sources,
+    preflight_locked_melpa_packages, prepare_cached_locked_melpa_package,
+    prepare_cached_locked_package_plan,
 };
 
 use std::path::{Path, PathBuf};
@@ -148,6 +149,7 @@ impl ProvisionedPackage {
 
     /// Write [`Self::activation_elisp`] to `directory/startup.el` and return
     /// its path — the `-l` mount for suites that boot editors with arguments.
+
     pub fn write_startup_file(&self, directory: &Path) -> Result<PathBuf, String> {
         std::fs::create_dir_all(directory).map_err(|error| {
             format!(
@@ -156,12 +158,19 @@ impl ProvisionedPackage {
             )
         })?;
         let path = directory.join(format!("{}-startup.el", self.pin.name));
-        std::fs::write(&path, self.activation_elisp()).map_err(|error| {
-            format!(
-                "failed to write package startup file {}: {error}",
-                path.display()
-            )
-        })?;
+        neomacs_atomic_publish::StageDir::at(directory)
+            .and_then(|stage| {
+                stage.write(
+                    format!("{}-startup.el", self.pin.name),
+                    self.activation_elisp().as_bytes(),
+                )
+            })
+            .map_err(|error| {
+                format!(
+                    "failed to write package startup file {}: {error}",
+                    path.display()
+                )
+            })?;
         Ok(path)
     }
 }
@@ -174,6 +183,7 @@ impl ProvisionedPackage {
 /// under the shared cache keyed by its sha256, and every caller receives
 /// the same path — deduplicated by construction, drift by definition
 /// (different contents get different addresses).
+
 pub fn source_file(name: &str, contents: &str) -> Result<ProvisionedSourceFile, String> {
     use sha2::{Digest, Sha256};
     let digest = hex_string(&Sha256::digest(contents.as_bytes()));
@@ -203,13 +213,17 @@ pub fn source_file(name: &str, contents: &str) -> Result<ProvisionedSourceFile, 
                     directory.display()
                 )
             })?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "private cache, lock, or generated build input in source_file: a run-owned path, not a shipped artifact."
+        )]
         std::fs::write(staged.path(), contents).map_err(|error| {
             format!(
                 "failed to write staged source file for {}: {error}",
                 path.display()
             )
         })?;
-        staged.persist(&path).map_err(|error| {
+        neomacs_atomic_publish::publish_staged_tempfile(staged, &path).map_err(|error| {
             format!(
                 "failed to publish cached source file {}: {error}",
                 path.display()

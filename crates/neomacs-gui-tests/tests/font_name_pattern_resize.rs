@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #672: Doom-style font-name resolution must return usable resize names.
 //!
 //! Linux Fontconfig/X11 coverage, with an isolated pinned Hack catalog and the

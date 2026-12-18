@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Exact immutable font assets for hermetic layout and GUI tests.
 //! Release files are pinned by SHA-256. Font families are never aliased to
 //! an unrelated fixture; consumers load these exact faces into an owned catalog.
@@ -112,9 +116,11 @@ fn prepare_zip_font_result_in(
             }
         })?;
         verify_sha256(&partial, font.sha256)?;
-        fs::rename(&partial, &destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
-            source,
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination.clone(),
+                source: err.into_io_error(),
+            }
         })?;
         Ok(destination)
     })();

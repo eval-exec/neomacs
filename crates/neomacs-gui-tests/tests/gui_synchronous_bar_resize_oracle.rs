@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Confirms that GUI bar-line changes remain synchronous (`delay=false` in GNU
 //! `x_set_tab_bar_lines` / `x_change_tab_bar_height`, `src/xfns.c:1778-1860`),
 //! unaffected by the TTY `set_menu_bar_lines`/`set_tab_bar_lines` deferred

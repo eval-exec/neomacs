@@ -2261,6 +2261,7 @@ pub fn register_neomacs_frame_edges(ctx: &mut Context) {
     // names stay in the eval table, so this call only publishes the
     // function pointers.
     crate::emacs_core::window_cmds::install_neomacs_mouse_absolute_pixel_position();
+    crate::emacs_core::window_cmds::install_neomacs_frame_geometry_origin();
 }
 
 /// Canonical display step `effects_modifiers_chrome` (8 registrations).

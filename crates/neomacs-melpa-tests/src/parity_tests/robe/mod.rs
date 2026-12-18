@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -341,9 +345,14 @@ fn prepare_robe_runtime() -> Result<PathBuf, String> {
         let runtime_tmp = cache.join(format!("runtime-command.{}.tmp", std::process::id()));
         let ready_tmp = cache.join(format!("ready.{}.tmp", std::process::id()));
         fs::write(&runtime_tmp, &encoded_command)
-            .and_then(|()| fs::rename(&runtime_tmp, &runtime_file))
+            .and_then(|()| {
+                neomacs_atomic_publish::publish_staged_path(&runtime_tmp, &runtime_file)
+                    .map_err(Into::into)
+            })
             .and_then(|()| fs::write(&ready_tmp, ready_contract))
-            .and_then(|()| fs::rename(&ready_tmp, &ready))
+            .and_then(|()| {
+                neomacs_atomic_publish::publish_staged_path(&ready_tmp, &ready).map_err(Into::into)
+            })
             .map_err(|error| format!("failed to publish Robe runtime cache: {error}"))?;
         if failed.exists() {
             fs::remove_file(&failed).map_err(|error| {

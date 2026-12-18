@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -466,7 +468,11 @@ fn imageless_gui_startup_runs_early_init_once_on_the_live_gui_terminal() {
         .as_ref()
         .expect("startup fixture should publish GUI state");
     assert_eq!(state["early_init_count"], 1);
-    assert_eq!(state["initial_window_system"], "neo");
+    let expected_window_system = match backend {
+        GuiBackend::LinuxX11 => "x",
+        GuiBackend::LinuxWayland | GuiBackend::Macos | GuiBackend::Windows => "neo",
+    };
+    assert_eq!(state["initial_window_system"], expected_window_system);
 
     let stdout = std::fs::read_to_string(&result.artifacts.stdout)
         .expect("imageless startup stdout artifact");

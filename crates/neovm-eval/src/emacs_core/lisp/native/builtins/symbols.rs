@@ -2975,7 +2975,7 @@ fn opened_font_cache_lookup(cache: Value, key: Value) -> Option<Value> {
 
 #[doc(hidden)]
 pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize};
+    use crate::emacs_core::eval::{FontOpenEntityRequest, FontOpeningSize, NonPositivePixelSize};
     use neovm_value::display_vocab::FontEntityHandle;
 
     expect_args_range("open-font", &args, 1, 3)?;
@@ -3026,14 +3026,15 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         ));
     }
 
-    // GNU `Fopen_font`: NIL size forwards the entity's own size operand
-    // (0 for scalable entities); an explicit integer is a pixel operand, an
-    // explicit float is a point size converted through the frame resolution.
-    // Operand 0 becomes 120; a negative operand reaches the driver, which
-    // opens its smallest usable strike unless the +15 probe window cannot
-    // reach a manageable size (then the open returns nil).  The object's
-    // `:size` keeps the operand GNU stored, which can differ from the pixel
-    // size the driver actually opened.
+    // GNU `Fopen_font` (`src/font.c:5244-5266`) validates the size operand:
+    // NIL forwards the entity's size, an integer is pixels, a float is
+    // points converted through the frame resolution, and an explicit 0
+    // becomes 120. `font_open_entity` (`src/font.c:2943-2944`) then opens a
+    // fixed-size entity at its own size whatever the operand. That final
+    // pixel size is what the object's `:size` reports and what the
+    // per-entity cache is keyed by, so `(eq (open-font e 0) (open-font e 120))`
+    // holds as in GNU. A size of zero or less reaches the native driver
+    // unchanged (`FontOpeningSize::DriverChosen`).
     #[derive(Clone, Copy)]
     enum SizeRequest {
         EntityDefault,
@@ -3041,16 +3042,16 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         Float(f64),
     }
     let size_argument = args.get(1).copied().filter(|value| !value.is_nil());
-    let (size_key, request) = match size_argument {
-        None => (Value::NIL, SizeRequest::EntityDefault),
+    let request = match size_argument {
+        None => SizeRequest::EntityDefault,
         Some(value) if value.is_fixnum() => {
             let size = value.as_fixnum().expect("fixnum");
             if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&size) {
                 return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, value]));
             }
-            (value, SizeRequest::Integer(size))
+            SizeRequest::Integer(size)
         }
-        Some(value) if value.is_float() => (value, SizeRequest::Float(value.xfloat())),
+        Some(value) if value.is_float() => SizeRequest::Float(value.xfloat()),
         Some(value) => {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
@@ -3058,48 +3059,58 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
             ));
         }
     };
+    let entity_size = font_entity_field(&entity_fields, "size", symbol_mode)
+        .and_then(|value| value.as_fixnum())
+        .unwrap_or(0);
 
-    let resolve_operand = |operand: i64| -> Result<Option<(FontOpeningSize, i64)>, Flow> {
-        let operand = if operand == 0 { 120 } else { operand };
-        if operand < -15 {
-            // font_open_entity probes psize .. psize+15; none is manageable.
-            return Ok(None);
-        }
-        let opening = if operand > 0 {
-            FontOpeningSize::Pixels(
-                std::num::NonZeroU32::new(operand as u32).expect("positive operand"),
-            )
-        } else {
-            FontOpeningSize::SmallestUsable
-        };
-        Ok(Some((opening, operand)))
-    };
-
-    let mut resolved = match request {
-        SizeRequest::EntityDefault => {
-            let entity_size = font_entity_field(&entity_fields, "size", symbol_mode)
-                .and_then(|value| value.as_fixnum())
-                .unwrap_or(0);
-            // NIL size does not take the explicit-argument 0 -> 120 rule.
-            let opening = u32::try_from(entity_size)
-                .ok()
-                .filter(|size| *size > 0)
-                .and_then(std::num::NonZeroU32::new)
-                .map(FontOpeningSize::Pixels)
-                .unwrap_or(FontOpeningSize::SmallestUsable);
-            Some((opening, entity_size))
-        }
-        SizeRequest::Integer(operand) => resolve_operand(operand)?,
-        SizeRequest::Float(_) => None,
-    };
-    if !matches!(request, SizeRequest::Float(_)) && resolved.is_none() {
+    // The host opens (directly on main, over the font hop from a hosted
+    // Green worker, S3b.1 class 1b-v); this thread builds the font object.
+    if !eval.has_frame_host_route() {
         return Ok(Value::NIL);
     }
+    let operand = match request {
+        SizeRequest::EntityDefault => entity_size,
+        SizeRequest::Integer(operand) => operand,
+        SizeRequest::Float(points) => {
+            let Some(operand) = eval
+                .font_open_point_pixels_where_hosted(points)?
+                .map_err(|error| signal("error", vec![Value::string(error)]))?
+            else {
+                return Ok(Value::NIL);
+            };
+            if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&operand) {
+                return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, args[1]]));
+            }
+            operand
+        }
+    };
+    let operand = match request {
+        // NIL size does not take the explicit-argument 0 -> 120 rule.
+        SizeRequest::EntityDefault => operand,
+        SizeRequest::Integer(_) | SizeRequest::Float(_) if operand == 0 => 120,
+        SizeRequest::Integer(_) | SizeRequest::Float(_) => operand,
+    };
+    let pixel_size = if entity_size != 0 {
+        entity_size
+    } else {
+        operand
+    };
+    let opening_size = match NonPositivePixelSize::new(pixel_size) {
+        Some(size) => FontOpeningSize::DriverChosen(size),
+        None => FontOpeningSize::Pixels(
+            u32::try_from(pixel_size)
+                .ok()
+                .and_then(std::num::NonZeroU32::new)
+                .unwrap_or(std::num::NonZeroU32::MAX),
+        ),
+    };
+    let size_key = Value::fixnum(pixel_size);
+    let reported_size = pixel_size;
 
     // GNU reuses the opened font object cached on its entity for the same
-    // pixel size, so `(eq (open-font e 20) (open-font e 20))` is t. Keep the
-    // same per-entity cache in a hidden entity property, which also roots the
-    // Value for the garbage collector exactly as long as the entity lives.
+    // pixel size. Keep the same per-entity cache in a hidden entity property,
+    // which also roots the Value for the garbage collector exactly as long as
+    // the entity lives.
     let cache = font_entity_field(&entity_fields, "neomacs-opened-fonts", symbol_mode)
         .unwrap_or(Value::NIL);
     if let Some(opened) = opened_font_cache_lookup(cache, size_key) {
@@ -3110,27 +3121,6 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         .and_then(|value| value.as_int())
         .and_then(|value| u32::try_from(value).ok())
         .and_then(FontEntityHandle::new);
-    // The host opens (directly on main, over the font hop from a hosted
-    // Green worker, S3b.1 class 1b-v); this thread builds the font object.
-    if !eval.has_frame_host_route() {
-        return Ok(Value::NIL);
-    }
-    if let SizeRequest::Float(points) = request {
-        let Some(operand) = eval
-            .font_open_point_pixels_where_hosted(points)?
-            .map_err(|error| signal("error", vec![Value::string(error)]))?
-        else {
-            return Ok(Value::NIL);
-        };
-        if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&operand) {
-            return Err(signal(LispCondition::ArgsOutOfRange, vec![entity, args[1]]));
-        }
-        resolved = resolve_operand(operand)?;
-        if resolved.is_none() {
-            return Ok(Value::NIL);
-        }
-    }
-    let (opening_size, reported_size) = resolved.expect("open-font operand resolved");
     let opened = eval
         .open_font_entity_where_hosted(FontOpenEntityRequest {
             frame_id,

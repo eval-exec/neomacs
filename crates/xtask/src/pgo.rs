@@ -512,6 +512,10 @@ impl TargetOwnership {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+        )]
         let lock = File::options()
             .read(true)
             .write(true)
@@ -787,10 +791,15 @@ fn inventory(raw: &Path) -> Result<Vec<Value>> {
     }
     Ok(result)
 }
+
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     let temporary = path.with_extension("json.new");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "build-tooling step in write_json: writes a run-owned build tree, command log, or staged input; shipped artifacts publish through the seam."
+    )]
     fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
-    fs::rename(temporary, path)?;
+    neomacs_atomic_publish::publish_staged_path(&temporary, path)?;
     Ok(())
 }
 fn git_value(root: &Path, args: &[&str]) -> Option<String> {
@@ -808,6 +817,7 @@ fn git_value(root: &Path, args: &[&str]) -> Option<String> {
 fn source(root: &Path) -> Value {
     json!({"path":root,"commit":git_value(root,&["rev-parse","HEAD"]),"tree":git_value(root,&["rev-parse","HEAD^{tree}"]),"tracked_changes":git_value(root,&["status","--porcelain","--untracked-files=no"])})
 }
+
 fn recorded(
     root: &Path,
     label: &str,
@@ -829,8 +839,8 @@ fn recorded(
         super::remove_outer_cargo_env(&mut command);
     }
     let outcome = command
-        .stdout(File::create(&stdout)?)
-        .stderr(File::create(&stderr)?)
+        .stdout(neomacs_atomic_publish::create_diagnostic_log(&stdout)?)
+        .stderr(neomacs_atomic_publish::create_diagnostic_log(&stderr)?)
         .status();
     match outcome {
         Ok(status) => {
@@ -963,6 +973,7 @@ enum Products {
     Editor,
     EditorAndClient,
 }
+
 fn copy_products(native: &Path, stage: &Path, products: Products) -> Result<()> {
     fs::create_dir_all(stage)?;
     let names: &[&str] = match products {
@@ -973,6 +984,10 @@ fn copy_products(native: &Path, stage: &Path, products: Products) -> Result<()> 
         let from = native.join(super::executable_name(name));
         let to = stage.join(super::executable_name(name));
         if from != to {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+            )]
             fs::copy(from, to)?;
         }
     }
@@ -1235,6 +1250,10 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             }
             let raw = phase.join("raw-linked");
             fs::create_dir(&raw)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+            )]
             fs::copy(native.join("neomacs"), raw.join("neomacs"))?;
             receipt[format!("{label}_raw_binary")] = identity(&raw.join("neomacs"))?;
             copy_products(&native, &build.bin_dir, stage.products)?;
@@ -1260,7 +1279,15 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             record_stage_version(&stage, &paths, &phase, &toolchain.host, &mut receipt, &path)?;
             let preserved = phase.join("staged");
             fs::create_dir(&preserved)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+            )]
             fs::copy(build.bin_dir.join("neomacs"), preserved.join("neomacs"))?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+            )]
             fs::copy(
                 build.bin_dir.join("neomacs.pdump"),
                 preserved.join("neomacs.pdump"),

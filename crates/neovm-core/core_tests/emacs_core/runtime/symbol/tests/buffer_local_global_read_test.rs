@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Ledger 196 -- the class ledger 191 named, pinned site by site.
 //!
 //! In GNU a special variable that some buffer has made local is **swapped in

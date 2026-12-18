@@ -4,7 +4,7 @@
 #[path = "../../../neovm-value/src/tagged/gc/publication/mod.rs"]
 mod publication;
 
-use publication::{PayloadPlan, PublicationPayload, RetainedBytes};
+use publication::{PublicationPayload, RetainedBytes};
 
 struct SafePayload(u8);
 
@@ -22,10 +22,6 @@ impl PublicationPayload for SafePayload {
 
     fn generation(&self) -> Self::Generation {
         0
-    }
-
-    fn prepare(_current: &Self) -> Result<PayloadPlan<Self>, Self::Error> {
-        Ok(PayloadPlan::Unchanged)
     }
 }
 

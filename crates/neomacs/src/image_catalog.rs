@@ -298,6 +298,27 @@ impl AsyncImageCatalog {
         (request, resolution)
     }
 
+    /// Borrow the request when classification leaves it unchanged (an inline
+    /// `:data` blob is never cloned), and own it only when a file source's
+    /// cache key is rewritten.
+    fn classify_request_ref<'a>(
+        &self,
+        request: &'a ImageResolveRequest,
+    ) -> (
+        std::borrow::Cow<'a, ImageResolveRequest>,
+        Option<ImageFileRequest>,
+    ) {
+        match &request.source {
+            ImageResolveSource::File(path) if path.as_utf8_str().is_some() => {
+                let (source, resolution) = self.classify_source(request.source.clone());
+                let mut owned = request.clone();
+                owned.source = source;
+                (std::borrow::Cow::Owned(owned), resolution)
+            }
+            _ => (std::borrow::Cow::Borrowed(request), None),
+        }
+    }
+
     fn classify_source(
         &self,
         source: ImageResolveSource,
@@ -316,6 +337,18 @@ impl AsyncImageCatalog {
             );
         }
         (source, None)
+    }
+
+    /// Resolve a user `icon-type` file name through GNU `image_find_image_fd`
+    /// (`~/...`, absolute, or searched along `(data-directory/images . x-bitmap-file-path)`).
+    #[cfg(not(windows))]
+    pub(super) fn resolve_icon_file(&self, path: &str) -> Option<String> {
+        ImageFileRequest::classify(
+            path,
+            self.home_directory.as_deref(),
+            self.search_path.clone(),
+        )
+        .resolve()
     }
 
     /// Re-queue every known entry for decode + upload after the renderer's
@@ -340,7 +373,8 @@ impl AsyncImageCatalog {
             let (request, resolution) = self.classify_request(request.clone());
             let command =
                 image_load_command(&request, load, self.sequence_id(&request.source), limit);
-            let pending = PendingImage::new(load, self.renew_header_layout(&request, load));
+            let (layout, extent) = self.renew_header_layout(&request, load);
+            let pending = PendingImage::at_extent(load, layout, extent);
             *state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
                 Ok(()) => CatalogEntry::Pending(pending),
                 Err(error) => {
@@ -359,23 +393,24 @@ impl AsyncImageCatalog {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn resolve_sync(
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> ImageSyncResolution {
-        self.resolve_sync_within(request, limit, Duration::from_secs(1))
+        self.resolve_sync_within(&request, limit, Duration::from_secs(1))
     }
 
     pub(super) fn resolve_sync_within(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
         let failed_extent = request.failed_extent;
-        let lookup_key = request.clone();
-        let pending = match self.lookup_inner(request, limit).0 {
+        let lookup = self.lookup_inner(request, limit);
+        let pending = match lookup {
             ImageLookup::Ready(image) => return ImageSyncResolution::Ready(image),
             ImageLookup::Pending(image) => image,
             ImageLookup::Failed(failed) => {
@@ -408,14 +443,15 @@ impl AsyncImageCatalog {
         // GNU's failed geometry right away.
         match terminal {
             Ok(metadata) => {
-                let (classified_key, _) = self.classify_request(lookup_key);
-                if let Some(entry) = self.entries.borrow_mut().get_mut(&classified_key)
+                let (classified, _) = self.classify_request_ref(request);
+                let classified_key = classified.as_ref();
+                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
                     && let CatalogEntry::Pending(current) = entry
                     && current.load() == pending.load()
                 {
-                    *current = PendingImage::new(current.load(), metadata.layout);
+                    *current = PendingImage::resolved(current.load(), metadata.layout);
                 }
-                self.remember_geometry(&classified_key, metadata.layout);
+                self.remember_geometry(classified_key, metadata.layout);
                 ImageSyncResolution::Ready(ReadyImage {
                     load: pending.load(),
                     metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
@@ -431,8 +467,9 @@ impl AsyncImageCatalog {
             Err(failure) => {
                 let failed =
                     pending.failed_with(failure.diagnostic, failed_extent, failure.embedded);
-                let (classified_key, _) = self.classify_request(lookup_key);
-                if let Some(entry) = self.entries.borrow_mut().get_mut(&classified_key)
+                let (classified, _) = self.classify_request_ref(request);
+                let classified_key = classified.as_ref();
+                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
                     && matches!(entry, CatalogEntry::Pending(current) if current.load() == failed.load())
                 {
                     *entry = CatalogEntry::Failed(failed.clone());
@@ -852,7 +889,7 @@ impl AsyncImageCatalog {
 
 impl ImageCatalog for AsyncImageCatalog {
     fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
-        let (lookup, _) = self.lookup_inner(request, limit);
+        let lookup = self.lookup_inner(&request, limit);
         // Every return path of the inner lookup funnels through here,
         // including ones added later, so a failed lookup cannot be consumed
         // without the failure being recorded.
@@ -864,15 +901,7 @@ impl ImageCatalog for AsyncImageCatalog {
 
     fn resolve_sync(
         &self,
-        request: ImageResolveRequest,
-        limit: ImageSizeLimit,
-    ) -> ImageSyncResolution {
-        AsyncImageCatalog::resolve_sync(self, request, limit)
-    }
-
-    fn resolve_sync_within(
-        &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
@@ -883,12 +912,27 @@ impl ImageCatalog for AsyncImageCatalog {
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
-    ) -> (ImageLookup, Option<ImageResolveRequest>) {
-        let (lookup, handed) = self.lookup_inner(request, limit);
+    ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
+        let lookup = self.lookup_inner(&request, limit);
+        // Every return path of the inner lookup funnels through here,
+        // including ones added later, so a failed lookup cannot be consumed
+        // without the failure being recorded.
         if let ImageLookup::Failed(failed) = &lookup {
             self.record_failure(failed);
         }
-        (lookup, handed)
+        match lookup {
+            ImageLookup::Pending(pending)
+                if pending.extent()
+                    == neovm_core::emacs_core::image_catalog::PendingExtent::Placeholder =>
+            {
+                // Move the owned request directly into `Retry` (no clone).
+                neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
+                    pending,
+                    request,
+                }
+            }
+            other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(other),
+        }
     }
 
     fn take_pending_diagnostics(&self) -> Vec<String> {
@@ -1171,16 +1215,15 @@ impl AsyncImageCatalog {
             .push(failed.error.clone());
     }
 
-    fn lookup_inner(
-        &self,
-        request: ImageResolveRequest,
-        limit: ImageSizeLimit,
-    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+    fn lookup_inner(&self, request: &ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
         self.size_limit.set(limit);
-        let (request, resolution) = self.classify_request(request);
+        // Borrow the request through classification: an unchanged (inline
+        // `:data`) request is not cloned per redisplay or per wait slice.
+        let (classified, resolution) = self.classify_request_ref(request);
+        let request = classified.as_ref();
         let mut entries = self.entries.borrow_mut();
         if !entries.contains_key(&request) {
             let image_id = next_host_image_id();
@@ -1190,7 +1233,10 @@ impl AsyncImageCatalog {
             // moves, and the probe below has nothing left to learn.
             let known = self.known_geometry(&request);
             let layout = known.unwrap_or_else(|| placeholder_image_extent(&request));
-            let pending = PendingImage::new(load, layout);
+            let pending = match known {
+                Some(_) => PendingImage::resolved(load, layout),
+                None => PendingImage::new(load, layout),
+            };
             let command =
                 image_load_command(&request, load, self.sequence_id(&request.source), limit);
             let state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
@@ -1207,7 +1253,7 @@ impl AsyncImageCatalog {
                     ))
                 }
             };
-            entries.insert(request.clone(), state);
+            entries.insert(request.to_owned(), state);
             if known.is_none() {
                 self.schedule_header_probe(&request, resolution.as_ref(), load);
             }
@@ -1218,7 +1264,7 @@ impl AsyncImageCatalog {
             .expect("image catalog entry inserted above");
         if let CatalogEntry::Evicted(placement) = state {
             let load = self.next_load(placement.image_id());
-            let pending = PendingImage::new(load, placement.layout());
+            let pending = PendingImage::resolved(load, placement.layout());
             let command =
                 image_load_command(&request, load, self.sequence_id(&request.source), limit);
             *state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
@@ -1238,12 +1284,9 @@ impl AsyncImageCatalog {
             self.schedule_header_probe(&request, resolution.as_ref(), load);
         }
         let CatalogEntry::Pending(pending) = state else {
-            return (
-                state
-                    .as_lookup()
-                    .expect("evicted entry was transitioned above"),
-                None,
-            );
+            return state
+                .as_lookup()
+                .expect("evicted entry was transitioned above");
         };
         let load = pending.load();
         // Header geometry may have landed since the slot was reserved: adopt it
@@ -1255,40 +1298,33 @@ impl AsyncImageCatalog {
         // frame that shifted. A slot that already holds resolved geometry
         // (renewed from a known layout, or reserved from another frame's
         // answer) finalizes as Unchanged, so a move is counted once per
-        // reservation, not once per lookup.
+        // reservation, not once per lookup. Either way (Moved or Unchanged),
+        // the header probe answered the real extent, so mark the slot
+        // `PendingExtent::Resolved` and stop queuing display retries for it.
         if let Some(layout) = self.header_layout(&request, load) {
             let settled = ProvisionalExtent::new(pending.placement().layout()).finalize(layout);
             if let SlotChange::Moved { from, to } = settled {
                 self.record_slot_move(&request, from, to);
-                *pending = PendingImage::new(load, layout);
             }
+            *pending = PendingImage::resolved(load, layout);
             self.remember_geometry(&request, layout);
         }
         let terminal = match self.image_metadata.try_terminal(load) {
             ImageTerminalProbe::Busy => {
-                return (
-                    state.as_lookup().expect("pending state is observable"),
-                    Some(request),
-                );
+                return state.as_lookup().expect("pending state is observable");
             }
             ImageTerminalProbe::Available(terminal) => terminal,
         };
         let Some(terminal) = terminal else {
-            return (
-                state.as_lookup().expect("pending state is observable"),
-                Some(request),
-            );
+            return state.as_lookup().expect("pending state is observable");
         };
         self.note_terminal_after_clear(load, &terminal);
         let resolved = image_lookup_from_terminal(pending.clone(), request.failed_extent, terminal);
         self.report_header_disagreement(&request, &resolved);
         *state = CatalogEntry::from_lookup(resolved);
-        (
-            state
-                .as_lookup()
-                .expect("terminal state is observable through the catalog"),
-            None,
-        )
+        state
+            .as_lookup()
+            .expect("terminal state is observable through the catalog")
     }
 }
 
@@ -1379,7 +1415,11 @@ impl AsyncImageCatalog {
         &self,
         request: &ImageResolveRequest,
         load: ImageLoadToken,
-    ) -> ImageLayoutExtent {
+    ) -> (
+        ImageLayoutExtent,
+        neovm_core::emacs_core::image_catalog::PendingExtent,
+    ) {
+        use neovm_core::emacs_core::image_catalog::PendingExtent;
         let layout = self.header_layout(request, load).or_else(|| {
             let mut layouts = self.lock_header_layouts();
             let (_, layout) = layouts.get(request).copied()?;
@@ -1389,7 +1429,13 @@ impl AsyncImageCatalog {
             layouts.insert(request.clone(), (load, Some(layout)));
             Some(layout)
         });
-        layout.unwrap_or_else(|| placeholder_image_extent(request))
+        match layout {
+            Some(layout) => (layout, PendingExtent::Resolved),
+            None => (
+                placeholder_image_extent(request),
+                PendingExtent::Placeholder,
+            ),
+        }
     }
 
     /// The invariant pending geometry rests on: a layout resolved from the

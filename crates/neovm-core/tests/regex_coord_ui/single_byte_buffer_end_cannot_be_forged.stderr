@@ -1,0 +1,13 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/regex_coord_ui/single_byte_buffer_end_cannot_be_forged.rs:7:9
+  |
+7 |         SingleByteBufferEnd(EmacsBytePos::new(10), PhantomData);
+  |         ^^^^^^^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/neovm-edit/src/buffer/buffer_text.rs
+  |
+  | pub struct SingleByteBufferEnd<'a>(EmacsBytePos, std::marker::PhantomData<&'a BufferText>);
+  |                                    ^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+  |                                    |
+  |                                    private field

@@ -6,12 +6,29 @@
 //! A quit poll dispatches before it returns, so the hook runs while the
 //! bindings at the poll are still in force.
 
+use std::cell::Cell;
 use std::num::NonZeroU32;
 
 use neovm_value::error::{EvalResult, Flow};
+use neovm_value::intern::SymId;
 use neovm_value::poll_due::{PollDue, PureSpan, QuitPoll};
 
 use super::{Context, SpecBinding};
+
+thread_local! {
+    /// Bumps only when a quit actually continues. The hot poll does not read it.
+    static QUIT_CONTINUE_COUNT: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A continuable quit returned from the debugger. Nested lookups snapshot the
+/// count around their own `resume`, so they do not clobber each other's symbol.
+pub(super) fn note_quit_continued() {
+    QUIT_CONTINUE_COUNT.with(|count| count.set(count.get().wrapping_add(1)));
+}
+
+fn quit_continue_count() -> u32 {
+    QUIT_CONTINUE_COUNT.with(|count| count.get())
+}
 
 /// A flow `dispatch_signal` has already searched.
 ///
@@ -94,7 +111,9 @@ impl Context {
 /// is the pure-span token the caller resumes after publishing roots.
 pub(crate) enum AfterPureLookup<T> {
     Ready(T),
-    Due(PollDue<T, PureSpan>),
+    /// The poll token, and the symbol to re-read if a quit continues.
+    /// `None` is the nil constant: a re-read is still nil.
+    Due(PollDue<T, PureSpan>, Option<SymId>),
 }
 
 impl<T> AfterPureLookup<T> {
@@ -104,9 +123,9 @@ impl<T> AfterPureLookup<T> {
     /// The span is the Fassq replay: no Lisp, no store. The proof is minted
     /// inside neovm-value; this function is the only caller of that mint.
     #[inline(always)]
-    pub(crate) fn from_atom_lookup(next: T, polls: u8) -> Self {
+    pub(crate) fn from_atom_lookup(next: T, polls: u8, reread: Option<SymId>) -> Self {
         match NonZeroU32::new(u32::from(polls)) {
-            Some(due) => Self::Due(PollDue::after_pure_span(next, due)),
+            Some(due) => Self::Due(PollDue::after_pure_span(next, due), reread),
             None => Self::Ready(next),
         }
     }
@@ -122,10 +141,25 @@ impl AfterPureLookup<EvalResult> {
         match self {
             Self::Ready(Ok(value)) => Ok(value),
             Self::Ready(Err(flow)) => ctx.dispatch_signal_flow_cold(flow),
-            Self::Due(due) => match due.resume(ctx) {
-                Ok(result) => ctx.dispatch_signal_result_if_needed(result),
-                Err(flow) => Err(flow.into_flow()),
-            },
+            Self::Due(due, reread) => {
+                let before = quit_continue_count();
+                match due.resume(ctx) {
+                    Ok(result) => {
+                        if quit_continue_count() != before {
+                            if let Some(sym) = reread {
+                                // GNU reads the binding after `Fassq` returns
+                                // (`src/eval.c:2591-2594`). The polls already ran.
+                                ctx.reread_symbol_after_continued_quit(sym)
+                            } else {
+                                ctx.dispatch_signal_result_if_needed(result)
+                            }
+                        } else {
+                            ctx.dispatch_signal_result_if_needed(result)
+                        }
+                    }
+                    Err(flow) => Err(flow.into_flow()),
+                }
+            }
         }
     }
 }

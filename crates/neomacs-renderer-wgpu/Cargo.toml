@@ -58,7 +58,11 @@ objc2-core-text.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 dwrote.workspace = true
-winapi = { workspace = true, features = ["minwindef"] }
+winapi = { workspace = true, features = ["minwindef", "dwrite", "dwrite_3", "winerror"] }
+wio.workspace = true
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+winapi = { workspace = true, features = ["wingdi", "winuser"] }
 
 [dev-dependencies]
 neomacs-infra.workspace = true

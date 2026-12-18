@@ -29,6 +29,7 @@ fn phys_cursor(window_id: i64, row: usize, col: u16) -> PhysCursor {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     }
 }
 

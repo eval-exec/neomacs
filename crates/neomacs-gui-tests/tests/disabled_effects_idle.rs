@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #857 Wayland GUI acceptance row: present loop goes idle after visual effects
 //! are disabled mid-animation.
 //!

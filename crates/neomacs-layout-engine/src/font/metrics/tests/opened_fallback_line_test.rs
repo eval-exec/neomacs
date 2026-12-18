@@ -21,6 +21,7 @@ fn coverage_query(ch: char) -> FontCandidateQuery {
         scope: FontCandidateScope::All,
         required: RequiredFontCoverage::Character(ch),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,

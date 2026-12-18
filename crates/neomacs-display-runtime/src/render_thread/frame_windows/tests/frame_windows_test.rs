@@ -726,6 +726,7 @@ fn secondary_frame_cursor_target_uses_top_level_frame_identity() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let target = GuiFrameWindowManager::cursor_target_for_frame(0x42, &frame).expect("cursor");
@@ -1278,6 +1279,7 @@ fn frame_render_state_applies_visual_cursor_animation_rects() {
         ascent: 0.0,
         active: false,
         clip_window_id: None,
+        placement: None,
     });
     render.compositor.current_frame = Some(frame);
     let mut visual = crate::render_thread::cursor::CursorState::new(
@@ -1796,6 +1798,7 @@ fn focus_before_native_creation_is_kept_for_the_new_window() {
         240,
         "focus".into(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert!(mgr.focus(7));
@@ -1818,6 +1821,7 @@ fn latest_focus_request_is_the_only_deferred_target() {
             240,
             title.into(),
             default_geometry_hints(),
+            false,
             WindowVisibility::Visible,
         );
     }
@@ -1885,6 +1889,7 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
         240,
         "later".into(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert!(mgr.focus(7));
@@ -1943,6 +1948,7 @@ fn request_create_adds_to_pending() {
         600,
         "Test Window".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -1962,6 +1968,7 @@ fn request_create_multiple_preserves_order() {
         600,
         "Window 1".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -1970,6 +1977,7 @@ fn request_create_multiple_preserves_order() {
         768,
         "Window 2".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -1978,6 +1986,7 @@ fn request_create_multiple_preserves_order() {
         1080,
         "Window 3".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -1996,6 +2005,7 @@ fn request_create_does_not_modify_windows_map() {
         600,
         "Test".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2014,6 +2024,7 @@ fn request_create_allows_duplicate_frame_ids() {
         600,
         "First".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -2022,6 +2033,7 @@ fn request_create_allows_duplicate_frame_ids() {
         768,
         "Duplicate".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2038,6 +2050,7 @@ fn request_create_zero_dimensions() {
         0,
         "Zero".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2055,6 +2068,7 @@ fn request_create_empty_title() {
         600,
         String::new(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2071,6 +2085,7 @@ fn request_create_large_frame_id() {
         600,
         "Max ID".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
 
@@ -2251,6 +2266,7 @@ fn a_position_for_a_window_still_being_created_is_kept_for_creation() {
         600,
         "Win".to_string(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert_eq!(mgr.pending_creates[0].position, None);
@@ -2274,6 +2290,7 @@ fn set_title_updates_pending_create_before_realization() {
         600,
         "Neomacs".to_string(),
         default_geometry_hints(),
+        false,
         WindowVisibility::Visible,
     );
     assert_eq!(mgr.pending_creates[0].title, "Neomacs");
@@ -2299,6 +2316,7 @@ fn destroying_a_frame_drops_its_queued_creation() {
             600,
             "Win".to_string(),
             default_geometry_hints(),
+            false,
             WindowVisibility::Visible,
         );
     }
@@ -2330,9 +2348,12 @@ fn pending_window_stores_all_fields() {
         height: 1080,
         title: "My Emacs Frame".to_string(),
         geometry_hints: default_geometry_hints(),
+        override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2349,9 +2370,12 @@ fn pending_window_unicode_title() {
         height: 600,
         title: "Emacs \u{2014} \u{1F680} Neomacs".to_string(),
         geometry_hints: default_geometry_hints(),
+        override_redirect: false,
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+        transparent_titlebar: None,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -2372,6 +2396,7 @@ fn create_and_destroy_queues_are_independent() {
         600,
         "Win1".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_create(
@@ -2380,6 +2405,7 @@ fn create_and_destroy_queues_are_independent() {
         768,
         "Win2".to_string(),
         default_geometry_hints(),
+        false,
         crate::thread_comm::WindowVisibility::Visible,
     );
     mgr.request_destroy(3);
@@ -2468,6 +2494,7 @@ fn many_pending_creates() {
             600,
             format!("Window {}", i),
             default_geometry_hints(),
+            false,
             crate::thread_comm::WindowVisibility::Visible,
         );
     }

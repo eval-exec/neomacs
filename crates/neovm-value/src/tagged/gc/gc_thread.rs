@@ -2566,6 +2566,20 @@ pub(in crate::tagged) fn current_heap_store_state_ptr()
     }
 }
 
+/// Return the currently installed heap's inline JIT cons-write tick, or 0 if
+/// no heap is installed on this thread.
+#[inline(always)]
+pub(crate) fn current_heap_jit_cons_write_tick() -> u64 {
+    let heap = TAGGED_HEAP.with(Cell::get);
+    if heap.is_null() {
+        0
+    } else {
+        // SAFETY: `TAGGED_HEAP` points to the live `TaggedHeap` installed on
+        // this thread and `jit_cons_write_tick` is only mutated on this thread.
+        unsafe { (*heap).jit_cons_write_tick.get() }
+    }
+}
+
 /// The shared store entry: one const-initialized heap TLS load, then inline
 /// scalar fields at fixed offsets. A null installation is supported by native
 /// symbol stores and admission tests; its outlined path never installs a heap.

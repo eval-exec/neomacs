@@ -1,5 +1,7 @@
 //! Exercise the command loop, redisplay and GPU presentation together.
 
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::{fs, path::Path, thread, time::Duration};
 
 use neomacs_gui_tests::{

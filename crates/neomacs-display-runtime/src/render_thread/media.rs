@@ -8,7 +8,9 @@ use super::terminal_expansion::{
 #[cfg(feature = "neo-term")]
 use crate::core::face::{BoxType, Face, FaceAttributes, UnderlineStyle};
 #[cfg(feature = "neo-term")]
-use crate::core::frame_glyphs::{DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
+use crate::core::frame_glyphs::{
+    ContentRole, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRole, GlyphRowRole,
+};
 #[cfg(feature = "neo-term")]
 use crate::core::types::DisplayWindowId;
 #[cfg(feature = "neo-term")]
@@ -169,6 +171,7 @@ impl RenderApp {
                     Px(cell_w),
                     Px(cell_h),
                 ),
+                glyph_role: GlyphRole::Content(ContentRole::Source),
                 bidi_level: 0,
                 x: *x,
                 y: *y,
@@ -289,6 +292,7 @@ impl RenderApp {
                         Px(cell_w),
                         Px(cell_h),
                     ),
+                    glyph_role: GlyphRole::Content(ContentRole::Source),
                     bidi_level: 0,
                     x: body.x,
                     y: body.y,
@@ -785,6 +789,7 @@ impl RenderApp {
                             Px(cell_w),
                             Px(cell_h),
                         ),
+                        glyph_role: GlyphRole::Content(ContentRole::Source),
                         bidi_level: 0,
                         x,
                         y,
@@ -884,6 +889,7 @@ impl RenderApp {
                         Px(cell_w),
                         Px(cell_h),
                     ),
+                    glyph_role: GlyphRole::Content(ContentRole::Source),
                     bidi_level: 0,
                     x: cx,
                     y: cy,
@@ -911,6 +917,7 @@ impl RenderApp {
                         Px(cell_w),
                         Px(cell_h),
                     ),
+                    glyph_role: GlyphRole::Content(ContentRole::Source),
                     bidi_level: 0,
                     char: cell.c,
                     composed: None,
@@ -1135,6 +1142,7 @@ fn terminal_cell_face(
         font_fontset: None,
         font_slant: None,
         font_width: None,
+        preferred_charset: None,
     }
 }
 

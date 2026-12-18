@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Common test utilities for neovm-core.
 //!
 //! Provides shared helpers used across all test modules.

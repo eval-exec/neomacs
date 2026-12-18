@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::keyboard::CommandLoopHost;
 use crate::emacs_core::load::*;
@@ -9275,6 +9276,181 @@ fn lexical_binding_detects_second_line_cookie_after_shebang() {
 }
 
 #[test]
+fn lexical_binding_cookie_matches_gnu_file_local_variable_syntax() {
+    crate::test_utils::init_test_tracing();
+    let cases = [
+        (
+            ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-",
+            LexicalBindingCookie::Lexical,
+            "no-semicolon cookie keeps GNU non-nil value semantics",
+        ),
+        (
+            ";;; b.el --- test -*- lexical-binding: 1; -*-",
+            LexicalBindingCookie::Lexical,
+            "any non-nil value enables lexical binding",
+        ),
+        (
+            ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-",
+            LexicalBindingCookie::None,
+            "without a semicolon, the first variable consumes the rest of the cookie",
+        ),
+        (
+            ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-",
+            LexicalBindingCookie::Lexical,
+            "semicolon-separated lexical-binding value enables lexical binding",
+        ),
+        (
+            ";;; -*- lexical-binding: nil no-byte-compile: t -*-",
+            LexicalBindingCookie::Lexical,
+            "GNU compares the entire trimmed value to nil, not a prefix",
+        ),
+        (
+            ";;; -*- lexical-binding: nil; no-byte-compile: t -*-",
+            LexicalBindingCookie::Dynamic,
+            "explicit nil value disables lexical binding",
+        ),
+        (
+            ";;; -*- lexical-binding: ; no-byte-compile: t -*-",
+            LexicalBindingCookie::Lexical,
+            "an empty value is not the string nil",
+        ),
+        (
+            ";;; -*- lexical-binding:t -*-",
+            LexicalBindingCookie::Lexical,
+            "whitespace after the colon is optional",
+        ),
+        (
+            ";;; -*- mode: emacs-lisp lexical-binding: t -*-",
+            LexicalBindingCookie::None,
+            "trailing variables need a semicolon before the next name",
+        ),
+        (
+            ";;; -*- mode: emacs-lisp; lexical-binding: t -*-",
+            LexicalBindingCookie::Lexical,
+            "lexical-binding may follow another semicolon-separated variable",
+        ),
+        (
+            " -*- lexical-binding: t; -*-",
+            LexicalBindingCookie::None,
+            "only a first-line comment can carry a cookie",
+        ),
+        (
+            ";;; -*- lexical-binding: t",
+            LexicalBindingCookie::Lexical,
+            "an unterminated mode line still reads the value before line end",
+        ),
+    ];
+    for (line, expected, reason) in cases {
+        assert_eq!(
+            lexical_binding_cookie_in_file_local_cookie_line(line),
+            expected,
+            "{reason}: {line}"
+        );
+    }
+    assert_eq!(
+        lexical_binding_cookie_for_source(
+            "#!/usr/bin/env emacs --script\n;;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
+        ),
+        LexicalBindingCookie::Lexical,
+        "shebang scripts use the same cookie parser on the second line",
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; -*- lexical-binding: nil\0; -*-",),
+        LexicalBindingCookie::Dynamic,
+        "GNU strcmp stops at a NUL in the value",
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; -*- lexical-binding\0extra: t; -*-",),
+        LexicalBindingCookie::Lexical,
+        "GNU strcmp stops at a NUL in the variable name",
+    );
+    let long_nil = format!(
+        ";;; -*- lexical-binding: {} -*-",
+        format!("{} {} XYZ", "nil", " ".repeat(92))
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(&long_nil),
+        LexicalBindingCookie::Dynamic,
+        "GNU subtracts the closing marker from the capped 99-byte buffer",
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; --*- lexical-binding: t; -*-",),
+        LexicalBindingCookie::None,
+        "GNU's marker state machine resets on a repeated leading dash",
+    );
+}
+
+#[test]
+fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
+    let scratch = neomacs_test_env::TestScratchDir::new("load_file_cookie_shapes")
+        .expect("create owned test scratch");
+    crate::test_utils::init_test_tracing();
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock before epoch")
+        .as_nanos();
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-cookie-shapes-{unique}"))
+            .expect("relative test fixture path"),
+    );
+    fs::create_dir_all(&dir).expect("create temp fixture dir");
+    let cases = [
+        (
+            "no-semicolon",
+            ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
+            true,
+        ),
+        (
+            "non-t-truthy",
+            ";;; b.el --- test -*- lexical-binding: 1; -*-\n",
+            true,
+        ),
+        (
+            "after-mode-no-semi",
+            ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n",
+            false,
+        ),
+        (
+            "standard-semi",
+            ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n",
+            true,
+        ),
+    ];
+    for (name, header, lexical) in cases {
+        let file = dir.join("cookie.el");
+        fs::write(
+            &file,
+            format!(
+                "{header}(defvar vm-cookie-fn nil)\n(let ((x 42)) (setq vm-cookie-fn (lambda () x)))\n"
+            ),
+        )
+        .expect("write cookie fixture");
+        let mut eval = crate::test_utils::new_context();
+        assert_eq!(
+            load_file(&mut eval, &file).expect("load cookie fixture"),
+            Value::T
+        );
+        let value = eval
+            .eval_str("(condition-case err (let ((lexical-binding nil)) (funcall vm-cookie-fn)) (error (list 'err (car err))))")
+            .expect("call cookie closure");
+        if lexical {
+            assert_eq!(
+                value.as_int(),
+                Some(42),
+                "{name}: cookie must enable lexical binding"
+            );
+        } else {
+            let payload = neovm_value::value::list_to_vec(&value).expect("error list");
+            assert_eq!(
+                payload,
+                vec![Value::symbol("err"), Value::symbol("void-variable")],
+                "{name}: cookie must leave dynamic binding"
+            );
+        }
+    }
+}
+
+#[test]
 fn lexical_binding_cookie_for_lisp_source_handles_raw_unibyte_cookie_lines() {
     crate::test_utils::init_test_tracing();
 
@@ -9295,6 +9471,15 @@ fn lexical_binding_cookie_for_lisp_source_handles_raw_unibyte_cookie_lines() {
         lexical_binding_cookie_for_lisp_source(&dynamic),
         LexicalBindingCookie::Dynamic,
         "raw unibyte cookie lines should preserve explicit dynamic binding",
+    );
+
+    let lexical_without_semicolon = neovm_value::heap_types::LispString::from_unibyte(
+        b";; -*- lexical-binding: t no-byte-compile: t -*-\n".to_vec(),
+    );
+    assert_eq!(
+        lexical_binding_cookie_for_lisp_source(&lexical_without_semicolon),
+        LexicalBindingCookie::Lexical,
+        "raw unibyte cookie lines share GNU bounded value-token parsing",
     );
 }
 

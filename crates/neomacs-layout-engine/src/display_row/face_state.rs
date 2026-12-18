@@ -47,6 +47,7 @@ pub(crate) struct DisplayRowFace {
     pub(crate) font_family: neomacs_display_protocol::face::FaceString,
     pub(crate) font_foundry: Option<neomacs_display_protocol::face::FaceString>,
     pub(crate) font_fontset: Option<neomacs_display_protocol::face::FaceString>,
+    pub(crate) preferred_charset: Option<neovm_core::emacs_core::SymId>,
     pub(crate) font_file_path: Option<neomacs_display_protocol::face::FaceString>,
     pub(crate) font_weight: u16,
     pub(crate) font_slant: neovm_core::face::FontSlant,
@@ -214,6 +215,7 @@ impl DisplayRowFace {
         )
         .with_foundry(self.font_foundry.as_deref())
         .with_fontset_name(self.font_fontset.as_deref())
+        .with_preferred_charset(self.preferred_charset)
         .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
@@ -239,6 +241,7 @@ impl DisplayRowFace {
             font_family,
             font_foundry: face.font_foundry.clone(),
             font_fontset: face.font_fontset.clone(),
+            preferred_charset: face.preferred_charset,
             font_file_path: None,
             font_weight: face.font_weight,
             font_slant: face.font_slant,
@@ -373,6 +376,9 @@ impl DisplayRowFace {
             font_fontset: self.font_fontset.clone(),
             font_slant: Some(self.font_slant.gnu_numeric()),
             font_width: Some(self.font_width.gnu_numeric()),
+            preferred_charset: self
+                .preferred_charset
+                .map(|sym| std::sync::Arc::from(neovm_core::emacs_core::intern::resolve_sym(sym))),
         }
     }
 }
@@ -711,6 +717,7 @@ fn realized_selection_for_resolved_face<'face>(
     )
     .with_foundry(face.font_foundry.as_deref())
     .with_fontset_name(face.font_fontset.as_deref())
+    .with_preferred_charset(face.preferred_charset)
     .with_slant(face.font_slant)
     .with_width(face.font_width)
     .with_fontset(frame, face_id.get(), face_epoch)

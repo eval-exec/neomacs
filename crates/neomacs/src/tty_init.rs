@@ -377,8 +377,13 @@ pub(crate) fn initial_tty_open_failure() -> Option<&'static str> {
 }
 
 #[cfg(unix)]
+
 fn open_dev_tty() -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Daemon/TTY lock, log, or device open; not published content."
+    )]
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)

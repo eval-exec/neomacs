@@ -860,6 +860,7 @@ fn set_bookmark_timestamp<H: crate::emacs_core::edit_host::EditHost>(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (bookmark-save &optional PARG FILE BATCH) -> nil or save-stamp list
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+
 pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     args: Vec<Value>,
@@ -925,7 +926,7 @@ pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     if let Some(parent) = os_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(&os_path, data);
+    let _ = neomacs_atomic_publish::gnu_user_file_write(&os_path, data.as_bytes());
     host.bookmarks().mark_saved();
 
     if make_default {

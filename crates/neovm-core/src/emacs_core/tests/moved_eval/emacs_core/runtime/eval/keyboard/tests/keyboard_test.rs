@@ -206,6 +206,190 @@ fn precise_scroll_is_a_lisp_wheel_command_with_pixel_payload() {
 }
 
 #[test]
+fn pinch_event_builds_gnu_list_with_event_kind_and_basic_type() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("pinch-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("pinch-test", 800, 600, buffer);
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::Pinch {
+                dx: 0.0,
+                dy: 0.0,
+                scale: 1.25,
+                angle: 0.0,
+                x: 30.0,
+                y: 40.0,
+                modifiers: Modifiers::default(),
+                target_frame_id: frame.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .expect("pinch event must reach key binding dispatch");
+    let parts = neovm_value::value::list_to_vec(&event).unwrap();
+    assert_eq!(
+        parts.len(),
+        6,
+        "GNU pinch event: (pinch POSITION DX DY SCALE ANGLE)"
+    );
+    assert_eq!(parts[0].as_bare_symbol_name(), Some("pinch"));
+    assert_eq!(parts[2].as_float(), Some(0.0));
+    assert_eq!(parts[3].as_float(), Some(0.0));
+    assert_eq!(parts[4].as_float(), Some(1.25));
+    assert_eq!(parts[5].as_float(), Some(0.0));
+
+    // Position must be a valid posn list whose first element is the window,
+    // matching `(posn-window (nth 1 event))` in `text-scale-pinch`.
+    let posn = neovm_value::value::list_to_vec(&parts[1]).unwrap();
+    assert!(posn.len() >= 4);
+    assert!(posn[0].as_window_id().is_some());
+
+    // GNU `modify_event_symbol` sets `event-kind` = `pinch` and
+    // `event-symbol-elements` = `(pinch)` so `(event-basic-type event)` is `pinch`.
+    assert_eq!(
+        eval.eval_str("(get 'pinch 'event-kind)").unwrap(),
+        Value::symbol("pinch")
+    );
+    assert_eq!(
+        eval.eval_str("(car (get 'pinch 'event-symbol-elements))")
+            .unwrap(),
+        Value::symbol("pinch")
+    );
+
+    // Modified pinch event: `C-S-pinch` keeps `event-kind` = `pinch` and
+    // `event-symbol-elements` starting with `pinch`.
+    let modified = eval
+        .handle_read_char_input_event(
+            InputEvent::Pinch {
+                dx: 0.01,
+                dy: 0.0,
+                scale: 1.5,
+                angle: 0.0,
+                x: 30.0,
+                y: 40.0,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                target_frame_id: frame.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .expect("modified pinch event must reach key binding dispatch");
+    let mod_parts = neovm_value::value::list_to_vec(&modified).unwrap();
+    let mod_head = mod_parts[0].as_bare_symbol_name().unwrap();
+    assert_eq!(mod_head, "C-S-pinch");
+    assert_eq!(
+        eval.eval_str("(get 'C-S-pinch 'event-kind)").unwrap(),
+        Value::symbol("pinch")
+    );
+    assert_eq!(
+        eval.eval_str("(car (get 'C-S-pinch 'event-symbol-elements))")
+            .unwrap(),
+        Value::symbol("pinch")
+    );
+
+    // Non-positive or non-finite scale is ignored.
+    for bad_scale in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+        let dropped = eval
+            .handle_read_char_input_event(
+                InputEvent::Pinch {
+                    dx: 0.0,
+                    dy: 0.0,
+                    scale: bad_scale,
+                    angle: 0.0,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers: Modifiers::default(),
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap();
+        assert!(dropped.is_none(), "bad scale {bad_scale:?} must be dropped");
+    }
+}
+
+#[test]
+fn pinch_event_uses_canonical_modifier_prefixes() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("pinch-mods-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("pinch-mods-test", 800, 600, buffer);
+
+    let cases = [
+        (
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            "A-pinch",
+            "(pinch alt)",
+        ),
+        (
+            Modifiers {
+                shift: true,
+                hyper: true,
+                ..Modifiers::default()
+            },
+            "H-S-pinch",
+            "(pinch shift hyper)",
+        ),
+        (
+            Modifiers {
+                ctrl: true,
+                meta: true,
+                shift: true,
+                super_: true,
+                hyper: true,
+                alt: true,
+            },
+            "A-C-H-M-S-s-pinch",
+            "(pinch meta control shift hyper super alt)",
+        ),
+    ];
+
+    for (modifiers, expected_head, expected_elements) in cases {
+        let event = eval
+            .handle_read_char_input_event(
+                InputEvent::Pinch {
+                    dx: 0.01,
+                    dy: -0.02,
+                    scale: 1.5,
+                    angle: 0.25,
+                    x: 30.0,
+                    y: 40.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified pinch event must reach key binding dispatch");
+        let parts = neovm_value::value::list_to_vec(&event).unwrap();
+        let head = parts[0].as_bare_symbol_name().unwrap();
+        assert_eq!(head, expected_head);
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_head} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("pinch")
+        );
+        assert_eq!(
+            eval.eval_str(&format!(
+                "(equal (get '{expected_head} 'event-symbol-elements) '{expected_elements})"
+            ))
+            .unwrap(),
+            Value::T
+        );
+    }
+}
+
+#[test]
 fn help_prefix_echo_faces_semantic_key_bindings() {
     let mut eval = crate::test_utils::new_context();
     eval.assign("help-char", Value::fixnum(8));
@@ -470,6 +654,141 @@ fn presented_tab_line_hit_joins_renderer_string_index_with_rooted_lisp_value() {
     assert_eq!(parts[0], Value::make_window(window_id.0));
     assert_eq!(parts[1].as_bare_symbol_name(), Some("tab-line"));
     assert_eq!(parts[4], Value::cons(text, Value::fixnum(6)));
+}
+
+#[test]
+fn presented_fringe_and_margin_mouse_position_reports_window_x_and_text_area_y() {
+    use crate::window::WindowDisplaySnapshot;
+    use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
+    use neomacs_display_protocol::{
+        DisplayWindowId, FrameRect, PresentationId, PresentedHitIndex, PresentedHitQuery,
+        PresentedHitRegion, PresentedRegionKind, Rect,
+    };
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("presented-fringe-margin-posn");
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("presented-fringe-margin-posn", 400, 300, buffer);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let presentation = crate::window::geometry::PresentationId::new(19);
+    let protocol_presentation = PresentationId::new(19);
+    // Window outer at (100, 50, 300, 200), top chrome 34px (tab 16 + header 18),
+    // left margin 10px, left fringe 10px -> text_body origin (120, 84).
+    let regions = PresentedWindowRegions {
+        outer: Rect::new(100.0, 50.0, 300.0, 200.0),
+        text_body: Rect::new(120.0, 84.0, 280.0, 146.0),
+        tab_line: Some(Rect::new(100.0, 50.0, 300.0, 16.0)),
+        header_line: Some(Rect::new(100.0, 66.0, 300.0, 18.0)),
+        left_margin: Some(Rect::new(100.0, 84.0, 10.0, 146.0)),
+        left_fringe: Some(Rect::new(110.0, 84.0, 10.0, 146.0)),
+        mode_line: Some(Rect::new(100.0, 230.0, 300.0, 20.0)),
+        ..Default::default()
+    };
+    let wid = Some(DisplayWindowId::new(window_id.0 as i64));
+    let hit_index = PresentedHitIndex::from_parts(
+        protocol_presentation,
+        vec![
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::LeftMargin,
+                FrameRect::new(100.0, 84.0, 10.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::LeftFringe,
+                FrameRect::new(110.0, 84.0, 10.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::TextBody,
+                FrameRect::new(120.0, 84.0, 280.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::ModeLine,
+                FrameRect::new(100.0, 230.0, 300.0, 20.0).unwrap(),
+                10,
+            ),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            presentation,
+            vec![WindowDisplaySnapshot {
+                point_rows: None,
+                window_id,
+                regions,
+                regions_materialized: true,
+                text_area_left_offset: 20,
+                tab_line_height: 16,
+                header_line_height: 18,
+                mode_line_height: 20,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    }
+
+    let query = |eval: &mut crate::emacs_core::Context, x: f32, y: f32| {
+        let hit = hit_index
+            .resolve(PresentedHitQuery::new(settled_point(
+                protocol_presentation,
+                x,
+                y,
+            )))
+            .unwrap()
+            .unwrap();
+        eval.command_loop_mut()
+            .keyboard
+            .kboard
+            .presented_mouse_observation = Some(PresentedMouseObservation {
+            presentation: 19,
+            hit: Some(hit),
+            x,
+            y,
+            frame_id: frame_id.0,
+        });
+        let posn = crate::emacs_core::Context::make_mouse_position(x, y, frame_id.0, eval);
+        let parts = neovm_value::value::list_to_vec(&posn).expect("posn");
+        let xy = (
+            parts[2].cons_car().as_fixnum().unwrap(),
+            parts[2].cons_cdr().as_fixnum().unwrap(),
+        );
+        (parts[1].as_bare_symbol_name(), xy)
+    };
+
+    // GNU make_lispy_position (src/keyboard.c:5918-5959): margins and fringes
+    // report X from outer left (100) and Y from text body top (84).
+    assert_eq!(
+        query(&mut eval, 105.0, 120.0),
+        (Some("left-margin"), (5, 36))
+    );
+    assert_eq!(
+        query(&mut eval, 112.0, 120.0),
+        (Some("left-fringe"), (12, 36))
+    );
+    // Text body reports both from text body origin (120, 84).
+    assert_eq!(query(&mut eval, 150.0, 120.0), (None, (30, 36)));
+    // Mode line reports both from window outer origin (100, 50).
+    assert_eq!(
+        query(&mut eval, 150.0, 240.0),
+        (Some("mode-line"), (50, 190))
+    );
 }
 
 #[test]
@@ -1417,6 +1736,39 @@ fn native_nonkey_read_event_returns_the_plain_symbol() {
         .eval_str("(read-event)")
         .expect("read native non-key event");
     assert_eq!(event.as_bare_symbol_name(), Some("ns-power-off"));
+}
+
+#[test]
+fn application_open_file_read_event_queues_paths_in_lisp_order() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("ns-input-file", Value::NIL);
+    let tx = HostInputPublisher::install(&mut eval);
+    let paths = ["/tmp/first file.txt", "/tmp/文 #%.txt"];
+    for path in paths {
+        tx.send(InputEvent::NativeNonKey {
+            kind: NativeNonKeyKind::OpenFile(path.into()),
+            emacs_frame_id: 0,
+        })
+        .expect("queue document open event");
+    }
+    for _ in paths {
+        let event = eval
+            .eval_str("(read-event)")
+            .expect("read document open event");
+        assert_eq!(event.as_bare_symbol_name(), Some("ns-open-file"));
+    }
+    let pending = eval
+        .eval_symbol("ns-input-file")
+        .expect("pending document paths");
+    let pending = neovm_value::value::list_to_vec(&pending).expect("document path list");
+    let pending: Vec<_> = pending
+        .into_iter()
+        .map(|path| {
+            path.as_runtime_string_owned()
+                .expect("document path string")
+        })
+        .collect();
+    assert_eq!(pending, paths);
 }
 
 #[test]
@@ -3571,15 +3923,25 @@ fn stale_native_menu_bar_selection_does_not_route_or_emit_switch_frame() {
     let sym = crate::emacs_core::intern::intern("file");
     let mut entries = BTreeMap::new();
     entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(sym)]);
-    eval.update_native_menu_bar_dispatch(7, f1.0, Some("file".to_string()), entries);
+    // Generations come from the evaluator's one producer. Seven mints yield
+    // the current generation (7) and the one before it (6), the stale one.
+    let mut stale_generation = neomacs_display_protocol::menu::MenuBarGeneration::ZERO;
+    let mut generation = stale_generation;
+    for _ in 0..7 {
+        stale_generation = generation;
+        generation = eval.next_native_menu_bar_generation();
+    }
+    assert_eq!(generation.get(), 7);
+    assert_eq!(stale_generation.get(), 6);
+    eval.update_native_menu_bar_dispatch(generation, f1, Some("file".to_string()), entries);
 
     // Stale generation (6 != 7) targeting non-selected frame f2 must be dropped
     // BEFORE frame routing so it cannot synthesize `switch-frame` or change selection.
     let outcome = eval
         .handle_read_char_input_event(
             InputEvent::NativeMenuBarSelection {
-                generation: 6,
-                frame_id: f2.0,
+                generation: stale_generation,
+                frame_id: f2,
                 pane_key: "file".to_string(),
                 item_id: 1,
             },
@@ -3601,5 +3963,286 @@ fn stale_native_menu_bar_selection_does_not_route_or_emit_switch_frame() {
     assert!(
         eval.command_loop().keyboard.pending_input_events.is_empty(),
         "stale native menu selection must not defer a frame switch"
+    );
+}
+
+/// GH #983 N2: the table of a deep snapshot stays displayed while a recompute
+/// becomes the newest one, so a click on an item the user still sees resolves
+/// to that item's own command. GNU resolves a click against the frame's
+/// saved menu vector (`src/nsterm.m:9201-9214`), which cannot change while
+/// a menu is open.
+#[test]
+fn a_deep_table_stays_displayed_through_a_recompute_and_resolves_its_items() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        1u32,
+        vec![NativeMenuBarEventKey::Symbol(
+            crate::emacs_core::intern::intern("file"),
+        )],
+    );
+    let deep = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(deep, f1, entries);
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(deep));
+
+    // A recompute is published: the newest table, with no entries.
+    let recompute = eval.next_native_menu_bar_generation();
+    eval.update_native_menu_bar_dispatch(recompute, f1, None, BTreeMap::new());
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(deep));
+
+    // The recompute's own generation has nothing to click.
+    let nothing = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: recompute,
+                frame_id: f1,
+                pane_key: "file".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(nothing.is_none(), "a recompute has no items to run");
+
+    // The item built from the deep snapshot is still on display and runs.
+    let click = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: deep,
+                frame_id: f1,
+                pane_key: "file".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        click.is_some(),
+        "a click on the displayed item must resolve while its table is displayed"
+    );
+}
+
+/// GH #983 N2: exactly one table is displayed. A newer deep snapshot replaces
+/// it, so an item of the older one no longer resolves.
+#[test]
+fn a_newer_deep_table_replaces_the_displayed_one() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let item = |name: &str| {
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            1u32,
+            vec![NativeMenuBarEventKey::Symbol(
+                crate::emacs_core::intern::intern(name),
+            )],
+        );
+        entries
+    };
+    let older = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(older, f1, item("file"));
+    let newer = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(newer, f1, item("edit"));
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(newer));
+
+    let resolves = |eval: &mut crate::emacs_core::eval::Context, generation| {
+        eval.handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error")
+        .is_some()
+    };
+    assert!(!resolves(&mut eval, older), "the older table is gone");
+    assert!(resolves(&mut eval, newer), "the newer table resolves");
+}
+
+/// GH #983 N2: a discard notice names the generation whose items were
+/// removed. One that arrives after a newer deep snapshot refers to a table
+/// that is no longer the displayed one, and changes nothing.
+#[test]
+fn a_discard_notice_releases_only_its_own_generation() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        1u32,
+        vec![NativeMenuBarEventKey::Symbol(
+            crate::emacs_core::intern::intern("edit"),
+        )],
+    );
+    let older = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(older, f1, entries.clone());
+    let newer = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(newer, f1, entries);
+    // A recompute becomes the newest table before any discard: the AppKit
+    // side publishes it first and applies it afterwards.
+    let recompute = eval.next_native_menu_bar_generation();
+    eval.update_native_menu_bar_dispatch(recompute, f1, None, BTreeMap::new());
+
+    let discard = |eval: &mut crate::emacs_core::eval::Context, generation| {
+        eval.handle_read_char_input_event(
+            InputEvent::NativeMenuBarItemsDiscarded { generation },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a discard notice is never an error");
+    };
+    discard(&mut eval, older);
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        Some(newer),
+        "a stale discard must not release a newer table"
+    );
+    let still_displayed = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: newer,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        still_displayed.is_some(),
+        "the item is still on display after a stale discard"
+    );
+
+    discard(&mut eval, newer);
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        None,
+        "the matching discard releases the table"
+    );
+    let click = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: newer,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        click.is_none(),
+        "nothing built from a discarded table is on display"
+    );
+}
+
+/// GH #983 N2: the AppKit side may never report a discard for a window that
+/// is gone, so deleting a frame drops the table displayed for it, and the GC's
+/// root tracing stops visiting its symbols.
+#[test]
+fn deleting_a_frame_drops_the_table_displayed_for_it() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    let f2 = eval.frame_manager_mut().create_frame("F2", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let sym = crate::emacs_core::intern::intern("file");
+    let mut entries = BTreeMap::new();
+    entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(sym)]);
+    let deep = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(deep, f2, entries);
+
+    let visited = |eval: &crate::emacs_core::eval::Context| {
+        let mut symbols = Vec::new();
+        eval.trace_native_menu_bar_dispatch_roots(&mut |value| {
+            if let Some(sym_id) = value.as_symbol_id(eval.symbol_mode()) {
+                symbols.push(sym_id);
+            }
+        });
+        symbols
+    };
+    assert!(
+        visited(&eval).contains(&sym),
+        "the displayed table's symbols are GC roots"
+    );
+
+    eval.safe_funcall(Value::symbol("delete-frame"), vec![Value::make_frame(f2.0)])
+        .expect("delete-frame runs");
+    assert!(eval.frame_manager().get(f2).is_none(), "the frame is gone");
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        None,
+        "a deleted frame has nothing on display"
+    );
+    assert!(
+        !visited(&eval).contains(&sym),
+        "nothing of a deleted frame's table is traced"
+    );
+}
+
+#[test]
+fn interactive_popup_selection_keeps_internal_menu_event_out_of_command_keys() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    let result = eval
+        .eval_str(
+            r#"(let ((map (make-sparse-keymap))
+                      (menu-map (make-sparse-keymap)))
+                 (define-key menu-map [item] #'ignore)
+                 (define-key map [down-mouse-3] menu-map)
+                 (use-local-map map)
+                 (setq menu-prompting t)
+                 (fset 'x-popup-menu
+                       (lambda (_pos _menu)
+                         (setq unread-command-events (list '(menu-selection 0)))
+                         (read-key-sequence nil)
+                         '(item)))
+                 (setq unread-command-events
+                       (list (list 'down-mouse-3
+                                   (list (selected-window) 1 (cons 0 0) 0))))
+                 (let ((keys (read-key-sequence nil))
+                       (flat (lambda (seq)
+                               (mapcar (lambda (x) (if (consp x) (car x) x))
+                                       (append seq nil)))))
+                   (list (funcall flat keys)
+                         (funcall flat (this-command-keys-vector))
+                         (funcall flat (this-single-command-raw-keys)))))"#,
+        )
+        .expect("popup selection read");
+    assert_eq!(
+        crate::emacs_core::print_value(&result),
+        "((down-mouse-3 item) (down-mouse-3 item) (down-mouse-3 item))"
     );
 }

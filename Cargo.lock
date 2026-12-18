@@ -1726,7 +1726,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.2"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 
 [[package]]
 name = "dwrote"
@@ -3838,6 +3838,8 @@ dependencies = [
  "neovm-core",
  "neovm-edit",
  "neovm-value",
+ "objc2",
+ "objc2-foundation",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -3861,6 +3863,14 @@ version = "0.0.22"
 dependencies = [
  "mimalloc",
  "tikv-jemallocator",
+]
+
+[[package]]
+name = "neomacs-atomic-publish"
+version = "0.0.22"
+dependencies = [
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3895,6 +3905,8 @@ dependencies = [
  "static_assertions",
  "strum",
  "tracing",
+ "trybuild",
+ "visibility",
 ]
 
 [[package]]
@@ -3915,6 +3927,7 @@ dependencies = [
  "gio",
  "image",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
  "neomacs-infra",
@@ -3925,6 +3938,7 @@ dependencies = [
  "neomacs-video-model",
  "neomacs-webview",
  "neovm-core",
+ "neovm-display-identity",
  "neovm-eval",
  "num_enum",
  "objc2",
@@ -3989,6 +4003,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4018,7 +4033,10 @@ version = "0.0.22"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
+ "jpeg-encoder",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
+ "png",
  "sha2",
  "tempfile",
  "thiserror 2.0.20",
@@ -4070,6 +4088,7 @@ version = "0.0.22"
 dependencies = [
  "command-group",
  "fs4",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-parity-reference",
  "neomacs-test-env",
@@ -4087,6 +4106,7 @@ dependencies = [
  "expect-test",
  "fs4",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-gui-tests",
  "neomacs-infra",
  "neomacs-melpa-test-support",
@@ -4103,6 +4123,7 @@ dependencies = [
 name = "neomacs-parity-reference"
 version = "0.0.22"
 dependencies = [
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-test-env",
  "sha2",
@@ -4117,6 +4138,7 @@ dependencies = [
  "gstreamer",
  "gstreamer-pbutils",
  "linux-perf-data",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4173,6 +4195,7 @@ dependencies = [
  "wgpu",
  "wgpu-hal",
  "winapi",
+ "wio",
  "zune-jpeg",
 ]
 
@@ -4194,6 +4217,7 @@ name = "neomacs-test-env"
 version = "0.0.22"
 dependencies = [
  "libc",
+ "neomacs-atomic-publish",
  "sha2",
  "tempfile",
 ]
@@ -4204,6 +4228,7 @@ version = "0.0.22"
 dependencies = [
  "flate2",
  "fs4",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-test-env",
  "sha2",
@@ -4289,8 +4314,10 @@ dependencies = [
  "bindgen",
  "bitflags 2.13.1",
  "block2",
+ "fs4",
  "glib",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-test-env",
  "objc2",
@@ -4301,6 +4328,7 @@ dependencies = [
  "pkg-config",
  "raw-window-handle",
  "serde_json",
+ "sha2",
  "static_assertions",
  "thiserror 2.0.20",
  "tracing",
@@ -4442,6 +4470,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tracing",
  "visibility",
+ "x11rb 0.13.2",
 ]
 
 [[package]]
@@ -4458,6 +4487,7 @@ dependencies = [
  "libc",
  "malachite",
  "memchr",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-value",
  "num_enum",
@@ -4503,6 +4533,7 @@ dependencies = [
  "md-5",
  "memchr",
  "memmap2",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-infra",
  "neomacs-test-env",
@@ -4561,6 +4592,7 @@ dependencies = [
  "colored",
  "expect-test",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-parity-reference",
@@ -4586,6 +4618,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "malachite",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-edit",
  "neovm-eval",
@@ -9125,7 +9158,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cfg_aliases 0.2.2",
@@ -9151,7 +9184,7 @@ dependencies = [
 [[package]]
 name = "winit-android"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "android-activity",
  "bitflags 2.13.1",
@@ -9166,7 +9199,7 @@ dependencies = [
 [[package]]
 name = "winit-appkit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9188,7 +9221,7 @@ dependencies = [
 [[package]]
 name = "winit-common"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "block2",
  "dpi",
@@ -9206,7 +9239,7 @@ dependencies = [
 [[package]]
 name = "winit-core"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9220,7 +9253,7 @@ dependencies = [
 [[package]]
 name = "winit-orbital"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "dpi",
@@ -9236,7 +9269,7 @@ dependencies = [
 [[package]]
 name = "winit-uikit"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9256,7 +9289,7 @@ dependencies = [
 [[package]]
 name = "winit-wayland"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "calloop",
@@ -9283,7 +9316,7 @@ dependencies = [
 [[package]]
 name = "winit-web"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "atomic-waker",
  "bitflags 2.13.1",
@@ -9305,7 +9338,7 @@ dependencies = [
 [[package]]
 name = "winit-win32"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9325,7 +9358,7 @@ dependencies = [
 [[package]]
 name = "winit-x11"
 version = "0.31.0-beta.5"
-source = "git+https://github.com/neomacs-deps/winit?rev=79d43f7cc2481d24cf0e14bfbc69bd815dc953db#79d43f7cc2481d24cf0e14bfbc69bd815dc953db"
+source = "git+https://github.com/neomacs-deps/winit?rev=d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356#d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -9513,6 +9546,7 @@ name = "xtask"
 version = "0.0.22"
 dependencies = [
  "flate2",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-gnu-ledgers",
  "proc-macro2",

@@ -128,7 +128,7 @@ impl DisplayHost for RecordingImageDisplayHost {
 
     fn resolve_image_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
@@ -144,7 +144,7 @@ impl DisplayHost for RecordingImageDisplayHost {
         self.requests
             .lock()
             .expect("image requests lock")
-            .push(request);
+            .push(request.clone());
         ImageSyncResolution::Ready(ReadyImage {
             load: test_image_load(9),
             metadata,
@@ -161,7 +161,7 @@ impl ImageCatalog for RecordingImageDisplayHost {
         self.requests
             .lock()
             .expect("image requests lock")
-            .push(request);
+            .push(request.clone());
         ImageLookup::Pending(PendingImage::new(
             test_image_load(9),
             ImageLayoutExtent::new(0, 0),
@@ -2906,7 +2906,7 @@ impl DisplayHost for SyncOutcomeImageDisplayHost {
 
     fn resolve_image_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> ImageSyncResolution {

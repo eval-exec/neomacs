@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Neomacs' recorded software-Vulkan contract, not a GNU comparison.
 //! FIX6, four vCPUs / SMT2: 9V74 capacity 2.800–2.861 ms had rich
 //! p95/max/gap up to 370.751/526.491/165.841 ms and cadence 19.488 ms;
@@ -5,6 +7,7 @@
 //! cadence 21.385 ms. Freeze separate bounded tiers rather than letting
 //! a slow scroll run enlarge its own response budget. Hardware/plain keep
 //! the original contract. The present-path latency remains a product issue.
+
 use super::{Workload, latency::ResponseBudget};
 use serde::Serialize;
 use std::{fs, path::Path, process::Command, time::Duration};

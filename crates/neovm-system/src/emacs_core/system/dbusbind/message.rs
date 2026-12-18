@@ -3,8 +3,8 @@
 use dbus::Message;
 use dbus::arg::IterAppend;
 
-use neovm_value::error::{Flow, LispCondition, expect_min_args, signal};
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::error::{Flow, LispCondition, expect_min_args, signal};
 use neovm_value::value::Value;
 
 use super::connection::{self, BusKey, dbus_error};
@@ -30,7 +30,10 @@ pub(super) fn message_internal(ctx: &mut Context, args: Vec<Value>) -> Result<Va
             if args.len() < 6 {
                 return Err(signal(
                     LispCondition::WrongNumberOfArguments,
-                    vec![Value::symbol("dbus-message-internal"), Value::fixnum(args.len() as i64)],
+                    vec![
+                        Value::symbol("dbus-message-internal"),
+                        Value::fixnum(args.len() as i64),
+                    ],
                 ));
             }
             let handler = if mtype == 1 {

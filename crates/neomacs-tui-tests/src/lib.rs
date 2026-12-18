@@ -1,5 +1,8 @@
 #![cfg(unix)]
-
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! TUI comparison test harness for Neomacs vs GNU Emacs.
 //!
 //! Spawns both editors in isolated pseudo-terminals, feeds identical

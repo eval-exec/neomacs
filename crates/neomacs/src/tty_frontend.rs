@@ -3,7 +3,10 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use neomacs_display_protocol::{SelectionOwner, SelectionValue};
+use neomacs_display_protocol::{
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOperation,
+    SelectionOwner, SelectionReply, SelectionRequest, SelectionValue,
+};
 use neomacs_display_runtime::thread_comm::{LifecycleCommand, RenderCommand, RenderCommandSender};
 use neovm_core::emacs_core::{DisplayHost, GuiFrameHostRequest, PopupMenuRequest};
 
@@ -88,6 +91,48 @@ impl DisplayHost for TtyPopupDisplayHost {
 
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
         Err("PRIMARY selection is unavailable in TTY mode".to_owned())
+    }
+
+    fn selection_get(
+        &mut self,
+        _selection: SelectionName,
+        _request: SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Err(SelectionError::Transport {
+            operation: SelectionOperation::Get,
+            detail: "system clipboard is unavailable in TTY mode".to_owned(),
+        })
+    }
+
+    fn selection_set(
+        &mut self,
+        _selection: SelectionName,
+        _offer: Option<std::sync::Arc<SelectionOfferData>>,
+    ) -> Result<(), SelectionError> {
+        Err(SelectionError::Transport {
+            operation: SelectionOperation::Set,
+            detail: "system clipboard is unavailable in TTY mode".to_owned(),
+        })
+    }
+
+    fn selection_exists(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Err(SelectionError::Transport {
+            operation: SelectionOperation::Exists,
+            detail: "system clipboard is unavailable in TTY mode".to_owned(),
+        })
+    }
+
+    fn selection_owner(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionOwner, SelectionError> {
+        Err(SelectionError::Transport {
+            operation: SelectionOperation::Owner,
+            detail: "PRIMARY selection is unavailable in TTY mode".to_owned(),
+        })
     }
 
     fn show_popup_menu(&mut self, menu: PopupMenuRequest) -> Result<(), String> {

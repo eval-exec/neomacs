@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #359 Wayland startup and live raster policy. GNU PGTK is UNATTESTED:
 //! the canonical Linux oracle recipe explicitly configures --without-pgtk.
 //! This row validates Neo's real desktop-settings/rendering path, not GNU parity.

@@ -1030,6 +1030,10 @@ pub(crate) struct ClassContext {
     /// syntax or category table, or a case table's non-ASCII translations),
     /// else 0.  The tick moves with every char-table write and allocation.
     tick: u64,
+    /// `syntax_cons_write_tick` when the classes read a syntax table, else 0,
+    /// so in-place `(setcar (aref (syntax-table) ?a) ...)` invalidates cached
+    /// DFA syntax classes immediately.
+    syntax_cons_tick: u64,
     target_multibyte: bool,
 }
 #[cfg(any(test, feature = "test-support"))]
@@ -1043,6 +1047,8 @@ pub struct ClassContext {
     /// syntax or category table, or a case table's non-ASCII translations),
     /// else 0.  The tick moves with every char-table write and allocation.
     pub(crate) tick: u64,
+    /// `syntax_cons_write_tick` when the classes read a syntax table, else 0.
+    pub(crate) syntax_cons_tick: u64,
     target_multibyte: bool,
 }
 
@@ -1070,6 +1076,11 @@ impl ClassContext {
             lookup,
             tick: if reads_char_table {
                 crate::emacs_core::chartable::char_table_write_tick()
+            } else {
+                0
+            },
+            syntax_cons_tick: if pattern.uses_syntax {
+                crate::emacs_core::chartable::syntax_cons_write_tick()
             } else {
                 0
             },

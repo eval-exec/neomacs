@@ -3,6 +3,7 @@ members = [
     "crates/neomacs",
     "crates/neomacs-terminfo",
     "crates/neomacs-allocator",
+    "crates/neomacs-atomic-publish",
     "crates/neomacs-diagnostics",
     "crates/neomacs-display-protocol",
     "crates/neomacs-display-runtime",
@@ -115,6 +116,7 @@ neomacs-video-model = { path = "crates/neomacs-video-model" }
 neomacs-webview = { path = "crates/neomacs-webview", default-features = false }
 neomacs-renderer-wgpu = { path = "crates/neomacs-renderer-wgpu", default-features = false }
 neomacs-diagnostics = { path = "crates/neomacs-diagnostics", default-features = false }
+neomacs-atomic-publish = { path = "crates/neomacs-atomic-publish" }
 neomacs-perf = { path = "crates/neomacs-perf", default-features = false }
 neomacs-test-env = { path = "crates/neomacs-test-env" }
 neomacs-test-oracle = { path = "crates/neomacs-test-oracle" }
@@ -206,7 +208,7 @@ tree-sitter-language = "0.1.7"
 fontconfig = "0.11.0"
 yeslogic-fontconfig-sys = "6.0.0"
 x11-dl = "2.21"
-x11rb = { version = "0.13.2", default-features = false, features = ["randr"] }
+x11rb = { version = "0.13.2", default-features = false, features = ["randr", "xkb"] }
 core-foundation = "0.10.1"
 core-text = "22.0.0"
 dwrote = { version = "0.11.5", default-features = false }
@@ -253,8 +255,9 @@ png = "0.18"
 # to be sure the two are the same types.
 zune-jpeg = "0.5"
 imagesize = "0.15"
-# Tests only: `image` 0.25's `jpeg` feature is decode-only, so the renderer's
-# JPEG tests encode their own fixtures — baseline and progressive, at sizes
+# Test and performance fixtures only: `image` 0.25's `jpeg` feature is
+# decode-only, so the renderer's JPEG tests and `neomacs-infra`'s generated
+# perf images encode their own fixtures — baseline and progressive, at sizes
 # either side of `BANDING_MIN_PIXELS`.
 jpeg-encoder = "0.7"
 allsorts = "0.17.0"
@@ -547,7 +550,9 @@ strip = "none"
 # Never vendor dependencies into this repository. Patched crates live in the
 # `neomacs-deps` organization (https://github.com/neomacs-deps). Reference an
 # exact Git revision and describe the fork branch and its patches beside it.
-# `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823).
+# `x11-popup-main` branch: one popup commit on top of the
+# `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823); the plan
+# is to fold it into `neomacs-0.31.0-beta.5`.
 # Wayland retains inner surface size hints and owns the only per-seat
 # `wl_data_device` and `zwp_primary_selection_device_v1`. One typed
 # `Selection` API covers both: `selection_supported`, `selection_ownership`,
@@ -560,13 +565,21 @@ strip = "none"
 # proxy lock, reporting a retired offer as `SelectionReceiveError::Retired`.
 # X11 wakes for events buffered by concurrent XCB calls,
 # preserves continuous XI2 units and device identity, routes connection loss
-# through the owned terminal policy, and preserves XDND source/timestamp,
-# error completion, and explicit flushes. Windows retains opt-in precision
-# touchpad panning and named Ctrl+Alt command chords. Native input events keep
-# their backend timestamps. AppKit wakes the run loop after queuing a closure
-# and queries borderless maximize state without changing the style mask.
-# Android preserves named keys, modifier changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "79d43f7cc2481d24cf0e14bfbc69bd815dc953db" }
+# through the owned terminal policy, preserves XDND source/timestamp, error
+# completion, and explicit flushes, and supports `WindowType::Popup` as
+# override-redirect windows placed by `WindowPositioner` in the workarea
+# under the anchor, with a pointer and keyboard grab while a menu is open.
+# A selection that latches a seat's echo behavior never drains the sibling
+# selection's undecided sources before their own echo is dispatched. Outgoing
+# sources keep per-source payloads, advertise exact MIME spellings through
+# `MimeType::new`, and report `Accepted`/`Rejected`/`Lost` settlement events via
+# `ActiveEventLoopExtWayland::take_selection_events`.
+# Windows retains opt-in precision touchpad panning and named Ctrl+Alt command
+# chords. Native input events keep their backend timestamps. AppKit wakes the
+# run loop after queuing a closure and queries borderless maximize state
+# without changing the style mask. Android preserves named keys, modifier
+# changes, and IME context transitions.
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "d9e4fb0eb82cbeaf254cf785acf3b7ca2d631356" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

@@ -2154,23 +2154,35 @@ pub(crate) fn gui_frame_edges_value(
         frame,
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    {
+        let frame = eval
+            .frame_manager()
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        if frame.initial || frame.effective_window_system().is_none() {
+            return Ok(Value::NIL);
+        }
+    }
+
+    let native_origin = super::display::gui_frame_native_root_position(eval, fid)?;
+    let outer_origin = super::display::gui_frame_outer_root_position(eval, fid)?;
+    let (left, top) = match native_origin {
+        Some(origin) => origin,
+        None => eval
+            .frame_manager()
+            .frame_origin_in_root(fid)
+            .ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Frame origin unavailable for frame edges")],
+                )
+            })?,
+    };
+    let (outer_left_pos, outer_top_pos) = outer_origin.unwrap_or((left, top));
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    if frame.initial || frame.effective_window_system().is_none() {
-        return Ok(Value::NIL);
-    }
-
-    let (left, top) = eval
-        .frame_manager()
-        .frame_origin_in_root(fid)
-        .ok_or_else(|| {
-            signal(
-                "error",
-                vec![Value::string("Frame origin unavailable for frame edges")],
-            )
-        })?;
     // `frame_origin_in_root` stays surface-content-relative for rendering
     // (`render_frame_tree`), where the compositor applies `content_insets`.
     // Display-relative `frame-edges` for a child frame must also shift by any
@@ -2196,8 +2208,20 @@ pub(crate) fn gui_frame_edges_value(
     }
 
     let insets = frame.native_frame_insets;
-    let outer_left = (left.round() as i64).saturating_add(ancestor_left_inset);
-    let outer_top = (top.round() as i64).saturating_add(ancestor_top_inset);
+    let native_x = (left.round() as i64).saturating_add(ancestor_left_inset);
+    let native_y = (top.round() as i64).saturating_add(ancestor_top_inset);
+    let outer_left_pos = outer_left_pos.round() as i64;
+    let outer_top_pos = outer_top_pos.round() as i64;
+    let outer_left = if outer_origin.is_some() {
+        outer_left_pos.saturating_add(ancestor_left_inset)
+    } else {
+        native_x
+    };
+    let outer_top = if outer_origin.is_some() {
+        outer_top_pos.saturating_add(ancestor_top_inset)
+    } else {
+        native_y
+    };
     let outer_right = outer_left
         .saturating_add(i64::from(insets.left))
         .saturating_add(i64::from(frame.width))
@@ -2210,7 +2234,7 @@ pub(crate) fn gui_frame_edges_value(
     // That reserved height is `external_bar_height`, not the stored pixels.
     let external_bar_height = i64::from(frame.external_bar_height());
     let border = frame.internal_border_width().max(0);
-    let native_left = outer_left.saturating_add(i64::from(insets.left));
+    let native_left = native_x.saturating_add(i64::from(insets.left));
     // GNU `src/nsfns.m:3568-3589` (`frame_geometry` on macOS NS):
     // `native_top` excludes only `border + title_height` (keeping the external
     // `NSToolbar` inside `native-edges`), while `inner_top` additionally skips
@@ -2220,11 +2244,23 @@ pub(crate) fn gui_frame_edges_value(
     } else {
         0
     };
-    let native_top = outer_top
+    let native_top = native_y
         .saturating_add(i64::from(insets.top).saturating_sub(native_tool_bar_h))
         .saturating_add(external_bar_height);
-    let native_right = outer_right.saturating_sub(i64::from(insets.right));
-    let native_bottom = outer_bottom.saturating_sub(i64::from(insets.bottom));
+    // Both native endpoints use the native (client-window) origin; a
+    // reparenting WM can place the client at an offset inside its container,
+    // so mixing the container's right/bottom with the client's left/top
+    // would inflate the reported native width/height.  The stored size
+    // includes the menu/tool bar band Neomacs paints inside its own window,
+    // so the native height reports the client's native-frame height.
+    let native_right = native_left.saturating_add(i64::from(frame.width));
+    // `native_top` subtracts a native macOS toolbar height; restore it for the
+    // bottom edge so `native-edges` spans the full native frame (GNU
+    // `src/nsfns.m:3568-3589`).  Frames without a native toolbar are unchanged.
+    let native_bottom = native_top
+        .saturating_add(i64::from(frame.height))
+        .saturating_sub(external_bar_height)
+        .saturating_add(native_tool_bar_h);
 
     if requested.is_some_and(|value| value.is_symbol_named("outer-edges", symbol_mode)) {
         return Ok(Value::list(vec![
@@ -2298,11 +2334,9 @@ fn native_edge_origin(edges: Value) -> Option<(i64, i64)> {
 fn frame_native_origin(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: Option<&Value>,
-) -> (i64, i64) {
-    match gui_frame_edges_value(eval, frame, None) {
-        Ok(edges) => native_edge_origin(edges).unwrap_or((0, 0)),
-        Err(_) => (0, 0),
-    }
+) -> Result<(i64, i64), Flow> {
+    let edges = gui_frame_edges_value(eval, frame, None)?;
+    Ok(native_edge_origin(edges).unwrap_or((0, 0)))
 }
 
 fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Value {
@@ -2337,7 +2371,7 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position(
         },
         None => None,
     };
-    let (origin_x, origin_y) = frame_native_origin(eval, frame.as_ref());
+    let (origin_x, origin_y) = frame_native_origin(eval, frame.as_ref())?;
     Ok(absolute_from_frame_local(
         origin_x, origin_y, state.x, state.y,
     ))
@@ -2360,7 +2394,7 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
     let y = expect_fixnum(&args[1])?;
     let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
     let frame = Value::make_frame(frame_id.0);
-    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame));
+    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame))?;
     eval.command_loop_mut().keyboard.set_mouse_pixel_position(
         Some(frame_id),
         x.saturating_sub(origin_x),
@@ -2379,6 +2413,20 @@ pub(crate) fn install_neomacs_mouse_absolute_pixel_position() {
         builtin_neomacs_mouse_absolute_pixel_position,
         builtin_neomacs_set_mouse_absolute_pixel_position,
     );
+}
+
+/// Display-owned native root origin for the eval `frame-geometry` builder.
+fn frame_geometry_native_origin(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<Option<(i64, i64)>, Flow> {
+    // GNU's frame-geometry `outer-position` is the WM container origin.
+    super::display::gui_frame_geometry_outer_position(ctx, fid)
+}
+
+/// Publish the native frame-origin query alongside the absolute-pointer pair.
+pub(crate) fn install_neomacs_frame_geometry_origin() {
+    neovm_eval::emacs_core::builtins::install_frame_geometry_origin(frame_geometry_native_origin);
 }
 
 /// `(tty-frame-geometry &optional FRAME)` -> terminal frame geometry alist.
@@ -4258,6 +4306,11 @@ pub fn builtin_set_window_fringes(
         adjust_frame_glyph_matrices(eval, fid);
         eval.gnu_mark_windows_all();
         eval.gnu_mark_window_redisplay(wid);
+        // GNU `set_window_fringes` (`src/window.c:8566-8569`) sets
+        // `windows_or_buffers_changed = 35`, crossing `update_menu_bar`.
+        eval.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
+        );
     }
     Ok(Value::bool_val(changed))
 }
@@ -6193,6 +6246,7 @@ pub fn builtin_set_window_buffer(
             })
             .transpose()?
     };
+    let mut fringes_changed = false;
     if let Some((bookkept, defaults)) = pending_chrome {
         // GNU `set_window_buffer` marks the window for redisplay and a mode
         // line update BEFORE the fallible chrome setters (`window.c:4385-4386`),
@@ -6200,7 +6254,7 @@ pub fn builtin_set_window_buffer(
         eval.gnu_mark_window_redisplay(wid);
         eval.mark_chrome_dirty_window(wid);
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
-        frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
+        fringes_changed = frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.
@@ -6209,6 +6263,18 @@ pub fn builtin_set_window_buffer(
         }
     }
     display_effect.apply(eval);
+    if fringes_changed {
+        // GNU `set_window_buffer` -> `set_window_fringes` (`src/window.c:4402,
+        // 8566-8569`) sets `windows_or_buffers_changed = 35` on GUI frames when
+        // `!keep_margins_p` and `set_window_fringes` reports a change (including
+        // default `nil` = -1 vs non-zero frame fringe), crossing `update_menu_bar`
+        // on the next redisplay after `switch-to-buffer`. The crossing is the
+        // menu-bar recompute signal; it does not also mark every window for
+        // redisplay, which GNU's `set_window_fringes` does for its own sake.
+        eval.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
+        );
+    }
     super::xdisp::run_window_scroll_functions_for_window(eval, window_value(wid))?;
     // GNU sets this after the eager scroll callbacks (window.c:4427).
     if matches!(
@@ -6826,6 +6892,8 @@ pub(crate) fn resize_live_gui_frame(
                 visibility,
                 decorated,
                 fullscreen: None,
+                // A resize never recreates the native window.
+                override_redirect: false,
             },
             None,
         )
@@ -6927,6 +6995,8 @@ pub(crate) fn request_live_gui_frame_resize(
                 visibility,
                 decorated,
                 fullscreen: None,
+                // A resize never recreates the native window.
+                override_redirect: false,
             },
             None,
         )
@@ -8939,7 +9009,12 @@ pub fn builtin_x_create_frame(
             args[0] = Value::cons(Value::cons(symbol, value), args[0]);
         }
     }
-    for name in ["alpha", "alpha-background"] {
+    for name in [
+        "alpha",
+        "alpha-background",
+        "ns-appearance",
+        "ns-transparent-titlebar",
+    ] {
         let key = intern(name);
         if !explicit.all.contains_key(&key)
             && let Some(value) = defaults.all.get(&key)
@@ -8994,6 +9069,12 @@ pub fn builtin_x_create_frame(
             .frame_manager()
             .selected_frame()
             .is_some_and(|frame| frame.effective_window_system().is_none());
+    // GNU's `x-no-window-manager`: create the window override-redirect so a
+    // window manager (EXWM) never adopts Neomacs's own frames as clients.
+    // Resolved before the borrow split because the flag is Lisp state.
+    let override_redirect = eval
+        .visible_variable_value_or_nil("x-no-window-manager")
+        .is_truthy();
     let claim = if parent_id.is_none() {
         eval.routed_host_hop(&parameters, |eval| {
             eval.prepare_or_claim_initial_gui_frame_where_hosted(true, need_defaults_if_not_claimed)
@@ -9015,6 +9096,9 @@ pub fn builtin_x_create_frame(
             primary_size,
         } => (None, defaults, primary_size),
     };
+    let has_explicit_icon_type = Value::symbol("icon-type")
+        .as_bare_symbol_id()
+        .is_some_and(|key| parsed.all.contains_key(&key));
     let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let prepared = PreparedGuiFrameCreation {
         parameters,
@@ -9022,6 +9106,7 @@ pub fn builtin_x_create_frame(
         opening_claim,
         initial_defaults,
         primary_size,
+        override_redirect,
     };
     let result = if eval.host_route_tier().is_routed() {
         x_create_frame_routed(eval, prepared)
@@ -9039,6 +9124,7 @@ pub fn builtin_x_create_frame(
                 },
                 prepared.parameters,
                 prepared.parsed,
+                prepared.override_redirect,
             )
         });
         if result.is_err()
@@ -9053,6 +9139,9 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
+        if has_explicit_icon_type {
+            super::frame::apply_initial_icon_type(eval, frame_id)?;
+        }
         if needs_graphical_face_defaults
             && eval.frame_manager().get(frame_id).is_some_and(|frame| {
                 frame.parent_frame.is_nil()
@@ -9092,6 +9181,10 @@ pub fn builtin_x_create_frame(
             (
                 "focus redirects",
                 super::frame::sync_gui_frame_focus_redirects(eval),
+            ),
+            (
+                "ns chrome",
+                super::frame::sync_gui_frame_ns_chrome(eval, FrameId(id)),
             ),
         ] {
             if let Err(err) = sync {
@@ -9148,6 +9241,7 @@ struct PreparedGuiFrameCreation {
     opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
     initial_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
     primary_size: Option<neovm_eval::emacs_core::eval::GuiFrameHostSize>,
+    override_redirect: bool,
 }
 
 /// A hosted Green worker's or parallel owner's `x-create-frame` (S3b.3 class
@@ -9167,6 +9261,7 @@ fn x_create_frame_routed(
         opening_claim,
         initial_defaults,
         primary_size,
+        override_redirect,
     } = prepared;
     let explicit_font_value = parsed.all.get(&intern("font")).copied();
     let explicit_font_result = eval.routed_host_hop(&parameters, |eval| {
@@ -9226,6 +9321,7 @@ fn x_create_frame_routed(
             },
             parameters,
             parsed,
+            override_redirect,
         );
         neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
         frame
@@ -9280,6 +9376,7 @@ pub(crate) fn x_create_frame_impl(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     mut display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     args: Vec<Value>,
+    override_redirect: bool,
 ) -> EvalResult {
     expect_args("x-create-frame", &args, 1)?;
     let parameters = args[0];
@@ -9324,6 +9421,7 @@ pub(crate) fn x_create_frame_impl(
         },
         parameters,
         parsed,
+        override_redirect,
     );
     if result.is_err()
         && let Some(token) = opening_claim
@@ -9511,6 +9609,7 @@ fn x_create_frame_impl_prepared(
     mut host: CreationHost<'_>,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
+    override_redirect: bool,
 ) -> EvalResult {
     tracing::debug!(
         "x_create_frame_impl: display_host_available={} params={:?}",
@@ -9551,6 +9650,14 @@ fn x_create_frame_impl_prepared(
                 .map(|frame| frame.display_identity().clone())
         })
         .unwrap_or_default();
+    let frame_window_system_symbol = match &inherited_display_identity {
+        crate::window::FrameDisplayIdentity::Graphical(identity) => {
+            crate::emacs_core::display::window_system_symbol_for_backend(identity.backend())
+        }
+        crate::window::FrameDisplayIdentity::None => {
+            crate::emacs_core::display::gui_window_system_symbol()
+        }
+    };
     let metrics = creation_metrics(frames, parent_id, initial_defaults.as_ref());
     let host_size = initial_defaults
         .as_ref()
@@ -9666,9 +9773,7 @@ fn x_create_frame_impl_prepared(
         frame.char_height = metrics.char_height;
         frame.font_pixel_size = metrics.font_pixel_size;
         frame.device_scale_factor = metrics.device_scale_factor;
-        frame.set_window_system(Some(Value::symbol(
-            crate::emacs_core::display::gui_window_system_symbol(),
-        )));
+        frame.set_window_system(Some(Value::symbol(frame_window_system_symbol)));
         frame.set_display_identity(inherited_display_identity);
         // NO `display-type' and NO `background-mode' here either.  GNU's
         // `x-create-frame' (src/xfns.c:4916) does not set them; its Lisp
@@ -9895,6 +10000,7 @@ fn x_create_frame_impl_prepared(
             visibility,
             decorated,
             fullscreen: parsed.fullscreen,
+            override_redirect,
         })?;
     }
     if is_child_frame {
@@ -10124,6 +10230,9 @@ pub(crate) fn delete_frame_owned(
             select_selected_window_buffer(eval, replacement);
         }
     }
+    // Once the frame is deleted the AppKit side may never report a discard
+    // for its menu items, so the dispatch table displayed for it goes here.
+    eval.drop_native_menu_bar_displayed_dispatch_for_frame(fid);
     // FRAME_VALUE is used by the hooks after these hops, and once the
     // frame is deleted nothing else may hold it: the frame-handle registry
     // is weak (S3b.1 hop-roots).
@@ -10617,3 +10726,7 @@ mod terminal_frame_deletion_tests;
 #[cfg(test)]
 #[path = "tests/neomacs_frame_geometry_test.rs"]
 mod neomacs_frame_geometry_tests;
+
+#[cfg(test)]
+#[path = "tests/icon_type_host_test.rs"]
+mod icon_type_host_tests;

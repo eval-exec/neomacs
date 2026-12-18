@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Sustained device delivery, with no command-completion waits between inputs.
+
 use super::*;
 use std::time::Instant;
 #[path = "budget.rs"]

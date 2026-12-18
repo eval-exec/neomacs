@@ -118,6 +118,7 @@ fn directwrite_find_font_prefers_exact_weight_over_lighter_relaxed_candidate() {
             scope: FontCandidateScope::Family(family.clone()),
             required: RequiredFontCoverage::Any,
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: 400,
             requested_slant: FontSlant::Normal,
@@ -165,6 +166,7 @@ fn regular_face(backend: &DirectWriteBackend, family: &str) -> Option<PlatformFo
         scope: FontCandidateScope::Family(name),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -324,12 +326,24 @@ fn a_face_with_external_leading_keeps_gdi_cell_height() {
 }
 
 fn assert_family_is_gdi_logfont(matched: &PlatformFontMatch) {
-    let font = super::find_font(matched.family(), &matched.identity).unwrap_or_else(|| {
-        panic!(
-            "DirectWrite face for GDI family {}",
-            matched.metadata.family
-        )
-    });
+    let font = super::find_font(matched.family(), &matched.identity)
+        .or_else(|| {
+            FontCollection::system()
+                .font_family_by_name(matched.family())
+                .ok()
+                .flatten()
+                .and_then(|family| {
+                    (0..family.get_font_count())
+                        .filter_map(|index| family.font(index).ok())
+                        .find(|font| super::gdi_face_name_is(font, matched.family()))
+                })
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "DirectWrite face for GDI family {}",
+                matched.metadata.family
+            )
+        });
     let gdi_name = super::cell_metrics::gdi_family_name(&font)
         .unwrap_or_else(|| panic!("ConvertFontToLOGFONT for {}", matched.metadata.family));
     assert_eq!(
@@ -415,6 +429,143 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
     );
 }
 
+/// `font-info` index 7 is `tmMaxCharWidth` and cell metrics must come from the
+/// same GDI-selected file that produces glyph advances and outlines.
+///
+/// Covers stock Windows 11 `Cascadia Mono`, `SimSun`, `Microsoft YaHei`,
+/// `Courier New`, and user-installed `#433` faces when present. Never silently
+/// skips an installed face whose GDI TEXTMETRIC was refused.
+#[test]
+fn realized_and_opened_max_width_is_tm_max_char_width() {
+    use crate::font::metrics::FontMetricsService;
+    use crate::font::resolver::FontEntityQuery;
+    use neovm_core::emacs_core::eval::FontSpecSelection;
+
+    let backend = DirectWriteBackend::default();
+    let mut svc = FontMetricsService::new();
+    let mut saw_cascadia = false;
+    let mut saw_simsun = false;
+    for family in [
+        "Cascadia Mono",
+        "SimSun",
+        "Microsoft YaHei",
+        "Courier New",
+        "LXGW WenKai Mono GB",
+        "Maple Mono NF CN",
+    ] {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        let tm = read_gdi_text_metric(&matched, 13.0).unwrap_or_else(|| {
+            panic!("{family} is installed but GDI TEXTMETRIC was refused");
+        });
+        let expected_cell = tm.cell(13);
+        let name = FontFamilyName::new(family).expect("family");
+        let query = FontEntityQuery::new(Some(name))
+            .with_selection(FontSpecSelection::OpenBySpec)
+            .with_weight(400)
+            .with_slant(FontSlant::Normal)
+            .with_width(FontWidth::Normal);
+        let opened = svc
+            .open_font_entity(&query, 13)
+            .unwrap_or_else(|| panic!("{family} font-info open"));
+        assert_eq!(opened.metrics, expected_cell, "{family} opened cell");
+        assert_eq!(
+            opened.entity.matched.identity.file_path, matched.identity.file_path,
+            "{family} opened identity must stay on the GDI-authoritative file"
+        );
+        let selected = svc
+            .select_font_for_char('A', family, 400, false, 13.0)
+            .unwrap_or_else(|| panic!("{family} realized face"));
+        assert_eq!(selected.metrics, expected_cell, "{family} realized cell");
+        assert_eq!(
+            selected.resolved.identity.file_path, matched.identity.file_path,
+            "{family} realized identity must stay on the GDI-authoritative file"
+        );
+        assert!(
+            backend.opened_font_has_char(&matched, 'A'),
+            "{family} GDI-authoritative face must cover 'A'"
+        );
+        let glyph_metrics = svc
+            .font_glyph_metrics_in_identity(&matched.identity, 13.0, &[u32::from('A')])
+            .unwrap_or_else(|err| panic!("{family} glyph metrics failed: {err}"));
+        assert!(
+            glyph_metrics
+                .first()
+                .and_then(|entry| entry.as_ref())
+                .is_some(),
+            "{family} GDI-authoritative face must measure 'A'"
+        );
+        if family == "Cascadia Mono" {
+            saw_cascadia = true;
+        }
+        if family == "SimSun" {
+            saw_simsun = true;
+        }
+        if tm.max_char_width > tm.ave_char_width {
+            assert_ne!(
+                selected.metrics.max_width, selected.metrics.average_width,
+                "{family} max-width collapsed onto the average"
+            );
+        }
+    }
+    assert!(
+        saw_cascadia,
+        "Cascadia Mono must be measured; skipping it would hide dual-file GDI refusal"
+    );
+    assert!(
+        saw_simsun,
+        "SimSun must be measured; skipping it would hide a refused TEXTMETRIC"
+    );
+}
+
+#[test]
+fn localized_gdi_aliases_preserve_win32_subfamily_boundary() {
+    let collection = FontCollection::system();
+    let yahei = collection
+        .font_family_by_name("Microsoft YaHei")
+        .ok()
+        .flatten()
+        .expect("Microsoft YaHei is installed on Windows");
+    let mut saw_regular = false;
+    let mut saw_light = false;
+    for index in 0..yahei.get_font_count() {
+        let Ok(font) = yahei.font(index) else {
+            continue;
+        };
+        let Some(gdi_name) = super::cell_metrics::gdi_family_name(&font) else {
+            continue;
+        };
+        let aliases = super::localized_gdi_aliases_for_font(&font);
+        assert!(
+            aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(&gdi_name)),
+            "Win32 aliases for {gdi_name} must include the GDI face name: {aliases:?}"
+        );
+        if gdi_name.eq_ignore_ascii_case("Microsoft YaHei") {
+            saw_regular = true;
+            assert!(
+                aliases.iter().any(|alias| alias == "微软雅黑"),
+                "Microsoft YaHei aliases must include localized zh-CN name: {aliases:?}"
+            );
+        } else if gdi_name.eq_ignore_ascii_case("Microsoft YaHei Light") {
+            saw_light = true;
+            assert!(
+                !aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case("Microsoft YaHei")),
+                "Microsoft YaHei Light aliases must not admit base Microsoft YaHei: {aliases:?}"
+            );
+        }
+    }
+    assert!(saw_regular, "Microsoft YaHei regular face must be present");
+    assert!(
+        saw_light,
+        "Microsoft YaHei Light face must be present to verify subfamily boundary"
+    );
+}
+
 #[test]
 fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
     let backend = DirectWriteBackend::default();
@@ -424,6 +575,7 @@ fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
             scope: FontCandidateScope::Family(name),
             required: RequiredFontCoverage::Any,
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: 400,
             requested_slant: FontSlant::Normal,
@@ -481,4 +633,59 @@ fn courier_new_family_is_the_gdi_logfont_face_name() {
     let backend = DirectWriteBackend::default();
     let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
     assert_family_is_gdi_logfont(&matched);
+}
+
+#[test]
+fn native_fallback_enforces_charset_ranges_and_any_of_chars() {
+    let backend = DirectWriteBackend::default();
+    let base_family = FontFamilyName::new("Consolas").expect("family name");
+    let base_query =
+        |charset_ranges: Vec<(u32, u32)>, any_of_chars: Option<Vec<u32>>| FontCandidateQuery {
+            scope: FontCandidateScope::NativeFallback {
+                base_family: base_family.clone(),
+            },
+            required: RequiredFontCoverage::Character('A'),
+            charset_ranges,
+            any_of_chars,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        };
+
+    let unconstrained = backend.list_candidates(&base_query(Vec::new(), None));
+    assert!(
+        !unconstrained.is_empty(),
+        "DirectWrite native fallback for 'A' must find a system font"
+    );
+
+    // An unmapped noncharacter codepoint (U+10FFFD) must reject the fallback
+    // candidate when required by `charset_ranges` or `any_of_chars`.
+    let impossible_range = backend.list_candidates(&base_query(vec![(0x10_FFFD, 0x10_FFFD)], None));
+    assert!(
+        impossible_range.is_empty(),
+        "NativeFallback must reject candidates failing charset_ranges"
+    );
+
+    let impossible_any = backend.list_candidates(&base_query(Vec::new(), Some(vec![0x10_FFFD])));
+    assert!(
+        impossible_any.is_empty(),
+        "NativeFallback must reject candidates failing any_of_chars"
+    );
+
+    let empty_any = backend.list_candidates(&base_query(Vec::new(), Some(Vec::new())));
+    assert!(
+        empty_any.is_empty(),
+        "NativeFallback must reject empty any_of_chars"
+    );
+
+    let matching_any = backend.list_candidates(&base_query(
+        Vec::new(),
+        Some(vec![0x10_FFFD, u32::from('A')]),
+    ));
+    assert!(
+        !matching_any.is_empty(),
+        "NativeFallback must accept a candidate covering at least one any_of_chars codepoint"
+    );
 }

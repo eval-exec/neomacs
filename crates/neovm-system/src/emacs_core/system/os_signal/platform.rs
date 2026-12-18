@@ -1,10 +1,11 @@
 //! Platform capabilities used by the OS-signal facade.
 //!
 //! `cfg(unix)` is an ABI family, not a signal capability.  In particular,
-//! Android reserves SIGUSR1/SIGUSR2 for `android_select`, Apple has no
-//! `pipe2`, and errno has several target-specific symbol names.  Keep those
-//! decisions here so the signal state machine consumes one projection instead
-//! of rediscovering platform predicates at every call site.
+//! Android reserves SIGUSR1/SIGUSR2 for `android_select`, macOS < 27 lacks
+//! `pipe2` (handled by `cloexec_pipe`), and errno has several target-specific
+//! symbol names.  Keep those decisions here so the signal state machine
+//! consumes one projection instead of rediscovering platform predicates at
+//! every call site.
 
 use super::HandledSignal;
 
@@ -58,22 +59,13 @@ impl WakePipe {
     }
 }
 
-/// GNU `child_signal_init`'s nonblocking, close-on-exec pipe, expressed with
-/// portable POSIX `pipe` + `fcntl` operations.  Rustix owns the Apple/BSD/Linux
-/// ABI differences and closes both ends if any step fails.
+/// GNU `child_signal_init`'s nonblocking, close-on-exec pipe, routed through
+/// the unified `cloexec_pipe` seam (atomic `pipe2(O_CLOEXEC | O_NONBLOCK)` on
+/// Linux/BSDs and macOS 27+, synchronized `pipe` + `fcntl` fallback on older
+/// macOS).
 #[cfg(unix)]
 pub(super) fn create_wake_pipe() -> Option<WakePipe> {
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
-
-    let (read, write) = rustix::pipe::pipe().ok()?;
-    for fd in [&read, &write] {
-        let descriptor_flags = fcntl_getfd(fd).ok()?;
-        fcntl_setfd(fd, descriptor_flags | FdFlags::CLOEXEC).ok()?;
-
-        let status_flags = fcntl_getfl(fd).ok()?;
-        fcntl_setfl(fd, status_flags | OFlags::NONBLOCK).ok()?;
-    }
+    let (read, write) = crate::emacs_core::cloexec_pipe::nonblocking_cloexec_pipe().ok()?;
     Some(WakePipe { read, write })
 }
 

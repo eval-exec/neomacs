@@ -5,6 +5,11 @@
 //! type-checks. That copy is written to a per-run directory under the
 //! process temp dir.
 
+#![cfg_attr(
+    feature = "contract-fixtures",
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn p2ht_compile_contracts() {

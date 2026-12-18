@@ -114,5 +114,9 @@ fn main() {
     }
 
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "build-script output in main: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+    )]
     fs::write(out_dir.join("x11_colors.rs"), code).expect("failed to write x11_colors.rs");
 }

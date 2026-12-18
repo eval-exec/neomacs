@@ -5043,6 +5043,10 @@ fn a8_throughput_rows<H: HostParts>(host: &mut H) {
             tp_row_print(&row, generational, &mut Some(&mut tsv));
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: throughput TSV written into the directory this test helper was given; not a published artifact."
+    )]
     if let Some(dir) = tsv_dir {
         let path = format!(
             "{dir}/throughput-{}.tsv",

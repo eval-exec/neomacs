@@ -43,3 +43,50 @@ fn heading_dismissal_retains_release_ownership() {
         Some((heading.parent, winit::event::MouseButton::Left))
     );
 }
+
+#[test]
+fn popup_pointer_gesture_matches_gnu_release_contract() {
+    use winit::event::MouseButton;
+
+    // Quick click of opening button without movement -> ignored, stays open
+    // even if pointer is inside a selectable item row (margin dy = -(tab+header)).
+    let mut g = PopupPointerGesture::on_open(Some(MouseButton::Right));
+    assert_eq!(
+        g.on_release(MouseButton::Right, true),
+        PopupReleaseDecision::IgnoreKeepOpen
+    );
+    assert_eq!(g, PopupPointerGesture::Idle);
+
+    // Small movement while opening button is held -> release inside activates.
+    let mut g = PopupPointerGesture::on_open(Some(MouseButton::Right));
+    g.on_motion();
+    assert_eq!(
+        g.on_release(MouseButton::Right, true),
+        PopupReleaseDecision::ActivateHovered
+    );
+
+    // Opening button dragged outside -> release outside dismisses.
+    let mut g = PopupPointerGesture::on_open(Some(MouseButton::Right));
+    g.on_motion();
+    assert_eq!(
+        g.on_release(MouseButton::Right, false),
+        PopupReleaseDecision::Dismiss
+    );
+
+    // Menu open (Idle): press outside, drag inside, release -> activates (M7).
+    let mut g = PopupPointerGesture::on_open(None);
+    g.on_press();
+    g.on_motion();
+    assert_eq!(
+        g.on_release(MouseButton::Left, true),
+        PopupReleaseDecision::ActivateHovered
+    );
+
+    // Menu open (Idle): click outside -> release outside dismisses (V6/V7/V8).
+    let mut g = PopupPointerGesture::on_open(None);
+    g.on_press();
+    assert_eq!(
+        g.on_release(MouseButton::Left, false),
+        PopupReleaseDecision::Dismiss
+    );
+}

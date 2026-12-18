@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Pinned Tree-sitter grammars: hash-verified cache with local auto-prefetch.
 //!
 //! A grammar fixture is pinned by repository, full revision, and the SHA-256
@@ -284,7 +288,7 @@ fn attempt_pin_prefetch(
             marker_tmp.display()
         )
     })?;
-    fs::rename(&marker_tmp, &paths.ready_marker).map_err(|error| {
+    neomacs_atomic_publish::publish_staged_path(&marker_tmp, &paths.ready_marker).map_err(|error| {
         format!(
             "failed to publish Tree-sitter grammar cache marker {}: {error}",
             paths.ready_marker.display()

@@ -1165,6 +1165,7 @@ fn rasterize_frame_tree_hides_a_child_cursor_clipped_off_the_left_edge() {
             col: 0,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(6, 3);
@@ -1368,6 +1369,7 @@ fn rasterize_tracks_phys_cursor_position() {
             col: 1,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);
@@ -1421,6 +1423,7 @@ fn rasterize_prefers_phys_cursor_over_matrix_cursor_columns() {
             col: 4,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);
@@ -1562,6 +1565,7 @@ fn rasterize_keeps_phys_filled_box_cursor_out_of_cell_attrs() {
             col: 1,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);
@@ -1644,6 +1648,7 @@ fn rasterize_uses_hardware_bar_shape_for_phys_bar_cursor() {
             col: 0,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);
@@ -1749,6 +1754,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_only() {
             col: 3,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);
@@ -1837,6 +1843,7 @@ fn rasterize_terminal_cursor_comes_from_selected_window_regardless_of_order() {
             col: 2,
         },
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut rif = TtyRif::new(10, 5);

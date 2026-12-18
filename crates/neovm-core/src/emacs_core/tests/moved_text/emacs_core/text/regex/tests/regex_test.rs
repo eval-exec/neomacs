@@ -150,8 +150,8 @@ fn posix_word_class_extends_via_buffer_syntax_table_override() {
     assert!(matched, "[[:word:]]+ should match `foo_bar`");
     let md = md.unwrap();
     assert_eq!(
-        match_group(md.group(0)),
-        Some(MatchGroup::new(1, 8)),
+        md.buffer_group(0),
+        Some(lisp_range(1, 8)),
         "match should cover the whole `foo_bar`"
     );
 
@@ -163,8 +163,8 @@ fn posix_word_class_extends_via_buffer_syntax_table_override() {
     let matched = looking_at(&buf2, &lisp_pat("[[:word:]]+"), false, &mut md).expect("compile ok");
     assert!(matched);
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(1, 4)),
+        md.unwrap().buffer_group(0),
+        Some(lisp_range(1, 4)),
         "without override, match stops at `_`"
     );
 }
@@ -214,7 +214,13 @@ fn string_match_multibyte_charset_range_matches_interior_character() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(0));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 1)));
+    assert_eq!(
+        md.group_zero_based_char_range(0),
+        Some(CharRange::new(
+            neovm_edit::buffer::CharPos0::new(0),
+            neovm_edit::buffer::CharPos0::new(1),
+        ))
+    );
 }
 
 #[test]
@@ -233,8 +239,8 @@ fn re_search_forward_backreference_word_boundary() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(7));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 8)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 4)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(1, 8)));
+    assert_eq!(md.buffer_group(1), Some(lisp_range(1, 4)));
 }
 
 #[test]
@@ -341,7 +347,7 @@ fn search_forward_basic() {
     assert_eq!(result.unwrap(), Some(11)); // end of "world"
     assert_eq!(buf.point_char_pos().get(), 0);
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(7, 12)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(7, 12)));
 }
 
 #[test]
@@ -400,11 +406,8 @@ fn search_forward_case_fold_true_ascii_literal_in_non_ascii_buffer() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some("α GENERATED-AUTOLOAD-FILE".len()));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(
-            "α ".len(),
-            "α GENERATED-AUTOLOAD-FILE".len(),
-        ))
+        md.unwrap().buffer_group(0),
+        Some(lisp_range("α ".len(), "α GENERATED-AUTOLOAD-FILE".len(),))
     );
 }
 
@@ -428,7 +431,7 @@ fn re_search_forward_trivial_regexp_follows_literal_case_fold_path() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(2));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 3)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(1, 3)));
 }
 
 #[test]
@@ -512,7 +515,7 @@ fn re_search_forward_basic() {
     assert_eq!(result.unwrap(), Some(7)); // end of "123"
     assert_eq!(buf.point_char_pos().get(), 0);
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(5, 8)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(5, 8)));
 }
 
 #[test]
@@ -532,8 +535,8 @@ fn re_search_forward_with_groups() {
     assert!(result.is_ok());
     let md = md.unwrap();
     assert_eq!(md.group_count(), GNU_SEARCH_REGS_BASE_CAPACITY);
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 5))); // "name"
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(7, 11))); // "John"
+    assert_eq!(md.buffer_group(1), Some(lisp_range(1, 5))); // "name"
+    assert_eq!(md.buffer_group(2), Some(lisp_range(7, 11))); // "John"
 }
 
 #[test]
@@ -557,7 +560,7 @@ fn re_search_forward_multiline_anchor_respects_real_line_start() {
     assert_eq!(
         buf.buffer_substring_range(buffer_match_group_byte_range(
             &buf,
-            first_md.group(1).unwrap(),
+            first_md.buffer_group(1).unwrap(),
         )),
         "alpha"
     );
@@ -576,14 +579,14 @@ fn re_search_forward_multiline_anchor_respects_real_line_start() {
     assert_eq!(
         buf.buffer_substring_range(buffer_match_group_byte_range(
             &buf,
-            second_md.group(1).unwrap(),
+            second_md.buffer_group(1).unwrap(),
         )),
         "beta"
     );
     assert_eq!(
         buf.buffer_substring_range(buffer_match_group_byte_range(
             &buf,
-            second_md.group(2).unwrap(),
+            second_md.buffer_group(2).unwrap(),
         )),
         "2"
     );
@@ -658,7 +661,7 @@ fn re_search_backward_finds_nullable_match_at_point() {
     assert_eq!(result, Ok(Some(3)));
     assert_eq!(buf.point_char_pos().get(), 3);
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(4, 4)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(4, 4)));
 }
 
 #[test]
@@ -707,16 +710,16 @@ fn re_search_backward_log_line_loop_progresses() {
         else {
             break;
         };
-        positions.push((pos, md.as_ref().and_then(|data| match_group(data.group(0)))));
+        positions.push((pos, md.as_ref().and_then(|data| data.buffer_group(0))));
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(pos));
     }
 
     assert_eq!(
         positions,
         vec![
-            (74, Some(MatchGroup::new(75, 118))),
-            (32, Some(MatchGroup::new(33, 74))),
-            (0, Some(MatchGroup::new(1, 32)))
+            (74, Some(lisp_range(75, 118))),
+            (32, Some(lisp_range(33, 74))),
+            (0, Some(lisp_range(1, 32)))
         ]
     );
 }
@@ -731,7 +734,7 @@ fn re_search_forward_finds_nullable_match_at_buffer_end() {
     assert_eq!(result, Ok(Some(3)));
     assert_eq!(buf.point_char_pos().get(), 3);
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(4, 4)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(4, 4)));
 }
 
 #[test]
@@ -801,8 +804,8 @@ fn looking_at_case_fold_preserves_unibyte_raw_bytes_in_multibyte_buffer() {
     let mut md = None;
     assert_eq!(looking_at(&buf, &magic, true, &mut md), Ok(true));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(1, 7))
+        md.expect("match data").buffer_group(0),
+        Some(lisp_range(1, 7))
     );
 }
 
@@ -820,7 +823,7 @@ fn looking_at_with_groups() {
     // \w+ is greedy, matches "foo123bar" leaving nothing for [0-9]+
     // Actually \w includes digits, so \w+ matches everything
     // Let's check what actually happens
-    assert!(md.group(0).is_some());
+    assert!(md.buffer_group(0).is_some());
 }
 
 #[test]
@@ -831,7 +834,7 @@ fn looking_at_character_class_backslash_range_like_gnu() {
     let result = looking_at(&buf, &lisp_pat("[+\\-*/=<>]"), false, &mut md);
     assert_eq!(result, Ok(true));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 2)));
+    assert_eq!(md.buffer_group(0), Some(lisp_range(1, 2)));
 
     let mut md = None;
     let buf = make_test_buffer("*");
@@ -1028,19 +1031,28 @@ fn search_forward_then_match_string() {
 
     // match-string 0 = "quick brown"
     assert_eq!(
-        buf.buffer_substring_range(buffer_match_group_byte_range(&buf, md.group(0).unwrap(),)),
+        buf.buffer_substring_range(buffer_match_group_byte_range(
+            &buf,
+            md.buffer_group(0).unwrap(),
+        )),
         "quick brown"
     );
 
     // match-string 1 = "quick"
     assert_eq!(
-        buf.buffer_substring_range(buffer_match_group_byte_range(&buf, md.group(1).unwrap(),)),
+        buf.buffer_substring_range(buffer_match_group_byte_range(
+            &buf,
+            md.buffer_group(1).unwrap(),
+        )),
         "quick"
     );
 
     // match-string 2 = "brown"
     assert_eq!(
-        buf.buffer_substring_range(buffer_match_group_byte_range(&buf, md.group(2).unwrap(),)),
+        buf.buffer_substring_range(buffer_match_group_byte_range(
+            &buf,
+            md.buffer_group(2).unwrap(),
+        )),
         "brown"
     );
 }
@@ -2015,9 +2027,18 @@ fn literal_register_reuse_discards_captures_and_publishes_character_positions() 
             for backward in [false, true] {
                 let mut buf = make_test_buffer_with_backend(text, kind);
                 // A prior result with enough captures to spill inline storage.
-                let mut regs = SearchRegisters(SearchRegistersKind::Groups(EngineMatchData::new(
-                    std::iter::repeat_n(Some(MatchGroup::new(0, 1)), 12).collect(),
-                )));
+                let mut regs = SearchRegisters(SearchRegistersKind::Groups(
+                    EngineMatchData::from_emacs_byte_ranges(
+                        std::iter::repeat_n(
+                            Some(EmacsByteRange::new(
+                                neovm_edit::buffer::EmacsBytePos::new(0),
+                                neovm_edit::buffer::EmacsBytePos::new(1),
+                            )),
+                            12,
+                        )
+                        .collect(),
+                    ),
+                ));
                 let mut published = None;
                 regs.publish_buffer_into(&buf, &mut published);
                 for pattern in ["ab", "b", "", "absent"] {
@@ -2057,15 +2078,16 @@ fn literal_register_reuse_discards_captures_and_publishes_character_positions() 
                             let data = published.as_ref().unwrap();
                             assert_eq!(data.source(), MatchDataSource::Buffer(buf.id()));
                             assert_eq!(
-                                data.group(0),
-                                Some(MatchGroup::new(
+                                data.buffer_group(0),
+                                Some(lisp_range(
                                     text[..byte_start].chars().count() + 1,
                                     text[..byte_end].chars().count() + 1,
                                 ))
                             );
-                            let groups = data.groups_snapshot();
-                            assert_eq!(groups.len(), GNU_SEARCH_REGS_BASE_CAPACITY);
-                            assert!(groups[1..].iter().all(Option::is_none));
+                            assert_eq!(data.group_count(), GNU_SEARCH_REGS_BASE_CAPACITY);
+                            assert!(
+                                (1..data.group_count()).all(|i| data.buffer_group(i).is_none())
+                            );
                         }
                         (None, None) => assert_eq!(match_data_snapshot(&published), old),
                         other => panic!("literal result disagrees: {other:?}"),
@@ -2111,8 +2133,8 @@ fn retained_match_registers_preserve_existing_layout() {
     );
 }
 
-fn match_group(group: Option<MatchGroup>) -> Option<MatchGroup> {
-    group
+fn lisp_range(start: usize, end: usize) -> LispCharMatchRange {
+    LispCharMatchRange::new(LispMatchPosition::new(start), LispMatchPosition::new(end))
 }
 
 fn search_forward(
@@ -2210,13 +2232,13 @@ fn lisp_pat(s: &str) -> LispString {
     LispString::from_utf8(s)
 }
 
-fn buffer_match_group_byte_range(buf: &Buffer, group: MatchGroup) -> EmacsByteRange {
+fn buffer_match_group_byte_range(buf: &Buffer, group: LispCharMatchRange) -> EmacsByteRange {
     EmacsByteRange::new(
         buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::from_one_based_usize(
-            group.start(),
+            group.start().get(),
         )),
         buf.lisp_pos_to_emacs_byte_pos(neovm_edit::buffer::LispCharPos1::from_one_based_usize(
-            group.end(),
+            group.end().get(),
         )),
     )
 }
@@ -2246,7 +2268,7 @@ fn implemented_text_backends() -> impl Iterator<Item = BufferTextBackendKind> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MatchDataSnapshot {
-    groups: Vec<Option<MatchGroup>>,
+    groups: Vec<Option<LispMatchEndpoints>>,
     searched_buffer: Option<BufferId>,
     searched_string_is_some: bool,
 }
@@ -2265,7 +2287,9 @@ fn match_data_snapshot(match_data: &Option<MatchData>) -> Option<MatchDataSnapsh
     match_data.as_ref().map(|data| {
         let source = data.source();
         MatchDataSnapshot {
-            groups: data.groups_snapshot(),
+            groups: (0..data.group_count())
+                .map(|index| data.lisp_group(index))
+                .collect(),
             searched_buffer: match source {
                 MatchDataSource::String => None,
                 MatchDataSource::Buffer(buffer_id) => Some(buffer_id),

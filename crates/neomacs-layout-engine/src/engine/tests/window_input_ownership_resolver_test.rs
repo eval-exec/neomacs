@@ -372,7 +372,7 @@ fn f2_synchronous_layout_query_resolves_cold_image_outside_layout_while_unpinned
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
@@ -582,7 +582,7 @@ fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
@@ -863,7 +863,7 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
@@ -1243,7 +1243,7 @@ fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap()
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
@@ -1377,7 +1377,7 @@ fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap()
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
@@ -1481,7 +1481,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {

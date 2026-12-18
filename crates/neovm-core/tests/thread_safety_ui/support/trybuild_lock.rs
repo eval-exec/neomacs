@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! OS kernel file-lock serialization for `neovm-core`'s `trybuild` contract
 //! runners.
 //!

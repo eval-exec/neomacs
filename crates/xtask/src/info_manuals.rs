@@ -216,6 +216,7 @@ pub(crate) fn run(repo: &Path, args: impl IntoIterator<Item = OsString>) -> Resu
 /// `bootstrap-clean` deletes the Info files before building, so a failed build
 /// then has none; this stage keeps the previous set until the new one replaces
 /// it.
+
 pub(crate) fn build(
     repo: &Path,
     runtime: &Path,
@@ -266,9 +267,9 @@ pub(crate) fn build(
         record_exports(&mut plan, &generated, tree, &version)?;
     }
     let template = fs::read_to_string(docs.join(EMACSVER_TEMPLATE))?;
-    fs::write(
-        generated.join("emacsver.texi"),
-        render_version(&template, &version),
+    neomacs_atomic_publish::StageDir::at(&generated)?.write(
+        "emacsver.texi",
+        render_version(&template, &version).as_bytes(),
     )?;
     compile_and_publish(
         &manuals,
@@ -1049,6 +1050,7 @@ fn is_digest(text: &str) -> bool {
 }
 
 /// The stamp of a staged set: one block per manual, then the index.
+
 fn write_stamp(output: &Path, plan: &InfoPlan<'_>, repo: &Path) -> Result<()> {
     let mut text = String::from(INPUTS_HEADER);
     text.push('\n');
@@ -1090,7 +1092,7 @@ fn write_stamp(output: &Path, plan: &InfoPlan<'_>, repo: &Path) -> Result<()> {
         }
     }
     let _ = writeln!(text, "index {}", staged_digest(&output.join("dir"))?);
-    fs::write(output.join(INPUTS), text)?;
+    neomacs_atomic_publish::StageDir::at(&output)?.write(INPUTS, text.as_bytes())?;
     Ok(())
 }
 
@@ -1832,7 +1834,7 @@ fn compile_and_publish(
     for (manual, freshness) in manuals.iter().zip(&plan.freshness) {
         if *freshness != Freshness::Stale {
             let published = destination.join(manual.info_file());
-            fs::copy(&published, output.join(manual.info_file()))
+            neomacs_atomic_publish::copy_atomically(&published, &output.join(manual.info_file()))
                 .map_err(|error| format!("carry over {}: {error}", published.display()))?;
         }
     }
@@ -1855,16 +1857,16 @@ fn compile_and_publish(
             &format!("index Info manual {}", manual.name),
         )?;
         for asset in &manual.assets {
-            fs::copy(
+            neomacs_atomic_publish::copy_atomically(
                 asset,
-                output.join(asset.file_name().ok_or("manual asset has no basename")?),
+                &output.join(asset.file_name().ok_or("manual asset has no basename")?),
             )?;
         }
     }
     if fs::metadata(output.join("dir"))?.len() == 0 {
         return Err("install-info produced an empty directory index".into());
     }
-    fs::write(output.join(MANIFEST), manifest(manuals))?;
+    neomacs_atomic_publish::write_atomically(&output.join(MANIFEST), manifest(manuals).as_bytes())?;
     unchanged_since(plan, publication, output, generated)?;
     write_stamp(output, plan, publication.tree.repo)?;
     publish(output, destination)
@@ -1971,6 +1973,7 @@ fn compile_manual(
 }
 
 /// Replace an old generated set only after successful compilation and indexing.
+
 fn publish(staged: &Path, output: &Path) -> Result<()> {
     let backup = tempfile::Builder::new()
         .prefix(".neomacs-info-old-")
@@ -1978,9 +1981,17 @@ fn publish(staged: &Path, output: &Path) -> Result<()> {
     let old = backup.path().join("info");
     let had_old = output.try_exists()?;
     if had_old {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Directory backup and restore around `publish_staged_path`. The publication itself uses the seam; these renames move the previous tree aside and back."
+        )]
         fs::rename(output, &old)?;
     }
-    if let Err(error) = fs::rename(staged, output) {
+    if let Err(error) = neomacs_atomic_publish::publish_staged_path(staged, output) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Directory backup and restore around `publish_staged_path`. The publication itself uses the seam; these renames move the previous tree aside and back."
+        )]
         if had_old && let Err(restore_error) = fs::rename(&old, output) {
             let retained = backup.keep().join("info");
             return Err(format!("could not publish Info manuals: {error}; could not restore previous set: {restore_error}; previous manuals retained at {}", retained.display()).into());
@@ -1991,6 +2002,10 @@ fn publish(staged: &Path, output: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
 

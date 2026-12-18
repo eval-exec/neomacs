@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Accepted TCP processes isolate their property list spines.
 
 use neomacs_tui_tests::{TuiLaunch, TuiSession};

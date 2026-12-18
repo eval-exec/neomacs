@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Issue #658: `eval-buffer` must apply a visited file's
 //! `read-symbol-shorthands`, defining the longhand symbols.
 //!

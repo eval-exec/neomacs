@@ -1,0 +1,10 @@
+error[E0624]: associated function `from_verified_cell` is private
+ --> tests/cursor_seam_ui/content_cell_constructor_private.rs:6:28
+  |
+6 |     let _ = ContentCellId::from_verified_cell(render);
+  |                            ^^^^^^^^^^^^^^^^^^ private associated function
+  |
+ ::: src/glyph_matrix/row_visual.rs
+  |
+  |     const fn from_verified_cell(render: RenderCellId) -> Self {
+  |     --------------------------------------------------------- private associated function defined here

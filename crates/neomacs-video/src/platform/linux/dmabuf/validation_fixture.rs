@@ -42,6 +42,10 @@ impl ValidationLog {
         // No Vulkan calls while holding this lock; callbacks may arrive on
         // arbitrary threads. Recover poisoning so FFI never unwinds here.
         let mut records = self.records.lock().unwrap_or_else(|p| p.into_inner());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "validation-layer messages are appended to this fixture's own diagnostic log; not a published product."
+        )]
         if let Ok(mut file) = OpenOptions::new()
             .create(true)
             .append(true)

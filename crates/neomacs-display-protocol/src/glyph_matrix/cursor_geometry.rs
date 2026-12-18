@@ -4,10 +4,11 @@
 //! log carried before (#855): where layout put the cursor, where the renderer
 //! draws it, and the row and font metrics that connect the two. Layout keeps
 //! its rectangle in [`FrameDisplayState::phys_cursor`]. The renderer draws the
-//! rectangle that [`FrameGlyphBuffer::cursor_draw_rect`] derives from the
-//! glyph occupying the cursor slot (`baseline - ascent` for a character). A
-//! slot that resolves to a glyph on another row moves the drawn cursor while
-//! layout's rectangle stays right, so the record carries both.
+//! resolved rectangle from the validated layout placement
+//! ([`FrameGlyphBuffer::resolved_cursor_rect`]); materialization derives that
+//! geometry from the glyph occupying the cursor slot (`baseline - ascent` for a
+//! character). A slot that resolves to a glyph on another row moves the drawn
+//! cursor while layout's rectangle stays right, so the record carries both.
 //!
 //! The row top uses the materializer's own rule ([`MaterializedRowCell`]), so
 //! `drawn_in_row` compares the drawn rectangle with the band the row is
@@ -203,12 +204,7 @@ impl CursorDrawGeometry {
             })
         });
         let drawn = frame.active_cursor().map(|active| {
-            let (x, y, width, height) = frame.cursor_draw_rect(
-                active.slot_id,
-                active.style,
-                active.ascent,
-                (active.x, active.y, active.width, active.height),
-            );
+            let (x, y, width, height) = frame.resolved_cursor_rect(active);
             Rect::new(x, y, width, height)
         });
         let slot_glyph = CursorSlotGlyph::of(frame.slot_glyph(cursor.slot_id));

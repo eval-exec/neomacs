@@ -260,6 +260,232 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
     }
 }
 
+/// Per-invocation state of the active key reader suspended while a nested key
+/// read runs.
+///
+/// GNU `read_key_sequence` keeps its in-progress accumulator (`keybuf`, `t`)
+/// and result in C stack locals, so a timer, process filter, translation
+/// callback, menu popup, or input method that performs its own key read
+/// automatically gets an independent reader. Neomacs stores the active reader
+/// on `KBoard`; saving and restoring this bundle around a nested read gives
+/// the same isolation.
+///
+/// Published keyboard state is deliberately not part of this bundle. GNU's
+/// `this_command_keys`/`raw_keybuf` and `immediate_echo` belong to the
+/// `kboard`, not to one `read_key_sequence` invocation: a nested read's
+/// published keys and echo changes remain visible after it returns, and an
+/// ordinary message printed during a nested read keeps GNU's `cancel_echoing`
+/// effect. GNU only saves/restores those fields around the input method call
+/// (`src/keyboard.c:3268-3315`), which has its own snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SuspendedKeyReaderState {
+    sequence: ReadKeySequenceState,
+    last_read_menu_rejected: bool,
+}
+
+impl SuspendedKeyReaderState {
+    pub(crate) fn take(keyboard: &mut KBoard) -> Self {
+        Self {
+            sequence: std::mem::take(&mut keyboard.current_key_sequence),
+            last_read_menu_rejected: std::mem::take(&mut keyboard.last_read_menu_rejected),
+        }
+    }
+
+    pub(crate) fn restore(self, keyboard: &mut KBoard) {
+        keyboard.current_key_sequence = self.sequence;
+        keyboard.last_read_menu_rejected = self.last_read_menu_rejected;
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self
+            .sequence
+            .raw_events()
+            .iter()
+            .chain(self.sequence.translated_events())
+        {
+            visit(*event);
+        }
+    }
+}
+
+/// Identity of one entered key-reader scope, used to remove only that scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyReaderScopeToken(u64);
+
+/// A suspended reader together with the terminal whose board owns it.
+///
+/// Nested reads can switch the selected terminal. Restoring must target the
+/// originating terminal's board without selecting it or touching the board of
+/// the terminal that happened to be selected when the nested read returned.
+#[derive(Debug)]
+pub(crate) struct SuspendedKeyReader {
+    terminal_id: u64,
+    state: SuspendedKeyReaderState,
+}
+
+#[derive(Debug)]
+enum KeyReaderFrameKind {
+    /// The outermost read owns `KBoard`'s reader state directly. Its final
+    /// state remains published when the read returns.
+    Outermost,
+    /// A nested read owns `KBoard` while its caller's state is suspended here.
+    Suspended(SuspendedKeyReader),
+}
+
+/// Publication positions owned by one `read_key_sequence` invocation.
+///
+/// Published command keys are keyboard-wide, but GNU's translation replay
+/// (`this_command_key_count = keys_start` followed by replaying `keybuf`)
+/// needs this invocation's own starting prefix and its published events
+/// separately from the mutable accumulator. Keeping this per frame lets a
+/// translation rewrite restore the invoking consumption point without
+/// rolling back the shared publication when no translation occurs.
+#[derive(Debug, Default)]
+struct KeySequencePublication {
+    /// Published command keys present when this invocation began reading.
+    baseline: Vec<Value>,
+    /// Command keys this invocation published for its accumulator positions,
+    /// retaining unstripped mouse fallback events where GNU keeps them.
+    published: Vec<Value>,
+}
+
+impl KeySequencePublication {
+    fn begin(&mut self, command_keys: &[Value]) {
+        self.baseline = command_keys.to_vec();
+        self.published.clear();
+    }
+
+    fn record(&mut self, event: Value) {
+        self.published.push(event);
+    }
+
+    fn rewrite_translation(&mut self, old_translated: &[Value], events: &[Value]) -> Vec<Value> {
+        // Preserve any prefix elements that diverged from `translated_events`
+        // only because of mouse modifier fallback (`double-down-mouse-1` ->
+        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
+        let shared_prefix = old_translated
+            .iter()
+            .zip(events.iter())
+            .take_while(|(old, new)| old == new)
+            .count()
+            .min(self.published.len());
+        self.published.truncate(shared_prefix);
+        self.published.extend_from_slice(&events[shared_prefix..]);
+        let mut published = Vec::with_capacity(self.baseline.len() + self.published.len());
+        published.extend_from_slice(&self.baseline);
+        published.extend_from_slice(&self.published);
+        published
+    }
+
+    fn reset(&mut self, events: &[Value]) {
+        self.baseline.clear();
+        self.published = events.to_vec();
+    }
+
+    fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self.baseline.iter().chain(&self.published) {
+            visit(*event);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct KeyReaderFrame {
+    token: KeyReaderScopeToken,
+    kind: KeyReaderFrameKind,
+    publication: KeySequencePublication,
+}
+
+/// Stack of key-reader invocations, following GNU's per-invocation
+/// `read_key_sequence` stack state.
+///
+/// The outermost frame commits the result to `KBoard`; every nested frame
+/// takes the enclosing reader state out of `KBoard` on entry and restores it
+/// on exit, including error and quit unwinds.
+#[derive(Debug, Default)]
+pub(crate) struct KeyReaderScopeStack {
+    frames: Vec<KeyReaderFrame>,
+    next_token: u64,
+}
+
+impl KeyReaderScopeStack {
+    pub(crate) fn enter(&mut self, terminal_id: u64, keyboard: &mut KBoard) -> KeyReaderScopeToken {
+        let token = KeyReaderScopeToken(self.next_token);
+        self.next_token = self.next_token.wrapping_add(1);
+        let kind = if self.frames.is_empty() {
+            KeyReaderFrameKind::Outermost
+        } else {
+            KeyReaderFrameKind::Suspended(SuspendedKeyReader {
+                terminal_id,
+                state: SuspendedKeyReaderState::take(keyboard),
+            })
+        };
+        self.frames.push(KeyReaderFrame {
+            token,
+            kind,
+            publication: KeySequencePublication::default(),
+        });
+        token
+    }
+
+    pub(crate) fn begin_key_sequence_publication(&mut self, command_keys: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.begin(command_keys);
+        }
+    }
+
+    pub(crate) fn record_published_command_key(&mut self, event: Value) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.record(event);
+        }
+    }
+
+    pub(crate) fn rewrite_published_command_keys(
+        &mut self,
+        old_translated: &[Value],
+        events: &[Value],
+    ) -> Option<Vec<Value>> {
+        let frame = self.frames.last_mut()?;
+        Some(
+            frame
+                .publication
+                .rewrite_translation(old_translated, events),
+        )
+    }
+
+    pub(crate) fn reset_published_command_keys(&mut self, events: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.reset(events);
+        }
+    }
+
+    pub(crate) fn leave(&mut self, token: KeyReaderScopeToken) -> Option<SuspendedKeyReader> {
+        if !self.frames.last().is_some_and(|frame| frame.token == token) {
+            debug_assert!(
+                false,
+                "key reader scope token does not match the active scope"
+            );
+            return None;
+        }
+        match self.frames.pop() {
+            Some(KeyReaderFrame {
+                kind: KeyReaderFrameKind::Suspended(suspended),
+                ..
+            }) => Some(suspended),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for frame in &self.frames {
+            frame.publication.trace_roots_with(visit);
+            if let KeyReaderFrameKind::Suspended(suspended) = &frame.kind {
+                suspended.state.trace_roots_with(visit);
+            }
+        }
+    }
+}
+
 /// Semantic pieces of a keyboard-owned echo message.
 ///
 /// Keeping key names distinct from prose makes it impossible to change the
@@ -338,7 +564,9 @@ pub struct KBoard {
     pub last_help_echo_event: Option<Value>,
     /// Unread command events in the Lisp-visible Emacs event form.
     pub unread_events: VecDeque<Value>,
-    /// Current raw/translated key sequence being accumulated by `read_key_sequence`.
+    /// Current raw/translated key sequence being accumulated by the active
+    /// `read_key_sequence` invocation. Nested reads suspend this state through
+    /// `KeyReaderScopeStack` and restore it when they return.
     pub(crate) current_key_sequence: ReadKeySequenceState,
     /// Last translated key sequence read by the command loop or `read-key*`.
     pub command_keys: Vec<Value>,
@@ -526,8 +754,13 @@ impl KBoard {
     ///   if (! dribble) report_file_error ("Opening dribble", file);
     ///
     /// Keyboard audit Finding 11.
+
     pub fn open_dribble_file(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         self.close_dribble_file();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Emacs dribble file the user asked for; GNU file primitive, not the artifact seam."
+        )]
         let file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
@@ -680,6 +913,13 @@ impl KBoard {
 
     pub fn clear_read_command_keys(&mut self) {
         self.command_keys.clear();
+        self.raw_command_keys.clear();
+    }
+
+    /// Clear only GNU's `raw_keybuf` publication; `read_key_sequence_vs`
+    /// resets it at every reader entry even when CONTINUE-ECHO retains
+    /// `this_command_keys`.
+    pub fn clear_raw_command_keys(&mut self) {
         self.raw_command_keys.clear();
     }
 
@@ -1012,6 +1252,21 @@ impl KeyboardRuntime {
         self.active_terminal_id
     }
 
+    /// Restore a suspended reader to the terminal board that owned it.
+    ///
+    /// The selected terminal is intentionally left unchanged: a nested read
+    /// may have selected another terminal, whose board must remain untouched.
+    /// If the originating terminal was deleted while the nested read ran,
+    /// there is no board left to restore and the saved state is dropped.
+    pub(crate) fn restore_suspended_key_reader(&mut self, suspended: SuspendedKeyReader) {
+        let SuspendedKeyReader { terminal_id, state } = suspended;
+        if self.active_terminal_id == terminal_id {
+            state.restore(&mut self.kboard);
+        } else if let Some(keyboard) = self.parked_kboards.get_mut(&terminal_id) {
+            state.restore(keyboard);
+        }
+    }
+
     pub fn mouse_pixel_position(&self) -> Option<MousePixelPositionState> {
         self.kboard.mouse_pixel_position()
     }
@@ -1289,36 +1544,13 @@ impl KeyboardRuntime {
     }
 
     pub(crate) fn push_key_sequence_input_event(&mut self, event: Value) {
-        let was_empty = self.kboard.current_key_sequence.raw_events().is_empty();
         self.kboard.current_key_sequence.push_input_event(event);
-        if was_empty {
-            self.kboard.command_keys.clear();
-        }
+        // Publication is keyboard-wide, following GNU `add_command_key` and
+        // `raw_keybuf`: append to whatever the keyboard has published,
+        // including a nested reader's keys, instead of deriving it from this
+        // invocation's restored accumulator.
         self.kboard.command_keys.push(event);
-        self.kboard.raw_command_keys = self.kboard.current_key_sequence.raw_events().to_vec();
-    }
-
-    pub(crate) fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
-        let old_translated = self.kboard.current_key_sequence.translated_events();
-        if events == old_translated {
-            return;
-        }
-        // Preserve any prefix elements that diverged from `translated_events`
-        // only because of mouse modifier fallback (`double-down-mouse-1` ->
-        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
-        let shared_prefix = old_translated
-            .iter()
-            .zip(events.iter())
-            .take_while(|(old, new)| old == new)
-            .count()
-            .min(self.kboard.command_keys.len());
-        self.kboard.command_keys.truncate(shared_prefix);
-        self.kboard
-            .command_keys
-            .extend_from_slice(&events[shared_prefix..]);
-        self.kboard
-            .current_key_sequence
-            .replace_translated_events(events);
+        self.kboard.raw_command_keys.push(event);
     }
 
     /// Replace only `keybuf` (`translated_events`) after mouse modifier
@@ -1341,13 +1573,6 @@ impl KeyboardRuntime {
         self.kboard.current_key_sequence.snapshot()
     }
 
-    pub(crate) fn command_keys_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
-        (
-            self.kboard.command_keys.clone(),
-            self.kboard.current_key_sequence.raw_events().to_vec(),
-        )
-    }
-
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
         self.kboard.command_keys = translated;
         self.kboard.raw_command_keys = raw;
@@ -1365,6 +1590,10 @@ impl KeyboardRuntime {
     pub fn clear_read_command_keys(&mut self) {
         self.kboard.command_keys.clear();
         self.kboard.raw_command_keys.clear();
+    }
+
+    pub fn clear_raw_command_keys(&mut self) {
+        self.kboard.clear_raw_command_keys();
     }
 
     pub fn read_command_keys(&self) -> &[Value] {
@@ -1605,6 +1834,10 @@ impl CommandLoop {
         self.keyboard.clear_read_command_keys();
     }
 
+    pub fn clear_raw_command_keys(&mut self) {
+        self.keyboard.clear_raw_command_keys();
+    }
+
     pub fn read_command_keys(&self) -> &[Value] {
         self.keyboard.read_command_keys()
     }
@@ -1727,5 +1960,107 @@ impl neovm_value::gc_trace::GcTrace for CommandLoop {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
         self.keyboard.trace_roots(roots);
         self.presented_interactions.trace_roots(roots);
+    }
+}
+
+#[cfg(test)]
+mod key_reader_scope_tests {
+    use super::*;
+
+    #[test]
+    fn nested_scope_isolates_accumulator_but_not_published_keyboard_state() {
+        let mut keyboard = KBoard::new();
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        keyboard.command_keys.push(Value::fixnum(1));
+        keyboard.raw_command_keys.push(Value::fixnum(1));
+        keyboard.key_echo_state = KeyEchoState::Immediate {
+            prompt: Some(LispString::from_utf8("outer: ")),
+        };
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(7, &mut keyboard);
+        let nested = scopes.enter(7, &mut keyboard);
+        assert!(keyboard.current_key_sequence.raw_events().is_empty());
+        // Published command keys and echo ownership are keyboard-wide GNU
+        // state, not part of the suspended reader invocation.
+        assert_eq!(keyboard.command_keys, vec![Value::fixnum(1)]);
+        assert_eq!(keyboard.raw_command_keys, vec![Value::fixnum(1)]);
+        assert!(matches!(
+            keyboard.key_echo_state,
+            KeyEchoState::Immediate { .. }
+        ));
+
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        keyboard.command_keys = vec![Value::fixnum(2)];
+        keyboard.raw_command_keys = vec![Value::fixnum(2)];
+        keyboard.key_echo_state = KeyEchoState::Inactive;
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        suspended.state.restore(&mut keyboard);
+        assert_eq!(
+            keyboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        // The nested read's publication and echo cancellation persist.
+        assert_eq!(keyboard.command_keys, vec![Value::fixnum(2)]);
+        assert_eq!(keyboard.raw_command_keys, vec![Value::fixnum(2)]);
+        assert_eq!(keyboard.key_echo_state, KeyEchoState::Inactive);
+        assert!(scopes.leave(outer).is_none());
+    }
+
+    #[test]
+    fn suspended_reader_restores_to_originating_terminal_without_switching() {
+        let mut runtime = KeyboardRuntime::new();
+        runtime.active_terminal_id = 1;
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        runtime.kboard.command_keys.push(Value::fixnum(1));
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        let nested = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        assert!(runtime.kboard.current_key_sequence.raw_events().is_empty());
+
+        // A nested read switches to terminal B and records B's own sequence.
+        runtime.select_terminal(2);
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        runtime.kboard.command_keys.push(Value::fixnum(2));
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        runtime.restore_suspended_key_reader(suspended);
+
+        // Selected terminal stays B and B's board is untouched.
+        assert_eq!(runtime.active_terminal_id(), 2);
+        assert_eq!(
+            runtime.kboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(2)]
+        );
+        assert_eq!(runtime.kboard.command_keys, vec![Value::fixnum(2)]);
+
+        // Terminal A's parked board receives A's suspended reader state, while
+        // its published command keys remain keyboard-wide.
+        let a_board = runtime
+            .parked_kboards
+            .get(&1)
+            .expect("terminal A board should remain parked");
+        assert_eq!(
+            a_board.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(a_board.command_keys, vec![Value::fixnum(1)]);
+        assert!(scopes.leave(outer).is_none());
     }
 }

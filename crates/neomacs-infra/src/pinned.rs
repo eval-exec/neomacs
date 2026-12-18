@@ -24,7 +24,7 @@
 //! limitation of the portable path-based design.
 
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -244,22 +244,17 @@ where
     })?;
     // One fetch per pinned digest across concurrently running test binaries and worktrees.
     let lock_path = root.join(format!(".{sha256}.lock"));
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|source| PinnedError::Lock {
+    let lock =
+        neomacs_atomic_publish::open_lock_file(&lock_path).map_err(|source| PinnedError::Lock {
             path: lock_path.clone(),
             source,
         })?;
-    lock.lock().map_err(|source| PinnedError::Lock {
+    fs4::FileExt::lock(lock.file()).map_err(|source| PinnedError::Lock {
         path: lock_path,
         source,
     })?;
     let result = ensure_pinned_in(root, name, url, sha256, max_bytes, fetch);
-    let _ = FileExt::unlock(&lock);
+    let _ = FileExt::unlock(lock.file());
     result
 }
 
@@ -510,6 +505,7 @@ where
 
 /// Stage already-verified bytes in a sibling temporary directory inside `root`
 /// and publish them atomically via rename.
+
 fn publish_verified(
     root: &Path,
     name: &str,
@@ -525,6 +521,10 @@ fn publish_verified(
     })?;
     let stage = StageDir::create_in(root, sha256)?;
     let staged_file = stage.path().join(name);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "private cache, lock, or generated build input in publish_verified: a run-owned path, not a shipped artifact."
+    )]
     fs::write(&staged_file, verified.bytes()).map_err(|source| PinnedError::Write {
         path: staged_file.clone(),
         source,
@@ -534,7 +534,7 @@ fn publish_verified(
         &staged_file,
         &target_dir,
         &destination,
-        |from, to| fs::rename(from, to),
+        |from, to| neomacs_atomic_publish::publish_staged_path(from, to).map_err(Into::into),
     )?;
     Ok(destination)
 }

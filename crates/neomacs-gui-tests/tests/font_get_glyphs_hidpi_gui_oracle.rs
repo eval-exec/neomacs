@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU font.c's opened-font glyph extents and ftcrfont.c's identity CTM must
 //! describe the same grid as actual display placement. Natural face heights
 //! intentionally retain each editor's native DPI/opening-size differences.

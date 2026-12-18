@@ -145,7 +145,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use neomacs_display_protocol::{SelectionOwner, SelectionValue, VideoId, VisualConfig, WebViewId};
+use neomacs_display_protocol::{
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
+    SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, VideoId, VisualConfig,
+    WebViewId,
+};
+
+fn selection_reply_value(reply: SelectionReply) -> Option<SelectionValue> {
+    match reply {
+        SelectionReply::Data(value) => Some(value),
+        SelectionReply::Absent(_) | SelectionReply::Targets(_) => None,
+    }
+}
 #[cfg(not(feature = "neo-term"))]
 use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
 #[cfg(feature = "neo-term")]
@@ -162,11 +173,10 @@ use neomacs_display_runtime::shader_surface::{
 #[cfg(feature = "video")]
 use neomacs_display_runtime::thread_comm::VideoSessionCommand;
 use neomacs_display_runtime::thread_comm::{
-    AssetCommand, ClipboardCommand, ClipboardSelection, ConfigCommand, EmacsComms, FrameRef,
-    FrameShaderAvailability, FrameShaderExecution, FrameShaderRequestId,
-    InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, RenderComms,
-    SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand, WindowCommand,
-    WindowFullscreenMode,
+    AssetCommand, ClipboardCommand, ConfigCommand, EmacsComms, FrameRef, FrameShaderAvailability,
+    FrameShaderExecution, FrameShaderRequestId, InputEvent as DisplayInputEvent, LifecycleCommand,
+    RenderCommand, RenderComms, SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand,
+    WindowCommand, WindowFullscreenMode, WindowIconCommand,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{
@@ -175,8 +185,9 @@ use neomacs_display_runtime::{
 };
 use neomacs_layout_engine::font::metrics::{FontMetricsService, SelectedFontInfo};
 use neomacs_layout_engine::font::sizing::{
-    FontSizing, FrameFontScalePolicy, ResolvedFrameFontScale, resolve_frame_font_scale,
+    FontSizing, FrameFontScalePolicy, OpeningPx, ResolvedFrameFontScale, resolve_frame_font_scale,
 };
+use neomacs_layout_engine::font_backend::{DriverChosenOpen, QueryOpening};
 use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
 #[cfg(feature = "video")]
 use neomacs_video_model::{InitialPlayback, LoopMode, VideoSource};
@@ -218,7 +229,7 @@ use neovm_core::emacs_core::load::{
     TEMACS_ROLE_BINARY_NAME, find_file_in_load_path, get_load_path, load_file,
 };
 #[cfg(test)]
-use neovm_core::emacs_core::print_value_with_eval;
+use neovm_core::emacs_core::print::format_value_for_diagnostic;
 use neovm_core::emacs_core::terminal::pure::{
     TerminalRuntimeConfig, configure_terminal_runtime, ensure_terminal_runtime_owner,
     reset_terminal_host, reset_terminal_runtime, set_initial_terminal_winsize_query,
@@ -226,7 +237,8 @@ use neovm_core::emacs_core::terminal::pure::{
 };
 use neovm_core::emacs_core::value::list_length;
 use neovm_core::emacs_core::{
-    Context, DisplayHost, GraphicalFaceAttribute, GuiFrameHostRequest, PopupMenuRequest,
+    Context, DisplayHost, FrameIconRequest, GraphicalFaceAttribute, GuiFrameHostRequest,
+    PopupMenuRequest,
 };
 use neovm_core::face::{FaceHeight, FontWeight, LFaceAttr};
 use neovm_core::heap_types::LispString;
@@ -1070,7 +1082,17 @@ fn bootstrap_gui_display_config(
 impl BootstrapDisplayConfig {
     fn window_system_symbol(&self) -> Option<&'static str> {
         match self.frontend() {
-            FrontendKind::Gui => Some(gui_window_system_symbol()),
+            // A GUI session whose native backend is X11 presents its frames and
+            // terminals as `x`, so X-only packages (notably EXWM) can drive the
+            // real display.  Other GUI backends stay `neo`.
+            FrontendKind::Gui => Some(match &self.kind {
+                BootstrapDisplayKind::Gui { identity, .. }
+                    if identity.backend() == neomacs_display_protocol::GraphicalBackend::X11 =>
+                {
+                    "x"
+                }
+                _ => gui_window_system_symbol(),
+            }),
             FrontendKind::Tty => None,
         }
     }
@@ -1362,19 +1384,10 @@ fn font_listing_pixel_size(
     sizing: FontSizing,
     size: neovm_core::emacs_core::eval::FontOpeningSize,
 ) -> u32 {
-    use neovm_core::emacs_core::eval::FontOpeningSize;
-    match size {
-        FontOpeningSize::SmallestUsable => 0,
-        FontOpeningSize::Points { size, dpi } => {
-            neomacs_layout_engine::font::sizing::points_to_layout_pixels(
-                size.get() as f32,
-                dpi.map(|dpi| dpi.get() as f32)
-                    .unwrap_or_else(|| sizing.layout_dpi().trunc()),
-            ) as u32
-        }
-        size @ FontOpeningSize::Pixels(_) | size @ FontOpeningSize::NamedDefault { .. } => {
-            sizing.font_opening_size_px(size).get()
-        }
+    match sizing.font_opening_size(size) {
+        OpeningPx::Exact(pixels) => pixels.get(),
+        // GNU `font_list_entities` treats pixel size 0 as no size constraint.
+        OpeningPx::DriverChosen(_) => 0,
     }
 }
 
@@ -1409,6 +1422,22 @@ fn core_font_entity_metadata_match(
             .postscript_name
             .as_deref()
             .map(LispString::from_utf8),
+        size: entity_pixel_size(metadata.size),
+    }
+}
+
+/// GNU `FONT_SIZE_INDEX` for a listed face, once discovery has classified it.
+fn entity_pixel_size(
+    size: neomacs_layout_engine::font_backend::PlatformFontSize,
+) -> Option<neovm_core::emacs_core::eval::EntityPixelSize> {
+    use neomacs_layout_engine::font_backend::PlatformFontSize;
+    use neovm_core::emacs_core::eval::EntityPixelSize;
+    match size {
+        PlatformFontSize::Scalable => Some(EntityPixelSize::Scalable),
+        PlatformFontSize::Fixed { device_ppem_26_6 } => {
+            std::num::NonZeroU32::new(device_ppem_26_6 >> 6).map(EntityPixelSize::Fixed)
+        }
+        PlatformFontSize::Unknown => None,
     }
 }
 
@@ -1421,7 +1450,22 @@ fn core_font_entity_match(
         &entity.matched.metadata,
         entity.registry.as_deref(),
         entity.driver,
-        catalog.intern(entity.matched.clone()),
+        catalog.intern(neomacs_layout_engine::font_backend::ListedFace::Finalized(
+            entity.matched.clone(),
+        )),
+    )
+}
+
+fn core_listed_font_entity_match(
+    catalog: &mut FontEntityCatalog,
+    entity: neomacs_layout_engine::font::resolver::ListedEntity,
+) -> ResolvedFontSpecMatch {
+    core_font_entity_metadata_match(
+        entity.face.identity(),
+        entity.face.metadata(),
+        entity.registry.as_deref(),
+        entity.driver,
+        catalog.intern(entity.face.clone()),
     )
 }
 
@@ -1438,11 +1482,6 @@ fn core_listed_font_entity_preview(
             entity.driver,
             None,
         ),
-        pixel_size: match size {
-            PlatformFontSize::Scalable => Some(0),
-            PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
-            PlatformFontSize::Unknown => None,
-        },
         average_width: (size == PlatformFontSize::Scalable).then_some(0),
     }
 }
@@ -1479,15 +1518,10 @@ fn core_visit_listed_font_entities(
             maximum,
             Some(&mut accepts),
             &mut |entity| {
-                let size = entity.matched.metadata.size;
+                let size = entity.face.metadata().size;
                 result.push(neovm_core::emacs_core::eval::ListedFontEntity {
-                    pixel_size: match size {
-                        PlatformFontSize::Scalable => Some(0),
-                        PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
-                        PlatformFontSize::Unknown => None,
-                    },
                     average_width: (size == PlatformFontSize::Scalable).then_some(0),
-                    font: core_font_entity_match(catalog, entity),
+                    font: core_listed_font_entity_match(catalog, entity),
                 });
                 std::ops::ControlFlow::Continue(())
             },
@@ -1499,32 +1533,52 @@ fn core_visit_listed_font_entities(
 /// Entity selections survive ordinary cache invalidation. Repeated selections
 /// share a handle; retained assets keep native-memory faces alive. Indices are
 /// never reused, so an old Lisp entity cannot silently become a different face.
+///
+/// A listed face may still be [`ListedFace::Deferred`]; it is materialized
+/// once, on its first use, and the result replaces the entry.
 #[derive(Default)]
 struct FontEntityCatalog {
     handles: HashMap<neomacs_display_protocol::font::ResolvedFontIdentity, FontEntityHandle>,
-    entries: Vec<neomacs_layout_engine::font_backend::PlatformFontMatch>,
+    entries: Vec<neomacs_layout_engine::font_backend::ListedFace>,
 }
 
 impl FontEntityCatalog {
     fn intern(
         &mut self,
-        font: neomacs_layout_engine::font_backend::PlatformFontMatch,
+        face: neomacs_layout_engine::font_backend::ListedFace,
     ) -> Option<FontEntityHandle> {
-        if let Some(handle) = self.handles.get(&font.identity) {
+        if let Some(handle) = self.handles.get(face.identity()) {
+            // A finalized face supersedes a deferred entry for the same face.
+            if let neomacs_layout_engine::font_backend::ListedFace::Finalized(_) = &face
+                && let Some(entry) = self.entries.get_mut((handle.get() - 1) as usize)
+            {
+                *entry = face;
+            }
             return Some(*handle);
         }
         let handle =
             FontEntityHandle::new(u32::try_from(self.entries.len()).ok()?.checked_add(1)?)?;
-        self.handles.insert(font.identity.clone(), handle);
-        self.entries.push(font);
+        self.handles.insert(face.identity().clone(), handle);
+        self.entries.push(face);
         Some(handle)
     }
 
-    fn get(
-        &self,
+    /// The exact face `handle` names, materialized on first use.
+    fn resolve(
+        &mut self,
         handle: FontEntityHandle,
-    ) -> Option<&neomacs_layout_engine::font_backend::PlatformFontMatch> {
-        self.entries.get((handle.get() - 1) as usize)
+        service: &FontMetricsService,
+    ) -> Option<neomacs_layout_engine::font_backend::PlatformFontMatch> {
+        use neomacs_layout_engine::font_backend::ListedFace;
+        let entry = self.entries.get_mut((handle.get() - 1) as usize)?;
+        match entry {
+            ListedFace::Finalized(matched) => Some(matched.clone()),
+            ListedFace::Deferred(_) => {
+                let matched = service.finalize_listed_face(entry.clone())?;
+                *entry = ListedFace::Finalized(matched.clone());
+                Some(matched)
+            }
+        }
     }
 }
 
@@ -1537,6 +1591,10 @@ struct PrimaryWindowDisplayHost {
     font_sizing: FontSizing,
     primary_frame: PrimaryFrame,
     gui_startup: Option<GuiStartupParameters>,
+    /// X11 window ids published by the render thread, keyed by Emacs frame id.
+    native_window_ids: neomacs_display_runtime::thread_comm::SharedNativeWindowIds,
+    /// Whether the native backend is X11 (only then are window ids published).
+    x11_backend: bool,
     last_window_titles: Mutex<HashMap<neovm_core::window::FrameId, LispString>>,
     last_geometry_hints:
         Mutex<HashMap<neovm_core::window::FrameId, neovm_core::window::GuiFrameGeometryHints>>,
@@ -1616,6 +1674,14 @@ struct GuiStartupParameters {
     /// published.  Held here like the rest of `pending_request`, so a frame
     /// abandoned before publication leaves nothing for a later one to inherit.
     pending_position: Option<(i32, i32)>,
+    /// `icon-type` requested before the opening window is published. Held
+    /// with `pending_request` so an abandoned constructor does not leave an
+    /// icon on the next frame.
+    pending_icon: Option<WindowIconCommand>,
+    /// `ns-appearance` requested before the opening window is published.
+    pending_appearance: Option<neomacs_display_protocol::NativeWindowAppearance>,
+    /// `ns-transparent-titlebar` requested before the opening window is published.
+    pending_transparent_titlebar: Option<bool>,
     /// Session-level graphical window identity (`x-resource-name` /
     /// `x-resource-class`) captured when `x-open-connection` initializes the
     /// display connection.
@@ -1847,6 +1913,16 @@ fn record_primary_window_resize(shared: &SharedPrimaryWindowSize, event: &Displa
 }
 
 impl PrimaryWindowDisplayHost {
+    /// The exact face a Lisp font entity names, materialized on first use.
+    fn font_entity(
+        &mut self,
+        handle: FontEntityHandle,
+    ) -> Option<neomacs_layout_engine::font_backend::PlatformFontMatch> {
+        let _ = self.synchronized_font_metrics();
+        let service = self.font_metrics.as_ref()?;
+        self.font_entities.resolve(handle, service)
+    }
+
     fn synchronized_font_metrics(&mut self) -> &mut FontMetricsService {
         let binding = &self.display_identity;
         let dpi = self.font_sizing.layout_dpi();
@@ -1900,16 +1976,51 @@ impl PrimaryWindowDisplayHost {
         Ok(())
     }
 
+    /// Block until the render thread publishes FRAME_ID's X11 window ids.
+    ///
+    /// Additional top-level windows are realized asynchronously on the render
+    /// thread.  `x-create-frame` must not return before the frame carries its
+    /// `window-id`/`outer-window-id`, otherwise `frame-parameter` readers (and
+    /// X clients built on them) observe nil.  The wait is bounded so a failed
+    /// realization degrades to nil instead of hanging the evaluator.
+    fn await_native_window_ids(&self, frame_id: FrameId) {
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let ready = self
+                .native_window_ids
+                .lock()
+                .map(|ids| ids.contains_key(&frame_id.0))
+                .unwrap_or(false);
+            if ready {
+                return;
+            }
+            if Instant::now() >= deadline {
+                tracing::warn!(
+                    frame_id = frame_id.0,
+                    "timed out waiting for GUI frame X11 window ids"
+                );
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn await_clipboard_reply<T>(
         &self,
         command: ClipboardCommand,
-        reply: crossbeam_channel::Receiver<Result<T, String>>,
-        operation: &str,
-    ) -> Result<T, String> {
-        self.send_render_command(RenderCommand::Clipboard(command), operation)?;
+        reply: crossbeam_channel::Receiver<Result<T, SelectionError>>,
+        context: &str,
+    ) -> Result<T, SelectionError> {
+        let operation = command.operation();
+        self.send_render_command(RenderCommand::Clipboard(command), context)
+            .map_err(|detail| SelectionError::Transport { operation, detail })?;
         reply
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
-            .map_err(|err| format!("{operation}: {err}"))?
+            .map_err(|err| SelectionError::Transport {
+                operation,
+                detail: format!("{context}: {err}"),
+            })?
     }
 
     fn realize_gui_frame_inner(
@@ -1979,10 +2090,14 @@ impl PrimaryWindowDisplayHost {
                     height: request.height,
                     title: title_string,
                     geometry_hints: request.geometry_hints,
+                    override_redirect: request.override_redirect,
                     visibility: request.visibility.into(),
                 }),
                 "failed to create additional GUI window",
             )?;
+            if self.x11_backend {
+                self.await_native_window_ids(request.frame_id);
+            }
             if let Some(fullscreen) = request.fullscreen {
                 self.send_render_command(
                     RenderCommand::Window(WindowCommand::SetWindowFullscreen {
@@ -2171,12 +2286,21 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn finish_gui_frame_creation(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
+        // Take the queued icon before the shared borrow below. `send_render_command`
+        // only needs `&self`, which cannot overlap a live `&mut` of `gui_startup`.
+        let finishes = self.gui_startup.as_ref().is_some_and(|startup| {
+            self.primary_frame.id() == Some(request.frame_id) && startup.publisher.is_waiting()
+        });
+        if !finishes {
+            return Ok(());
+        }
+        let pending_icon = self
+            .gui_startup
+            .as_mut()
+            .and_then(|startup| startup.pending_icon.take());
         let Some(startup) = self.gui_startup.as_ref() else {
             return Ok(());
         };
-        if self.primary_frame.id() != Some(request.frame_id) || !startup.publisher.is_waiting() {
-            return Ok(());
-        }
         // A font setter can request geometry before a native allocation
         // exists. Retain its target while the logical frame awaits configure.
         let size = startup.pending_request.as_ref().map_or(
@@ -2229,10 +2353,43 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame",
             )?;
         }
+        if let Some(icon) = pending_icon {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameWindowIcon {
+                    frame: FrameRef::Primary,
+                    icon,
+                }),
+                "failed to finalize initial GUI frame icon",
+            )?;
+        }
+        if let Some(appearance) = startup.pending_appearance {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameAppearance {
+                    frame: FrameRef::Primary,
+                    appearance,
+                }),
+                "failed to finalize initial GUI frame appearance",
+            )?;
+        }
+        if let Some(transparent) = startup.pending_transparent_titlebar {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
+                    frame: FrameRef::Primary,
+                    transparent,
+                }),
+                "failed to finalize initial GUI frame transparent titlebar",
+            )?;
+        }
         self.last_geometry_hints
             .lock()
             .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
             .insert(request.frame_id, request.geometry_hints);
+        let override_redirect = startup
+            .pending_request
+            .as_ref()
+            .map_or(request.override_redirect, |pending| {
+                pending.override_redirect
+            });
         startup.publisher.complete(
             neomacs_display_runtime::render_thread::InitialWindowPreparation {
                 size: neomacs_display_runtime::render_thread::InitialWindowSize {
@@ -2241,6 +2398,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 },
                 visibility: request.visibility.into(),
                 decorated: request.decorated,
+                override_redirect,
                 window_identity: startup.window_identity.clone().unwrap_or_default(),
             },
         )
@@ -2358,69 +2516,123 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::SetText {
-                selection: ClipboardSelection::Clipboard,
-                text: text.map(str::to_owned),
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to set system clipboard",
+        self.selection_set(
+            SelectionName::clipboard(),
+            text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
+                .transpose()
+                .map_err(|err| err.to_string())?,
         )
+        .map_err(|err| err.to_string())
     }
 
     fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::GetText {
-                selection: ClipboardSelection::Clipboard,
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to read system clipboard",
-        )
+        let reply = self
+            .selection_get(
+                SelectionName::clipboard(),
+                SelectionRequest::Target(SelectionTarget::from_known(
+                    neomacs_display_protocol::KnownTarget::Utf8String,
+                )),
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(selection_reply_value(reply))
     }
 
     fn set_primary_selection_text(&mut self, text: Option<&str>) -> Result<(), String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::SetText {
-                selection: ClipboardSelection::Primary,
-                text: text.map(str::to_owned),
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to set PRIMARY selection",
+        self.selection_set(
+            SelectionName::primary(),
+            text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
+                .transpose()
+                .map_err(|err| err.to_string())?,
         )
+        .map_err(|err| err.to_string())
     }
 
     fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::GetText {
-                selection: ClipboardSelection::Primary,
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to read PRIMARY selection",
-        )
+        let reply = self
+            .selection_get(
+                SelectionName::primary(),
+                SelectionRequest::Target(SelectionTarget::from_known(
+                    neomacs_display_protocol::KnownTarget::Utf8String,
+                )),
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(selection_reply_value(reply))
     }
 
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
+        self.selection_owner(SelectionName::primary())
+            .map_err(|err| err.to_string())
+    }
+
+    fn selection_get(
+        &mut self,
+        selection: SelectionName,
+        request: SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
-            ClipboardCommand::GetOwnership {
-                selection: ClipboardSelection::Primary,
+            ClipboardCommand::GetSelection {
+                selection,
+                request,
                 expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
                 reply: reply_tx,
             },
             reply_rx,
-            "failed to query PRIMARY selection ownership",
+            "failed to read selection",
+        )
+    }
+
+    fn selection_set(
+        &mut self,
+        selection: SelectionName,
+        offer: Option<std::sync::Arc<SelectionOfferData>>,
+    ) -> Result<(), SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        let command = match offer {
+            Some(offer) => ClipboardCommand::SetSelection {
+                selection,
+                offer,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            None => ClipboardCommand::ClearSelection {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+        };
+        self.await_clipboard_reply(command, reply_rx, "failed to set selection")
+    }
+
+    fn selection_exists(
+        &mut self,
+        selection: SelectionName,
+    ) -> Result<SelectionExistence, SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.await_clipboard_reply(
+            ClipboardCommand::GetExistence {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            reply_rx,
+            "failed to query selection existence",
+        )
+    }
+
+    fn selection_owner(
+        &mut self,
+        selection: SelectionName,
+    ) -> Result<SelectionOwner, SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.await_clipboard_reply(
+            ClipboardCommand::GetOwnership {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            reply_rx,
+            "failed to query selection ownership",
         )
     }
 
@@ -2455,6 +2667,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "renderer not ready (window unmapped or GPU still starting); frame-size request stays queued"
             );
         }
+    }
+
+    fn native_x11_window_ids(&self, frame_id: neovm_core::window::FrameId) -> Option<(u64, u64)> {
+        let ids = self.native_window_ids.lock().ok()?;
+        // The primary window is recorded under id 0 until the render thread
+        // processes AdoptPrimaryFrame; fall back to it only for that frame.
+        let entry = ids.get(&frame_id.0).or_else(|| {
+            (self.primary_frame.id() == Some(frame_id))
+                .then(|| ids.get(&0))
+                .flatten()
+        })?;
+        Some((entry.window_id, entry.outer_window_id))
     }
 
     fn remove_gui_child_frame(
@@ -2510,6 +2734,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     .map_err(|error| error.to_string())? = None;
                 startup.pending_request = None;
                 startup.pending_position = None;
+                startup.pending_icon = None;
+                startup.pending_appearance = None;
+                startup.pending_transparent_titlebar = None;
                 self.primary_frame = PrimaryFrame::Awaiting;
                 return Ok(());
             }
@@ -2602,8 +2829,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             let fullscreen = request.fullscreen.or(pending.fullscreen);
             let hints = request.geometry_hints;
             let frame_id = request.frame_id;
+            let override_redirect = pending.override_redirect;
             *pending = GuiFrameHostRequest {
                 fullscreen,
+                override_redirect,
                 ..request
             };
             self.last_geometry_hints
@@ -2848,6 +3077,45 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn set_gui_frame_appearance(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    ) -> Result<(), String> {
+        if self.pending_primary_request_mut(frame_id).is_some()
+            && let Some(startup) = self.gui_startup.as_mut()
+        {
+            startup.pending_appearance = Some(appearance);
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameAppearance { frame, appearance }),
+            "failed to update GUI frame appearance",
+        )
+    }
+
+    fn set_gui_frame_transparent_titlebar(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        transparent: bool,
+    ) -> Result<(), String> {
+        if self.pending_primary_request_mut(frame_id).is_some()
+            && let Some(startup) = self.gui_startup.as_mut()
+        {
+            startup.pending_transparent_titlebar = Some(transparent);
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
+                frame,
+                transparent,
+            }),
+            "failed to update GUI frame transparent titlebar",
+        )
+    }
+
     fn set_gui_frame_pointer_visible(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -2896,6 +3164,59 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             "failed to update GUI frame title",
         )?;
         Ok(())
+    }
+
+    fn set_gui_frame_icon(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        icon: FrameIconRequest,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        if let FrameIconRequest::File(path) = &icon
+            && !neomacs_display_runtime::windows_icon_file_loads(path)
+        {
+            return Err("No icon window available".to_owned());
+        }
+        let command = match icon {
+            FrameIconRequest::Default => WindowIconCommand::Default,
+            FrameIconRequest::File(path) => {
+                #[cfg(windows)]
+                {
+                    // GNU w32 passes `SDATA(icon)` unresolved to LoadImageW.
+                    WindowIconCommand::File(path)
+                }
+                #[cfg(not(windows))]
+                {
+                    // GNU `x_bitmap_icon` -> `xg_set_icon` -> `image_find_image_file`
+                    // expands `~/` and searches `(data-directory/images . x-bitmap-file-path)`
+                    // (F2). If no file matches, keep the previous icon.
+                    let Some(resolved) = self.image_catalog.resolve_icon_file(&path) else {
+                        return Ok(());
+                    };
+                    WindowIconCommand::File(resolved)
+                }
+            }
+            FrameIconRequest::WindowsStandard(standard) => {
+                WindowIconCommand::WindowsStandard(standard)
+            }
+        };
+        let queue_pending = self.gui_startup.as_ref().is_some_and(|startup| {
+            self.primary_frame.id() == Some(frame_id) && startup.publisher.is_waiting()
+        });
+        if queue_pending {
+            if let Some(startup) = self.gui_startup.as_mut() {
+                startup.pending_icon = Some(command);
+            }
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameWindowIcon {
+                frame,
+                icon: command,
+            }),
+            "failed to update GUI frame icon",
+        )
     }
 
     fn current_primary_window_size(&self) -> Option<GuiFrameHostSize> {
@@ -3024,6 +3345,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     )
                     .with_foundry(requested_foundry)
                     .with_fontset_name(query.fontset.as_deref())
+                    .with_preferred_charset(query.preferred_charset)
                     .with_slant(requested_slant)
                     .with_width(requested_width),
                 )
@@ -3197,13 +3519,6 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(service) = self.font_metrics.as_ref() else {
             return Ok(Vec::new());
         };
-        // Other native adapters retain their preexisting empty listing path.
-        // This change verifies Linux Fontconfig enumeration only.
-        if service.font_backend_kind()
-            != neomacs_display_protocol::font::FontBackendKind::Fontconfig
-        {
-            return Ok(Vec::new());
-        }
         core_visit_listed_font_entities(
             service,
             &mut self.font_entities,
@@ -3226,7 +3541,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let coverage = match request.target {
             FontCoverageTarget::Entity(handle) => {
-                let Some(font) = self.font_entities.get(handle).cloned() else {
+                let Some(font) = self.font_entity(handle) else {
                     return Ok(FontCoverage::NeedsOpening);
                 };
                 self.synchronized_font_metrics()
@@ -3277,7 +3592,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         size: neovm_core::emacs_core::eval::FontOpeningSize,
     ) -> Result<Option<u32>, String> {
-        Ok(Some(self.font_sizing.font_opening_size_px(size).get()))
+        Ok(Some(match self.font_sizing.font_opening_size(size) {
+            OpeningPx::Exact(pixels) => pixels.get(),
+            // GNU `font_pixel_size` returns POINT_TO_PIXEL's 0 unchanged.
+            OpeningPx::DriverChosen(_) => 0,
+        }))
     }
 
     fn probe_font_px_metrics(
@@ -3304,10 +3623,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(handle) = request.handle else {
             return Ok(None);
         };
-        let Some(matched) = self.font_entities.get(handle).cloned() else {
+        let Some(matched) = self.font_entity(handle) else {
             return Ok(None);
         };
-        let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let opening = self.font_sizing.font_opening_size(request.size);
+        let Some(opening) = self
+            .synchronized_font_metrics()
+            .query_opening(&matched, opening)
+        else {
+            return Ok(None);
+        };
+        let pixel_size = opening.render.get();
         let reported_size = request.reported_size.unwrap_or(i64::from(pixel_size));
         let Some(selected) = self
             .synchronized_font_metrics()
@@ -3315,6 +3641,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         else {
             return Ok(None);
         };
+        let driver_pixel_size = opening.reported_for_strike(selected.metrics.pixel_size);
         let capability = selected
             .resolved
             .identity
@@ -3327,6 +3654,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             });
         Ok(Some(neovm_core::emacs_core::eval::OpenedFontEntity {
             font: core_opened_font_from_selection(selected, |_, _| capability.clone()),
+            driver_pixel_size,
             reported_size,
             spacing: matched.metadata.spacing,
         }))
@@ -3340,28 +3668,36 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         request: FontEntityMetricsRequest,
     ) -> Result<Option<ResolvedFontEntityMetrics>, String> {
-        let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let opening = self.font_sizing.font_opening_size(request.size);
         let fallback_weight = request.weight.map(|weight| weight.css_weight());
-        if let Some(matched) = request
-            .handle
-            .and_then(|handle| self.font_entities.get(handle).cloned())
-            && let Some(metrics) = self
+        if let Some(matched) = request.handle.and_then(|handle| self.font_entity(handle)) {
+            let Some(query_opening) = self
                 .synchronized_font_metrics()
-                .open_platform_entity_metrics(&matched, pixel_size, fallback_weight)
-        {
-            let file = matched.file_path().map(LispString::from_utf8);
-            let capability = match &matched.asset {
-                neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
-                    .font_otf_capability(file.path(), file.face_index())
-                    .ok()
-                    .flatten(),
-                asset => font_otf_capability_for_asset(asset),
+                .query_opening(&matched, opening)
+            else {
+                return Ok(None);
             };
-            return Ok(Some(ResolvedFontEntityMetrics {
-                metrics: core_font_px_metrics(metrics),
-                file,
-                capability,
-            }));
+            // A handle whose exact face cannot be opened falls back to the
+            // query below, as before.
+            if let Some(metrics) = self
+                .synchronized_font_metrics()
+                .open_platform_entity_metrics(&matched, query_opening.render.get(), fallback_weight)
+            {
+                let file = matched.file_path().map(LispString::from_utf8);
+                let capability = match &matched.asset {
+                    neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                        .font_otf_capability(file.path(), file.face_index())
+                        .ok()
+                        .flatten(),
+                    asset => font_otf_capability_for_asset(asset),
+                };
+                return Ok(Some(ResolvedFontEntityMetrics {
+                    driver_pixel_size: query_opening.reported_for_strike(metrics.pixel_size),
+                    metrics: core_font_px_metrics(metrics),
+                    file,
+                    capability,
+                }));
+            }
         }
 
         let family = request
@@ -3390,9 +3726,17 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             query = query.with_width(width);
         }
 
-        if let Some(opened) = self
+        let resolved_size = self
             .synchronized_font_metrics()
-            .open_font_entity(&query, pixel_size)
+            .resolve_font_entity(&query)
+            .map(|entity| {
+                self.synchronized_font_metrics()
+                    .query_opening(&entity.matched, opening)
+            });
+        if let Some(Some(query_opening)) = resolved_size
+            && let Some(opened) = self
+                .synchronized_font_metrics()
+                .open_font_entity(&query, query_opening.render.get())
         {
             let file = opened.entity.matched.file_path().map(LispString::from_utf8);
             let capability = match &opened.entity.matched.asset {
@@ -3403,6 +3747,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 asset => font_otf_capability_for_asset(asset),
             };
             return Ok(Some(ResolvedFontEntityMetrics {
+                driver_pixel_size: query_opening.reported_for_strike(opened.metrics.pixel_size),
                 metrics: core_font_px_metrics(opened.metrics),
                 file,
                 capability,
@@ -3415,15 +3760,27 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(file) = request.file.as_ref().and_then(LispString::as_utf8_str) else {
             return Ok(None);
         };
+        // A bare file has no native driver to choose a size, so GNU's generic
+        // `font_open_entity` retry rule decides.
+        let file_opening = match opening {
+            OpeningPx::Exact(pixels) => Some(QueryOpening::exact(pixels)),
+            OpeningPx::DriverChosen(requested) => {
+                QueryOpening::driver_chosen(DriverChosenOpen::retry_to_first_usable(requested))
+            }
+        };
+        let Some(file_opening) = file_opening else {
+            return Ok(None);
+        };
         let Some(metrics) = self.synchronized_font_metrics().probe_file_entity_metrics(
             file,
-            pixel_size,
+            file_opening.render.get(),
             fallback_weight,
         ) else {
             return Ok(None);
         };
         let capability = self.font_otf_capability(file, 0).ok().flatten();
         Ok(Some(ResolvedFontEntityMetrics {
+            driver_pixel_size: file_opening.reported_for_strike(metrics.pixel_size),
             metrics: core_font_px_metrics(metrics),
             file: request.file,
             capability,
@@ -3449,7 +3806,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
 
     fn resolve_image_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
@@ -4261,6 +4618,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
             visibility,
             decorated,
             fullscreen,
+            override_redirect: false,
         })
     })
     .unwrap_or(Ok(()))
@@ -4541,18 +4899,21 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             .is_some_and(|frame| frame.uses_global_macos_menu_bar());
         if uses_global {
             let enabled = menu_enabled && !compact_bar_enabled;
-            let headings: Vec<(String, String)> = menu_items
-                .iter()
-                .map(|item| (item.key.clone(), item.label.clone()))
-                .collect();
-            if let Some(snapshot) =
-                neovm_core::emacs_core::menu::native_menu_bar::build_shallow_snapshot_if_changed(
-                    eval, frame_id.0, enabled, &headings,
-                )
-            {
-                eval.with_local_display_host(|_ctx, host| {
-                    let _ = host.update_native_menu_bar(snapshot);
-                });
+            // GNU `update_menu_bar` (`src/xdisp.c:14398-14467`). A throw out of
+            // `activate-menubar-hook` or `menu-bar-update-hook` leaves the
+            // recompute boundary crossed and publishes nothing; it is handed
+            // to the deferred display-flow seam, which raises it once redisplay
+            // state is restored, like a mode-line throw.
+            match neovm_core::emacs_core::menu::native_menu_bar::update_shallow_snapshot_if_changed(
+                eval, frame_id, enabled,
+            ) {
+                Ok(Some(snapshot)) => {
+                    eval.with_local_display_host(|_ctx, host| {
+                        let _ = host.update_native_menu_bar(snapshot);
+                    });
+                }
+                Ok(None) => {}
+                Err(flow) => eval.defer_mode_line_display_flow(flow),
             }
         }
     }
@@ -5675,6 +6036,14 @@ fn install_gui_host(
         evaluator.set_variable("x-display-name", Value::string(identity.terminal_name()));
     }
     let font_display = identity.clone();
+    evaluator.set_variable(
+        "neomacs--native-window-system",
+        Value::symbol(
+            bootstrap_display
+                .window_system_symbol()
+                .unwrap_or_else(gui_window_system_symbol),
+        ),
+    );
     evaluator.set_variable("dump-mode", Value::NIL);
     // GNU's window-system terminal inits do not measure a line speed, they
     // assert one: `baud_rate = 19200' in `x_term_init' (src/xterm.c:32279) and
@@ -5753,8 +6122,13 @@ fn install_gui_host(
             primary_frame: Arc::clone(&primary_frame),
             pending_request: None,
             pending_position: None,
+            pending_icon: None,
+            pending_appearance: None,
+            pending_transparent_titlebar: None,
             window_identity: None,
         }),
+        native_window_ids: Arc::clone(&emacs_comms.native_window_ids),
+        x11_backend: identity.backend() == neomacs_display_protocol::GraphicalBackend::X11,
         last_window_titles: Mutex::new(HashMap::new()),
         last_geometry_hints: Mutex::new(HashMap::new()),
         display_identity: match &bootstrap_display.kind {
@@ -8404,10 +8778,10 @@ fn run_gnu_startup_inner(eval: &mut Context) {
     if let Err(other) = result {
         let last_phase = eval
             .builtin_var_value_by_name("neomacs--startup-last-phase")
-            .map(|value| print_value_with_eval(eval, &value));
+            .map(|value| format_value_for_diagnostic(&value));
         let last_call = eval
             .builtin_var_value_by_name("neomacs--startup-last-call")
-            .map(|value| print_value_with_eval(eval, &value));
+            .map(|value| format_value_for_diagnostic(&value));
         panic!(
             "GNU startup via recursive_edit failed: {other} last-phase={last_phase:?} last-call={last_call:?}"
         );
@@ -8654,6 +9028,10 @@ fn initialize_system_locale() {
     let c_locale = std::ffi::CString::new("C").expect("\"C\" CString");
     unsafe {
         if !lc_all_is_c {
+            // Under NS, `ns_init_locale ()` runs first (emacs.c:1648-1651):
+            // it exports LANG from the system locale when none is inherited.
+            #[cfg(target_os = "macos")]
+            ns_init_locale();
             // setlocale (LC_ALL, "") — pick up the environment's locale.
             libc::setlocale(libc::LC_ALL, empty.as_ptr());
         }
@@ -8661,6 +9039,122 @@ fn initialize_system_locale() {
         // numbers are read and printed with '.' as the decimal separator
         // regardless of the user's locale (emacs.c:3192-3199).
         libc::setlocale(libc::LC_NUMERIC, c_locale.as_ptr());
+    }
+}
+
+/// The locale GNU falls back to when the C library cannot use LANG
+/// (`ns_init_locale`, `src/nsterm.m:590-596`).
+#[cfg(target_os = "macos")]
+const NS_DEFAULT_LANG: &str = "en_US.UTF-8";
+
+/// What `LANG` becomes under NS, GNU `ns_init_locale`
+/// (`src/nsterm.m:569-600`): an inherited LANG wins; otherwise LANG is the
+/// system locale's identifier with `.UTF-8`. Whichever was chosen is offered
+/// to the C library once, and one it cannot use yields the default.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LocaleLang {
+    Usable(String),
+    Fallback { rejected: String },
+}
+
+#[cfg(target_os = "macos")]
+fn ns_locale_lang(
+    inherited_lang: Option<&str>,
+    system_locale: &str,
+    c_locale_usable: impl Fn(&str) -> bool,
+) -> LocaleLang {
+    let lang = match inherited_lang.filter(|lang| !lang.is_empty()) {
+        Some(inherited) => inherited.to_owned(),
+        None => format!("{system_locale}.UTF-8"),
+    };
+    if c_locale_usable(&lang) {
+        LocaleLang::Usable(lang)
+    } else {
+        LocaleLang::Fallback { rejected: lang }
+    }
+}
+
+/// GNU `ns_init_locale` (`src/nsterm.m:569-600`): macOS sets no locale
+/// environment variables for an app launched from the GUI, so LANG comes
+/// from `NSLocale`. `main` then initializes the C locale from the
+/// environment as on every platform, and Lisp derives `locale-coding-system`
+/// and the language environment from LANG (`set-locale-environment`), which
+/// subprocesses also inherit. Without it Neomacs reported `locale-coding-system`
+/// nil where GNU reports utf-8-unix.
+#[cfg(target_os = "macos")]
+fn ns_init_locale() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::NSLocale;
+
+    // GNU creates its outer autorelease pool before any Objective-C code
+    // (`ns_init_pool`, nsterm.m:560-565). This is the first Objective-C
+    // message Neomacs sends, so the read gets a pool of its own.
+    let system_locale =
+        autoreleasepool(|_| NSLocale::currentLocale().localeIdentifier().to_string());
+    // `getenv ("LANG")` yields bytes. Ones that are not UTF-8 cannot name a
+    // locale, so the C library rejects them below as it does in GNU.
+    let inherited_lang =
+        std::env::var_os("LANG").map(|lang| String::from_utf8_lossy(lang.as_bytes()).into_owned());
+    let lang = match ns_locale_lang(inherited_lang.as_deref(), &system_locale, |lang| {
+        // GNU offers LANG to `setlocale` once to learn whether the C
+        // library can use it; `main` initializes the locale again after.
+        std::ffi::CString::new(lang)
+            .is_ok_and(|lang| unsafe { !libc::setlocale(libc::LC_ALL, lang.as_ptr()).is_null() })
+    }) {
+        LocaleLang::Usable(lang) => lang,
+        LocaleLang::Fallback { rejected } => {
+            eprintln!("LANG={rejected} cannot be used, using {NS_DEFAULT_LANG} instead.");
+            NS_DEFAULT_LANG.to_owned()
+        }
+    };
+    // SAFETY: this runs where the process is still single-threaded (`run`
+    // and a zygote child) and before anything can be spawned.
+    unsafe { std::env::set_var("LANG", lang) };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod ns_locale_tests {
+    use super::{LocaleLang, NS_DEFAULT_LANG, ns_locale_lang};
+
+    #[test]
+    fn an_inherited_lang_wins_and_an_empty_one_counts_as_absent() {
+        assert_eq!(
+            ns_locale_lang(Some("de_DE.UTF-8"), "en_US", |_| true),
+            LocaleLang::Usable("de_DE.UTF-8".to_owned())
+        );
+        assert_eq!(
+            ns_locale_lang(Some(""), "fr_FR", |_| true),
+            LocaleLang::Usable("fr_FR.UTF-8".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_system_locale_identifier_becomes_lang_with_utf8() {
+        assert_eq!(
+            ns_locale_lang(None, "zh_Hans_CN", |_| true),
+            LocaleLang::Usable("zh_Hans_CN.UTF-8".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_lang_the_c_library_cannot_use_falls_back_to_the_gnu_default() {
+        assert_eq!(
+            ns_locale_lang(None, "xx_YY", |_| false),
+            LocaleLang::Fallback {
+                rejected: "xx_YY.UTF-8".to_owned()
+            }
+        );
+        // The check applies to an inherited LANG too, as in GNU.
+        assert_eq!(
+            ns_locale_lang(Some("broken"), "en_US", |lang| lang != "broken"),
+            LocaleLang::Fallback {
+                rejected: "broken".to_owned()
+            }
+        );
+        assert_eq!(NS_DEFAULT_LANG, "en_US.UTF-8");
     }
 }
 

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use std::process::Command;
 
 /// Create the local-socket fixture in a directory whose full path fits `sun_path`.

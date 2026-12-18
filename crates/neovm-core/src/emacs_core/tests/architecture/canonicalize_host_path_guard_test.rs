@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: a production `canonicalize` ident is forbidden outside
 //! `neovm-value`'s `host_path` seam.
 //!
@@ -74,6 +76,11 @@ const EXCLUDED_CRATES: &[&str] = &[
 /// hit list, in visit order. A new call in the file fails, and so does a
 /// deleted one.
 const ALLOWED_EXCEPTIONS: &[(&str, &str, &[&str])] = &[
+    (
+        "neomacs-webview/src/platform/windows/mod.rs",
+        "Windows-only profile-slot ownership compare. Both sides of the compare are case-folded and the result is never returned to Lisp; neomacs-webview does not depend on neovm-value",
+        &["std::fs::canonicalize"],
+    ),
     (
         "neomacs-display-runtime/src/backend/wgpu/drm_device.rs",
         "Linux-only DRM sysfs resolver (`#[cfg(target_os = \"linux\")]` on the module). It reads only the node's file_name and never returns that path to Lisp",

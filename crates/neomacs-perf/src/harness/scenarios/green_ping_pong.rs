@@ -83,6 +83,10 @@ pub(crate) fn prepare(
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
     let generator_source = "crates/neomacs-perf/src/harness/scenarios/green_ping_pong.rs";
     let fixture = run_directory.join("green-ping-pong.el");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Scenario fixture written into a repository this prepare creates."
+    )]
     fs::write(&fixture, generate(variant))
         .map_err(|error| format!("write generated ping-pong fixture: {error}"))?;
     let provenance = run_directory.join("input-provenance.json");
@@ -104,6 +108,10 @@ pub(crate) fn prepare(
             .map(|(name, value)| (name, value.to_string_lossy().into_owned()))
             .collect(),
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Scenario fixture written into a repository this prepare creates."
+    )]
     fs::write(
         &provenance,
         serde_json::to_vec_pretty(&manifest)

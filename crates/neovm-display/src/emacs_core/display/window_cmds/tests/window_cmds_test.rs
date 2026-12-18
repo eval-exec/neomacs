@@ -3124,6 +3124,58 @@ fn x_create_frame_with_parent_frame_creates_gui_child_overlay_without_host_windo
 }
 
 #[test]
+fn x_create_frame_inherits_x11_window_system_symbol_from_x11_parent() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let parent_id = ev
+        .frame_manager_mut()
+        .create_frame("parent", 960, 640, scratch);
+    {
+        let parent = ev
+            .frame_manager_mut()
+            .get_mut(parent_id)
+            .expect("parent frame");
+        parent.set_window_system(Some(Value::symbol("x")));
+        parent.set_display_identity(crate::window::FrameDisplayIdentity::Graphical(
+            neomacs_display_protocol::GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::X11,
+                ":90",
+            )
+            .expect("synthetic X11 display"),
+        ));
+        parent.char_width = 10.0;
+        parent.char_height = 20.0;
+        parent.font_pixel_size = 20.0;
+        if let Some(mini_leaf) = parent.minibuffer_leaf.as_mut() {
+            mini_leaf.set_bounds(crate::window::Rect::new(0.0, 600.0, 960.0, 40.0));
+        }
+    }
+    ev.frame_manager_mut().select_frame(parent_id);
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("name"), Value::string("child")),
+        Value::cons(
+            Value::symbol("parent-frame"),
+            Value::make_frame(parent_id.0),
+        ),
+        Value::cons(Value::symbol("width"), Value::fixnum(20)),
+        Value::cons(Value::symbol("height"), Value::fixnum(5)),
+        Value::cons(Value::symbol("minibuffer"), Value::NIL),
+    ]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let child_id = crate::window::FrameId(
+        created
+            .as_frame_id()
+            .unwrap_or_else(|| panic!("expected frame object, got {:?}", created)),
+    );
+    let child = ev.frame_manager().get(child_id).expect("child frame");
+    assert_eq!(child.effective_window_system(), Some(Value::symbol("x")));
+    assert_eq!(child.parameter("display"), Some(Value::string(":90")));
+}
+
+#[test]
 fn x_create_frame_root_window_positions_follow_buffer_edits() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
@@ -4174,7 +4226,7 @@ fn modify_frame_parameters_resolves_child_fractional_size_before_position() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
@@ -5040,6 +5092,57 @@ fn frame_parameter_minibuffer_defaults_to_t() {
     crate::test_utils::init_test_tracing();
     let r = eval_one_with_frame("(frame-parameter (selected-frame) 'minibuffer)");
     assert_eq!(r, "OK t");
+}
+
+#[test]
+fn frame_parameter_reads_native_x11_window_ids_from_display_host() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("GUI", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("x")));
+    let host = RecordingDisplayHost::new();
+    let ids = host.native_x11_ids.clone();
+    ev.set_display_host(Box::new(host));
+    ids.borrow_mut().push((fid, (20_971_56, 20_971_56)));
+
+    let frame_value = Value::make_frame(fid.0);
+    let window_id = crate::emacs_core::frame::builtin_frame_parameter(
+        &mut ev,
+        &[frame_value, Value::symbol("window-id")],
+    )
+    .expect("window-id");
+    let outer_id = crate::emacs_core::frame::builtin_frame_parameter(
+        &mut ev,
+        &[frame_value, Value::symbol("outer-window-id")],
+    )
+    .expect("outer-window-id");
+    assert_eq!(window_id.as_utf8_str(), Some("2097156"));
+    assert_eq!(outer_id.as_utf8_str(), Some("2097156"));
+
+    // An uninterned symbol with the same name is an ordinary parameter key,
+    // not GNU's Qwindow_id special case.
+    let uninterned = ev
+        .eval_str("(make-symbol \"window-id\")")
+        .expect("make-symbol");
+    let uninterned_id =
+        crate::emacs_core::frame::builtin_frame_parameter(&mut ev, &[frame_value, uninterned])
+            .expect("uninterned window-id");
+    assert!(uninterned_id.is_nil());
+
+    // A frame the host knows nothing about stays nil, like a non-X11 backend.
+    let other = ev.frame_manager_mut().create_frame("Other", 40, 10, buf);
+    let other_value = Value::make_frame(other.0);
+    let missing = crate::emacs_core::frame::builtin_frame_parameter(
+        &mut ev,
+        &[other_value, Value::symbol("window-id")],
+    )
+    .expect("missing window-id");
+    assert!(missing.is_nil());
 }
 
 #[test]
@@ -5928,7 +6031,7 @@ fn x_create_frame_minibuffer_only_uses_root_as_minibuffer() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
@@ -5993,7 +6096,7 @@ fn pixelwise_child_frame_resize_preserves_requested_text_pixels() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
@@ -6058,7 +6161,7 @@ fn set_frame_size_and_position_pixelwise_resizes_gui_child_frame() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));

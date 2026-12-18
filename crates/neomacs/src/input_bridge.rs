@@ -410,6 +410,22 @@ fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorI
                 },
             }
         }
+        PointerAction::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            modifiers,
+        } => KbInputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            x: position.x,
+            y: position.y,
+            modifiers: keyboard::render_modifiers_to_modifiers(modifiers),
+            target_frame_id: position.target_frame_id,
+        },
     };
     EvaluatorInputBatch::positioned(observation, action)
 }
@@ -432,6 +448,10 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             KbInputEvent::raw_tty_bytes_for_terminal(bytes.clone(), 0)
         } else {
             KbInputEvent::raw_tty_bytes(bytes.clone(), *emacs_frame_id)
+        }),
+        DisplayEvent::ApplicationOpenFile { path } => Some(KbInputEvent::NativeNonKey {
+            kind: keyboard::NativeNonKeyKind::OpenFile(path.clone()),
+            emacs_frame_id: 0,
         }),
         DisplayEvent::ApplicationQuit { emacs_frame_id } => Some(KbInputEvent::NativeNonKey {
             kind: keyboard::NativeNonKeyKind::PowerOff,
@@ -549,6 +569,27 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             pane_key: pane_key.clone(),
             reply_tx: reply_tx.clone(),
         }),
+        DisplayEvent::SelectionLost {
+            selection,
+            generation,
+        } => Some(KbInputEvent::SelectionLost {
+            selection: selection.clone(),
+            generation: *generation,
+        }),
+        DisplayEvent::SelectionRefreshRequest {
+            selection,
+            generation,
+            reply,
+        } => Some(KbInputEvent::SelectionRefreshRequest {
+            selection: selection.clone(),
+            generation: *generation,
+            reply: reply.clone(),
+        }),
+        DisplayEvent::NativeMenuBarItemsDiscarded { generation } => {
+            Some(KbInputEvent::NativeMenuBarItemsDiscarded {
+                generation: *generation,
+            })
+        }
         DisplayEvent::NativeToolBarSelection {
             generation,
             frame_id,

@@ -5,6 +5,11 @@
 //! against the unchanged validator shared with the source scanner. Accidental
 //! unrelated compiler errors therefore cannot bless either kind of negative.
 
+#![cfg_attr(
+    feature = "contract-fixtures",
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn pentry_compile_contracts() {

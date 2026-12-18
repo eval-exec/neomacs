@@ -292,29 +292,15 @@ fn ensure_role_binary(editor: &Path, role_binary: &Path) -> Result<(), String> {
     if freshness(role_binary, editor) == Freshness::Fresh {
         return Ok(());
     }
-    match fs::remove_file(role_binary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "failed to remove the stale role copy {}: {error}",
-                role_binary.display()
-            ));
-        }
-    }
-    fs::copy(editor, role_binary).map_err(|error| {
+    // The role binary is a published artifact: stage the copy and replace the
+    // destination through the shared seam, which carries the editor's
+    // permissions onto the staged file before it is published. Mutating the
+    // destination after publication would race a reader that already opened
+    // it, so nothing is changed here afterwards.
+    neomacs_atomic_publish::copy_atomically(editor, role_binary).map_err(|error| {
         format!(
             "failed to copy {} to its role name {}: {error}",
             editor.display(),
-            role_binary.display()
-        )
-    })?;
-    let permissions = fs::metadata(editor)
-        .map_err(|error| format!("failed to read {} metadata: {error}", editor.display()))?
-        .permissions();
-    fs::set_permissions(role_binary, permissions).map_err(|error| {
-        format!(
-            "failed to make the role copy {} executable: {error}",
             role_binary.display()
         )
     })?;
@@ -381,13 +367,14 @@ fn apply_environment(command: &mut Command, environment: &[(OsString, OsString)]
 ///
 /// On failure the error carries the tail of that file, because the editor's
 /// diagnostics for a broken tree are in its output, not in the exit status.
+
 fn run_bounded(
     command: &mut Command,
     output_path: &Path,
     deadline: Duration,
     what: &str,
 ) -> Result<(), String> {
-    let output = fs::File::create(output_path)
+    let output = neomacs_atomic_publish::create_diagnostic_log(output_path)
         .map_err(|error| format!("{what}: cannot create {}: {error}", output_path.display()))?;
     let errors = output
         .try_clone()
@@ -434,26 +421,21 @@ fn output_tail(path: &Path) -> String {
 ///
 /// The lock file is separate from the image because the bootstrap deletes
 /// and rewrites the image itself; the lock must outlive that.
-fn lock_beside(image: &Path) -> Result<fs::File, String> {
+
+fn lock_beside(image: &Path) -> Result<neomacs_atomic_publish::LockFile, String> {
     let mut lock_name = image
         .file_name()
         .map(OsString::from)
         .unwrap_or_else(|| OsString::from("bootstrap-image"));
     lock_name.push(".lock");
     let lock_path = image.with_file_name(lock_name);
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|error| {
-            format!(
-                "failed to open the runtime-image lock {}: {error}",
-                lock_path.display()
-            )
-        })?;
-    fs4::FileExt::lock(&lock).map_err(|error| {
+    let lock = neomacs_atomic_publish::open_lock_file(&lock_path).map_err(|error| {
+        format!(
+            "failed to open the runtime-image lock {}: {error}",
+            lock_path.display()
+        )
+    })?;
+    fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
             "failed to lock runtime-image provisioning at {}: {error}",
             lock_path.display()

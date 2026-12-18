@@ -10,7 +10,6 @@ use std::os::unix::ffi::OsStringExt;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::process::ProcessOutputDecoding;
 use neovm_edit::buffer::BufferManager;
@@ -21,6 +20,8 @@ use neovm_value::value::{Value, ValueKind, VecLikeType};
 
 mod spawn;
 pub(crate) use neovm_eval::emacs_core::eval::data::process_spawn::{ChildStdio, SpawnedChild};
+#[cfg(unix)]
+pub(crate) use spawn::PtySpawnIo;
 pub(crate) use spawn::{ChildCommand, SpawnedChildIo};
 
 use neovm_edit::emacs_core::edit_host::EditHost;
@@ -81,25 +82,27 @@ pub(crate) fn new_child_command_calls_for_test() -> usize {
     NEW_CHILD_COMMAND_CALLS.with(std::cell::Cell::get)
 }
 
-/// Build a child `Command` already isolated into its own OS session.
+/// Build a child command that is isolated into its own OS session/process
+/// group by the typed spawn planner.
 ///
-/// Every pipe-stdio subprocess neomacs launches MUST go through this (instead
-/// of bare `Command::new`) so that an interactive child (e.g. `bash -i` via
-/// `shell-command-switch "-ic"`) cannot disrupt the editor. Such a child does
-/// terminal job-control setup; without isolation that breaks neomacs two ways,
-/// both reported under issue #132:
+/// Every subprocess neomacs launches MUST go through this (instead of bare
+/// `std::process::Command::new`) so that an interactive child (e.g. `bash -i`
+/// via `shell-command-switch "-ic"`) cannot disrupt the editor. Such a child
+/// does terminal job-control setup; without isolation that breaks neomacs two
+/// ways, both reported under issue #132:
 ///   * suspend — the child's SIGTSTP/SIGTTOU reach neomacs's process group and
 ///     stop the whole editor;
 ///   * hang — left as a *background* process group on neomacs's controlling
 ///     terminal, the child is SIGTTOU/SIGTTIN-stopped during its own job-control
 ///     init and never exits, wedging a synchronous `call-process` wait forever.
 ///
-/// On Unix we therefore `setsid` the child (new session: own process group AND
-/// no controlling terminal), which fixes both. On Windows we give it its own
-/// process group (`CREATE_NEW_PROCESS_GROUP`). Unix PTY children (M-x
-/// shell/term) also go through this path via `ChildCommand::into_forking_command`
-/// and chain `sys::establish_pty_controlling_terminal` to acquire the PTY slave
-/// as their controlling terminal.
+/// On Unix pipe children use `posix_spawn` where supported (Linux glibc and
+/// macOS 10.15+, issue #1030) so spawn cost never scales with the editor's
+/// heap, and fall back to the explicit fork driver on other Unixes.
+/// Pseudoterminal children use the explicit fork driver via
+/// [`ChildCommand::spawn_pty`] and acquire the PTY slave as their controlling
+/// terminal. On Windows the explicit non-Unix driver gives the child its own
+/// process group (`CREATE_NEW_PROCESS_GROUP`).
 pub(crate) fn new_child_command<S: AsRef<std::ffi::OsStr>>(program: S) -> ChildCommand {
     // The re-homed editfns test asserts this counter, so it must move in the
     // test-support build too.
@@ -112,8 +115,8 @@ pub(crate) fn new_child_command<S: AsRef<std::ffi::OsStr>>(program: S) -> ChildC
 /// `emacs_posix_spawn_init_attributes` (`src/callproc.c:1387-1406`) and the
 /// `vfork`/`fork` child path before `child_setup` (`src/callproc.c:1624-1643`).
 ///
-/// Shared by both `posix::Attributes::gnu` (`spawn.rs`) and
-/// [`isolate_child_command`] so the `posix_spawn` and `fork` paths cannot drift.
+/// Shared by the `posix_spawn` and `fork` drivers in `spawn.rs` so their
+/// child signal hygiene cannot drift.
 #[cfg(unix)]
 pub(super) const CHILD_DEFAULT_SIGNALS: &[libc::c_int] = &[
     #[cfg(target_os = "macos")]
@@ -123,95 +126,6 @@ pub(super) const CHILD_DEFAULT_SIGNALS: &[libc::c_int] = &[
     libc::SIGPIPE,
     libc::SIGPROF,
 ];
-
-/// Apply the platform's "own process group" isolation and GNU child signal
-/// hygiene to an already-built `std::process::Command`. Used by
-/// `ChildCommand::forking_command` for both non-Linux-glibc pipe spawns and
-/// Unix PTY spawns (`into_forking_command`).
-pub(crate) fn isolate_child_command(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // setsid() in the child before exec puts it in a brand-new session:
-        // its own process group AND no controlling terminal. Two #132 reasons:
-        //   * isolation — the child's SIGTSTP/SIGTTOU stay in its own group and
-        //     can never stop neomacs (the original suspend);
-        //   * no controlling tty — an interactive child (`bash -i` via
-        //     `shell-command-switch "-ic"`) is otherwise a *background* process
-        //     group on neomacs's controlling terminal, gets SIGTTOU/SIGTTIN-
-        //     stopped during its job-control init, and wedges a synchronous
-        //     `call-process` wait forever (the hang). With no controlling
-        //     terminal bash degrades to "no job control" and runs to completion.
-        // `setsid` subsumes `setpgid(0, 0)`. PTY children run a chained
-        // `pre_exec` after this (`sys::establish_pty_controlling_terminal`)
-        // to acquire the PTY slave as their controlling terminal.
-        //
-        // Also reset `CHILD_DEFAULT_SIGNALS` to `SIG_DFL` and clear the child
-        // signal mask: GNU's `emacs_spawn` resets the same signals
-        // (`src/callproc.c:1624-1643`) and restores `oldset`
-        // (`unblock_child_signal` at `src/callproc.c:1647` /
-        // `posix_spawnattr_setsigmask` at `src/callproc.c:1413`), where
-        // `oldset` is empty because `init_keyboard` (`src/keyboard.c:13277`)
-        // cleared Emacs's own mask with `pthread_sigmask(SIG_SETMASK, &empty_mask, 0)`
-        // at startup.
-        //
-        // Startup-mask decision (recorded here rather than changed in `main.rs`):
-        // Neomacs does not currently clear its own inherited process signal mask
-        // at startup (unlike GNU `init_keyboard`), so clearing the child mask
-        // explicitly here is what keeps child `SigBlk == 0` matching GNU and
-        // Neomacs's Linux-glibc `posix::Attributes::gnu` (`spawn.rs:851-885`).
-        // If startup is later changed to match GNU `init_keyboard` (clearing the
-        // main thread's signal mask in `crates/neomacs/src/main.rs` while
-        // single-threaded), keep this explicit empty-mask clear in both `isolate_child_command` and `Attributes::gnu`
-        // as defense-in-depth for `tty_frontend` temporary `SIG_BLOCK` scopes
-        // and library/unit-test callers that do not run `main()`, and update this
-        // note accordingly.
-        //
-        // SAFETY: the closure runs in the forked child before exec and calls
-        // only async-signal-safe POSIX functions (`setsid`, `sigemptyset`,
-        // `sigaction`, `sigprocmask`). A freshly forked process is never a
-        // process-group leader, so `setsid` cannot fail with EPERM; returning
-        // `io::Error::last_os_error()` stores only the raw errno without
-        // allocating on the heap.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                let mut action: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = libc::SIG_DFL;
-                if libc::sigemptyset(&mut action.sa_mask) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                for &sig in CHILD_DEFAULT_SIGNALS {
-                    if libc::sigaction(sig, &action, std::ptr::null_mut()) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-                if libc::sigemptyset(empty.as_mut_ptr()) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::sigprocmask(libc::SIG_SETMASK, empty.as_ptr(), std::ptr::null_mut()) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NEW_PROCESS_GROUP: the child does not receive console
-        // Ctrl-C/Ctrl-Break aimed at neomacs.
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = command;
-    }
-}
 
 fn maybe_redisplay_sync_output(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -751,6 +665,10 @@ fn write_output_target_in_state(
             };
             let path_buf = lisp_string_to_output_path(path);
             if append {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Elisp process output file. GNU writes the bytes the process produced to the path the user named."
+                )]
                 let mut file = OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -758,7 +676,7 @@ fn write_output_target_in_state(
                     .map_err(file_error)?;
                 file.write_all(output).map_err(file_error)
             } else {
-                std::fs::write(&path_buf, output).map_err(file_error)
+                neomacs_atomic_publish::gnu_user_file_write(&path_buf, output).map_err(file_error)
             }
         }
     }
@@ -926,6 +844,10 @@ fn run_process_command_in_state(
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
                 let path_buf = lisp_string_to_output_path(path);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+                )]
                 let file = OpenOptions::new()
                     .create(true)
                     .truncate(true)
@@ -938,9 +860,9 @@ fn run_process_command_in_state(
             }
         };
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        let mut child = command.spawn().map_err(|e| {
+            super::process::signal_process_io("Searching for program", None, e.into())
+        })?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -959,7 +881,7 @@ fn run_process_command_in_state(
     configure_call_process_stdin(&mut command, infile.as_ref())?;
     let child = command
         .spawn()
-        .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        .map_err(|e| super::process::signal_process_io("Searching for program", None, e.into()))?;
     let output = wait_for_process_output(eval, child, "Reading process output")?;
 
     let decoding = resolve_call_process_output_decoding(eval, operation_args, &destination_spec)?;
@@ -1495,6 +1417,10 @@ fn builtin_call_process_region_impl(
                 let path = destination_spec.stderr_file.as_ref().ok_or_else(|| {
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+                )]
                 let file = OpenOptions::new()
                     .create(true)
                     .truncate(true)
@@ -1507,9 +1433,9 @@ fn builtin_call_process_region_impl(
             }
         };
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        let mut child = command.spawn().map_err(|e| {
+            super::process::signal_process_io("Searching for program", None, e.into())
+        })?;
 
         std::thread::spawn(move || {
             let _ = child.wait();
@@ -1530,7 +1456,7 @@ fn builtin_call_process_region_impl(
         .stdout(ChildStdio::Piped)
         .stderr(ChildStdio::Piped)
         .spawn()
-        .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        .map_err(|e| super::process::signal_process_io("Searching for program", None, e.into()))?;
 
     let output = wait_for_process_output(eval, child, "Process error")?;
 

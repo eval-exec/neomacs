@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! #359 diagnostic evidence at the backend boundary: attested GNU
 //! GTK3/XWayland versus native Neo Wayland. Stop non-zero on the first
 //! difference; do not choose a new product reference or change policy to
@@ -376,7 +380,7 @@ mod linux {
     fn save(path: &Path, data: &Value) {
         let temporary = path.with_extension("tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(data).unwrap()).unwrap();
-        fs::rename(temporary, path).unwrap();
+        neomacs_atomic_publish::publish_staged_path(&temporary, path).unwrap();
     }
     fn wait_json(path: &Path, timeout: Duration) -> Value {
         let deadline = neomacs_gui_tests::HangCap::new(timeout);

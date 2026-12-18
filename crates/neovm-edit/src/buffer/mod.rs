@@ -53,7 +53,7 @@ pub use buffer::{LabeledRestrictionLabel, SavedRestrictionKind};
 pub(crate) use buffer_text::BufferText;
 #[cfg(any(test, feature = "test-support"))]
 pub use buffer_text::BufferText;
-pub use buffer_text::{BufferSourceAuthority, BufferSourceReadLease};
+pub use buffer_text::{BufferSourceAuthority, BufferSourceReadLease, SingleByteBufferEnd};
 pub use edit_runtime::EditRuntime;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use edit_transaction::TranspositionAnchorPolicy;

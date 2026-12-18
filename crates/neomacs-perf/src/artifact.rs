@@ -316,6 +316,7 @@ pub enum ArtifactKind {
     ScenarioResult,
     ScenarioFixture,
     SourceFixture,
+    GeneratedImage,
     LspReplay,
     PackageStartup,
     TreeSitterGrammar,

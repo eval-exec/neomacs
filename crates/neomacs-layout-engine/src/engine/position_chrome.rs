@@ -26,6 +26,26 @@ pub(super) enum MeasurementFailure {
     DeferredExit,
 }
 
+/// Query-local chrome metrics measured synchronously before a Position query
+/// body walk. Private fields guarantee only [`MeasuredPositionChrome::measure`]
+/// can produce it; it stays separate from [`SizedChromeMetrics`] and never
+/// enters [`AcceptedWindowChromeMetrics`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PositionChromeMetrics {
+    window: DisplayWindowId,
+    metrics: WindowChromeMetrics,
+}
+
+impl PositionChromeMetrics {
+    pub(super) const fn display_window(self) -> DisplayWindowId {
+        self.window
+    }
+
+    pub(super) const fn metrics(self) -> WindowChromeMetrics {
+        self.metrics
+    }
+}
+
 pub(super) struct MeasuredPositionChrome {
     frame: neovm_core::window::FrameId,
     window: neovm_core::window::WindowId,
@@ -194,12 +214,11 @@ impl MeasuredPositionChrome {
             })
     }
 
-    pub(super) fn display_window(&self) -> DisplayWindowId {
-        DisplayWindowId::new(self.window.0 as i64)
-    }
-
-    pub(super) fn metrics(&self) -> WindowChromeMetrics {
-        self.metrics
+    pub(super) fn position_metrics(&self) -> PositionChromeMetrics {
+        PositionChromeMetrics {
+            window: DisplayWindowId::new(self.window.0 as i64),
+            metrics: self.metrics,
+        }
     }
 }
 
@@ -365,7 +384,7 @@ impl<'run> QueryRun<'run> {
         let purpose = WindowLayoutWalkPurpose::SynchronousQuery(
             neovm_core::window::WindowLayoutQueryScope::Position { target },
         );
-        let mut accepted = self.engine.retained_window_chrome_metrics.clone();
+        let accepted = &self.engine.retained_window_chrome_metrics;
         let inputs = collect_live_window_layout_inputs(
             self.evaluator,
             frame,
@@ -373,7 +392,8 @@ impl<'run> QueryRun<'run> {
             path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            &accepted,
+            accepted,
+            None,
             purpose,
             fonts.resolver.gui_distant_cache(),
             Some(&self.engine.pending_sync_images),
@@ -407,7 +427,6 @@ impl<'run> QueryRun<'run> {
         let invalid = fonts.resolver.take_invalid_face_references();
         log_invalid_face_references(self.evaluator, &invalid);
         let chrome = measured?;
-        accepted.insert(chrome.display_window(), chrome.metrics());
         // Any Lisp edits precede the body observation. Recollect from the
         // original path, refusing replacement of the window/buffer owner.
         let inputs = collect_live_window_layout_inputs(
@@ -417,7 +436,8 @@ impl<'run> QueryRun<'run> {
             path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            &accepted,
+            &self.engine.retained_window_chrome_metrics,
+            Some(chrome.position_metrics()),
             purpose,
             fonts.resolver.gui_distant_cache(),
             Some(&self.engine.pending_sync_images),
@@ -433,7 +453,7 @@ impl<'run> QueryRun<'run> {
         .resolve();
         let layout = WindowLayoutBox::resolve(
             &inputs.window,
-            chrome.metrics(),
+            chrome.position_metrics().metrics(),
             WindowDividerLayout::resolve(&inputs.window, &inputs.frame, geometry),
         );
         Ok((chrome, inputs, layout))

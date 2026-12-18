@@ -415,6 +415,7 @@ fn mixed_image_text_mouse_face_uses_box_rect_adjacency() {
             row: 0,
             col: 1,
         },
+        glyph_role: Default::default(),
         bidi_level: 0,
         char: 'x',
         composed: None,
@@ -493,6 +494,7 @@ fn make_cursor(
         ascent: 12.0,
         active: true,
         clip_window_id: None,
+        placement: None,
     }
 }
 

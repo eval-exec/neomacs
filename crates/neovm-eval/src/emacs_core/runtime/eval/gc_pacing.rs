@@ -486,6 +486,7 @@ impl Context {
         }
         self.cconv_memo.trace_roots(visit);
         self.itu.trace_roots(visit);
+        self.key_reader_scopes.trace_roots_with(visit);
         for entry in self.named_call_cache.values() {
             if let NamedCallTarget::Obarray(val) = &entry.target {
                 visit(*val);

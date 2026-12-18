@@ -837,6 +837,11 @@ pub struct RetainedWindowMatrix {
     /// Lazily cached sorted distinct non-default `FaceId`s referenced by all
     /// enabled rows (body + chrome) of `matrix` for `GnuNoRedisplaySkip`.
     pub(crate) cached_all_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
+    /// Lazily cached distinct `ImageId`s referenced by `matrix`, so a frame
+    /// with a timed-out image checks each window in O(1) without rescanning
+    /// every retained glyph on every redisplay.
+    pub(crate) cached_image_ids:
+        std::sync::OnceLock<std::sync::Arc<[neomacs_display_protocol::ImageId]>>,
     /// Monotonic identity for this window's enabled text-body rows, minted on
     /// non-cursor-only body walks and carried verbatim across `CursorOnlyReplay`
     /// and `GnuNoRedisplaySkip` so `realize_frame_fonts_with_body_cache` can
@@ -1173,7 +1178,7 @@ pub(crate) struct GnuNoRedisplaySkip {
     pub(crate) presented_cursor: Option<PhysCursor>,
     pub(crate) retained_key: RetainedWindowKey,
     pub(crate) retained_accuracy: neovm_core::window::GnuWindowAccuracy,
-    pub(crate) retained_chrome_metrics: crate::window_layout::WindowChromeMetrics,
+    pub(crate) retained_chrome_metrics: crate::window_layout::SizedChromeMetrics,
     pub(crate) chrome_modified_flag: bool,
     pub(crate) face_generation: FrameFaceGeneration,
 }
@@ -1430,6 +1435,32 @@ impl ScrollReplay {
 }
 
 impl RetainedWindowMatrix {
+    /// Distinct image IDs referenced by any row in this retained matrix,
+    /// indexed at most once for the lifetime of the matrix.
+    pub(crate) fn image_ids(&self) -> &[neomacs_display_protocol::ImageId] {
+        self.cached_image_ids
+            .get_or_init(|| {
+                let mut ids = Vec::new();
+                for row in &self.matrix.rows {
+                    for glyph in row.glyphs.iter().flatten() {
+                        if let neomacs_display_protocol::glyph_matrix::GlyphType::Image {
+                            image_id,
+                            ..
+                        } = glyph.glyph_type
+                            && let Ok(id) = u32::try_from(image_id)
+                        {
+                            let image_id = neomacs_display_protocol::ImageId::new(id);
+                            if !ids.contains(&image_id) {
+                                ids.push(image_id);
+                            }
+                        }
+                    }
+                }
+                std::sync::Arc::from(ids)
+            })
+            .as_ref()
+    }
+
     /// Every enabled row of this matrix, when a scroll continuation under
     /// `curr` could still reuse them. A point move that may scroll has no
     /// replay to plan yet, but the leaf can discover the new start and continue
@@ -1526,8 +1557,16 @@ impl RetainedWindowMatrix {
     /// Harvest the complete retained window (every enabled body and chrome row,
     /// presented cursor, snapshot, key, and GNU accuracy record) for verbatim
     /// replay when GNU's `needs_no_redisplay` gate skips this window.
-    pub(crate) fn gnu_no_redisplay_skip(&self) -> Option<GnuNoRedisplaySkip> {
+    pub(crate) fn gnu_no_redisplay_skip(
+        &self,
+        retained_chrome_metrics: crate::window_layout::SizedChromeMetrics,
+    ) -> Option<GnuNoRedisplaySkip> {
         if self.validity != MatrixValidity::Valid || !self.display_snapshot.regions_materialized {
+            return None;
+        }
+        let snapshot_chrome =
+            crate::window_layout::WindowChromeMetrics::from_snapshot(&self.display_snapshot);
+        if retained_chrome_metrics.metrics() != snapshot_chrome {
             return None;
         }
         let retained_accuracy = self.gnu_accuracy.clone()?;
@@ -1556,9 +1595,7 @@ impl RetainedWindowMatrix {
             presented_cursor: self.presented_cursor.clone(),
             retained_key: self.key.clone(),
             retained_accuracy,
-            retained_chrome_metrics: crate::window_layout::WindowChromeMetrics::from_snapshot(
-                &self.display_snapshot,
-            ),
+            retained_chrome_metrics,
             chrome_modified_flag: self.chrome_modified_flag,
             face_generation: self.face_generation,
         })

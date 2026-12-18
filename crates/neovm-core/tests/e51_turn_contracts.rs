@@ -9,6 +9,11 @@
 //! type parameter, which rustc reports directly. Every fixture includes
 //! `support/plain_host.rs`, the `i32` stand-in host.
 
+#![cfg_attr(
+    feature = "contract-fixtures",
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn e51_turn_compile_contracts() {

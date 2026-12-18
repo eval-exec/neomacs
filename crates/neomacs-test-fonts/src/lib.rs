@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Downloaded, integrity-checked font assets used only by tests.
 //!
 //! The source archive is pinned by both release URL and SHA-256. Verified
@@ -394,9 +398,11 @@ fn prepare_plemol_jp_in(
         }
         let partial = partial_download_path(&destination);
         write_all(&partial, &bytes)?;
-        fs::rename(&partial, &destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
-            source,
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination.clone(),
+                source: err.into_io_error(),
+            }
         })?;
         Ok(destination)
     })();
@@ -967,9 +973,11 @@ fn write_verified(
     }
     let partial = partial_download_path(destination);
     write_all(&partial, bytes)?;
-    fs::rename(&partial, destination).map_err(|source| FixtureError::Io {
-        path: destination.to_path_buf(),
-        source,
+    neomacs_atomic_publish::publish_staged_path(&partial, destination).map_err(|err| {
+        FixtureError::Io {
+            path: destination.to_path_buf(),
+            source: err.into_io_error(),
+        }
     })
 }
 
@@ -1065,9 +1073,11 @@ fn prepare_lxgw_nerd_regular_in(
                 source,
             })?;
             verify_sha256(&partial, LXGW_NERD_REGULAR_SHA256)?;
-            fs::rename(&partial, &destination).map_err(|source| FixtureError::Io {
-                path: destination.clone(),
-                source,
+            neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+                FixtureError::Io {
+                    path: destination.clone(),
+                    source: err.into_io_error(),
+                }
             })?;
             return Ok(destination);
         }
@@ -1239,9 +1249,11 @@ pub(crate) fn install_pinned_file_in(
         let partial = partial_download_path(&destination);
         write_all(&partial, &bytes)?;
         verify_sha256(&partial, sha256)?;
-        fs::rename(&partial, &destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
-            source,
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination.clone(),
+                source: err.into_io_error(),
+            }
         })?;
         Ok(destination)
     })();
@@ -1310,12 +1322,10 @@ fn all_extracted_files_match(root: &Path) -> Result<bool, FixtureError> {
 }
 
 fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), FixtureError> {
-    if root.exists() {
-        fs::remove_dir_all(root).map_err(|source| FixtureError::Io {
-            path: root.to_path_buf(),
-            source,
-        })?;
-    }
+    // Publish each verified font atomically into the shared cache instead of
+    // removing and re-extracting the tree in place. A lockless reader must
+    // never observe a missing or partially written font, even during a repair
+    // of a cache that failed verification.
     create_dir_all(root)?;
 
     let archive_file = File::open(archive_path).map_err(|source| FixtureError::Io {
@@ -1353,13 +1363,27 @@ fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), Fixtur
             return Err(FixtureError::InvalidArchiveEntry(entry_path.into_owned()));
         }
         let destination = root.join(name);
-        let mut output = File::create(&destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
+        let expected_sha = ARCHIVED_FONTS
+            .iter()
+            .find(|font| font.name == name)
+            .map(|font| font.sha256)
+            .expect("wanted entry names an archived font");
+        let partial = partial_download_path(&destination);
+        let mut output = File::create(&partial).map_err(|source| FixtureError::Io {
+            path: partial.clone(),
             source,
         })?;
         io::copy(&mut entry, &mut output).map_err(|source| FixtureError::Io {
-            path: destination,
+            path: partial.clone(),
             source,
+        })?;
+        drop(output);
+        verify_sha256(&partial, expected_sha)?;
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination,
+                source: err.into_io_error(),
+            }
         })?;
     }
 
@@ -1400,9 +1424,11 @@ fn ensure_gzipped_pcf(root: &Path) -> Result<(), FixtureError> {
         path: partial.clone(),
         source,
     })?;
-    fs::rename(&partial, &gzip_path).map_err(|source| FixtureError::Io {
-        path: gzip_path.clone(),
-        source,
+    neomacs_atomic_publish::publish_staged_path(&partial, &gzip_path).map_err(|err| {
+        FixtureError::Io {
+            path: gzip_path.clone(),
+            source: err.into_io_error(),
+        }
     })?;
     if !gzip_expands_to(&gzip_path, &source_path)? {
         return Err(FixtureError::Checksum {

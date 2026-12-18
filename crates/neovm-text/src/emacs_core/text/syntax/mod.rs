@@ -3174,8 +3174,16 @@ const SYNTAX_FLAT_ASCII_SLOTS: usize = 4;
 /// was reused can never be served from a stale slot. `order` lists the occupied
 /// slots most-recently-used first; hits and inserts only move those indices, so
 /// an eviction never copies a decoded array.
+#[inline]
+fn syntax_table_content_tick() -> (u64, u64) {
+    (
+        crate::emacs_core::chartable::char_table_write_tick(),
+        crate::emacs_core::chartable::syntax_cons_write_tick(),
+    )
+}
+
 struct FlatAsciiCache<E: Copy> {
-    tick: u64,
+    tick: (u64, u64),
     len: usize,
     order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3185,7 +3193,7 @@ struct FlatAsciiCache<E: Copy> {
 impl<E: Copy> FlatAsciiCache<E> {
     const fn new(empty: E) -> Self {
         Self {
-            tick: 0,
+            tick: (0, 0),
             len: 0,
             order: [0; SYNTAX_FLAT_ASCII_SLOTS],
             bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3196,7 +3204,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Drop every entry when the global write tick moved: the tick is part of
     /// the key, so entries minted under an older tick can never be valid again.
     #[inline]
-    fn invalidate_stale(&mut self, tick: u64) {
+    fn invalidate_stale(&mut self, tick: (u64, u64)) {
         if self.len != 0 && self.tick != tick {
             self.len = 0;
         }
@@ -3216,7 +3224,7 @@ impl<E: Copy> FlatAsciiCache<E> {
 
     /// Return the slot holding `bits` for `tick`, promoting it to the front.
     #[inline]
-    fn lookup(&mut self, bits: usize, tick: u64) -> Option<usize> {
+    fn lookup(&mut self, bits: usize, tick: (u64, u64)) -> Option<usize> {
         self.invalidate_stale(tick);
         for pos in 0..self.len {
             if self.bits[self.order[pos]] == bits {
@@ -3230,7 +3238,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Store `entries` for `bits` at `tick`, evicting the least recently used
     /// slot when full, and return the slot.
     #[inline]
-    fn insert(&mut self, bits: usize, tick: u64, entries: [E; 128]) -> usize {
+    fn insert(&mut self, bits: usize, tick: (u64, u64), entries: [E; 128]) -> usize {
         self.invalidate_stale(tick);
         let (slot, pos) = if self.len < SYNTAX_FLAT_ASCII_SLOTS {
             let slot = self.len;
@@ -3328,7 +3336,7 @@ fn flat_ascii_syntax_entries(table: &SyntaxTable) -> [SyntaxEntry; 128] {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] {
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let cached = SYNTAX_FLAT_ASCII_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache =
@@ -3346,7 +3354,7 @@ fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] 
     });
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     SYNTAX_FLAT_ASCII_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache =
@@ -3356,63 +3364,208 @@ fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] 
     })
 }
 
+/// Immutable 128-entry flat ASCII syntax classifier shared via `Rc` across
+/// `BufferSyntaxLookup`, `SyntaxPropByteRun`, `StringSyntaxPropByteRun`, and
+/// `SyntaxPropRange`.
+///
+/// Storing `classes` separately (128 bytes = 2 L1d cache lines) lets regexp
+/// matchers classify ASCII characters in a single byte load without striding
+/// across the 1 KiB full `SyntaxEntry` array, while sexp/comment scanners read
+/// full entries (`matching_char` + `flags`) from `entries`.
+pub(crate) struct FlatAsciiSyntaxTable {
+    pub(crate) entries: [SyntaxEntry; 128],
+    pub(crate) classes: [SyntaxClass; 128],
+}
+
+impl FlatAsciiSyntaxTable {
+    fn from_entries(entries: [SyntaxEntry; 128]) -> Self {
+        let classes = std::array::from_fn(|cp| entries[cp].class);
+        Self { entries, classes }
+    }
+}
+
+struct FlatAsciiRcCache {
+    tick: (u64, u64),
+    len: usize,
+    order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
+    bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
+    entries: [Option<std::rc::Rc<FlatAsciiSyntaxTable>>; SYNTAX_FLAT_ASCII_SLOTS],
+}
+
+impl FlatAsciiRcCache {
+    const fn new() -> Self {
+        Self {
+            tick: (0, 0),
+            len: 0,
+            order: [0; SYNTAX_FLAT_ASCII_SLOTS],
+            bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
+            entries: [const { None }; SYNTAX_FLAT_ASCII_SLOTS],
+        }
+    }
+
+    #[inline]
+    fn invalidate_stale(&mut self, tick: (u64, u64)) {
+        if self.len != 0 && self.tick != tick {
+            for slot in &mut self.entries[..self.len] {
+                *slot = None;
+            }
+            self.len = 0;
+        }
+        self.tick = tick;
+    }
+
+    #[inline]
+    fn promote(&mut self, pos: usize) {
+        if pos == 0 {
+            return;
+        }
+        let slot = self.order[pos];
+        self.order.copy_within(0..pos, 1);
+        self.order[0] = slot;
+    }
+
+    #[inline]
+    fn lookup(
+        &mut self,
+        bits: usize,
+        tick: (u64, u64),
+    ) -> Option<&std::rc::Rc<FlatAsciiSyntaxTable>> {
+        self.invalidate_stale(tick);
+        for pos in 0..self.len {
+            if self.bits[self.order[pos]] == bits {
+                self.promote(pos);
+                return self.entries[self.order[0]].as_ref();
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn insert(
+        &mut self,
+        bits: usize,
+        tick: (u64, u64),
+        table: std::rc::Rc<FlatAsciiSyntaxTable>,
+    ) -> std::rc::Rc<FlatAsciiSyntaxTable> {
+        self.invalidate_stale(tick);
+        let (slot, pos) = if self.len < SYNTAX_FLAT_ASCII_SLOTS {
+            let slot = self.len;
+            self.len += 1;
+            self.order[slot] = slot;
+            (slot, slot)
+        } else {
+            (
+                self.order[SYNTAX_FLAT_ASCII_SLOTS - 1],
+                SYNTAX_FLAT_ASCII_SLOTS - 1,
+            )
+        };
+        self.bits[slot] = bits;
+        self.entries[slot] = Some(std::rc::Rc::clone(&table));
+        self.promote(pos);
+        table
+    }
+}
+
 thread_local! {
-    /// Persistent flat ASCII classifier for the regex/`char-syntax` path,
-    /// storing the FULL [`SyntaxEntry`] (the parser's `SYNTAX_FLAT_ASCII_*`
-    /// keeps only class+flags and cannot serve `matching_char`). Keyed the same
-    /// way — `(chartable bits, char_table_write_tick)` — so any char-table
-    /// write invalidates it. This is what stops `re-search-forward`'s per-call
-    /// `SyntaxPropByteRun` from re-decoding every ASCII char through
-    /// `ct_lookup` on each of the thousands of calls font-lock makes.
-    /// Boxed for the same fixed-size TLS reason as `SYNTAX_FLAT_ASCII_CACHE`.
+    /// Persistent flat ASCII classifier for the regex/`char-syntax`/motion path,
+    /// storing both the full [`SyntaxEntry`] array and the compact 128-byte
+    /// [`SyntaxClass`] array behind an [`Rc`]. Keyed by `(chartable bits,
+    /// char_table_write_tick)` so any char-table write invalidates it.
+    ///
+    /// Handing callers an `Rc<FlatAsciiSyntaxTable>` once per scan lets every
+    /// ASCII lookup become a direct array index without per-call 1 KiB stack
+    /// initialization, redundant clearing, or per-character TLS/`RefCell` trips.
     static SYNTAX_FLAT_ASCII_ENTRY_CACHE:
-        std::cell::RefCell<Option<Box<FlatAsciiCache<SyntaxEntry>>>> =
+        std::cell::RefCell<Option<Box<FlatAsciiRcCache>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-const SYNTAX_ENTRY_WHITESPACE: SyntaxEntry = SyntaxEntry {
-    class: SyntaxClass::Whitespace,
-    matching_char: None,
-    flags: SyntaxFlags::empty(),
-};
+/// Shared flat ASCII classifier for `table`, served from the thread-local LRU
+/// without re-decoding until a char-table write bumps `char_table_write_tick`.
+#[inline]
+pub(crate) fn flat_ascii_syntax_table(table: &SyntaxTable) -> std::rc::Rc<FlatAsciiSyntaxTable> {
+    let bits = table.chartable.bits();
+    let tick = syntax_table_content_tick();
+    let cached = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
+        cache.lookup(bits, tick).map(std::rc::Rc::clone)
+    });
+    match cached {
+        Some(entries) => entries,
+        None => refill_flat_ascii_syntax_table_cache(table, bits),
+    }
+}
+
+/// Borrow the shared flat ASCII classifier for `table` for the duration of `f`.
+///
+/// The hot MRU hit takes a shared `RefCell::borrow()` with zero `Rc` refcount
+/// traffic. Callers must not re-enter `SYNTAX_FLAT_ASCII_ENTRY_CACHE` inside
+/// `f` (use [`flat_ascii_syntax_table`] when property resolution may look up
+/// nested syntax tables).
+#[inline]
+pub(crate) fn with_flat_ascii_syntax_table<R>(
+    table: &SyntaxTable,
+    f: impl FnOnce(&FlatAsciiSyntaxTable) -> R,
+) -> R {
+    let bits = table.chartable.bits();
+    let tick = syntax_table_content_tick();
+    let mut f = Some(f);
+    let fast = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
+        let guard = slot.borrow();
+        if let Some(cache) = guard.as_deref()
+            && cache.len != 0
+            && cache.tick == tick
+            && cache.bits[cache.order[0]] == bits
+            && let Some(entries) = cache.entries[cache.order[0]].as_deref()
+        {
+            return f.take().map(|cb| cb(entries));
+        }
+        None
+    });
+    if let Some(result) = fast {
+        return result;
+    }
+    let table_rc = flat_ascii_syntax_table(table);
+    // `f` is `Some` because `fast` returned `None` without calling `f.take()`.
+    f.expect("callback only consumed on fast hit")(&table_rc)
+}
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// The syntax entry for ASCII `cp` under `table`, served from a thread-local
-/// flat classifier that survives across match calls (the per-`SyntaxPropByteRun`
-/// memo does not). On a cache miss the whole 0..128 range is filled once via
-/// `syntax_entry_from_table`; subsequent lookups — this call and every later
-/// one until a char-table write bumps the tick — are a single array index.
+/// The syntax entry for ASCII `cp` under `table`, served from the persistent
+/// flat ASCII cache. On a cache miss the whole 0..128 range is filled once via
+/// `flat_ascii_syntax_entries`.
 fn flat_ascii_syntax_entry(table: &SyntaxTable, cp: u8) -> SyntaxEntry {
     debug_assert!(cp < 128);
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let cached = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let cache =
-            slot.get_or_insert_with(|| Box::new(FlatAsciiCache::new(SYNTAX_ENTRY_WHITESPACE)));
-        let hit = cache.lookup(bits, tick);
-        hit.map(|hit| cache.entries[hit][cp as usize])
+        let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
+        cache.lookup(bits, tick).map(|t| t.entries[cp as usize])
     });
     match cached {
         Some(entry) => entry,
-        None => refill_flat_ascii_syntax_entry_cache(table, bits, cp),
+        None => refill_flat_ascii_syntax_table_cache(table, bits).entries[cp as usize],
     }
 }
 
 // Keep a cache fill's array construction and error cleanup off cached reads.
 #[cold]
 #[inline(never)]
-fn refill_flat_ascii_syntax_entry_cache(table: &SyntaxTable, bits: usize, cp: u8) -> SyntaxEntry {
+fn refill_flat_ascii_syntax_table_cache(
+    table: &SyntaxTable,
+    bits: usize,
+) -> std::rc::Rc<FlatAsciiSyntaxTable> {
     let entries = flat_ascii_syntax_entries(table);
+    let built = std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries));
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let cache =
-            slot.get_or_insert_with(|| Box::new(FlatAsciiCache::new(SYNTAX_ENTRY_WHITESPACE)));
-        let hit = cache.insert(bits, tick, entries);
-        cache.entries[hit][cp as usize]
+        let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
+        cache.insert(bits, tick, built)
     })
 }
 
@@ -3564,6 +3717,13 @@ pub enum SyntaxProperties<'a> {
 }
 
 impl<'a> SyntaxProperties<'a> {
+    /// Whether this scan honours `syntax-table` properties
+    /// (`parse-sexp-lookup-properties`).
+    #[inline]
+    pub(crate) fn honors_properties(self) -> bool {
+        matches!(self, Self::Honor(_) | Self::PositionedHonor(_))
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     /// Snapshot the property source for one scan. `honor` is the value of
     /// `parse-sexp-lookup-properties`, read (and any `syntax-propertize` run)
@@ -3667,12 +3827,10 @@ impl PropRunCells {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) struct SyntaxPropByteRun<'a> {
     run: PropRunCells,
-    /// Lazily-filled ASCII syntax-entry memo, same contract as
-    /// [`SyntaxPropRange::ascii`]: the byte-addressed scanners (regexp
-    /// syntax classes, `forward-comment`) previously paid the full
-    /// chartable walk for EVERY character examined.
-    ascii: [Cell<Option<SyntaxEntry>>; 128],
-    ascii_table: Cell<usize>,
+    /// Lazily-attached handle to the persistent [`FlatAsciiSyntaxTable`]
+    /// (16 bytes on stack instead of a 1 KiB per-call array): zero-cost on
+    /// `new()`, never double-cleared, and O(1) array-indexed once bound.
+    ascii: std::cell::OnceCell<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>,
     props: SyntaxProperties<'a>,
 }
 #[cfg(any(test, feature = "test-support"))]
@@ -3694,12 +3852,8 @@ pub(crate) struct SyntaxPropByteRun<'a> {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub struct SyntaxPropByteRun<'a> {
     run: PropRunCells,
-    /// Lazily-filled ASCII syntax-entry memo, same contract as
-    /// [`SyntaxPropRange::ascii`]: the byte-addressed scanners (regexp
-    /// syntax classes, `forward-comment`) previously paid the full
-    /// chartable walk for EVERY character examined.
-    pub(crate) ascii: [Cell<Option<SyntaxEntry>>; 128],
-    ascii_table: Cell<usize>,
+    /// Lazily-attached handle to the persistent [`FlatAsciiSyntaxTable`].
+    pub(crate) ascii: std::cell::OnceCell<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>,
     props: SyntaxProperties<'a>,
 }
 
@@ -3716,8 +3870,7 @@ impl<'a> SyntaxPropByteRun<'a> {
         };
         Self {
             run,
-            ascii: std::array::from_fn(|_| Cell::new(None)),
-            ascii_table: Cell::new(0),
+            ascii: std::cell::OnceCell::new(),
             props,
         }
     }
@@ -3754,32 +3907,26 @@ impl<'a> SyntaxPropByteRun<'a> {
 
     /// See [`SyntaxPropRange::ascii_entry`] — identical memo, byte-side.
     #[inline]
-    fn ascii_entry(&self, table: &SyntaxTable, ch: char) -> Option<SyntaxEntry> {
+    pub(crate) fn ascii_entry(&self, table: &SyntaxTable, ch: char) -> Option<SyntaxEntry> {
         let cp = ch as u32;
         if cp >= 128 {
             return None;
         }
         let id = table.chartable.bits();
-        if self.ascii_table.get() != id {
-            for slot in &self.ascii {
-                slot.set(None);
-            }
-            self.ascii_table.set(id);
+        let (cached_id, cached) = self
+            .ascii
+            .get_or_init(|| (id, flat_ascii_syntax_table(table)));
+        if *cached_id == id {
+            return Some(cached.entries[cp as usize]);
         }
-        let slot = &self.ascii[cp as usize];
-        if let Some(entry) = slot.get() {
-            return Some(entry);
-        }
-        let entry = flat_ascii_syntax_entry(table, cp as u8);
-        slot.set(Some(entry));
-        Some(entry)
+        Some(flat_ascii_syntax_entry(table, cp as u8))
     }
 
     /// The resolved `syntax-table` property at an Emacs byte position, served
     /// from the cached run when possible.
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn syntax_table_prop_at_emacs_byte(
+    pub(crate) fn syntax_table_prop_at_emacs_byte(
         &self,
         buf: &Buffer,
         byte_pos: EmacsBytePos,
@@ -4018,6 +4165,10 @@ pub(crate) struct StringSyntaxPropByteRun<'a> {
     run: PropRunCells,
     // `None` until a refill caches a run, and while `run` is not one.
     run_chars: Cell<Option<StringRunChars>>,
+    // Lazily-attached handle to the persistent flat ASCII classifier, matching
+    // `SyntaxPropByteRun::ascii` so propertized string searches also classify
+    // ASCII characters in O(1).
+    ascii: std::cell::OnceCell<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>,
     // Bytes the refills' position walks visited: the cost the regression
     // tests bound.
     #[cfg(test)]
@@ -4105,6 +4256,7 @@ impl<'a> StringSyntaxPropByteRun<'a> {
         Self {
             run,
             run_chars: Cell::new(None),
+            ascii: std::cell::OnceCell::new(),
             #[cfg(test)]
             scanned_bytes: Cell::new(0),
             source,
@@ -4112,6 +4264,22 @@ impl<'a> StringSyntaxPropByteRun<'a> {
             position_error: Cell::new(None),
             _mutator: std::marker::PhantomData,
         }
+    }
+
+    #[inline]
+    pub(crate) fn ascii_entry(&self, table: &SyntaxTable, ch: char) -> Option<SyntaxEntry> {
+        let cp = ch as u32;
+        if cp >= 128 {
+            return None;
+        }
+        let id = table.chartable.bits();
+        let (cached_id, cached) = self
+            .ascii
+            .get_or_init(|| (id, flat_ascii_syntax_table(table)));
+        if *cached_id == id {
+            return Some(cached.entries[cp as usize]);
+        }
+        Some(flat_ascii_syntax_entry(table, cp as u8))
     }
 
     /// Select the boundary plan once at regexp invocation entry.
@@ -4175,7 +4343,7 @@ impl<'a> StringSyntaxPropByteRun<'a> {
     /// The resolved `syntax-table` property at a byte offset into the string,
     /// served from the cached run when possible.
     #[inline]
-    fn syntax_table_prop_at_string_byte(&self, byte_pos: usize) -> Option<Value> {
+    pub(crate) fn syntax_table_prop_at_string_byte(&self, byte_pos: usize) -> Option<Value> {
         match &self.position_mode {
             StringSyntaxPositionMode::Computed => {}
             StringSyntaxPositionMode::Supplied(state) => {
@@ -4343,6 +4511,9 @@ pub(crate) fn regexp_syntax_class_at_string_byte(
     if let Some(prop) = prop_cache.syntax_table_prop_at_string_byte(byte_pos)
         && let Some(entry) = syntax_entry_from_syntax_property(prop, ch)
     {
+        return entry.class;
+    }
+    if let Some(entry) = prop_cache.ascii_entry(table, ch) {
         return entry.class;
     }
     syntax_entry_from_table(table, ch).class
@@ -4611,10 +4782,7 @@ struct SyntaxPropRange<'a> {
     /// invariant the property-run cache above already relies on, so no
     /// mutation-epoch check is needed -- and none would be sound, since `aset`
     /// on a syntax char-table bypasses `note_syntax_table_mutation`.
-    ascii: [Cell<Option<SyntaxEntry>>; 128],
-    /// Identity of the chartable `ascii` was filled against, so a cache reused
-    /// across tables cannot serve entries from the wrong one.
-    ascii_table: Cell<usize>,
+    ascii: std::cell::OnceCell<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>,
     /// Where the property comes from, so a cached run and the resolution that
     /// produced it cannot come from different sources. Last so the run fields
     /// above, which every scanned character reads, keep the front of the
@@ -4707,10 +4875,7 @@ pub struct SyntaxPropRange<'a> {
     /// invariant the property-run cache above already relies on, so no
     /// mutation-epoch check is needed -- and none would be sound, since `aset`
     /// on a syntax char-table bypasses `note_syntax_table_mutation`.
-    pub(crate) ascii: [Cell<Option<SyntaxEntry>>; 128],
-    /// Identity of the chartable `ascii` was filled against, so a cache reused
-    /// across tables cannot serve entries from the wrong one.
-    ascii_table: Cell<usize>,
+    pub(crate) ascii: std::cell::OnceCell<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>,
     /// Where the property comes from, so a cached run and the resolution that
     /// produced it cannot come from different sources. Last so the run fields
     /// above, which every scanned character reads, keep the front of the
@@ -4785,8 +4950,7 @@ impl<'a> SyntaxPropRange<'a> {
         };
         Self {
             run,
-            ascii: std::array::from_fn(|_| Cell::new(None)),
-            ascii_table: Cell::new(0),
+            ascii: std::cell::OnceCell::new(),
             props,
             direct_scan: None,
             descriptors: None,
@@ -4828,32 +4992,23 @@ impl<'a> SyntaxPropRange<'a> {
         self.props
     }
 
-    /// The syntax entry for ASCII `ch` under `table`, served from the per-scan
-    /// memo. Returns `None` for non-ASCII, which the caller resolves directly.
+    /// The syntax entry for ASCII `ch` under `table`, served from the
+    /// persistent flat ASCII classifier. Returns `None` for non-ASCII, which
+    /// the caller resolves directly.
     #[inline]
     fn ascii_entry(&self, table: &SyntaxTable, ch: char) -> Option<SyntaxEntry> {
         let cp = ch as u32;
         if cp >= 128 {
             return None;
         }
-
         let id = table.chartable.bits();
-        if self.ascii_table.get() != id {
-            // First use, or a different table than the memo was filled
-            // against: drop what is there rather than serve a foreign entry.
-            for slot in &self.ascii {
-                slot.set(None);
-            }
-            self.ascii_table.set(id);
+        let (cached_id, cached) = self
+            .ascii
+            .get_or_init(|| (id, flat_ascii_syntax_table(table)));
+        if *cached_id == id {
+            return Some(cached.entries[cp as usize]);
         }
-
-        let slot = &self.ascii[cp as usize];
-        if let Some(entry) = slot.get() {
-            return Some(entry);
-        }
-        let entry = flat_ascii_syntax_entry(table, cp as u8);
-        slot.set(Some(entry));
-        Some(entry)
+        Some(flat_ascii_syntax_entry(table, cp as u8))
     }
 
     /// Reports how far the cached property-free run covers `pos`:
@@ -8005,6 +8160,10 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
     // linearly, and this runs on EVERY parse-partial-sexp — a fontification
     // pass paid 185M Ir (58k calls) just asking for a debug knob.
     static SYNTAX_STATS_FILE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "syntax-stats diagnostic file appended to only when NEOMACS_SYNTAX_STATS_FILE names it; not published content."
+    )]
     if let Some(stats_path) = SYNTAX_STATS_FILE
         .get_or_init(|| std::env::var("NEOMACS_SYNTAX_STATS_FILE").ok())
         .as_deref()
@@ -8412,10 +8571,12 @@ pub fn carrier_tls_fingerprint(h: &mut u64) {
             };
             let mut x = cache.len as u64;
             for pos in 0..cache.len {
-                for (i, e) in cache.entries[cache.order[pos]].iter().enumerate() {
-                    x ^= ((e.class as u8 as u64) << (i % 8))
-                        ^ ((e.matching_char.map(|c| c as u64).unwrap_or(0)) << (8 + i % 8))
-                        ^ ((e.flags.bits() as u64) << (16 + i % 8));
+                if let Some(table) = cache.entries[cache.order[pos]].as_ref() {
+                    for (i, e) in table.entries.iter().enumerate() {
+                        x ^= ((e.class as u8 as u64) << (i % 8))
+                            ^ ((e.matching_char.map(|c| c as u64).unwrap_or(0)) << (8 + i % 8))
+                            ^ ((e.flags.bits() as u64) << (16 + i % 8));
+                    }
                 }
             }
             x
@@ -8471,7 +8632,23 @@ impl ParseSyntaxEntry {
 impl<'a> SyntaxPropByteRun<'a> {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn ascii(&self) -> [Option<SyntaxEntry>; 128] {
-        std::array::from_fn(|i| self.ascii[i].get())
+        match self.ascii.get() {
+            Some((_, table)) => std::array::from_fn(|i| Some(table.entries[i])),
+            None => [None; 128],
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn seed_ascii_for_test(&self, byte: usize, entry: Option<SyntaxEntry>) {
+        let std_table = SyntaxTable::new_standard();
+        let mut entries = flat_ascii_syntax_table(&std_table).entries;
+        if let Some(entry) = entry {
+            entries[byte] = entry;
+        }
+        let _ = self.ascii.set((
+            std_table.chartable.bits(),
+            std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries)),
+        ));
     }
 }
 
@@ -8479,6 +8656,22 @@ impl<'a> SyntaxPropByteRun<'a> {
 impl<'a> SyntaxPropRange<'a> {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn ascii(&self) -> [Option<SyntaxEntry>; 128] {
-        std::array::from_fn(|i| self.ascii[i].get())
+        match self.ascii.get() {
+            Some((_, table)) => std::array::from_fn(|i| Some(table.entries[i])),
+            None => [None; 128],
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn seed_ascii_for_test(&self, byte: usize, entry: Option<SyntaxEntry>) {
+        let std_table = SyntaxTable::new_standard();
+        let mut entries = flat_ascii_syntax_table(&std_table).entries;
+        if let Some(entry) = entry {
+            entries[byte] = entry;
+        }
+        let _ = self.ascii.set((
+            std_table.chartable.bits(),
+            std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries)),
+        ));
     }
 }

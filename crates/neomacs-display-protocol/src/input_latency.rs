@@ -384,6 +384,10 @@ pub fn observed(
     if samples.is_empty() {
         return;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Diagnostic input-latency report file; not published content."
+    )]
     match std::fs::OpenOptions::new()
         .create(true)
         .append(true)

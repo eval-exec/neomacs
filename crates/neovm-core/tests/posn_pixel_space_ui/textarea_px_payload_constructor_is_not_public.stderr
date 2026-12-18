@@ -1,0 +1,15 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/posn_pixel_space_ui/textarea_px_payload_constructor_is_not_public.rs:7:14
+  |
+7 |     let _y = TextAreaPx(5);
+  |              ^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/window_state.rs
+  |
+  | pub struct TextAreaPx(i64);
+  |                       ^^^ private field
+help: you might have meant to use the `from_lisp_payload` associated function
+  |
+7 |     let _y = TextAreaPx::from_lisp_payload(5);
+  |                        +++++++++++++++++++

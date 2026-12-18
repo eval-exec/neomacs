@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #381: translated popup geometry must survive modifier-triggered redraw.
 //! #387: real submenu input must preserve the native display connection.
 //! Requires Weston (X11 backend/kiosk shell), Xvfb, xdotool, ImageMagick import,

@@ -201,10 +201,7 @@ fn path() -> Option<&'static Path> {
 }
 
 fn append(path: &Path, record: &str) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut file = neomacs_atomic_publish::open_diagnostic_log(path)?;
     file.write_all(record.as_bytes())
 }
 

@@ -29,7 +29,11 @@ mod lifecycle;
 #[cfg(target_os = "macos")]
 mod macos_menu_bar;
 #[cfg(any(target_os = "macos", test))]
+mod macos_menu_bar_slots;
+#[cfg(any(target_os = "macos", test))]
 mod macos_monitors;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_pasteboard;
 #[cfg(target_os = "macos")]
 mod macos_quit_redirect;
 #[cfg(target_os = "macos")]
@@ -41,6 +45,7 @@ mod modifier_policy_cooking_test;
 mod modifier_sides;
 mod monitor_tracker;
 mod native_size_move;
+mod pinch_input;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;

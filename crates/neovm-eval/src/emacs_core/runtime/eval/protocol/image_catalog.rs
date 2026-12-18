@@ -419,6 +419,7 @@ impl ImagePlacement {
 pub struct PendingImage {
     load: ImageLoadToken,
     placement: ImagePlacement,
+    extent: PendingExtent,
 }
 
 /// Failed image state carrying GNU's authoritative failed-load geometry
@@ -439,12 +440,36 @@ pub struct FailedImage {
 }
 
 impl PendingImage {
+    /// A pending slot whose extent is the request's pinned placeholder, so a
+    /// synchronous resolve is still owed.
     #[must_use]
     pub const fn new(load: ImageLoadToken, layout: ImageLayoutExtent) -> Self {
+        Self::at_extent(load, layout, PendingExtent::Placeholder)
+    }
+
+    /// A pending slot whose extent is already the decoded or known one; only
+    /// the upload remains, and no second walk is owed.
+    #[must_use]
+    pub const fn resolved(load: ImageLoadToken, layout: ImageLayoutExtent) -> Self {
+        Self::at_extent(load, layout, PendingExtent::Resolved)
+    }
+
+    #[must_use]
+    pub const fn at_extent(
+        load: ImageLoadToken,
+        layout: ImageLayoutExtent,
+        extent: PendingExtent,
+    ) -> Self {
         Self {
             load,
             placement: ImagePlacement::new(load.image(), layout),
+            extent,
         }
+    }
+
+    #[must_use]
+    pub const fn extent(&self) -> PendingExtent {
+        self.extent
     }
 
     #[must_use]
@@ -510,6 +535,37 @@ pub enum ImageLookup {
     Ready(ReadyImage),
     Pending(PendingImage),
     Failed(FailedImage),
+}
+
+/// The two states of an image slot that is still not uploaded.
+///
+/// A load may be pending because its extent is still the request's pinned
+/// placeholder (a synchronous resolve can size it), or because the decoded
+/// extent is already known and only the GPU upload remains (a resolve would
+/// return the same value and paying a second walk for it is pure cost).
+/// Redisplay queues a retry only for [`Self::Placeholder`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PendingExtent {
+    /// The slot holds the request's pinned placeholder.
+    Placeholder,
+    /// The slot already carries the decoded or otherwise known extent.
+    Resolved,
+}
+
+/// A display lookup: terminal state, or a pending state plus the request a
+/// caller may hand to a synchronous resolve.
+///
+/// The pair is one enum so `(Ready, Some(request))` cannot be constructed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DisplayImageLookup {
+    /// Ready, failed, or a pending slot whose extent is already real.
+    Terminal(ImageLookup),
+    /// The slot is a placeholder: the request is handed back so redisplay can
+    /// size it before the row is kept.
+    Retry {
+        pending: PendingImage,
+        request: ImageResolveRequest,
+    },
 }
 
 /// Result of a synchronous image query (`image-size`, `image-mask-p`,
@@ -578,27 +634,17 @@ pub trait ImageCatalog {
     /// `posn-at-point`, etc.) that embed `(image …)` inside `(space …)` specs.
     ///
     /// A redisplay walk stays on nonblocking [`Self::lookup`]. After that walk
-    /// returns, redisplay calls [`Self::resolve_sync_within`] so the row is
-    /// kept with the decoded size, matching GNU `lookup_image`.
+    /// returns, redisplay calls this bounded resolve so the row is kept with
+    /// the decoded size, matching GNU `lookup_image`, and polls quit between
+    /// `timeout` slices. One method, one bound: there is no unbounded overload
+    /// a caller could drift back to.
     fn resolve_sync(
         &self,
-        _request: ImageResolveRequest,
+        _request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         ImageSyncResolution::Unsupported
-    }
-
-    /// [`Self::resolve_sync`] bounded by `timeout`. The default ignores the
-    /// bound and calls [`Self::resolve_sync`]. A host that can decode honors
-    /// the bound so redisplay can poll quit between slices.
-    fn resolve_sync_within(
-        &self,
-        request: ImageResolveRequest,
-        limit: ImageSizeLimit,
-        timeout: std::time::Duration,
-    ) -> ImageSyncResolution {
-        let _ = timeout;
-        self.resolve_sync(request, limit)
     }
 
     /// [`Self::lookup`] that hands the request back only when the result is
@@ -609,10 +655,15 @@ pub trait ImageCatalog {
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
-    ) -> (ImageLookup, Option<ImageResolveRequest>) {
-        let lookup = self.lookup(request.clone(), limit);
-        let pending = matches!(lookup, ImageLookup::Pending(_)).then_some(request);
-        (lookup, pending)
+    ) -> DisplayImageLookup {
+        match self.lookup(request.clone(), limit) {
+            // Only a placeholder owes a resolve; a decoded-but-not-uploaded
+            // slot already carries its real extent.
+            ImageLookup::Pending(pending) if pending.extent() == PendingExtent::Placeholder => {
+                DisplayImageLookup::Retry { pending, request }
+            }
+            other => DisplayImageLookup::Terminal(other),
+        }
     }
 
     /// Apply one explicitly typed cache operation. The next matching lookup

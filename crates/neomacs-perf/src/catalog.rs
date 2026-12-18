@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use strum::{Display, EnumCount, EnumIter, IntoEnumIterator, IntoStaticStr};
+use strum::{Display, EnumCount, EnumIter, IntoEnumIterator, IntoStaticStr, VariantArray};
 
 use crate::MetricName;
 
@@ -51,6 +51,7 @@ impl CrossEditorParityMetric {
     PartialEq,
     PartialOrd,
     Serialize,
+    VariantArray,
 )]
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]
@@ -144,6 +145,28 @@ pub enum ScenarioId {
     /// `org-journal-open` with the package loaded as byte-code, for the same
     /// reason.
     OrgJournalOpenCompiled,
+    /// GUI held-key typing in a revision-pinned org-journal buffer with
+    /// per-line git-gutter overlays (unchanged signs enabled) and the Org
+    /// fontification, indentation, line-number and visual-line modes active.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS`: it is an opt-in
+    /// diagnostic row for overlay/property-query typing latency, not part of
+    /// the calibrated board.
+    OrgJournalTyping,
+    /// GUI scaled-image preview over generated multi-megapixel PNG/JPEG files.
+    ///
+    /// Models `dired-preview-mode` / `image-mode`: each operation clears the
+    /// image cache, loads one image constrained by the selected window's
+    /// `:max-width`/`:max-height`, waits for the decoder to resolve the scaled
+    /// extent, and records wall and process CPU time (decoder and renderer
+    /// threads included). The 8K and 4K files take the streamed row-wise
+    /// decode and fixed-point `RasterTarget` scale; the 1080p files take the
+    /// whole-image resize path. Images are synthesized by `neomacs-infra`
+    /// during preparation — no binary image fixtures are checked into git.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    ImagePreview,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -190,7 +213,6 @@ pub enum ScenarioId {
     /// `magit-log-double-commit-limit` refreshes to `-n32768` over a
     /// deterministic 32,768-commit history.
     ///
-    /// This is the workload behind the measured 10.8x gap against GNU Emacs.
     /// The batch frontend isolates Magit's per-commit wash
     /// (`magit-wash-sequence`); the GUI frontend adds the redisplay of the
     /// growing log, which is the user-visible path. It is deliberately heavy
@@ -264,7 +286,118 @@ pub enum ScenarioId {
     GreenThreadMutexHandoffPingPong,
 }
 
+/// Scenario implementation family under `harness::scenarios`.
+///
+/// Maps each committed `ScenarioId` once to the family module that owns its
+/// preparation, wire schema, invariants, and measurements, keeping dispatch in
+/// `harness` from duplicating the 60-variant `ScenarioId` match.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Display,
+    EnumCount,
+    EnumIter,
+    Eq,
+    IntoStaticStr,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum ScenarioFamily {
+    BoundedSearch,
+    BuiltinCall,
+    Bytecode,
+    EditorWorkload,
+    ElispBenchmarks,
+    GreenPingPong,
+    ImagePreview,
+    MxTab,
+    OrgJournalOpen,
+    RustLsp,
+    Scrolling,
+    SearchShape,
+    SustainedNativeVideo,
+    VmLoop,
+}
+
+impl ScenarioFamily {
+    #[cfg(test)]
+    pub(crate) fn module_name(self) -> &'static str {
+        self.into()
+    }
+}
+
 impl ScenarioId {
+    /// The scenario family that owns this workload's preparation and result
+    /// evaluation.
+    pub(crate) const fn family(self) -> ScenarioFamily {
+        match self {
+            Self::BoundedSearchEditSmall
+            | Self::BoundedSearchEditLarge
+            | Self::BoundedSearchEditOnly
+            | Self::BoundedSearchNoEdit => ScenarioFamily::BoundedSearch,
+            Self::BuiltinCallPoint
+            | Self::BuiltinCallStringBytes
+            | Self::BuiltinCallStringLessp
+            | Self::BuiltinCallGetTextProperty
+            | Self::BuiltinCallMultibyteStringP
+            | Self::BuiltinCallCharOrStringP
+            | Self::BuiltinCallMaxChar => ScenarioFamily::BuiltinCall,
+            Self::BytecodeCallLoop => ScenarioFamily::Bytecode,
+            Self::EditingSimulation
+            | Self::Startup
+            | Self::SustainedEditing
+            | Self::GuiInputLatency
+            | Self::OrgEditing
+            | Self::OrgEditingHeavy
+            | Self::MagitStatus
+            | Self::MagitStatusCompiled
+            | Self::MagitStatusHeavy
+            | Self::MagitLogDoubling
+            | Self::FileOpen
+            | Self::ProcessOutput
+            | Self::ProcessOutputCarryover
+            | Self::LargeFileEditing
+            | Self::Indentation
+            | Self::LspJsonRpc
+            | Self::RegexSearch
+            | Self::CjkFontLockPulse => ScenarioFamily::EditorWorkload,
+            Self::ElispBenchmarks => ScenarioFamily::ElispBenchmarks,
+            Self::ImagePreview => ScenarioFamily::ImagePreview,
+            Self::GreenThreadYieldPingPong | Self::GreenThreadMutexHandoffPingPong => {
+                ScenarioFamily::GreenPingPong
+            }
+            Self::MxTabCompletion | Self::MxTabCompletionSteady => ScenarioFamily::MxTab,
+            Self::OrgJournalOpen | Self::OrgJournalOpenCompiled | Self::OrgJournalTyping => {
+                ScenarioFamily::OrgJournalOpen
+            }
+            Self::RustLspTyping | Self::RustLspTypingHeavy => ScenarioFamily::RustLsp,
+            Self::Scrolling | Self::ScrollingLongLines => ScenarioFamily::Scrolling,
+            Self::SearchLiteralForward
+            | Self::SearchLiteralBackward
+            | Self::SearchRegexpForward
+            | Self::SearchRegexpBackward
+            | Self::SearchPosixForward
+            | Self::SearchPosixBackward => ScenarioFamily::SearchShape,
+            Self::SustainedNativeVideo => ScenarioFamily::SustainedNativeVideo,
+            Self::LexicalLoop
+            | Self::DynamicBindingLoop
+            | Self::DynamicVariableReadLoop
+            | Self::DynamicRebindingLoop
+            | Self::DynamicAliasReadLoop
+            | Self::BufferLocalReadLoop
+            | Self::FirstHotLoop
+            | Self::FirstHotLoop8K
+            | Self::FirstHotLoop16K
+            | Self::FirstHotLoop32K
+            | Self::FirstBranchLoop64
+            | Self::FirstBranchLoop256 => ScenarioFamily::VmLoop,
+        }
+    }
+
     /// The workload this scenario runs, which is not always its own name.
     ///
     /// The `-compiled` rows differ from the rows they mirror only in which of
@@ -336,12 +469,19 @@ impl FromStr for ScenarioId {
 }
 
 /// Display adapter selected for a workload run.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, IntoStaticStr, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 pub enum Frontend {
     Batch,
     Tui { rows: u16, columns: u16 },
     Gui { width: u32, height: u32 },
+}
+
+impl Frontend {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
 }
 
 /// Immutable definition of one committed performance workload.
@@ -355,550 +495,6 @@ pub struct ScenarioSpec {
     pub cross_editor_parity_metrics: &'static [CrossEditorParityMetric],
 }
 
-const SCENARIOS: &[ScenarioSpec] = &[
-    ScenarioSpec {
-        id: ScenarioId::RustLspTyping,
-        description: "Rust Tree-sitter typing with revision-pinned LSP Mode and deterministic diagnostic replay",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerEditCpuTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::MxTabCompletion,
-        description: "M-x TAB over 1,024 controlled commands through a real minibuffer and completion window",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        default_iterations: NonZeroU32::new(5).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerCompletionCpuTime,
-        cross_editor_parity_metrics: &[CrossEditorParityMetric::CompletionCandidateCount],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BytecodeCallLoop,
-        description: "Tier-0 bytecode-to-bytecode call and return loop with the Neomacs JIT disabled",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerBytecodeCallCpuTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::EditingSimulation,
-        description: "Composite editing simulation with typed phase timings",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::Startup,
-        description: "Clean editor startup through the complete process lifecycle",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1).expect("non-zero scenario default"),
-        primary_metric: MetricName::ProcessWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SustainedEditing,
-        description: "Long-running insert, fontification, redisplay, and deletion cycle",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerEditWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::GuiInputLatency,
-        description: "GUI self-insert-command-to-forced-redisplay latency distribution",
-        default_frontend: Frontend::Gui {
-            width: 1200,
-            height: 800,
-        },
-        // The ranked metric is a p99: over 100 samples that is the 2nd-largest
-        // value, an extreme-value statistic decided by whether a handful of
-        // scheduling or GC events land inside the timed window. Over 1000 it
-        // is the 10th-largest. The workload costs ~2-5 ms per keystroke, so
-        // this adds a few seconds per run, not the minutes a percentile of
-        // 100 would need to become trustworthy by repetition.
-        default_iterations: NonZeroU32::new(1000).expect("non-zero scenario default"),
-        primary_metric: MetricName::P99InputToRedisplayLatency,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::OrgEditing,
-        description: "Org headings, TODO state, tables, fontification, and edits",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::MagitStatus,
-        description: "Revision-pinned Magit status refresh in a deterministic Git repository",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::OrgJournalOpen,
-        description: "Revision-pinned org-journal yearly file open with org-superstar and git-gutter overlays",
-        default_frontend: Frontend::Batch,
-        // One operation is a full journal-open cycle (kill the buffer, let
-        // org-journal find-file, fontify, and lay out the yearly file). At the
-        // real workload's scale that is seconds, not milliseconds, so five
-        // iterations keep the run bounded while still giving the median
-        // something to work with.
-        default_iterations: NonZeroU32::new(5).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::LargeFileEditing,
-        description: "Editing, fontification, and navigation in a deterministic large file",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::Indentation,
-        description: "Repeated Emacs Lisp region indentation with state restoration",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(50).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::RegexSearch,
-        description: "Repeated regular-expression searches over realistic Emacs Lisp",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(50).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SustainedNativeVideo,
-        description: "Sustained native video decode, zero-copy import, GPU composition, pacing, and pool reuse on the caller's physical Linux display",
-        default_frontend: Frontend::Gui {
-            width: 1920,
-            height: 1080,
-        },
-        // One operation is a 100 ms observation tick: 300 gives a 30 second
-        // measurement window after decoder and renderer warmup.
-        default_iterations: NonZeroU32::new(300).expect("non-zero scenario default"),
-        primary_metric: MetricName::P99VideoPresentationInterval,
-        cross_editor_parity_metrics: &[],
-    },
-    // The two byte-code rows below exist because the plain `magit-status` and
-    // `org-journal-open` rows force `load-suffixes '(".el")` -- deliberate for
-    // the MELPA parity tests, where reading source keeps a package comparable
-    // between engines without either byte-compiler in the picture, but wrong
-    // for performance, because no user's session runs that way. They are added
-    // as new ids rather than by flipping the existing rows so the published
-    // instruction series stays comparable and the parity rationale survives.
-    ScenarioSpec {
-        id: ScenarioId::MagitStatusCompiled,
-        description: "Revision-pinned Magit status refresh with the package loaded as byte-code, as a user's session loads it",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::OrgJournalOpenCompiled,
-        description: "Revision-pinned org-journal yearly file open with the packages loaded as byte-code, as a user's session loads them",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(5).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::RustLspTypingHeavy,
-        description: "Rust Tree-sitter typing with a whole-file diagnostic set, the overlay load a real language-server session carries",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerEditCpuTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::OrgEditingHeavy,
-        description: "Org editing over links, emphasis, source blocks and lists -- the markup a real Org file carries",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::MagitStatusHeavy,
-        description: "Magit status over a repository with real history, staged and unstaged diffs, untracked files and a stash",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FileOpen,
-        description: "Open a source file: decode and buffer insert, then fontification, timed as separate phases",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::ProcessOutput,
-        description: "Read a subprocess's output into a buffer: spawn, read, decode, insert",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::ElispBenchmarks,
-        description: "GNU ELPA elisp-benchmarks: the upstream Elisp suite, pinned -- a workload this repository did not write",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationCpuTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::LspJsonRpc,
-        description: "jsonrpc round trip at language-server message size: serialize a request, parse a diagnostics reply",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(200).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BoundedSearchEditSmall,
-        description: "Bounded search after distant edits in a 1 KiB multibyte buffer",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BoundedSearchEditLarge,
-        description: "Bounded search after distant edits in an 8 MiB multibyte buffer",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BoundedSearchEditOnly,
-        description: "Distant edit control in an 8 MiB multibyte buffer",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BoundedSearchNoEdit,
-        description: "Bounded search without edits in an 8 MiB multibyte buffer",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(10_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::LexicalLoop,
-        description: "One long lexical sum loop under the editor default tier policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::DynamicBindingLoop,
-        description: "One long sum loop with a live dynamic binding under the editor default tier policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstHotLoop,
-        description: "First call of fresh bytecode functions, each looping 65,536 times under the editor default tier policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallPoint,
-        description: "Warmed point calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallStringBytes,
-        description: "Warmed string-bytes calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallStringLessp,
-        description: "Warmed string-lessp calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallGetTextProperty,
-        description: "Warmed get-text-property calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallMultibyteStringP,
-        description: "Warmed multibyte-string-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallCharOrStringP,
-        description: "Warmed char-or-string-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BuiltinCallMaxChar,
-        description: "Warmed max-char calls through a bytecode alias under the editor default tier policy, including loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(500_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchLiteralForward,
-        description: "Warmed forward literal searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchLiteralBackward,
-        description: "Warmed backward literal searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchRegexpForward,
-        description: "Warmed forward regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchRegexpBackward,
-        description: "Warmed backward regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchPosixForward,
-        description: "Warmed forward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::SearchPosixBackward,
-        description: "Warmed backward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(2_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstHotLoop8K,
-        description: "First call of fresh bytecode functions, each looping 8,192 times, including heat-up and native compilation",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstHotLoop16K,
-        description: "First call of fresh bytecode functions, each looping 16,384 times, including heat-up and native compilation",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstHotLoop32K,
-        description: "First call of fresh bytecode functions, each looping 32,768 times, including heat-up and native compilation",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstBranchLoop64,
-        description: "First call of fresh bytecode functions with 64 conditional updates per iteration and 4,096 iterations; includes any compilation selected by the recorded execution policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::FirstBranchLoop256,
-        description: "First call of fresh bytecode functions with 256 conditional updates per iteration and 4,096 iterations; includes any compilation selected by the recorded execution policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(100).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::DynamicVariableReadLoop,
-        description: "Read a dynamically bound special variable on every loop iteration under the editor default tier policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::DynamicRebindingLoop,
-        description: "Bind, read and unwind a special variable on every loop iteration under the editor default tier policy",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::DynamicAliasReadLoop,
-        description: "Read a variable alias on every loop iteration while its target is dynamically bound",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::BufferLocalReadLoop,
-        description: "Read a dynamically bound buffer-local variable on every loop iteration",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(1_000_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::MxTabCompletionSteady,
-        description: "Steady-state M-x TAB over 1,024 controlled commands: the cold row's lifecycle after an untimed warm-up pass, so per-process warm-up no longer buries the per-completion cost",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        default_iterations: NonZeroU32::new(50).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerCompletionCpuTime,
-        cross_editor_parity_metrics: &[CrossEditorParityMetric::CompletionCandidateCount],
-    },
-    ScenarioSpec {
-        id: ScenarioId::Scrolling,
-        description: "Page scrolling over a deterministic face-rich buffer with separately timed cold (first display) and warm (re-display) phases",
-        default_frontend: Frontend::Tui {
-            rows: 40,
-            columns: 120,
-        },
-        // One iteration is one full warm pass down and back up the buffer
-        // (the cold pass runs once and is timed separately). Ten passes give
-        // the median a few hundred scroll operations to stand on.
-        default_iterations: NonZeroU32::new(10).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::CjkFontLockPulse,
-        description: "GUI redisplay of a font-locked CJK buffer after each pulse face-background write",
-        default_frontend: Frontend::Gui {
-            width: 1200,
-            height: 800,
-        },
-        default_iterations: NonZeroU32::new(5).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::ProcessOutputCarryover,
-        description: "Async pipe subprocess output through a Lisp filter with 63 UTF-8 and CRLF partial-run carryover boundaries per iteration",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(20).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::ScrollingLongLines,
-        description: "Truncated page scrolling over a deterministic pre-propertized long-line band (mean 179.3 chars, 55% > 200 cols, max 319) with 30-col right-margin overlays and hl-line-mode (Issue #702 layout/truncation/horizon/right-edge slice; fundamental-mode, excludes jit-lock RowsFontificationDemand)",
-        default_frontend: Frontend::Tui {
-            rows: 50,
-            columns: 200,
-        },
-        default_iterations: NonZeroU32::new(2).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::GreenThreadYieldPingPong,
-        description: "Two ordinary Green threads alternate N turns per worker with predicate-checked thread-yield; report-only",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(200_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::ProcessWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::GreenThreadMutexHandoffPingPong,
-        description: "Two ordinary Green threads alternate N turns per worker with a mutex and condition variable; report-only",
-        default_frontend: Frontend::Batch,
-        default_iterations: NonZeroU32::new(200_000).expect("non-zero scenario default"),
-        primary_metric: MetricName::ProcessWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-    ScenarioSpec {
-        id: ScenarioId::MagitLogDoubling,
-        description: "Five Magit log refreshes doubling -n1024 to -n32768 over a deterministic 32,768-commit history",
-        // GUI is the user-visible path: it pays the redisplay of the growing
-        // log after every doubling. `--frontend batch` isolates the wash.
-        default_frontend: Frontend::Gui {
-            width: 1200,
-            height: 800,
-        },
-        // One operation is the complete five-doubling sequence. The row is
-        // heavy and opt-in, so it stays out of the standard suite; a caller
-        // that needs multiple samples asks for them explicitly.
-        default_iterations: NonZeroU32::new(1).expect("non-zero scenario default"),
-        primary_metric: MetricName::PerOperationWallTime,
-        cross_editor_parity_metrics: &[],
-    },
-];
-
 impl ScenarioId {
     /// Whether this scenario enforces the calibrated-cohort high-load local
     /// refusal gate (`loadavg_1m >= LOCAL_HIGH_LOAD_THRESHOLD` refuses unless
@@ -908,80 +504,784 @@ impl ScenarioId {
     }
 }
 
-pub fn scenarios() -> &'static [ScenarioSpec] {
-    SCENARIOS
+const TUI_DEFAULT: Frontend = Frontend::Tui {
+    rows: 40,
+    columns: 120,
+};
+const GUI_DEFAULT: Frontend = Frontend::Gui {
+    width: 1200,
+    height: 800,
+};
+
+const fn nz(value: u32) -> NonZeroU32 {
+    NonZeroU32::new(value).expect("non-zero scenario default")
+}
+
+const fn spec(
+    id: ScenarioId,
+    description: &'static str,
+    default_frontend: Frontend,
+    default_iterations: u32,
+    primary_metric: MetricName,
+) -> ScenarioSpec {
+    ScenarioSpec {
+        id,
+        description,
+        default_frontend,
+        default_iterations: nz(default_iterations),
+        primary_metric,
+        cross_editor_parity_metrics: &[],
+    }
 }
 
 /// Return the definition for a typed scenario identity.
 ///
 /// `ScenarioId` is closed, so absence is not a representable state. Keeping
 /// this match exhaustive makes adding an enum variant fail to compile until
-/// its workload definition is also registered.
+/// its workload definition is also registered — with no separate index table
+/// that can drift or collide on rebase.
 pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
     match id {
-        ScenarioId::RustLspTyping => &SCENARIOS[0],
-        ScenarioId::MxTabCompletion => &SCENARIOS[1],
-        ScenarioId::BytecodeCallLoop => &SCENARIOS[2],
-        ScenarioId::LexicalLoop => &SCENARIOS[27],
-        ScenarioId::DynamicBindingLoop => &SCENARIOS[28],
-        ScenarioId::DynamicVariableReadLoop => &SCENARIOS[48],
-        ScenarioId::DynamicRebindingLoop => &SCENARIOS[49],
-        ScenarioId::DynamicAliasReadLoop => &SCENARIOS[50],
-        ScenarioId::BufferLocalReadLoop => &SCENARIOS[51],
-        ScenarioId::FirstHotLoop => &SCENARIOS[29],
-        ScenarioId::FirstHotLoop8K => &SCENARIOS[43],
-        ScenarioId::FirstHotLoop16K => &SCENARIOS[44],
-        ScenarioId::FirstHotLoop32K => &SCENARIOS[45],
-        ScenarioId::FirstBranchLoop64 => &SCENARIOS[46],
-        ScenarioId::FirstBranchLoop256 => &SCENARIOS[47],
-        ScenarioId::BuiltinCallPoint => &SCENARIOS[30],
-        ScenarioId::BuiltinCallStringBytes => &SCENARIOS[31],
-        ScenarioId::BuiltinCallStringLessp => &SCENARIOS[32],
-        ScenarioId::BuiltinCallGetTextProperty => &SCENARIOS[33],
-        ScenarioId::BuiltinCallMultibyteStringP => &SCENARIOS[34],
-        ScenarioId::BuiltinCallCharOrStringP => &SCENARIOS[35],
-        ScenarioId::BuiltinCallMaxChar => &SCENARIOS[36],
-        ScenarioId::SearchLiteralForward => &SCENARIOS[37],
-        ScenarioId::SearchLiteralBackward => &SCENARIOS[38],
-        ScenarioId::SearchRegexpForward => &SCENARIOS[39],
-        ScenarioId::SearchRegexpBackward => &SCENARIOS[40],
-        ScenarioId::SearchPosixForward => &SCENARIOS[41],
-        ScenarioId::SearchPosixBackward => &SCENARIOS[42],
-
-        ScenarioId::EditingSimulation => &SCENARIOS[3],
-        ScenarioId::Startup => &SCENARIOS[4],
-        ScenarioId::SustainedEditing => &SCENARIOS[5],
-        ScenarioId::GuiInputLatency => &SCENARIOS[6],
-        ScenarioId::OrgEditing => &SCENARIOS[7],
-        ScenarioId::MagitStatus => &SCENARIOS[8],
-        ScenarioId::OrgJournalOpen => &SCENARIOS[9],
-        ScenarioId::LargeFileEditing => &SCENARIOS[10],
-        ScenarioId::Indentation => &SCENARIOS[11],
-        ScenarioId::RegexSearch => &SCENARIOS[12],
-        ScenarioId::BoundedSearchEditSmall => &SCENARIOS[23],
-        ScenarioId::BoundedSearchEditLarge => &SCENARIOS[24],
-        ScenarioId::BoundedSearchEditOnly => &SCENARIOS[25],
-        ScenarioId::BoundedSearchNoEdit => &SCENARIOS[26],
-
-        ScenarioId::SustainedNativeVideo => &SCENARIOS[13],
-        ScenarioId::MagitStatusCompiled => &SCENARIOS[14],
-        ScenarioId::OrgJournalOpenCompiled => &SCENARIOS[15],
-        ScenarioId::RustLspTypingHeavy => &SCENARIOS[16],
-        ScenarioId::LspJsonRpc => &SCENARIOS[22],
-        ScenarioId::ElispBenchmarks => &SCENARIOS[21],
-        ScenarioId::ProcessOutput => &SCENARIOS[20],
-        ScenarioId::FileOpen => &SCENARIOS[19],
-        ScenarioId::MagitStatusHeavy => &SCENARIOS[18],
-        ScenarioId::MagitLogDoubling => &SCENARIOS[59],
-        ScenarioId::OrgEditingHeavy => &SCENARIOS[17],
-        ScenarioId::MxTabCompletionSteady => &SCENARIOS[52],
-        ScenarioId::Scrolling => &SCENARIOS[53],
-        ScenarioId::CjkFontLockPulse => &SCENARIOS[54],
-        ScenarioId::ProcessOutputCarryover => &SCENARIOS[55],
-        ScenarioId::ScrollingLongLines => &SCENARIOS[56],
-        ScenarioId::GreenThreadYieldPingPong => &SCENARIOS[57],
-        ScenarioId::GreenThreadMutexHandoffPingPong => &SCENARIOS[58],
+        ScenarioId::RustLspTyping => {
+            &const {
+                spec(
+                    ScenarioId::RustLspTyping,
+                    "Rust Tree-sitter typing with revision-pinned LSP Mode and deterministic diagnostic replay",
+                    TUI_DEFAULT,
+                    100,
+                    MetricName::PerEditCpuTime,
+                )
+            }
+        }
+        ScenarioId::RustLspTypingHeavy => {
+            &const {
+                spec(
+                    ScenarioId::RustLspTypingHeavy,
+                    "Rust Tree-sitter typing with a whole-file diagnostic set, the overlay load a real language-server session carries",
+                    TUI_DEFAULT,
+                    100,
+                    MetricName::PerEditCpuTime,
+                )
+            }
+        }
+        ScenarioId::MxTabCompletion => {
+            &const {
+                ScenarioSpec {
+                    id: ScenarioId::MxTabCompletion,
+                    description: "M-x TAB over 1,024 controlled commands through a real minibuffer and completion window",
+                    default_frontend: TUI_DEFAULT,
+                    default_iterations: nz(5),
+                    primary_metric: MetricName::PerCompletionCpuTime,
+                    cross_editor_parity_metrics: &[
+                        CrossEditorParityMetric::CompletionCandidateCount,
+                    ],
+                }
+            }
+        }
+        ScenarioId::MxTabCompletionSteady => {
+            &const {
+                ScenarioSpec {
+                    id: ScenarioId::MxTabCompletionSteady,
+                    description: "Steady-state M-x TAB over 1,024 controlled commands: the cold row's lifecycle after an untimed warm-up pass, so per-process warm-up no longer buries the per-completion cost",
+                    default_frontend: TUI_DEFAULT,
+                    default_iterations: nz(50),
+                    primary_metric: MetricName::PerCompletionCpuTime,
+                    cross_editor_parity_metrics: &[
+                        CrossEditorParityMetric::CompletionCandidateCount,
+                    ],
+                }
+            }
+        }
+        ScenarioId::BytecodeCallLoop => {
+            &const {
+                spec(
+                    ScenarioId::BytecodeCallLoop,
+                    "Tier-0 bytecode-to-bytecode call and return loop with the Neomacs JIT disabled",
+                    Frontend::Batch,
+                    20_000_000,
+                    MetricName::PerBytecodeCallCpuTime,
+                )
+            }
+        }
+        ScenarioId::LexicalLoop => {
+            &const {
+                spec(
+                    ScenarioId::LexicalLoop,
+                    "One long lexical sum loop under the editor default tier policy",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::DynamicBindingLoop => {
+            &const {
+                spec(
+                    ScenarioId::DynamicBindingLoop,
+                    "One long sum loop with a live dynamic binding under the editor default tier policy",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::DynamicVariableReadLoop => {
+            &const {
+                spec(
+                    ScenarioId::DynamicVariableReadLoop,
+                    "Read a dynamically bound special variable on every loop iteration under the editor default tier policy",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::DynamicRebindingLoop => {
+            &const {
+                spec(
+                    ScenarioId::DynamicRebindingLoop,
+                    "Bind, read and unwind a special variable on every loop iteration under the editor default tier policy",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::DynamicAliasReadLoop => {
+            &const {
+                spec(
+                    ScenarioId::DynamicAliasReadLoop,
+                    "Read a variable alias on every loop iteration while its target is dynamically bound",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BufferLocalReadLoop => {
+            &const {
+                spec(
+                    ScenarioId::BufferLocalReadLoop,
+                    "Read a dynamically bound buffer-local variable on every loop iteration",
+                    Frontend::Batch,
+                    1_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstHotLoop => {
+            &const {
+                spec(
+                    ScenarioId::FirstHotLoop,
+                    "First call of fresh bytecode functions, each looping 65,536 times under the editor default tier policy",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstHotLoop8K => {
+            &const {
+                spec(
+                    ScenarioId::FirstHotLoop8K,
+                    "First call of fresh bytecode functions, each looping 8,192 times, including heat-up and native compilation",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstHotLoop16K => {
+            &const {
+                spec(
+                    ScenarioId::FirstHotLoop16K,
+                    "First call of fresh bytecode functions, each looping 16,384 times, including heat-up and native compilation",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstHotLoop32K => {
+            &const {
+                spec(
+                    ScenarioId::FirstHotLoop32K,
+                    "First call of fresh bytecode functions, each looping 32,768 times, including heat-up and native compilation",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstBranchLoop64 => {
+            &const {
+                spec(
+                    ScenarioId::FirstBranchLoop64,
+                    "First call of fresh bytecode functions with 64 conditional updates per iteration and 4,096 iterations; includes any compilation selected by the recorded execution policy",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FirstBranchLoop256 => {
+            &const {
+                spec(
+                    ScenarioId::FirstBranchLoop256,
+                    "First call of fresh bytecode functions with 256 conditional updates per iteration and 4,096 iterations; includes any compilation selected by the recorded execution policy",
+                    Frontend::Batch,
+                    100,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallPoint => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallPoint,
+                    "Warmed point calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallStringBytes => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallStringBytes,
+                    "Warmed string-bytes calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallStringLessp => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallStringLessp,
+                    "Warmed string-lessp calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallGetTextProperty => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallGetTextProperty,
+                    "Warmed get-text-property calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallMultibyteStringP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallMultibyteStringP,
+                    "Warmed multibyte-string-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallCharOrStringP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallCharOrStringP,
+                    "Warmed char-or-string-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallMaxChar => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallMaxChar,
+                    "Warmed max-char calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchLiteralForward => {
+            &const {
+                spec(
+                    ScenarioId::SearchLiteralForward,
+                    "Warmed forward literal searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchLiteralBackward => {
+            &const {
+                spec(
+                    ScenarioId::SearchLiteralBackward,
+                    "Warmed backward literal searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchRegexpForward => {
+            &const {
+                spec(
+                    ScenarioId::SearchRegexpForward,
+                    "Warmed forward regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchRegexpBackward => {
+            &const {
+                spec(
+                    ScenarioId::SearchRegexpBackward,
+                    "Warmed backward regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchPosixForward => {
+            &const {
+                spec(
+                    ScenarioId::SearchPosixForward,
+                    "Warmed forward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SearchPosixBackward => {
+            &const {
+                spec(
+                    ScenarioId::SearchPosixBackward,
+                    "Warmed backward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
+                    Frontend::Batch,
+                    2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::EditingSimulation => {
+            &const {
+                spec(
+                    ScenarioId::EditingSimulation,
+                    "Composite editing simulation with typed phase timings",
+                    Frontend::Batch,
+                    10,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::Startup => {
+            &const {
+                spec(
+                    ScenarioId::Startup,
+                    "Clean editor startup through the complete process lifecycle",
+                    Frontend::Batch,
+                    1,
+                    MetricName::ProcessWallTime,
+                )
+            }
+        }
+        ScenarioId::SustainedEditing => {
+            &const {
+                spec(
+                    ScenarioId::SustainedEditing,
+                    "Long-running insert, fontification, redisplay, and deletion cycle",
+                    TUI_DEFAULT,
+                    100,
+                    MetricName::PerEditWallTime,
+                )
+            }
+        }
+        ScenarioId::GuiInputLatency => {
+            &const {
+                // The ranked metric is a p99: over 100 samples that is the 2nd-largest
+                // value, an extreme-value statistic decided by whether a handful of
+                // scheduling or GC events land inside the timed window. Over 1000 it
+                // is the 10th-largest. The workload costs ~2-5 ms per keystroke, so
+                // this adds a few seconds per run, not the minutes a percentile of
+                // 100 would need to become trustworthy by repetition.
+                spec(
+                    ScenarioId::GuiInputLatency,
+                    "GUI self-insert-command-to-forced-redisplay latency distribution",
+                    GUI_DEFAULT,
+                    1000,
+                    MetricName::P99InputToRedisplayLatency,
+                )
+            }
+        }
+        ScenarioId::OrgEditing => {
+            &const {
+                spec(
+                    ScenarioId::OrgEditing,
+                    "Org headings, TODO state, tables, fontification, and edits",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::OrgEditingHeavy => {
+            &const {
+                spec(
+                    ScenarioId::OrgEditingHeavy,
+                    "Org editing over links, emphasis, source blocks and lists -- the markup a real Org file carries",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::MagitStatus => {
+            &const {
+                spec(
+                    ScenarioId::MagitStatus,
+                    "Revision-pinned Magit status refresh in a deterministic Git repository",
+                    Frontend::Batch,
+                    10,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        // The two byte-code rows below exist because the plain `magit-status` and
+        // `org-journal-open` rows force `load-suffixes '(".el")` -- deliberate for
+        // the MELPA parity tests, where reading source keeps a package comparable
+        // between engines without either byte-compiler in the picture, but wrong
+        // for performance, because no user's session runs that way. They are added
+        // as new ids rather than by flipping the existing rows so the published
+        // instruction series stays comparable and the parity rationale survives.
+        ScenarioId::MagitStatusCompiled => {
+            &const {
+                spec(
+                    ScenarioId::MagitStatusCompiled,
+                    "Revision-pinned Magit status refresh with the package loaded as byte-code, as a user's session loads it",
+                    Frontend::Batch,
+                    10,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::MagitStatusHeavy => {
+            &const {
+                spec(
+                    ScenarioId::MagitStatusHeavy,
+                    "Magit status over a repository with real history, staged and unstaged diffs, untracked files and a stash",
+                    Frontend::Batch,
+                    10,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::MagitLogDoubling => {
+            &const {
+                // GUI is the user-visible path: it pays the redisplay of the growing
+                // log after every doubling. `--frontend batch` isolates the wash.
+                // One operation is the complete five-doubling sequence. The row is
+                // heavy and opt-in, so it stays out of the standard suite; a caller
+                // that needs multiple samples asks for them explicitly.
+                spec(
+                    ScenarioId::MagitLogDoubling,
+                    "Five Magit log refreshes doubling -n1024 to -n32768 over a deterministic 32,768-commit history",
+                    GUI_DEFAULT,
+                    1,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::OrgJournalOpen => {
+            &const {
+                // One operation is a full journal-open cycle (kill the buffer, let
+                // org-journal find-file, fontify, and lay out the yearly file). At the
+                // real workload's scale that is seconds, not milliseconds, so five
+                // iterations keep the run bounded while still giving the median
+                // something to work with.
+                spec(
+                    ScenarioId::OrgJournalOpen,
+                    "Revision-pinned org-journal yearly file open with org-superstar and git-gutter overlays",
+                    Frontend::Batch,
+                    5,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::OrgJournalOpenCompiled => {
+            &const {
+                spec(
+                    ScenarioId::OrgJournalOpenCompiled,
+                    "Revision-pinned org-journal yearly file open with the packages loaded as byte-code, as a user's session loads them",
+                    Frontend::Batch,
+                    5,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::OrgJournalTyping => {
+            &const {
+                spec(
+                    ScenarioId::OrgJournalTyping,
+                    "GUI self-insert typing latency in a revision-pinned org-journal buffer with per-line git-gutter overlays and Org/display modes",
+                    GUI_DEFAULT,
+                    100,
+                    MetricName::P99InputToRedisplayLatency,
+                )
+            }
+        }
+        ScenarioId::ImagePreview => {
+            &const {
+                spec(
+                    ScenarioId::ImagePreview,
+                    "GUI cold preview of generated 8K, 4K and 1080p PNG/JPEG images scaled to fit the window, covering banded and whole-image scaling",
+                    GUI_DEFAULT,
+                    6,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::LargeFileEditing => {
+            &const {
+                spec(
+                    ScenarioId::LargeFileEditing,
+                    "Editing, fontification, and navigation in a deterministic large file",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::Indentation => {
+            &const {
+                spec(
+                    ScenarioId::Indentation,
+                    "Repeated Emacs Lisp region indentation with state restoration",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexSearch => {
+            &const {
+                spec(
+                    ScenarioId::RegexSearch,
+                    "Repeated regular-expression searches over realistic Emacs Lisp",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BoundedSearchEditSmall => {
+            &const {
+                spec(
+                    ScenarioId::BoundedSearchEditSmall,
+                    "Bounded search after distant edits in a 1 KiB multibyte buffer",
+                    Frontend::Batch,
+                    10_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BoundedSearchEditLarge => {
+            &const {
+                spec(
+                    ScenarioId::BoundedSearchEditLarge,
+                    "Bounded search after distant edits in an 8 MiB multibyte buffer",
+                    Frontend::Batch,
+                    10_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BoundedSearchEditOnly => {
+            &const {
+                spec(
+                    ScenarioId::BoundedSearchEditOnly,
+                    "Distant edit control in an 8 MiB multibyte buffer",
+                    Frontend::Batch,
+                    10_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BoundedSearchNoEdit => {
+            &const {
+                spec(
+                    ScenarioId::BoundedSearchNoEdit,
+                    "Bounded search without edits in an 8 MiB multibyte buffer",
+                    Frontend::Batch,
+                    10_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::SustainedNativeVideo => {
+            &const {
+                // One operation is a 100 ms observation tick: 300 gives a 30 second
+                // measurement window after decoder and renderer warmup.
+                spec(
+                    ScenarioId::SustainedNativeVideo,
+                    "Sustained native video decode, zero-copy import, GPU composition, pacing, and pool reuse on the caller's physical Linux display",
+                    Frontend::Gui {
+                        width: 1920,
+                        height: 1080,
+                    },
+                    300,
+                    MetricName::P99VideoPresentationInterval,
+                )
+            }
+        }
+        ScenarioId::ElispBenchmarks => {
+            &const {
+                spec(
+                    ScenarioId::ElispBenchmarks,
+                    "GNU ELPA elisp-benchmarks: the upstream Elisp suite, pinned -- a workload this repository did not write",
+                    Frontend::Batch,
+                    1,
+                    MetricName::PerOperationCpuTime,
+                )
+            }
+        }
+        ScenarioId::ProcessOutput => {
+            &const {
+                spec(
+                    ScenarioId::ProcessOutput,
+                    "Read a subprocess's output into a buffer: spawn, read, decode, insert",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ProcessOutputCarryover => {
+            &const {
+                spec(
+                    ScenarioId::ProcessOutputCarryover,
+                    "Async pipe subprocess output through a Lisp filter with 63 UTF-8 and CRLF partial-run carryover boundaries per iteration",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FileOpen => {
+            &const {
+                spec(
+                    ScenarioId::FileOpen,
+                    "Open a source file: decode and buffer insert, then fontification, timed as separate phases",
+                    Frontend::Batch,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::LspJsonRpc => {
+            &const {
+                spec(
+                    ScenarioId::LspJsonRpc,
+                    "jsonrpc round trip at language-server message size: serialize a request, parse a diagnostics reply",
+                    Frontend::Batch,
+                    200,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::Scrolling => {
+            &const {
+                // One iteration is one full warm pass down and back up the buffer
+                // (the cold pass runs once and is timed separately). Ten passes give
+                // the median a few hundred scroll operations to stand on.
+                spec(
+                    ScenarioId::Scrolling,
+                    "Page scrolling over a deterministic face-rich buffer with separately timed cold (first display) and warm (re-display) phases",
+                    TUI_DEFAULT,
+                    10,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScrollingLongLines => {
+            &const {
+                spec(
+                    ScenarioId::ScrollingLongLines,
+                    "Truncated page scrolling over a deterministic pre-propertized long-line band (mean 179.3 chars, 55% > 200 cols, max 319) with 30-col right-margin overlays and hl-line-mode (Issue #702 layout/truncation/horizon/right-edge slice; fundamental-mode, excludes jit-lock RowsFontificationDemand)",
+                    Frontend::Tui {
+                        rows: 50,
+                        columns: 200,
+                    },
+                    2,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::CjkFontLockPulse => {
+            &const {
+                spec(
+                    ScenarioId::CjkFontLockPulse,
+                    "GUI redisplay of a font-locked CJK buffer after each pulse face-background write",
+                    GUI_DEFAULT,
+                    5,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::GreenThreadYieldPingPong => {
+            &const {
+                spec(
+                    ScenarioId::GreenThreadYieldPingPong,
+                    "Two ordinary Green threads alternate N turns per worker with predicate-checked thread-yield; report-only",
+                    Frontend::Batch,
+                    200_000,
+                    MetricName::ProcessWallTime,
+                )
+            }
+        }
+        ScenarioId::GreenThreadMutexHandoffPingPong => {
+            &const {
+                spec(
+                    ScenarioId::GreenThreadMutexHandoffPingPong,
+                    "Two ordinary Green threads alternate N turns per worker with a mutex and condition variable; report-only",
+                    Frontend::Batch,
+                    200_000,
+                    MetricName::ProcessWallTime,
+                )
+            }
+        }
     }
+}
+
+/// Complete catalog synthesized at compile time from `ScenarioId::VARIANTS`
+/// (derived by `strum::VariantArray`), guaranteeing 1-to-1 coverage with the
+/// enum without manual indices.
+const SCENARIOS: [ScenarioSpec; ScenarioId::COUNT] = {
+    let mut specs = [*scenario(ScenarioId::VARIANTS[0]); ScenarioId::COUNT];
+    let mut index = 0;
+    while index < ScenarioId::COUNT {
+        specs[index] = *scenario(ScenarioId::VARIANTS[index]);
+        index += 1;
+    }
+    specs
+};
+
+pub fn scenarios() -> &'static [ScenarioSpec] {
+    &SCENARIOS
 }
 
 #[cfg(test)]

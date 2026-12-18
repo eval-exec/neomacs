@@ -25,8 +25,8 @@ pub use self::protocol::{
     set_graphical_connection_establisher,
 };
 pub use self::protocol::{
-    FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,
-    TerminalFloatPlacement, TerminalGridSize, TerminalId,
+    DriverPixelSize, FontOpeningSize, FrameFontSize, NonPositivePixelSize, TerminalCreateRequest,
+    TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
 use super::advice::VariableWatcherList;
 use super::autoload::AutoloadManager;
@@ -2842,6 +2842,11 @@ pub struct GuiFrameHostRequest {
     pub visibility: neovm_value::display_vocab::FrameVisibility,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreen>,
+    /// GNU's `x-no-window-manager`: create a new top-level window
+    /// override-redirect so a window manager never adopts Emacs's own frames
+    /// (notably EXWM, which otherwise tiles its floating frames as clients).
+    /// Ignored by resize requests.
+    pub override_redirect: bool,
 }
 
 impl GuiFrameHostRequest {
@@ -2862,6 +2867,10 @@ impl GuiFrameHostRequest {
             fullscreen: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Fullscreen)
                 .and_then(|value| FrameFullscreen::from_symbol_value(&value)),
+            // Override-redirect is a creation-time X property already applied
+            // when the window was created; finalizing a live frame does not
+            // recreate the native window.
+            override_redirect: false,
         }
     }
 }
@@ -2908,7 +2917,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }
 
@@ -3110,6 +3118,25 @@ impl ResolvedFrameFont {
     }
 }
 
+/// GNU `FONT_SIZE_INDEX` of a font entity a driver lists: 0 for a scalable
+/// face, the strike's pixel size for a fixed one (`src/ftfont.c:269-274`,
+/// `src/w32font.c:1268-1272`, `src/macfont.m:933-937`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityPixelSize {
+    Scalable,
+    Fixed(std::num::NonZeroU32),
+}
+
+impl EntityPixelSize {
+    /// The entity's Lisp-visible `:size`.
+    pub fn lisp_value(self) -> i64 {
+        match self {
+            Self::Scalable => 0,
+            Self::Fixed(pixels) => i64::from(pixels.get()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
@@ -3125,6 +3152,9 @@ pub struct ResolvedFontSpecMatch {
     pub width: Option<FontWidth>,
     pub spacing: Option<i32>,
     pub postscript_name: Option<neovm_value::heap_types::LispString>,
+    /// `None` while discovery has not classified the face as scalable or
+    /// fixed; the entity then carries no `:size`.
+    pub size: Option<EntityPixelSize>,
 }
 
 /// Metrics of a font file probed at an exact pixel size, following GNU
@@ -3165,7 +3195,10 @@ pub struct FontEntityMetricsRequest {
 /// Complete native answer for `font-info` on a font entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFontEntityMetrics {
+    /// The strike the host opened and measured.
     pub metrics: FontPxProbeResult,
+    /// GNU `font->pixel_size`, which `font-info` reports and names.
+    pub driver_pixel_size: DriverPixelSize,
     pub file: Option<neovm_value::heap_types::LispString>,
     pub capability: Option<FontOtfCapability>,
 }
@@ -3192,6 +3225,9 @@ pub struct FontOpenEntityRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenedFontEntity {
     pub font: ResolvedOpenedFont,
+    /// GNU `font->pixel_size`, which `query-font` and the object's name
+    /// report; `font` holds the strike the host actually opened.
+    pub driver_pixel_size: DriverPixelSize,
     pub reported_size: i64,
     pub spacing: Option<i32>,
 }
@@ -4398,6 +4434,12 @@ pub struct Context {
     ///   the tail so every pinned offset in `context_layout_test` stays
     ///   unchanged).
     pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    /// Per-owner stack of active key-reader invocations. Appended after the
+    /// pinned layout so every earlier `Context` offset stays put; only the
+    /// total size grows. Nested reads from timers, filters, menus, or input
+    /// methods suspend and restore the enclosing reader state here instead of
+    /// sharing `KBoard::current_key_sequence`.
+    pub(crate) key_reader_scopes: crate::emacs_core::eval::data::command_loop::KeyReaderScopeStack,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
@@ -5437,6 +5479,18 @@ fn bind_lexical_value_rooted_in_specpdl(
     }
 }
 
+/// Heap-wide quit-dispatch inhibit. GNU has one `garbage_collection_inhibited`.
+/// A per-Context depth does not stop another thread's collector from freeing
+/// the dispatching thread's raw locals. Every collector entry reads this.
+static QUIT_DISPATCH_GC_INHIBIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// True while any thread holds [`GcInhibitGuard::enter_quit_dispatch`].
+#[inline]
+pub(crate) fn quit_dispatch_gc_inhibited() -> bool {
+    QUIT_DISPATCH_GC_INHIBIT.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// Panic-safe scope for [`Context::gc_inhibit_depth`]: construction increments
 /// the depth, `Drop` decrements it, so the inhibition rebalances even when the
 /// wrapped code unwinds — a leaked increment would disable safe-point GC for
@@ -5445,13 +5499,27 @@ fn bind_lexical_value_rooted_in_specpdl(
 /// [`neovm_value::symbol::ObarraySymbolCellSkipGuard`]. The guard holds
 /// the only live `&mut Context` for its scope; reach it via
 /// [`GcInhibitGuard::context`].
-pub(crate) struct GcInhibitGuard<'a>(&'a mut Context);
+///
+/// [`Self::enter_quit_dispatch`] also bumps [`QUIT_DISPATCH_GC_INHIBIT`], so a
+/// collector on any thread refuses to run while quit-dispatch Lisp holds raw
+/// values. The second field is that heap bump.
+pub(crate) struct GcInhibitGuard<'a>(&'a mut Context, bool);
 
 impl<'a> GcInhibitGuard<'a> {
     #[doc(hidden)]
     pub fn enter(cx: &'a mut Context) -> Self {
         cx.gc_inhibit_depth += 1;
-        Self(cx)
+        Self(cx, false)
+    }
+
+    /// Quit dispatch (`probably_quit`'s `inhibit_garbage_collection`).
+    ///
+    /// The only constructor that authorizes [`Self::dispatch_quit`].
+    #[doc(hidden)]
+    pub fn enter_quit_dispatch(cx: &'a mut Context) -> Self {
+        QUIT_DISPATCH_GC_INHIBIT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        cx.gc_inhibit_depth += 1;
+        Self(cx, true)
     }
 
     #[doc(hidden)]
@@ -5463,6 +5531,10 @@ impl<'a> GcInhibitGuard<'a> {
 impl Drop for GcInhibitGuard<'_> {
     fn drop(&mut self) {
         self.0.gc_inhibit_depth -= 1;
+        if self.1 {
+            let prev = QUIT_DISPATCH_GC_INHIBIT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            debug_assert!(prev > 0, "quit-dispatch inhibit dropped below zero");
+        }
     }
 }
 
@@ -7286,7 +7358,31 @@ impl Context {
                 Err(flow) => Err(flow),
             }
         };
-        AfterPureLookup::from_atom_lookup(result, polls)
+        AfterPureLookup::from_atom_lookup(result, polls, Some(sym_id))
+    }
+
+    /// The same lookup as [`Self::eval_symbol_with_quit`], with the poll count
+    /// discarded. A continued quit already ran those polls.
+    #[doc(hidden)]
+    pub(crate) fn reread_symbol_after_continued_quit(&mut self, sym_id: SymId) -> EvalResult {
+        let (binding, _polls) = if self.lexical_binding() {
+            self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
+        } else {
+            (None, 0)
+        };
+        let result = if let Some(value) = binding {
+            Ok(value)
+        } else {
+            match self.find_symbol_value_by_id(sym_id) {
+                Ok(SymbolValueLookup::Bound(value)) => Ok(value),
+                Ok(SymbolValueLookup::Unbound) => Err(signal(
+                    LispCondition::VoidVariable,
+                    vec![value_from_symbol_id(sym_id)],
+                )),
+                Err(flow) => Err(flow),
+            }
+        };
+        self.dispatch_signal_result_if_needed(result)
     }
 
     #[doc(hidden)]
@@ -8786,7 +8882,7 @@ impl Context {
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(super::print::format_value_for_diagnostic)
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 
@@ -8934,7 +9030,10 @@ pub use variable_access::{
 mod specpdl;
 mod thread_projection;
 #[doc(hidden)]
-pub use specpdl::{CurrentBufferScope, ExcursionScope, RestrictionScope};
+pub use specpdl::{
+    CurrentBufferScope, ExcursionScope, RestrictionScope, record_specpdl_guard_drop_leak,
+    specpdl_guard_drop_leak_count,
+};
 
 mod builtin_vars;
 pub(crate) use builtin_vars::builtin_frontend_on;
@@ -9014,6 +9113,14 @@ mod derived_counters_tests;
 #[cfg(test)]
 #[path = "tests/gc_rows_test.rs"]
 mod gc_rows_tests;
+
+#[cfg(test)]
+#[path = "tests/continuable_quit_test.rs"]
+mod continuable_quit_tests;
+
+#[cfg(test)]
+#[path = "tests/quit_dispatch_arch_test.rs"]
+mod quit_dispatch_arch_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;
@@ -9218,13 +9325,17 @@ pub enum CommandErrorSeverity {
 
 /// An owned snapshot of one uncaught command signal, captured before Lisp
 /// presentation code can alter the state used to classify or render it.
+///
+/// All text fields are sealed [`crate::emacs_core::print::DiagnosticText`]
+/// values so unbounded `print_value` output cannot enter command-loop
+/// diagnostics.
 #[doc(hidden)]
 pub struct CommandLoopDiagnostic {
     severity: CommandErrorSeverity,
-    condition: String,
-    message: String,
-    signal: String,
-    backtrace: String,
+    condition: crate::emacs_core::print::DiagnosticText,
+    message: crate::emacs_core::print::DiagnosticText,
+    signal: crate::emacs_core::print::DiagnosticText,
+    backtrace: crate::emacs_core::print::DiagnosticText,
 }
 
 impl CommandLoopDiagnostic {
@@ -9232,10 +9343,10 @@ impl CommandLoopDiagnostic {
     #[doc(hidden)]
     pub fn new(
         severity: CommandErrorSeverity,
-        condition: String,
-        message: String,
-        signal: String,
-        backtrace: String,
+        condition: crate::emacs_core::print::DiagnosticText,
+        message: crate::emacs_core::print::DiagnosticText,
+        signal: crate::emacs_core::print::DiagnosticText,
+        backtrace: crate::emacs_core::print::DiagnosticText,
     ) -> Self {
         Self {
             severity,

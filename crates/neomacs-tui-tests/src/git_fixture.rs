@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Pinned git repositories for package tests that drive git-backed packages.
 //!
 //! A fixture is created inside the sandbox the pair already owns, so it is
