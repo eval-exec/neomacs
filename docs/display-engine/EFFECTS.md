@@ -75,6 +75,13 @@ follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
 `(blink-cursor-mode -1)` turns blinking off.  `neomacs-window-animations-off`
 also frees the offscreen texture ring; clearing one window slot does not.
 
+`neomacs-visual-effects-mode` is a global minor mode and defaults to on.
+Turn it off and no Neomacs-only animation or decorative effect is allowed,
+including a buffer-local `neomacs-cursor-effect` and an installed frame
+shader.  The individual options stay as you set them.  Turning the mode
+back on allows them again.  The mode variable is that boolean.  Cursor
+blink is not part of that switch.
+
 ## Cursor color cycling
 
 Cursor color cycling is enabled by default. A focused, visible cursor keeps a

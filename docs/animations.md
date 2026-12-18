@@ -10,6 +10,16 @@ Window and child-frame animations, buffer and scroll transitions, cursor size
 transitions and the decorative gallery all start off, so a stock configuration
 gets GNU's instant layout changes.
 
+`neomacs-visual-effects-mode` is a global minor mode and defaults to on, so
+each effect keeps its own option. Turn it off and no Neomacs-only animation
+or decorative effect is allowed. Cursor motion, the color cycle, the gallery,
+transitions, window and child-frame animation, a buffer-local
+`neomacs-cursor-effect`, and an installed frame shader all stop.
+The individual options keep their values and apply again when the mode is
+turned back on. Cursor blink still follows `blink-cursor-mode`. Per-face
+`:box` border styles and an image spec's own `:animation` property are left
+alone. The mode variable is the boolean; there is no separate option.
+
 ## Cursor
 
 **8 particle/visual modes** (Neovide-inspired):
@@ -122,6 +132,10 @@ renderer rejects a bad value, and the setter drops that error, so `setopt`
 does not signal.
 
 ```elisp
+;; One mode for every Neomacs-only animation and decorative effect.
+;; On by default. Off disallows them without forgetting the options below.
+(neomacs-visual-effects-mode -1)
+
 ;; Window animations are off by default.  Clearing the master switch enables
 ;; the four slots at their own defaults (open, resize and movement on; close
 ;; off).

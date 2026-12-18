@@ -1179,7 +1179,15 @@ impl RenderApp {
             // contribute to the aggregate rate because the cycle cannot change
             // their pixels. Color remains a function of elapsed presentation
             // time, not the number of ticks.
-            let cycle_frame = if dynamic_effects_allowed {
+            // A nil `neomacs-visual-effects-mode` withdraws the standing color-cycle
+            // clock even when a buffer-local cursor profile would keep it.
+            let cycle_frame = if dynamic_effects_allowed
+                && self
+                    .render_policy
+                    .effective_visual_config()
+                    .visual_effects
+                    .enabled
+            {
                 window_state.render.compositor.current_frame.as_ref()
             } else {
                 None

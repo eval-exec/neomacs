@@ -2307,6 +2307,7 @@ macro_rules! effect_schema_table {
                 $(stringify!($field) => Some(<$ty>::PROPERTIES),)*
                 // The behavioural slots are not fields of `EffectsConfig`; they
                 // sit beside it on `VisualConfig`.
+                "visual_effects" => Some(crate::visual_config::VisualEffectsConfig::PROPERTIES),
                 "cursor_blink" => Some(crate::visual_config::CursorBlinkConfig::PROPERTIES),
                 "cursor_motion" => Some(crate::visual_config::CursorMotionConfig::PROPERTIES),
                 "cursor_size_transition" => {

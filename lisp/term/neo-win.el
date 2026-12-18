@@ -244,6 +244,8 @@ reads its post-set value."
 
 (add-to-list 'display-format-alist '(".*" . neo))
 
+(declare-function neomacs-effects--set "neomacs-effects" (effect property value))
+
 (defun neomacs--window-setup ()
   "Finish Neomacs GUI setup after GNU startup completes frame setup."
   (remove-hook 'window-setup-hook #'neomacs--window-setup)
@@ -251,6 +253,13 @@ reads its post-set value."
   ;; Cursor blinking is handled by the render thread.  Sync blink state to
   ;; the render thread and suppress the Emacs-side blink timer.
   (neomacs--setup-cursor-blink)
+
+  ;; Republish in case the defcustom's :set ran before the renderer could
+  ;; accept it.  t matches the renderer's default.
+  (when (and (boundp 'neomacs-visual-effects-mode)
+             (fboundp 'neomacs-effects--set))
+    (neomacs-effects--set 'visual-effects :enabled
+                          (default-value 'neomacs-visual-effects-mode)))
 
   ;; Enable pixel-precise scrolling for smooth touchpad support while
   ;; preserving `make-cursor-line-fully-visible' (GNU default t) so
