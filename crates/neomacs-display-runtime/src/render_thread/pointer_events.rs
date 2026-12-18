@@ -1638,10 +1638,6 @@ impl RenderApp {
             let policy = frame
                 .map(|frame| frame.scroll_input_policy)
                 .unwrap_or_default();
-            if source == winit::event::ScrollSource::Momentum && !policy.ns_use_mwheel_momentum {
-                window_state.render.scroll_input.reset();
-                return;
-            }
             let info = frame.and_then(|frame| {
                 frame
                     .window_infos
@@ -1657,18 +1653,27 @@ impl RenderApp {
                     .or_else(|| frame.map(|frame| frame.height))
                     .unwrap_or(1.0),
                 scale,
-                x11_factor: policy.x11_delta_factor,
-                ns_factor: policy.ns_delta_factor,
+                policy,
                 modifiers: self.modifiers,
                 device,
             };
-            let converted = window_state
-                .render
-                .scroll_input
-                .convert(delta, scroll_target, phase);
+            let outcome =
+                window_state
+                    .render
+                    .scroll_input
+                    .convert(delta, scroll_target, phase, source);
             #[cfg(feature = "webview")]
-            let webview_delivery = webview_scroll_delta(delta, scale).and_then(|delta| {
-                Self::webview_target_for_frame_window(&window_state.render, target_fid, ev_x, ev_y)
+            let webview_delivery = outcome
+                .forwards_to_webview()
+                .then(|| webview_scroll_delta(delta, scale))
+                .flatten()
+                .and_then(|delta| {
+                    Self::webview_target_for_frame_window(
+                        &window_state.render,
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                    )
                     .map(|hit| {
                         (
                             WebViewDeliveryTarget::Current(hit.view),
@@ -1679,64 +1684,76 @@ impl RenderApp {
                             },
                         )
                     })
-            });
-            if let Some(delta) = converted {
-                let action = PointerAction::Scroll {
-                    delta,
-                    modifiers: self.modifiers,
-                };
-                let input = InputEvent::PositionedPointer(PositionedPointerInput {
-                    position,
-                    target,
-                    action,
                 });
-                let (receipt, token) = self.comms.send_input_with_receipt(input);
-                if let Some(receipt) = &receipt
-                    && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
-                {
-                    state
-                        .render
-                        .compositor
-                        .input_scroll
-                        .observe_input(receipt.clone(), token);
+            match outcome {
+                super::scroll_input::ScrollOutcome::Emit(delta) => {
+                    let action = PointerAction::Scroll {
+                        delta,
+                        modifiers: self.modifiers,
+                    };
+                    let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                        position,
+                        target,
+                        action,
+                    });
+                    let (receipt, token) = self.comms.send_input_with_receipt(input);
+                    if let Some(receipt) = &receipt
+                        && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
+                    {
+                        state
+                            .render
+                            .compositor
+                            .input_scroll
+                            .observe_input(receipt.clone(), token);
+                    }
+                    if let (
+                        ScrollDelta::Pixels {
+                            x: horizontal,
+                            y: vertical,
+                        },
+                        Some(receipt),
+                    ) = (delta, receipt)
+                        && self.modifiers == 0
+                        && horizontal.abs() <= vertical.abs()
+                        && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
+                        && state.render.emacs_frame_id == target_fid
+                        && matches!(
+                            state.render.compositor.layout,
+                            super::frame_compositor::layout_driver::LayoutDriver::Settled
+                        )
+                        && !state.render.compositor.transitions.has_active()
+                        && !state
+                            .render
+                            .compositor
+                            .renderer_effects
+                            .scroll_effects_active()
+                        && let Some(frame) = state.render.compositor.current_frame.as_ref()
+                        && state.render.compositor.input_scroll.push(
+                            &state.render.compositor.coverage_retention,
+                            frame,
+                            ev_x,
+                            ev_y,
+                            -vertical.round(),
+                            receipt,
+                            token,
+                        )
+                    {
+                        state.render.compositor.current_scene_generation =
+                            super::frame_state::next_scene_generation();
+                        state.render.compositor.current_row_damage = None;
+                        state.render.mark_dirty();
+                    }
                 }
-                if let (
-                    ScrollDelta::Pixels {
-                        x: horizontal,
-                        y: vertical,
-                    },
-                    Some(receipt),
-                ) = (delta, receipt)
-                    && self.modifiers == 0
-                    && horizontal.abs() <= vertical.abs()
-                    && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
-                    && state.render.emacs_frame_id == target_fid
-                    && matches!(
-                        state.render.compositor.layout,
-                        super::frame_compositor::layout_driver::LayoutDriver::Settled
-                    )
-                    && !state.render.compositor.transitions.has_active()
-                    && !state
-                        .render
-                        .compositor
-                        .renderer_effects
-                        .scroll_effects_active()
-                    && let Some(frame) = state.render.compositor.current_frame.as_ref()
-                    && state.render.compositor.input_scroll.push(
-                        &state.render.compositor.coverage_retention,
-                        frame,
-                        ev_x,
-                        ev_y,
-                        -vertical.round(),
-                        receipt,
-                        token,
-                    )
-                {
-                    state.render.compositor.current_scene_generation =
-                        super::frame_state::next_scene_generation();
-                    state.render.compositor.current_row_damage = None;
-                    state.render.mark_dirty();
+                super::scroll_input::ScrollOutcome::TouchEnd => {
+                    let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                        position,
+                        target,
+                        action: PointerAction::TouchEnd,
+                    });
+                    self.comms.send_input(input);
                 }
+                super::scroll_input::ScrollOutcome::Buffered
+                | super::scroll_input::ScrollOutcome::Suppress => {}
             }
             #[cfg(feature = "webview")]
             if let Some((delivery, input)) = webview_delivery

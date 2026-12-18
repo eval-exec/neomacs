@@ -112,6 +112,10 @@ pub enum PointerAction {
         angle: f64,
         modifiers: u32,
     },
+    /// End of a touch/trackpad scroll gesture (GNU `TOUCH_END_EVENT`), used on
+    /// macOS when `ns-use-mwheel-momentum` is `nil` so `pixel-scroll-precision-mode`
+    /// can start Lisp kinetic momentum.
+    TouchEnd,
 }
 
 /// Atomic display-to-evaluator pointer input.
@@ -1596,6 +1600,7 @@ impl RenderComms {
                 PointerAction::Move { .. } => "positioned-pointer-move",
                 PointerAction::Scroll { .. } => "positioned-pointer-scroll",
                 PointerAction::Pinch { .. } => "positioned-pointer-pinch",
+                PointerAction::TouchEnd => "positioned-pointer-touch-end",
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",

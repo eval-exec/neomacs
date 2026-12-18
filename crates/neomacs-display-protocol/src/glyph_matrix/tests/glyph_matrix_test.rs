@@ -3418,28 +3418,83 @@ fn unused_matrix_rows_share_storage_but_writes_are_isolated() {
 }
 #[test]
 fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
-    let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
-    buf.scroll_input_policy.x11_delta_factor = 0.25;
-    buf.scroll_input_policy.ns_delta_factor = 0.5;
-    buf.scroll_input_policy.ns_use_mwheel_momentum = false;
+    for policy in [
+        crate::ScrollInputPolicy::generic(),
+        crate::ScrollInputPolicy::x11(0.25),
+        crate::ScrollInputPolicy::ns(0.5, false),
+    ] {
+        let mut buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
+        buf.scroll_input_policy = policy;
+        let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
+        assert_eq!(state.materialize().scroll_input_policy, policy);
+
+        let json = serde_json::to_value(&state).unwrap();
+        let restored: super::FrameDisplayState = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.scroll_input_policy, policy);
+    }
+
+    // Legacy flat JSON (pre-PlatformScrollPolicy enum) still deserializes cleanly,
+    // including complete snapshots that serialized default NS fields alongside
+    // an active X11 scaling factor.
+    let buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
     let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
+    let mut legacy_x11 = serde_json::to_value(&state).unwrap();
+    legacy_x11["scroll_input_policy"] = serde_json::json!({ "x11_delta_factor": 0.25 });
+    let restored_x11: super::FrameDisplayState = serde_json::from_value(legacy_x11).unwrap();
     assert_eq!(
-        state.materialize().scroll_input_policy,
-        buf.scroll_input_policy
+        restored_x11.scroll_input_policy,
+        crate::ScrollInputPolicy::x11(0.25)
     );
-    let mut partial_json = serde_json::to_value(&state).unwrap();
-    let policy_obj = partial_json["scroll_input_policy"].as_object_mut().unwrap();
-    policy_obj.remove("ns_delta_factor");
-    policy_obj.remove("ns_use_mwheel_momentum");
-    let partial_restored: super::FrameDisplayState = serde_json::from_value(partial_json).unwrap();
+
+    let mut legacy_complete_x11 = serde_json::to_value(&state).unwrap();
+    legacy_complete_x11["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 1.0,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_complete_x11: super::FrameDisplayState =
+        serde_json::from_value(legacy_complete_x11).unwrap();
     assert_eq!(
-        partial_restored.scroll_input_policy,
-        crate::ScrollInputPolicy {
-            x11_delta_factor: 0.25,
-            ns_delta_factor: 1.0,
-            ns_use_mwheel_momentum: true,
-        }
+        restored_complete_x11.scroll_input_policy,
+        crate::ScrollInputPolicy::x11(0.25)
     );
+    assert_eq!(
+        restored_complete_x11.scroll_input_policy.x11_delta_factor(),
+        0.25
+    );
+
+    let mut legacy_ns = serde_json::to_value(&state).unwrap();
+    legacy_ns["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 1.0,
+        "ns_delta_factor": 0.5,
+        "ns_use_mwheel_momentum": false,
+    });
+    let restored_ns: super::FrameDisplayState = serde_json::from_value(legacy_ns).unwrap();
+    assert_eq!(
+        restored_ns.scroll_input_policy,
+        crate::ScrollInputPolicy::ns(0.5, false)
+    );
+
+    // If a legacy flat snapshot contains both non-default X11 and non-default
+    // NS fields, disambiguate by target host without adding a mixed variant to
+    // `PlatformScrollPolicy`.
+    let mut legacy_both = serde_json::to_value(&state).unwrap();
+    legacy_both["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 0.5,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_both: super::FrameDisplayState = serde_json::from_value(legacy_both).unwrap();
+    let expected_both = if cfg!(target_os = "macos") {
+        crate::ScrollInputPolicy::ns(0.5, true)
+    } else if cfg!(target_os = "windows") {
+        crate::ScrollInputPolicy::generic()
+    } else {
+        crate::ScrollInputPolicy::x11(0.25)
+    };
+    assert_eq!(restored_both.scroll_input_policy, expected_both);
+
+    // Missing scroll_input_policy field defaults to Generic.
     let mut json = serde_json::to_value(&state).unwrap();
     json.as_object_mut().unwrap().remove("scroll_input_policy");
     let restored: super::FrameDisplayState = serde_json::from_value(json).unwrap();
