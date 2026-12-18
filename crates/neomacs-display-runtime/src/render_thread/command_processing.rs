@@ -40,6 +40,12 @@ impl RenderApp {
             self.report_wayland_selection_loss(event_loop);
         }
         let mut should_exit = false;
+        if self.image_metadata.shutdown_requested() {
+            tracing::info!("Render thread observed out-of-band shutdown request");
+            self.lifecycle_flags
+                .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
+            should_exit = true;
+        }
 
         while let Some(cmd) = self
             .startup_commands

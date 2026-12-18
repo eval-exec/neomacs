@@ -541,6 +541,57 @@ pub struct FontResolveRequest {
     pub preferred_charset: Option<neovm_value::intern::SymId>,
 }
 
+/// A graphical connection opened after startup.
+///
+/// `install` runs on the Lisp thread with the evaluator the connection is for,
+/// and installs the host that owns it. Returning `Err` aborts installation
+/// without committing a partial host.
+///
+/// The installation is a callback because it belongs to the frontend. The GUI
+/// host type and the Lisp it needs sit above this crate's dependents, so the
+/// admission path can ask for a connection but cannot finish installing one.
+pub struct OpenedGraphicalConnection {
+    pub identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+    pub install: Box<dyn FnOnce(&mut crate::emacs_core::eval::Context) -> Result<(), String>>,
+}
+
+/// Opens a graphical connection for a frontend that starts without one.
+///
+/// A daemon refuses graphical frames unless it hosted a display connection at
+/// startup, because `graphical_connection_identity` is a read-only query and
+/// nothing establishes a connection through it. A compositor hosted in the same
+/// process inverts that: Emacs starts on a TTY and boots the compositor
+/// afterwards, so the display exists only once the first graphical frame is
+/// asked for. Such a frontend installs an establisher on [`Context`], and the
+/// admission path asks it on `NoConnection`/`NoHost`.
+pub trait GraphicalConnectionEstablisher {
+    /// `Ok(None)` keeps the refusal, which is what a frontend that cannot reach
+    /// a display at all reports.
+    fn open(&mut self, display: Option<&str>) -> Result<Option<OpenedGraphicalConnection>, String>;
+}
+
+/// Typed ownership slot for a late graphical-connection establisher on
+/// [`Context`].
+///
+/// Enforces single-open and re-entrancy safety via the type system without
+/// `thread_local!` or `RefCell` borrows across `open()`.
+#[derive(Default)]
+pub enum GraphicalConnectionEstablisherSlot {
+    /// No late establisher installed (ordinary GUI/TTY/batch sessions).
+    #[default]
+    Unconfigured,
+    /// Ready to attempt opening a late graphical connection.
+    Available(Box<dyn GraphicalConnectionEstablisher>),
+    /// Currently inside `GraphicalConnectionEstablisher::open`; re-entrant
+    /// calls refuse instead of opening a second event loop.
+    InProgress,
+    /// A late graphical connection was opened and installed; subsequent
+    /// admissions go through `Context::display_host`.
+    Established,
+    /// Post-open installation failed; do not attempt to open again.
+    Exhausted,
+}
+
 pub trait DisplayHost {
     /// Concrete host identity for the closed numeric Rows authority check.
     ///
@@ -938,7 +989,16 @@ pub trait DisplayHost {
     /// Wait until one-time initial GUI window / GPU startup finishes so a
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
-    fn wait_for_initial_window_ready(&self) {}
+    ///
+    /// `map_timeout` bounds how long to wait for an unmapped primary window to
+    /// be configured by the compositor (matching GNU's
+    /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
+    fn wait_for_initial_window_ready(
+        &self,
+        _map_timeout: std::time::Duration,
+    ) -> crate::host_effect::contracts::InitialWindowReadyOutcome {
+        crate::host_effect::contracts::InitialWindowReadyOutcome::Ready
+    }
 
     /// Native X11 window ids `(window-id, outer-window-id)` for `frame_id`.
     ///

@@ -428,6 +428,9 @@ impl RenderApp {
                 .get_or_insert(super::startup::RequestedContentSize::new(width, height));
             match event_loop.create_window(attrs) {
                 Ok(window) => {
+                    // The compositor has configured the window, so a wait for
+                    // the GPU now ends without Lisp having to act first.
+                    self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
                     if matches!(visibility, crate::thread_comm::WindowVisibility::Iconified) {
                         window.set_minimized(true);

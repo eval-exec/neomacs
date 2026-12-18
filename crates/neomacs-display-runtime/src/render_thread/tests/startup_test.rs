@@ -114,3 +114,84 @@ fn ready_publication_follows_xg_frame_resized() {
         publish
     );
 }
+
+#[test]
+fn the_renderer_wait_ends_at_the_map_timeout_while_the_window_is_unmapped() {
+    let state = crate::render_thread::ImageRenderState::default();
+    let start = std::time::Instant::now();
+    let phase = state.wait_until_renderer_ready_once_mapped(
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_secs(5),
+    );
+    assert_eq!(phase, crate::render_thread::RendererPhase::NotStarted);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(2),
+        "an unmapped window must not hold the caller for the GPU timeout"
+    );
+}
+
+#[test]
+fn a_mapped_window_waits_for_the_renderer_past_the_map_timeout() {
+    let state = std::sync::Arc::new(crate::render_thread::ImageRenderState::default());
+    state.mark_primary_window_mapped();
+    let ready = std::sync::Arc::clone(&state);
+    let marker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ready.mark_renderer_ready();
+    });
+    let phase = state.wait_until_renderer_ready_once_mapped(
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_secs(5),
+    );
+    marker.join().unwrap();
+    assert_eq!(phase, crate::render_thread::RendererPhase::Ready);
+}
+
+#[test]
+fn renderer_phase_transitions_are_monotonic() {
+    use crate::render_thread::{ImageRenderState, RendererPhase};
+
+    let state = ImageRenderState::default();
+    assert_eq!(state.renderer_phase(), RendererPhase::NotStarted);
+    assert!(!state.renderer_phase().is_mapped_or_past());
+    assert!(!state.renderer_phase().is_ready_or_exited());
+
+    state.mark_primary_window_mapped();
+    assert_eq!(state.renderer_phase(), RendererPhase::PrimaryWindowMapped);
+    assert!(state.renderer_phase().is_mapped_or_past());
+    assert!(!state.renderer_phase().is_ready_or_exited());
+
+    state.mark_renderer_ready();
+    assert_eq!(state.renderer_phase(), RendererPhase::Ready);
+    // Repeated mapped signal cannot regress Ready.
+    state.mark_primary_window_mapped();
+    assert_eq!(state.renderer_phase(), RendererPhase::Ready);
+
+    state.mark_renderer_exited();
+    assert_eq!(state.renderer_phase(), RendererPhase::Exited);
+    // Neither mapped nor ready can regress Exited.
+    state.mark_primary_window_mapped();
+    state.mark_renderer_ready();
+    assert_eq!(state.renderer_phase(), RendererPhase::Exited);
+}
+
+#[test]
+fn out_of_band_shutdown_and_bounded_exit_wait_behave_deterministically() {
+    use crate::render_thread::ImageRenderState;
+
+    let state = std::sync::Arc::new(ImageRenderState::default());
+    assert!(!state.shutdown_requested());
+    state.request_shutdown();
+    assert!(state.shutdown_requested());
+
+    // Bounded wait returns false promptly if renderer never exits.
+    assert!(!state.wait_until_renderer_exited(std::time::Duration::from_millis(20)));
+
+    // Bounded wait wakes and returns true once mark_renderer_exited runs.
+    let writer = std::sync::Arc::clone(&state);
+    let handle = std::thread::spawn(move || {
+        writer.mark_renderer_exited();
+    });
+    assert!(state.wait_until_renderer_exited(std::time::Duration::from_secs(2)));
+    handle.join().unwrap();
+}

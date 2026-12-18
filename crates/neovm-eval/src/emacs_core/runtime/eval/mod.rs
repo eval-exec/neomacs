@@ -20,6 +20,7 @@ use self::keymap_lookup::{list_keymap_define, list_keymap_set_parent, make_spars
 use self::protocol::tty_host::TtyFrameHostFactory;
 pub use self::protocol::{
     CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
+    GraphicalConnectionEstablisher, GraphicalConnectionEstablisherSlot, OpenedGraphicalConnection,
     OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
@@ -45,6 +46,7 @@ use crate::emacs_core::eval::data::window_state::{
     BodyRedisplayRevision, BufferRedisplayRevisions, ForcedBodyRedisplay, FrameManager,
     RedisplayOptimizationsRevision,
 };
+pub use crate::host_effect::contracts::InitialWindowReadyOutcome;
 pub use neomacs_display_protocol::GraphicalFaceAttribute;
 use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsBytePos, LispCharPos1};
 use neovm_edit::emacs_core::bookmark::BookmarkManager;
@@ -4438,6 +4440,9 @@ pub struct Context {
     /// methods suspend and restore the enclosing reader state here instead of
     /// sharing `KBoard::current_key_sequence`.
     pub(crate) key_reader_scopes: crate::emacs_core::eval::data::command_loop::KeyReaderScopeStack,
+    /// Optional late graphical-connection establisher for unhosted daemons.
+    /// Appended after the pinned layout so every earlier `Context` offset stays put.
+    pub(crate) graphical_connection_establisher: protocol::GraphicalConnectionEstablisherSlot,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
