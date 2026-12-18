@@ -10,6 +10,7 @@ pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]
 pub(crate) use glyph_metrics::exact_directwrite_face_opens;
 
+use super::candidate_cache::{CandidateCache, CandidateQueryKey};
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
@@ -50,6 +51,83 @@ pub struct DirectWriteBackend {
     /// once per opened font via `IDWriteFontFace1::GetUnicodeRanges`, cleared
     /// on every catalog generation bump.
     opened_charsets: Mutex<HashMap<DirectWriteCoverageKey, Option<Arc<FontCoveragePages>>>>,
+    /// Built family and whole-catalog candidate slices for the current
+    /// catalog generation.
+    candidate_cache: Mutex<CandidateCache>,
+}
+
+impl DirectWriteBackend {
+    /// Catalog enumeration for a family or the whole collection, reused until
+    /// the catalog generation changes. Enumeration reads only the fields
+    /// `CandidateQueryKey` keeps (`required`, `charset_ranges`,
+    /// `any_of_chars`).
+    fn cached_catalog_candidates(
+        &self,
+        scope: CatalogScope<'_>,
+        query: &FontCandidateQuery,
+    ) -> Vec<FontCandidate> {
+        let key = CandidateQueryKey::of(query);
+        if let Some(cached) = self
+            .candidate_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached.to_vec();
+        }
+        let candidates = enumerate_catalog_candidates(scope, query);
+        self.candidate_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, Arc::from(candidates.as_slice()));
+        candidates
+    }
+}
+
+/// The part of DirectWrite's system collection a cached enumeration covers.
+#[derive(Clone, Copy)]
+enum CatalogScope<'a> {
+    Family(&'a FontFamilyName),
+    All,
+}
+
+/// Enumerate DirectWrite's system collection for a family or for every
+/// family.
+fn enumerate_catalog_candidates(
+    scope: CatalogScope<'_>,
+    query: &FontCandidateQuery,
+) -> Vec<FontCandidate> {
+    match scope {
+        CatalogScope::Family(family) => {
+            let Some(dw_family) = FontCollection::system()
+                .font_family_by_name(family.as_str())
+                .ok()
+                .flatten()
+            else {
+                return Vec::new();
+            };
+            // DirectWrite's typographic family "Microsoft YaHei" also
+            // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
+            // "Microsoft YaHei" does not (`w32font.c`
+            // `w32_enumfont_pattern_entity`). Admit only faces whose
+            // LOGFONT name is the requested family.
+            (0..dw_family.get_font_count())
+                .filter_map(|index| dw_family.font(index).ok())
+                .filter(|font| font_supports_query(font, query))
+                .filter(|font| gdi_face_name_is(font, family.as_str()))
+                .filter_map(font_candidate_from_font)
+                .collect()
+        }
+        CatalogScope::All => FontCollection::system()
+            .families_iter()
+            .flat_map(|family| {
+                (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
+            })
+            .filter(|font| font_supports_query(font, query))
+            .filter_map(font_candidate_from_font)
+            .collect(),
+    }
 }
 
 impl FontBackend for DirectWriteBackend {
@@ -92,33 +170,11 @@ impl FontBackend for DirectWriteBackend {
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         match &query.scope {
             FontCandidateScope::Family(family) => {
-                let Some(dw_family) = FontCollection::system()
-                    .font_family_by_name(family.as_str())
-                    .ok()
-                    .flatten()
-                else {
-                    return Vec::new();
-                };
-                // DirectWrite's typographic family "Microsoft YaHei" also
-                // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
-                // "Microsoft YaHei" does not (`w32font.c`
-                // `w32_enumfont_pattern_entity`). Admit only faces whose
-                // LOGFONT name is the requested family.
-                (0..dw_family.get_font_count())
-                    .filter_map(|index| dw_family.font(index).ok())
-                    .filter(|font| font_supports_query(font, query))
-                    .filter(|font| gdi_face_name_is(font, family.as_str()))
-                    .filter_map(font_candidate_from_font)
-                    .collect()
+                self.cached_catalog_candidates(CatalogScope::Family(family), query)
             }
-            FontCandidateScope::All => FontCollection::system()
-                .families_iter()
-                .flat_map(|family| {
-                    (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
-                })
-                .filter(|font| font_supports_query(font, query))
-                .filter_map(font_candidate_from_font)
-                .collect(),
+            FontCandidateScope::All => self.cached_catalog_candidates(CatalogScope::All, query),
+            // System fallback is not keyed by `CandidateQueryKey` (it is not
+            // shown to read only keyed fields), so it is never cached.
             FontCandidateScope::NativeFallback { .. } => {
                 native_fallback_candidate(query).into_iter().collect()
             }
@@ -157,6 +213,25 @@ impl FontBackend for DirectWriteBackend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, pages);
         covered
+    }
+
+    /// Listing defers the expensive part of finalization to first use: GDI
+    /// face authority (and any rebinding to GDI's copy of a file) for a file
+    /// face, and reading the font file for a native face. The structural
+    /// checks that decide whether a native face can open at all stay here,
+    /// so listing still publishes only faces this backend can open.
+    fn finalize_listed(&self, matched: PlatformFontCandidate) -> Option<super::ListedFace> {
+        if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
+            return Some(super::ListedFace::Deferred(matched));
+        }
+        let font = find_font(matched.family(), &matched.identity)?;
+        let face = font.create_font_face();
+        let files = face.files().ok()?;
+        let [_] = files.as_slice() else {
+            return None;
+        };
+        (face.get_index() == matched.identity.file_face_index())
+            .then_some(super::ListedFace::Deferred(matched))
     }
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
@@ -250,6 +325,10 @@ impl FontBackend for DirectWriteBackend {
 
     fn advance_catalog_generation(&mut self) {
         self.native_assets.clear();
+        self.candidate_cache
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.opened_charsets
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
