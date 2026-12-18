@@ -1329,25 +1329,13 @@ fn chrome_face_pixel_height(
     fallback_char_height: f32,
     device_scale: neomacs_display_protocol::DeviceScale,
     overline_margin: crate::types::OverlineMargin,
+    mode: crate::display_row::face_state::DisplayRowMeasurementMode,
 ) -> f32 {
-    // GNU Emacs frame.c:1184-1185 — non-window (TTY) frames have
-    //   f->column_width = 1;
-    //   f->line_height  = 1;
-    // and chrome rows (mode-line, header-line, tab-line) are exactly
-    // one character cell tall. Face font_line_height is a GUI pixel
-    // measurement and must not contribute to row sizing on a TTY
-    // frame: `fallback_char_height` is set to 1.0 by
-    // `bootstrap_buffers` (main.rs:1691-1694) when the frame is a
-    // TTY, so detect the TTY context by the 1.0-cell marker and
-    // return the cell height directly.
-    //
-    // Without this early return, a mode-line face with a non-zero
-    // `font_line_height` (e.g. 3 from the realized Hack font under
-    // cosmic-text) produced a 3-row-tall mode-line region on TTY.
-    // The mode-line text painted on the first row and the remaining
-    // two rows rendered as blank padding, which looked like the
-    // echo area having "3 lines" instead of GNU's single row.
-    if fallback_char_height <= 1.0 {
+    // A terminal frame's chrome rows (mode, header and tab line) are one
+    // character cell tall: GNU gives it `column_width = line_height = 1`
+    // (`src/frame.c:1184-1185`) and realizes its faces without fonts, so no
+    // face font, box or overline can grow them.
+    if mode == crate::display_row::face_state::DisplayRowMeasurementMode::LogicalCells {
         return fallback_char_height.max(1.0);
     }
     let line_height = if face.font_line_height > 0.0 {
@@ -2748,6 +2736,8 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         LayoutVar::OverlineMargin,
         2,
     ));
+    let chrome_measurement_mode =
+        crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame);
 
     // GNU xdisp.c's estimate_mode_line_height starts from the frame line
     // height and lets realized face metrics grow from there.
@@ -2759,6 +2749,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             char_height,
             device_scale,
             overline_margin,
+            chrome_measurement_mode,
         )
     } else {
         0.0
@@ -2798,6 +2789,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             char_height,
             device_scale,
             overline_margin,
+            chrome_measurement_mode,
         )
     } else {
         0.0
@@ -2812,6 +2804,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             char_height,
             device_scale,
             overline_margin,
+            chrome_measurement_mode,
         )
     } else {
         0.0

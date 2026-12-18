@@ -496,15 +496,15 @@ pub(crate) fn font_system() -> FontSystem {
 
 /// Preserve the production enable/clear transition without discovering host fonts.
 pub(crate) fn enable_metrics(engine: &mut crate::LayoutEngine) {
-    if engine.font_metrics.is_none() {
-        engine.font_metrics = Some(metrics_service());
+    if engine.font_metrics_service_mut().is_none() {
+        engine.install_font_metrics(metrics_service());
     }
     engine.enable_cosmic_metrics();
 }
 
 pub(crate) fn layout_engine() -> crate::LayoutEngine {
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(metrics_service());
+    engine.install_font_metrics(metrics_service());
     engine
 }
 

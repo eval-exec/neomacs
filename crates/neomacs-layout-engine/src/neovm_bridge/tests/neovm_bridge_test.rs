@@ -99,6 +99,8 @@ fn test_collect_layout_params_basic() {
         frame.font_pixel_size = 14.0;
         frame.char_width = 7.0;
         frame.char_height = 14.0;
+        // The mode line's face box counts only on a window-system frame.
+        frame.set_window_system(Some(Value::symbol("neo")));
     }
 
     let (fp, wps) = collect_layout_params(&evaluator, frame_id, None)
@@ -520,6 +522,7 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             14.1,
             neomacs_display_protocol::DeviceScale::ONE,
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
         20.0
     );
@@ -529,6 +532,7 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             14.1,
             neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
         19.0,
         "positive box widths reserve GNU device pixels at HiDPI scale"
@@ -541,6 +545,7 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             14.1,
             neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
         20.0,
         "overline-margin reserves GNU device pixels consistently with :box at HiDPI scale"
@@ -554,6 +559,7 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             14.1,
             neomacs_display_protocol::DeviceScale::ONE,
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
         17.0
     );
@@ -572,6 +578,7 @@ fn chrome_face_pixel_height_uses_smaller_realized_face_like_gnu() {
             14.1,
             neomacs_display_protocol::DeviceScale::ONE,
             crate::types::OverlineMargin::GNU_DEFAULT,
+            crate::display_row::face_state::DisplayRowMeasurementMode::ConcreteFont,
         ),
         12.0
     );

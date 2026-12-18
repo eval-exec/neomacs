@@ -43,6 +43,7 @@ fn settled_point(
 
 use super::*;
 use crate::display_row::append_context::DisplayRowLineWrap;
+use crate::font::frame_fonts::FrameFonts;
 
 // GNU mule-conf.el:1013-1017 installs this during Lisp loadup. Bare
 // contexts need that definition before resolving an iso10646-1 font rule.
@@ -1454,7 +1455,7 @@ fn captured_cursor_info_builds_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -1508,7 +1509,7 @@ fn captured_cursor_info_builds_display_box_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -1564,7 +1565,7 @@ fn captured_cursor_info_builds_line_break_from_active_face_state() {
                 row_height: 18.0,
                 ascent: 13.0,
             },
-            &mut font_metrics,
+            FrameFonts::of_optional(&mut font_metrics),
         );
     let active_face = DisplayRowActiveFaceState::new(face, measured);
 
@@ -2360,7 +2361,7 @@ fn render_buffer_text_source_shadow_row(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -3682,8 +3683,7 @@ fn layout_bench_warm() {
     // every body row and reuses none — the full-rebuild floor a keystroke pays.
     let stats = engine.last_layout_stats().clone();
     let shape_calls = engine
-        .font_metrics
-        .as_ref()
+        .font_metrics_service()
         .map(|m| m.shape_calls())
         .unwrap_or(0);
     panic!(
@@ -8588,6 +8588,11 @@ fn layout_frame_rust_display_table_face_preserves_attributes_and_height() {
     let frame_id =
         eval.frame_manager_mut()
             .create_frame("display-table-full-face", 360, 180, buf_id);
+    // `:height' faces are realized only on window-system frames.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
     assert!(eval.frame_manager_mut().select_frame(frame_id));
     let face_setup = eval.eval_str_each(
         "(internal-set-lisp-face-attribute \
@@ -23196,9 +23201,12 @@ fn display_row_measurement_face_distinguishes_semantic_font_identity() {
     let regular_face = measurement_policy.measurement_face(FaceId::new(42), &regular, None, 8.0);
     let bold_face = measurement_policy.measurement_face(FaceId::new(43), &bold, None, 8.0);
 
-    let regular_width = regular_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
-    let bold_width = bold_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
-    let repeated_regular_width = regular_face.advance_for_char(&mut font_metrics_svc, 'A', 8.0);
+    let regular_width =
+        regular_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
+    let bold_width =
+        bold_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
+    let repeated_regular_width =
+        regular_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'A', 8.0);
 
     assert!(
         regular_width > 0.0,
@@ -23225,7 +23233,8 @@ fn display_row_measurement_face_preserves_fractional_gui_cell_width_without_font
             .measurement_face(FaceId::new(42), &resolved, None, 7.2);
     let mut font_metrics_svc = None;
 
-    let width = current_face.advance_for_char(&mut font_metrics_svc, 'x', 7.2);
+    let width =
+        current_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'x', 7.2);
 
     assert_eq!(width, 7.2);
 }
@@ -23258,7 +23267,8 @@ fn display_row_glyph_measurement_face_carries_engine_measurement_policy() {
             .measurement_face(FaceId::new(42), &resolved, None, 7.2);
     let mut font_metrics_svc = None;
 
-    let width = current_face.glyph_advance_px(&mut font_metrics_svc, 'x', 1, 7.2);
+    let width =
+        current_face.glyph_advance_px(FrameFonts::of_optional(&mut font_metrics_svc), 'x', 1, 7.2);
 
     assert_eq!(width, 7.0);
 }
@@ -23936,6 +23946,11 @@ fn layout_frame_rust_grows_mode_line_height_for_tall_display_element() {
         let frame_id =
             eval.frame_manager_mut()
                 .create_frame("layout-window-mode-line-tall", 640, 160, buf_id);
+        // A tall display element grows only a window-system frame's mode line.
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
         let selected_window = eval
             .frame_manager()
             .get(frame_id)
@@ -25511,7 +25526,7 @@ fn render_buffer_plain_item_source_shadow_row(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -25600,7 +25615,7 @@ fn render_buffer_plain_item_prefix_shadow_row_at(
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -27193,7 +27208,7 @@ fn assert_segmented_plain_shadow_row(
         crate::display_row::face_state::stable_face_id_for_resolved(&mut face_ids, &base_resolved);
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
+        FrameFonts::of_optional(&mut font_metrics),
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );

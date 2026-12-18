@@ -41,7 +41,7 @@ use crate::display_status_line::ChromeRowRenderServices;
 use crate::display_text_window_row_lifecycle::{
     TextWindowAppendSurfaceRequest, TextWindowBeginRequest, TextWindowBodyInstallState,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 #[cfg(test)]
 use crate::neovm_bridge::FaceResolver;
@@ -622,7 +622,7 @@ impl BufferSourceWalkSetup {
         begin_request: TextWindowBeginRequest,
         sync: Option<crate::incremental_layout::edit_sync::PreparedEditSuffix>,
         output: &mut BufferSourceOutputState<'_>,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         face_resolver: &FS,
         face_ids: &mut FrameFaceAttempt,
         line_numbers: &mut LineNumberRenderState,

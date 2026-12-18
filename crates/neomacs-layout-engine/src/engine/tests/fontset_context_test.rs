@@ -44,8 +44,7 @@ fn realize_frame_fonts_stamps_the_face_epoch() {
         .expect("font inputs");
     let prepared = engine.realize_frame_fonts(&mut ctx, frame, &inputs);
     let (got_frame, got_epoch) = engine
-        .font_metrics
-        .as_ref()
+        .font_metrics_service()
         .expect("font service")
         .realized_fontset_context();
     assert_eq!(got_frame, frame.0);
@@ -105,8 +104,7 @@ fn layout_keeps_the_arena_epoch_when_mode_line_bumps_the_counter() {
         .face_epoch()
         .get();
     let (_, context_epoch) = engine
-        .font_metrics
-        .as_ref()
+        .font_metrics_service()
         .expect("font service")
         .realized_fontset_context();
     assert_eq!(

@@ -3,7 +3,7 @@ use crate::display_row::append_context::DisplayRowAppendFrame;
 use crate::display_row::builder::DisplayRowItemMeasurement;
 use crate::display_row::render_policy::DisplayRowRenderPolicy;
 use crate::display_text_run_measurement::DisplayTextRunMeasurementPlan;
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use neomacs_display_protocol::types::FaceId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ impl DisplayRowRenderPolicy for ResolvedSourceAdvanceRenderPolicy {
         &mut self,
         item: &DisplayItem,
         _face_id: FaceId,
-        _font_metrics: &mut Option<FontMetricsService>,
+        _font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         match &item.kind {
             // One automatic composition contributes its shaped gstring's whole
@@ -76,7 +76,7 @@ impl DisplayRowRenderPolicy for DisplaySourceAppendRenderPolicy {
         &mut self,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         match self {
             Self::Natural(policy) => policy.measurement_for(item, face_id, font_metrics),

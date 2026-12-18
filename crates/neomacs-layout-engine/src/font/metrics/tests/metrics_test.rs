@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::frame_fonts::FrameFonts;
 use tracing::debug;
 
 #[path = "empty_catalog_test.rs"]
@@ -3759,7 +3760,7 @@ fn realize_frame_fonts_publishes_face_identity_and_table() {
         .as_ref()
         .expect("GUI font service")
         .font_catalog_generation();
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     assert_eq!(state.font_catalog_generation, generation);
 
     for face_id in [FaceId::new(0), FaceId::new(21)] {
@@ -3785,7 +3786,7 @@ fn realize_frame_fonts_publishes_face_identity_and_table() {
         .faces
         .insert(FaceId::new(0), Face::new(FaceId::new(0)));
     let mut no_service: Option<FontMetricsService> = None;
-    realize_frame_fonts(&mut tty_state, &mut no_service);
+    realize_frame_fonts(&mut tty_state, FrameFonts::of_optional(&mut no_service));
     assert!(tty_state.fonts.is_empty());
     assert_eq!(
         tty_state.faces[&FaceId::new(0)].default_resolved_font_id,
@@ -3826,7 +3827,7 @@ fn realize_frame_fonts_resolves_an_installed_symbols_only_primary_face() {
     state.faces.insert(face_id, face);
 
     let mut service = Some(catalog.metrics_service());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     let resolved_id = state.faces[&face_id]
         .default_resolved_font_id
@@ -3869,7 +3870,7 @@ fn realize_frame_fonts_steady_state_cost_probe() {
     // Cold pass: pays the one-time probe-shape per unique attr combo.
     let cold_start = std::time::Instant::now();
     let mut state = build_state();
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     let cold = cold_start.elapsed();
     assert!(
         state
@@ -3883,7 +3884,7 @@ fn realize_frame_fonts_steady_state_cost_probe() {
     let warm_start = std::time::Instant::now();
     for _ in 0..FRAMES {
         let mut state = build_state();
-        realize_frame_fonts(&mut state, &mut service);
+        realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     }
     let warm = warm_start.elapsed();
     // Subtract the state-construction baseline so the printed number is the
@@ -3934,7 +3935,7 @@ fn realize_frame_char_fonts_stamps_cjk_fallback() {
     });
 
     let mut service = Some(make_svc());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     // Every visible scalar carries its exact font/glyph answer. This makes
     // renderer replay a pure lookup for both primary ASCII and fallback CJK.
@@ -4126,7 +4127,7 @@ fn realize_frame_fonts_publishes_shaped_clusters_for_composites() {
     });
 
     let mut service = Some(make_svc());
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
 
     let glyphs = state
         .shaped_clusters
@@ -4818,7 +4819,7 @@ fn two_faces_in_one_frame_publish_different_fallback_fonts() {
         selected: true,
     });
     let mut service = Some(svc);
-    realize_frame_fonts(&mut state, &mut service);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
     let family = |face: u32| {
         let fonts = state
             .char_fonts
@@ -6602,7 +6603,7 @@ fn engine_default_cell_geometry_preserves_face_foundry() {
     )
     .expect("configure default face");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let f = eval.frame_manager().get(frame).unwrap();
     assert_eq!(
@@ -6652,7 +6653,7 @@ fn line_number_gutter_width_preserves_face_foundry() {
     )
     .expect("configure line-number faces");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     let wm = state
@@ -6726,7 +6727,7 @@ fn row_break_newline_font_metrics_preserves_face_foundry() {
     )
     .expect("configure intercepted display-property newline face");
     let mut engine = crate::LayoutEngine::new_without_font_metrics();
-    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.install_font_metrics(make_two_foundry_distinct_metrics_svc());
     engine.layout_frame_rust(&mut eval, frame);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     let row0 = state
@@ -7379,7 +7380,7 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
 
     // Frame 1 (cold): resolves each distinct (face, char) once.
     let mut frame1 = build_frame();
-    realize_frame_fonts(&mut frame1, &mut service);
+    realize_frame_fonts(&mut frame1, FrameFonts::of_optional(&mut service));
     let cold_misses = service.as_ref().unwrap().realized_char_glyph_misses();
     assert!(
         cold_misses >= 35,
@@ -7391,7 +7392,7 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     // Frames 2..=10 (steady state): ZERO misses and identical published tables.
     for iter in 2..=10 {
         let mut frame = build_frame();
-        realize_frame_fonts(&mut frame, &mut service);
+        realize_frame_fonts(&mut frame, FrameFonts::of_optional(&mut service));
         assert_eq!(
             service.as_ref().unwrap().realized_char_glyph_misses(),
             cold_misses,
@@ -7421,7 +7422,10 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     // repopulate identically on the next frame.
     service.as_mut().unwrap().clear_caches();
     let mut frame_after_clear = build_frame();
-    realize_frame_fonts(&mut frame_after_clear, &mut service);
+    realize_frame_fonts(
+        &mut frame_after_clear,
+        FrameFonts::of_optional(&mut service),
+    );
     let misses_after_clear = service.as_ref().unwrap().realized_char_glyph_misses();
     assert_eq!(
         misses_after_clear,

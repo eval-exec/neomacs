@@ -139,12 +139,12 @@ fn run_gui(demo: &str) {
     let physical_size =
         neomacs_layout_engine::font::sizing::points_to_layout_pixels(10.0, sizing.layout_dpi());
     let char_w = {
-        let fm = engine.font_metrics.as_mut().unwrap();
+        let fm = engine.font_metrics_service_mut().unwrap();
         fm.char_width('m', &family, 400, false, physical_size)
             .max(1.0)
     };
     let char_h = {
-        let fm = engine.font_metrics.as_mut().unwrap();
+        let fm = engine.font_metrics_service_mut().unwrap();
         fm.font_metrics(&family, 400, false, physical_size)
             .line_height
             .max(1.0)

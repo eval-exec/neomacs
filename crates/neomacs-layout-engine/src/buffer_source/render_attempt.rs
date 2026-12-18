@@ -14,7 +14,7 @@ use crate::display_text_window_row_lifecycle::{
     ForcedStartPointTarget, TextWindowBeginRequest, TextWindowCursorEffectsRequest,
     TextWindowVisibilityRetryOutcome,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::ReusedMatrixRows;
 use crate::layout_effect::{LayoutEffect, WindowScrollEffect, WindowScrollHookSite};
@@ -190,7 +190,7 @@ pub(crate) struct BufferSourceRenderAttemptContext<
     FS: crate::neovm_bridge::FaceServices = crate::neovm_bridge::FaceResolver,
 > {
     output: BufferSourceOutputState<'a>,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     face_resolver: &'face FS,
     face_attempt: FrameFaceAttempt,
     window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -526,7 +526,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
     pub(crate) fn source_render_state<'output, FS: crate::neovm_bridge::FaceServices>(
         &'output mut self,
         output_emitter: &'output mut WindowOutputEmitter,
-        font_metrics: &'output mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'output>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         faces: WindowFaces<'output, FS>,
@@ -553,7 +553,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn new(
         output: TextWindowOutputTarget<'a>,
         evaluator: &'a mut Context,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         face_resolver: &'face FS,
         face_attempt: FrameFaceAttempt,
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -578,7 +578,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn from_frame_output_owner(
         frame_output: &'a mut FrameOutputOwner,
         evaluator: &'a mut Context,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         face_resolver: &'face FS,
         face_attempt: FrameFaceAttempt,
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
@@ -607,7 +607,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
     pub(crate) fn reborrow(&mut self) -> BufferSourceRenderAttemptContext<'_, 'face, FS> {
         BufferSourceRenderAttemptContext {
             output: self.output.reborrow(),
-            font_metrics: self.font_metrics,
+            font_metrics: self.font_metrics.reborrow(),
             face_resolver: self.face_resolver,
             face_attempt: self.face_attempt.clone(),
             window_snapshot: self.window_snapshot,
@@ -629,18 +629,15 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             .realize_for_display(face, self.output.evaluator());
     }
 
-    pub(crate) fn with_face_services<R>(
-        &mut self,
-        f: impl FnOnce(&FS, &mut Option<FontMetricsService>) -> R,
-    ) -> R {
-        f(self.face_resolver, self.font_metrics)
+    pub(crate) fn with_face_services<R>(&mut self, f: impl FnOnce(&FS, FrameFonts<'_>) -> R) -> R {
+        f(self.face_resolver, self.font_metrics.reborrow())
     }
 
     pub(crate) fn into_parts(
         self,
     ) -> (
         BufferSourceOutputState<'a>,
-        &'a mut Option<FontMetricsService>,
+        FrameFonts<'a>,
         &'face FS,
         FrameFaceAttempt,
         &'a mut Option<WindowPresentationSnapshot>,

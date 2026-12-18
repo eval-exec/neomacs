@@ -3,6 +3,7 @@ use crate::buffer_source::window_geometry::BufferWindowGeometryRequest;
 use crate::buffer_source::window_source::BufferWindowSourceRequest;
 use crate::display_row::geometry::{DisplayRowFlagKind, DisplayRowLimit};
 use crate::display_row::walk_state::LineNumberFieldLayout;
+use crate::font::frame_fonts::FrameFonts;
 use crate::types::{DisplayLineNumbersMode, WindowKind, WindowSourceExtent};
 use crate::window_layout::{WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox};
 use neomacs_display_protocol::types::Rect;
@@ -130,7 +131,7 @@ fn mini_setup(measurement: WindowSourceExtent) -> (BufferWindowGeometry, BufferS
     let face = BufferSourceDefaultFacePlan::new(
         &resolver,
         &buffer,
-        &mut None,
+        FrameFonts::cells(),
         DisplayRowMeasurementMode::LogicalCells,
         DisplayRowFallbackMetrics::from_default_face_extents(1.0, 1.0, 1.0),
     );

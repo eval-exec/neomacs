@@ -206,7 +206,7 @@ fn gui_ascii_segment_fast_path_matches_glyph_measurer_for_overline() {
     resolved.overline = true;
     let face_id = FaceId::new(1);
     let margin = OverlineMargin::from_gnu(5);
-    let mut realizer = DisplayRowFaceRealizer::new(&mut engine.font_metrics);
+    let mut realizer = DisplayRowFaceRealizer::new(engine.test_frame_fonts());
     let realized_face = realizer.realize_face(face_id, &resolved, 8.0, 12.0, 16.0);
     let fallback =
         crate::display_row::metrics::DisplayRowMeasuredFaceMetrics::new(8.0, 16.0, 12.0, 8.0);
@@ -223,7 +223,7 @@ fn gui_ascii_segment_fast_path_matches_glyph_measurer_for_overline() {
         8.0,
         DisplayRowMeasurementMode::ConcreteFont,
         margin,
-        &mut engine.font_metrics,
+        engine.test_frame_fonts(),
         crate::display_row::builder::DisplayRowPosition::new(0.0, 0),
         400.0,
     );
@@ -238,7 +238,7 @@ fn gui_ascii_segment_fast_path_matches_glyph_measurer_for_overline() {
     let faces = [realized_face];
     let mut measurer = DisplayRowGlyphMeasurer::with_mode(
         &faces,
-        engine.font_metrics.as_mut(),
+        engine.font_metrics_service_mut(),
         8.0,
         crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,

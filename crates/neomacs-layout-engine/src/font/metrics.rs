@@ -8,6 +8,7 @@
 //! C fontconfig and cosmic-text resolving different font files.
 
 use super::instance::{FontInstanceInterner, FontInstanceProperties};
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::frame_metrics::{FrameFontDomain, GraphicFontSizePx};
 use cosmic_text::{Attrs, AttrsOwned, Buffer, Family, FontSystem, Style, Weight};
 use neomacs_display_protocol::GraphicalDisplayIdentity;
@@ -7022,7 +7023,7 @@ pub(crate) struct FrameBodyFontCache {
 /// frames so steady-state cursor motion only scans chrome and uncached rows.
 pub(crate) fn realize_frame_fonts_with_body_cache(
     state: &mut neomacs_display_protocol::glyph_matrix::FrameDisplayState,
-    service: &mut Option<FontMetricsService>,
+    mut service: FrameFonts<'_>,
     frame_id: neovm_core::window::FrameId,
     face_epoch: crate::frame_face_arena::FaceEpoch,
     window_bodies: &[(neomacs_display_protocol::types::DisplayWindowId, u64)],
@@ -7202,10 +7203,10 @@ pub(crate) fn realize_frame_fonts_with_body_cache(
 /// publishes `Face::default_resolved_font_id`, the frame's font table, and
 /// the `font_file_path` bridge the renderer already primes.
 ///
-/// No-op when `service` is `None` (TTY frames have no GUI font realization).
-pub fn realize_frame_fonts(
+/// No-op for cell geometry: a terminal frame realizes no GUI fonts.
+pub(crate) fn realize_frame_fonts(
     state: &mut neomacs_display_protocol::glyph_matrix::FrameDisplayState,
-    service: &mut Option<FontMetricsService>,
+    mut service: FrameFonts<'_>,
 ) {
     let Some(svc) = service.as_mut() else {
         return;

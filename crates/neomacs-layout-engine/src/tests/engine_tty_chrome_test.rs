@@ -40,14 +40,14 @@ fn tty_frame_mode_line_height(engine: &mut LayoutEngine) -> i64 {
 fn tty_frame_mode_line_is_one_row_when_the_engine_has_fonts() {
     let mut engine = LayoutEngine::new();
     assert!(
-        engine.font_metrics.is_some(),
+        engine.font_metrics_service().is_some(),
         "a GUI-capable engine has fonts"
     );
 
     assert_eq!(tty_frame_mode_line_height(&mut engine), 1);
     // The terminal pass must not take the service away from the
     // window-system frames the same engine lays out.
-    assert!(engine.font_metrics.is_some());
+    assert!(engine.font_metrics_service().is_some());
 }
 
 #[test]

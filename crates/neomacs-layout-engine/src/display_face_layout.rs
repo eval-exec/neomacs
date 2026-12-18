@@ -28,7 +28,9 @@ pub(crate) fn height_adjusted_face(
         return None;
     }
     let fallback = basis.fallback_metrics;
-    if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+    // A terminal frame's faces have no font, so `:height' cannot change a
+    // terminal row (`realize_tty_face').
+    if matches!(measurement, HeightFaceMeasurement::LogicalCells) {
         return None;
     }
 

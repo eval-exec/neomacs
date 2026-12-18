@@ -23,7 +23,7 @@ fn standard_catalog_reuses_one_owner_and_has_distinct_real_generics() {
     }
     let engine = layout_engine();
     assert_eq!(
-        engine.font_metrics.as_ref().unwrap().test_catalog(),
+        engine.font_metrics_service().unwrap().test_catalog(),
         TestFontCatalogSource::Fixture(catalog.clone())
     );
 }

@@ -46,8 +46,7 @@ fn unused_font_open_keeps_width_until_desired_matrix_reallocation() {
     engine.set_display_identity(identity.clone());
     let normal =
         engine
-            .font_metrics
-            .as_mut()
+            .font_metrics_service_mut()
             .unwrap()
             .font_metrics("Noto Sans Mono", 400, false, 16.0);
     assert!(normal.ascent > 0.0 && normal.descent >= 0.0);
@@ -86,8 +85,7 @@ fn unused_font_open_keeps_width_until_desired_matrix_reallocation() {
     // Open a real font entity without assigning it to any face or text.
     let query = FontEntityQuery::new(Some(FontFamilyName::new("Noto Sans Mono").unwrap()));
     let small = engine
-        .font_metrics
-        .as_ref()
+        .font_metrics_service()
         .unwrap()
         .open_font_entity(&query, 2)
         .expect("the immutable test catalog must open its small primary font");

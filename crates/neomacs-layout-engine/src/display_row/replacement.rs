@@ -37,7 +37,7 @@ use crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
 use crate::display_source_resolver::{
     DisplayPropertyReplacementSourceResolveRequest, DisplayStringBaseFace,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{LayoutBufferView, ResolvedFace};
 use crate::types::WindowParams;
@@ -55,7 +55,7 @@ impl DisplayRowRenderPolicy for DisplayReplacementStringItemMeasurer {
         &mut self,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let DisplayItemKind::SourceMappedText(text) = &item.kind else {
             return DisplayRowItemMeasurement::Default;
@@ -127,7 +127,7 @@ impl<M: DisplayRowRenderPolicy> DisplayRowRenderPolicy
         &mut self,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         self.item_policy
             .measurement_for(item, face_id, font_metrics)
@@ -606,7 +606,7 @@ impl DisplayReplacementStringSourceItem {
         active_face_state: &DisplayRowActiveFaceState,
         item: &DisplayItem,
         face_id: FaceId,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowItemMeasurement {
         let mut measurer = DisplayReplacementStringItemMeasurer {
             active_face_state: active_face_state.clone(),
@@ -889,7 +889,7 @@ impl DisplayPropertyReplacementAppendRequest {
         descriptor: &DisplayPropertyReplacementDescriptor,
         source_text: &[u8],
         active_face_state: &DisplayRowActiveFaceState,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         current_x: f32,
         content_x: f32,
         params: &WindowParams,
@@ -981,7 +981,7 @@ impl DisplayPropertyReplacementRowRenderRequest {
         descriptor: &DisplayPropertyReplacementDescriptor,
         source_text: &[u8],
         active_face_state: &DisplayRowActiveFaceState,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         current_x: f32,
         content_x: f32,
         params: &WindowParams,

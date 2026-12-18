@@ -8,6 +8,7 @@ use crate::display_text_run_measurement::{
     DisplayTextRunAdvancePolicy, DisplayTextRunMeasurement, DisplayTextRunMeasurementGeometry,
     DisplayTextRunMeasurementPlan,
 };
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{FontMetrics, FontMetricsService};
 use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::ResolvedFace;
@@ -480,12 +481,12 @@ fn resolve_ascii_vertical_metrics(
 }
 
 pub(crate) struct DisplayRowFaceRealizer<'a> {
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     device_scale: DeviceScale,
 }
 
 impl<'a> DisplayRowFaceRealizer<'a> {
-    pub(crate) fn new(font_metrics: &'a mut Option<FontMetricsService>) -> Self {
+    pub(crate) fn new(font_metrics: FrameFonts<'a>) -> Self {
         let device_scale = font_metrics
             .as_ref()
             .map(FontMetricsService::device_scale)
@@ -498,7 +499,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
 
     #[cfg(test)]
     pub(crate) fn new_with_device_scale(
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         device_scale: DeviceScale,
     ) -> Self {
         Self {
@@ -533,10 +534,11 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         face: &ResolvedFace,
         fallback: DisplayRowFallbackMetrics,
         overline_margin: crate::types::OverlineMargin,
+        mode: DisplayRowMeasurementMode,
     ) -> DisplayRowFallbackMetrics {
-        // GNU TTY frames use 1x1 character cells for chrome rows; GUI font
-        // metrics must not make mode/header/tab-line rows taller there.
-        if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+        // A terminal frame's rows are its character cells: GUI font metrics,
+        // boxes and overlines never make a terminal row taller.
+        if mode == DisplayRowMeasurementMode::LogicalCells {
             return fallback;
         }
         // GNU's early redisplay path falls back to the frame font until the
@@ -581,6 +583,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
                 fallback_ascent,
             ),
             overline_margin,
+            DisplayRowMeasurementMode::ConcreteFont,
         )
         .row_height()
     }
@@ -603,8 +606,8 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         self.font_metrics.as_mut()
     }
 
-    pub(crate) fn font_metrics_mut(&mut self) -> &mut Option<FontMetricsService> {
-        self.font_metrics
+    pub(crate) fn font_metrics_mut(&mut self) -> FrameFonts<'_> {
+        self.font_metrics.reborrow()
     }
 
     fn ensure_face_metrics(
@@ -653,6 +656,13 @@ pub(crate) enum DisplayRowMeasurementMode {
 }
 
 impl DisplayRowMeasurementMode {
+    /// A window-system frame measures with concrete fonts; a terminal frame
+    /// in character cells (`src/frame.c:1184-1185`, `realize_tty_face`),
+    /// whatever else the process can display.
+    pub(crate) fn of_frame(frame: &neovm_core::window::Frame) -> Self {
+        Self::from_frame_window_system(frame.effective_window_system().is_some())
+    }
+
     pub(crate) fn from_frame_window_system(window_system: bool) -> Self {
         if window_system {
             Self::ConcreteFont
@@ -741,7 +751,7 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
     row_char_width: f32,
     mode: DisplayRowMeasurementMode,
     overline_margin: crate::types::OverlineMargin,
-    font_metrics: &mut Option<FontMetricsService>,
+    mut font_metrics: FrameFonts<'_>,
     start: crate::display_row::builder::DisplayRowPosition,
     right_edge: f32,
 ) -> GuiAsciiSegmentMeasure {
@@ -1387,7 +1397,7 @@ impl DisplayRowMeasurementPolicy {
         metrics: Option<FontMetrics>,
         fallback_char_width: f32,
         fallback_metrics: DisplayRowFallbackMetrics,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
     ) -> DisplayRowMeasuredFace {
         let measurement_width_policy = DisplayRowCharWidthPolicy::new(fallback_char_width);
         let fallback_width_policy = DisplayRowCharWidthPolicy::new(fallback_metrics.char_width);
@@ -1427,7 +1437,7 @@ impl DisplayRowMeasurementPolicy {
         metrics: Option<FontMetrics>,
         fallback_char_width: f32,
         fallback_metrics: DisplayRowFallbackMetrics,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
     ) -> DisplayRowResolvedMeasuredFace {
         let measured_face = self.measured_face(
             face.face_id(),
@@ -1435,7 +1445,7 @@ impl DisplayRowMeasurementPolicy {
             metrics,
             fallback_char_width,
             fallback_metrics,
-            font_metrics,
+            font_metrics.reborrow(),
         );
         DisplayRowResolvedMeasuredFace {
             face,
@@ -1475,7 +1485,7 @@ impl DisplayRowGlyphMeasurementFace {
 
     pub(crate) fn glyph_advance_px(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         ch: char,
         columns: u8,
         fallback_advance_px: f32,
@@ -1501,7 +1511,7 @@ impl DisplayRowGlyphMeasurementFace {
 
     pub(crate) fn advance_for_char(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         ch: char,
         fallback_advance_px: f32,
     ) -> f32 {
@@ -1514,7 +1524,7 @@ impl DisplayRowGlyphMeasurementFace {
 
     fn shaped_text_run_measurement(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         text: &str,
     ) -> DisplayTextRunMeasurement {
         if !self.mode.uses_concrete_font_geometry() {
@@ -1534,7 +1544,7 @@ impl DisplayRowGlyphMeasurementFace {
 
     fn fallback_text_run_measurement(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         text: &str,
     ) -> DisplayTextRunMeasurement {
         let advances = text
@@ -1547,7 +1557,7 @@ impl DisplayRowGlyphMeasurementFace {
                 DisplayTextRunAdvance::new(
                     char_offset,
                     byte_offset,
-                    self.advance_for_char(font_metrics, ch, fallback_advance_px),
+                    self.advance_for_char(font_metrics.reborrow(), ch, fallback_advance_px),
                 )
             })
             .collect();
@@ -1556,10 +1566,10 @@ impl DisplayRowGlyphMeasurementFace {
 
     pub(crate) fn text_run_measurement(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         text: &str,
     ) -> DisplayTextRunMeasurement {
-        let measurement = self.shaped_text_run_measurement(font_metrics, text);
+        let measurement = self.shaped_text_run_measurement(font_metrics.reborrow(), text);
         if measurement.measured_advances().is_some() {
             return measurement;
         }
@@ -1639,7 +1649,7 @@ impl DisplayRowActiveFaceMeasurementState {
 
     pub(crate) fn advance_for_char(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         ch: char,
         fallback_advance_px: f32,
     ) -> f32 {
@@ -1649,7 +1659,7 @@ impl DisplayRowActiveFaceMeasurementState {
 
     pub(crate) fn text_run_measurement(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         text: &str,
     ) -> DisplayTextRunMeasurement {
         self.measurement_face
@@ -1687,14 +1697,11 @@ impl Clone for DisplayRowActiveFaceState {
 
 struct DisplayRowComplexTextRunAdvancePolicy<'a> {
     active_face_state: &'a DisplayRowActiveFaceState,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
 }
 
 impl<'a> DisplayRowComplexTextRunAdvancePolicy<'a> {
-    fn new(
-        active_face_state: &'a DisplayRowActiveFaceState,
-        font_metrics: &'a mut Option<FontMetricsService>,
-    ) -> Self {
+    fn new(active_face_state: &'a DisplayRowActiveFaceState, font_metrics: FrameFonts<'a>) -> Self {
         Self {
             active_face_state,
             font_metrics,
@@ -1705,12 +1712,12 @@ impl<'a> DisplayRowComplexTextRunAdvancePolicy<'a> {
 impl ComplexTextRunAdvancePolicy for DisplayRowComplexTextRunAdvancePolicy<'_> {
     fn text_run_measurement(&mut self, text: &str) -> DisplayTextRunMeasurement {
         self.active_face_state
-            .text_run_measurement(self.font_metrics, text)
+            .text_run_measurement(self.font_metrics.reborrow(), text)
     }
 
     fn advance_for_columns(&mut self, ch: char, columns: usize) -> f32 {
         self.active_face_state
-            .advance_for_columns(self.font_metrics, ch, columns)
+            .advance_for_columns(self.font_metrics.reborrow(), ch, columns)
     }
 }
 
@@ -1756,7 +1763,7 @@ impl DisplayRowActiveFaceState {
 
     pub(crate) fn advance_for_char(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         ch: char,
         fallback_advance_px: f32,
     ) -> f32 {
@@ -1766,7 +1773,7 @@ impl DisplayRowActiveFaceState {
 
     pub(crate) fn advance_for_columns(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        mut font_metrics: FrameFonts<'_>,
         ch: char,
         columns: usize,
     ) -> f32 {
@@ -1774,12 +1781,12 @@ impl DisplayRowActiveFaceState {
             return 0.0;
         }
         let fallback_advance_px = self.metrics().char_width() * columns as f32;
-        self.advance_for_char(font_metrics, ch, fallback_advance_px)
+        self.advance_for_char(font_metrics.reborrow(), ch, fallback_advance_px)
     }
 
     pub(crate) fn display_replacement_string_cursor_slot_width(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         replacement: &neovm_core::heap_types::LispString,
     ) -> f32 {
         let face_metrics = self.metrics();
@@ -1799,7 +1806,7 @@ impl DisplayRowActiveFaceState {
 
     pub(crate) fn display_replacement_stretch_source_char_width(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         source_char: char,
     ) -> f32 {
         self.advance_for_char(font_metrics, source_char, self.metrics().char_width())
@@ -1807,7 +1814,7 @@ impl DisplayRowActiveFaceState {
 
     pub(crate) fn complex_text_run_advance(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         resolver: &mut ComplexTextRunAdvanceResolver,
         text: &[u8],
         byte_idx: usize,
@@ -1820,7 +1827,7 @@ impl DisplayRowActiveFaceState {
 
     pub(crate) fn text_run_measurement(
         &self,
-        font_metrics: &mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'_>,
         text: &str,
     ) -> DisplayTextRunMeasurement {
         self.measurement.text_run_measurement(font_metrics, text)

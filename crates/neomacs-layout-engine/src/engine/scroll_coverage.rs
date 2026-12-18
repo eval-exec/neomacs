@@ -437,7 +437,7 @@ impl LayoutEngine {
         // frame that owns fontset state has actually disappeared. A live
         // redisplay pays for a small frame-id set, not the CJK caches.
         let mut watched = crate::font::fallback_order::fallback_order_frames();
-        if let Some(service) = self.font_metrics.as_ref() {
+        if let Some(service) = self.fonts.visible() {
             watched.extend(service.keyed_fontset_frames());
         }
         let frame_died = watched.into_iter().any(|frame| {
@@ -447,7 +447,7 @@ impl LayoutEngine {
                 .is_none()
         });
         if frame_died {
-            if let Some(service) = self.font_metrics.as_mut() {
+            if let Some(service) = self.fonts.frame_fonts().into_service() {
                 service.prune_dead_frame_fontsets(|frame| {
                     evaluator
                         .frame_manager()
@@ -504,8 +504,9 @@ impl LayoutEngine {
         // Pixel scroll coverage measures rows with fonts: a window-system frame
         // only, whatever else the process displays.
         if self.retained_frame != Some(frame.id)
-            || self.font_metrics.is_none()
-            || super::FrameFontAccess::of_frame(frame) == super::FrameFontAccess::LogicalCells
+            || !self.fonts.is_visible()
+            || crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame)
+                == crate::display_row::face_state::DisplayRowMeasurementMode::LogicalCells
         {
             self.scroll_coverage.cancel();
             return None;
@@ -1405,13 +1406,13 @@ impl LayoutEngine {
         );
         resolver.set_current_window_id(Some(window.0));
         let base_id = stable_face_id_for_resolved(&mut capture.attempt, resolver.default_face());
-        if self.font_metrics.is_none() {
+        if !self.fonts.is_visible() {
             return Err(RowProgramError::Unsupported);
         }
-        if let Some(service) = self.font_metrics.as_mut() {
+        if let Some(service) = self.fonts.frame_fonts().into_service() {
             service.set_realized_fontset_context(frame.0, epoch);
         }
-        let default_face = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+        let default_face = DisplayRowFaceRealizer::new(self.fonts.frame_fonts()).realize_face(
             base_id,
             resolver.default_face(),
             key.char_width,
@@ -1522,7 +1523,7 @@ impl LayoutEngine {
                 .roots
                 .push(evaluator.retain_gc_roots(captured.roots));
         }
-        let mut realizer = DisplayRowFaceRealizer::new(&mut self.font_metrics);
+        let mut realizer = DisplayRowFaceRealizer::new(self.fonts.frame_fonts());
         let mut faces = vec![realizer.realize_face(
             base_id,
             resolver.default_face(),

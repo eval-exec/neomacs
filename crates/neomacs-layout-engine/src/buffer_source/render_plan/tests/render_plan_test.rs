@@ -1,5 +1,6 @@
 use super::*;
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
+use crate::font::frame_fonts::FrameFonts;
 use neovm_core::buffer::{Buffer, BufferId};
 use neovm_core::emacs_core::Value;
 use neovm_core::face::FaceTable;
@@ -27,7 +28,7 @@ fn default_face_plan_uses_buffer_default_face_remap() {
     let plan = BufferSourceDefaultFacePlan::new(
         &resolver,
         &buffer,
-        &mut None,
+        FrameFonts::cells(),
         DisplayRowMeasurementMode::LogicalCells,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
     );

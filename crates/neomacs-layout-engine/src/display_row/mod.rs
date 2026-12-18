@@ -38,7 +38,7 @@ use crate::display_source_resolver::{
     CategorySymbolPropertyLookup, DisplaySourceFaceBasis, DisplaySourceFaceScope,
     DisplaySourceResolveParams,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::frame_fonts::FrameFonts;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::FaceResolver;
 use crate::neovm_bridge::ResolvedFace;
@@ -1013,7 +1013,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
 }
 
 pub(crate) struct DisplayRowRenderer<'metrics> {
-    font_metrics: &'metrics mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'metrics>,
     measurement_mode: DisplayRowMeasurementMode,
     content_kind: neovm_core::window::SnapshotContentKind,
     overline_margin: crate::types::OverlineMargin,
@@ -1058,7 +1058,7 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
     }
 
     pub(crate) fn new(
-        font_metrics: &'metrics mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'metrics>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         face_resolver: &'context FaceResolver,
@@ -1106,7 +1106,7 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
 
 impl<'metrics> DisplayRowRenderer<'metrics> {
     pub(crate) fn new(
-        font_metrics: &'metrics mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'metrics>,
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
     ) -> Self {
@@ -1226,7 +1226,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             append_start_policy
         };
         context.face_ids().reserve_after(base_face_id);
-        let mut face_realizer = DisplayRowFaceRealizer::new(&mut *self.font_metrics);
+        let mut face_realizer = DisplayRowFaceRealizer::new(self.font_metrics.reborrow());
         let row_face = face_realizer.realize_face(
             base_face_id,
             base_face,

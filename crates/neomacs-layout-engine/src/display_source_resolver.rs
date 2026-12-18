@@ -24,6 +24,7 @@ use crate::display_spec::{
     DisplaySpecHead, DisplayVideoReference, parse_display_image_layout_with_colors,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
+use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{
     FontMetricsService, image_font_for_face, image_font_for_spec, image_font_or_diagnose,
 };
@@ -709,7 +710,7 @@ pub(crate) struct DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     anchor_charpos: CharPos0,
     source_text: &'source [u8],
     active_face_state: &'a DisplayRowActiveFaceState,
-    font_metrics: &'a mut Option<FontMetricsService>,
+    font_metrics: FrameFonts<'a>,
     current_x: f32,
     content_x: f32,
     params: &'a WindowParams,
@@ -723,7 +724,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
         anchor_charpos: CharPos0,
         source_text: &'source [u8],
         active_face_state: &'a DisplayRowActiveFaceState,
-        font_metrics: &'a mut Option<FontMetricsService>,
+        font_metrics: FrameFonts<'a>,
         current_x: f32,
         content_x: f32,
         params: &'a WindowParams,
@@ -746,7 +747,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
         self.active_face_state.metrics()
     }
 
-    pub(crate) fn resolve(self) -> Option<DisplayPropertyReplacementSourceItem> {
+    pub(crate) fn resolve(mut self) -> Option<DisplayPropertyReplacementSourceItem> {
         let display_property = self.display_property;
         // The payload of the replacement is the SPEC that produced it, not the
         // whole `display` value -- see `DisplayPropertyClassification`.
@@ -817,7 +818,10 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                 let (display_ch, _) = decode_utf8(source_text);
                 let display_char_width = self
                     .active_face_state
-                    .display_replacement_stretch_source_char_width(self.font_metrics, display_ch);
+                    .display_replacement_stretch_source_char_width(
+                        self.font_metrics.reborrow(),
+                        display_ch,
+                    );
                 DisplayPropertyReplacementSourceInputs::empty()
                     .with_stretch_display_char_width_px(display_char_width)
                     .with_image_font(if self.params.space_image_catalog.is_some()
@@ -1173,8 +1177,9 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
 
     fn resolve_height_face_ref(&mut self, face: RenderFaceRef, factor: f32) -> RenderFaceRef {
         let face_basis = self.params.face_basis();
-        let fallback = face_basis.fallback_metrics();
-        if fallback.char_width() <= 1.0 && fallback.row_height() <= 1.0 {
+        // A terminal frame's faces have no font, so `:height' cannot change a
+        // terminal row (`realize_tty_face').
+        if !face_basis.face_resolver().is_window_system() {
             return face;
         }
 
@@ -1191,11 +1196,7 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         // This resolver has no font service of its own; the installed active
         // face is measured later, so only the stored `ResolvedFace` keeps the
         // scaled-advance fallback here.
-        let measurement = if face_basis.face_resolver().is_window_system() {
-            crate::display_face_layout::HeightFaceMeasurement::DeferredFont
-        } else {
-            crate::display_face_layout::HeightFaceMeasurement::LogicalCells
-        };
+        let measurement = crate::display_face_layout::HeightFaceMeasurement::DeferredFont;
         let Some(resolved) =
             height_adjusted_face(&source, face_basis.height_basis(), factor, measurement)
         else {
