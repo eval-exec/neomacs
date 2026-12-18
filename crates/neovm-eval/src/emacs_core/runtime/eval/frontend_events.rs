@@ -165,7 +165,7 @@ impl FrontendEventQueue {
             .is_some_and(|tail| is_matching_presented_region(tail, cur_x, cur_y, cur_frame_id))
             .then(|| self.events.pop_back().expect("tail checked"));
 
-        let replaced_prev = match self.events.back() {
+        let merged = match self.events.back() {
             Some(InputEvent::Pinch {
                 dx,
                 dy,
@@ -179,21 +179,32 @@ impl FrontendEventQueue {
                 && *modifiers == cur_modifiers
                 && is_pinch_continuation(*dx, *dy, *angle) =>
             {
-                Some((*dx, *dy, *angle, *x, *y, *target_frame_id))
+                let merged_dx = *dx + *cur_dx;
+                let merged_dy = *dy + *cur_dy;
+                let merged_angle = (*angle + *cur_angle) % 360.0;
+                if merged_dx.is_finite()
+                    && merged_dy.is_finite()
+                    && merged_angle.is_finite()
+                    && is_pinch_continuation(merged_dx, merged_dy, merged_angle)
+                {
+                    Some((merged_dx, merged_dy, merged_angle, *x, *y, *target_frame_id))
+                } else {
+                    None
+                }
             }
             _ => None,
         };
 
-        if let Some((prev_dx, prev_dy, prev_angle, prev_x, prev_y, prev_frame_id)) = replaced_prev {
+        if let Some((merged_dx, merged_dy, merged_angle, prev_x, prev_y, prev_frame_id)) = merged {
             self.events.pop_back();
             if self.events.back().is_some_and(|tail| {
                 is_matching_presented_region(tail, prev_x, prev_y, prev_frame_id)
             }) {
                 self.events.pop_back();
             }
-            *cur_dx += prev_dx;
-            *cur_dy += prev_dy;
-            *cur_angle = (prev_angle + *cur_angle) % 360.0;
+            *cur_dx = merged_dx;
+            *cur_dy = merged_dy;
+            *cur_angle = merged_angle;
         }
 
         if let Some(presented) = cur_presented {

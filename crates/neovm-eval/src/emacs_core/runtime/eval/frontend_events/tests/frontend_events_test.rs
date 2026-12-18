@@ -915,4 +915,29 @@ fn frontend_event_queue_coalesces_consecutive_continuation_pinches_like_gnu() {
             ..
         } if *dx == 0.0 && *dy == 0.0 && (*scale - 0.90).abs() < 1e-12 && *angle == 0.0
     ));
+
+    // 6. Continuations whose deltas cancel to (0.0, 0.0, 0.0) must NOT coalesce
+    //    into a fake gesture-start event.
+    let mut cancel_queue = FrontendEventQueue::default();
+    cancel_queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.10,
+        angle: 180.0,
+        x: 10.0,
+        y: 20.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+    cancel_queue.push_back(InputEvent::Pinch {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.20,
+        angle: 180.0,
+        x: 10.0,
+        y: 20.0,
+        modifiers: Modifiers::none(),
+        target_frame_id: frame_a,
+    });
+    assert_eq!(cancel_queue.len(), 2);
 }
