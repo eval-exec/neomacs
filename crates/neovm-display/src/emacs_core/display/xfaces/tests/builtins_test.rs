@@ -2996,15 +2996,14 @@ fn internal_set_alternative_font_family_alist_returns_converted_list() {
 #[test]
 fn internal_set_alternative_font_family_alist_converts_strings_to_symbols() {
     crate::test_utils::init_test_tracing();
+    // The result lives in this context's heap; it must outlive every read.
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let input = Value::list(vec![Value::list(vec![
         Value::string("Foo"),
         Value::string("Bar"),
     ])]);
-    let result = builtin_internal_set_alternative_font_family_alist(
-        &mut neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        vec![input],
-    )
-    .unwrap();
+    let result =
+        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     assert_eq!(inner[0].as_bare_symbol_name(), Some("Foo"));
@@ -3014,16 +3013,15 @@ fn internal_set_alternative_font_family_alist_converts_strings_to_symbols() {
 #[test]
 fn internal_set_alternative_font_family_alist_accepts_raw_unibyte_strings() {
     crate::test_utils::init_test_tracing();
+    // The result lives in this context's heap; it must outlive every read.
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
     let expected = neovm_eval::emacs_core::builtins::lisp_string_to_runtime_string(raw);
     let input = Value::list(vec![Value::list(vec![raw])]);
-    let result = builtin_internal_set_alternative_font_family_alist(
-        &mut neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        vec![input],
-    )
-    .unwrap();
+    let result =
+        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     // Issue #131: the family is interned faithfully, so its symbol name keeps the
