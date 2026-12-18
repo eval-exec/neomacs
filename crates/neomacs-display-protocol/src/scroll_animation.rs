@@ -63,7 +63,7 @@ pub enum TransitionEffect {
     #[strum(to_string = "tilt", serialize = "perspective")]
     Tilt,
 
-    /// Current screen curls away like a turning book page.
+    /// The page peels from a corner, like turning a book page.
     #[strum(to_string = "page-curl", serialize = "pagecurl", serialize = "curl")]
     PageCurl,
 

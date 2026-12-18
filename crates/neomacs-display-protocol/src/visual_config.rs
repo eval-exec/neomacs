@@ -84,7 +84,8 @@ pub struct BufferTransitionConfig {
     pub axis: TransitionAxisPreference,
     /// Semantic movement direction for effects that move content. Forward
     /// moves old content left/up and introduces new content from the
-    /// right/bottom.
+    /// right/bottom. For `page-curl`, forward peels the bottom-right or
+    /// bottom edge's corner off toward the opposite side.
     pub direction: TransitionDirection,
 }
 
@@ -92,11 +93,12 @@ impl Default for BufferTransitionConfig {
     fn default() -> Self {
         Self {
             // On, matching Lisp `neomacs-buffer-transition-enabled'. The effect
-            // matches `neomacs-buffer-transition-effect' (`crossfade'). Set
-            // the option to nil for an instant switch. Scroll stays off.
+            // matches `neomacs-buffer-transition-effect' (`page-curl'): the
+            // outgoing buffer peels from a corner like a page. Set the option to nil
+            // for an instant switch. Scroll stays off.
             enabled: true,
             duration: Duration::from_millis(200),
-            effect: TransitionEffect::Crossfade,
+            effect: TransitionEffect::PageCurl,
             easing: TransitionEasing::EaseOutQuad,
             axis: TransitionAxisPreference::Auto,
             direction: TransitionDirection::Forward,

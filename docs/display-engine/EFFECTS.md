@@ -42,6 +42,7 @@ are already on and are tuned in place:
         neomacs-cursor-motion-trail-size 0.7)
 (setopt neomacs-cursor-blink-enabled t
         neomacs-cursor-blink-interval 0.5)
+;; `slide` here is a change from the page-curl default.
 (setopt neomacs-buffer-transition-duration 0.2
         neomacs-buffer-transition-effect 'slide
         neomacs-buffer-transition-easing 'ease-out-quad
@@ -72,7 +73,12 @@ Cursor motion, cursor blink, the cursor color cycle, window layout
 animation, and buffer switches animate by default.  A layout change is one
 spring (`neomacs-window-animations-stiffness` 800,
 `neomacs-window-animations-damping-ratio` 1.0): the boxes move, and the
-pictures stay clipped and opaque.  Child-frame animations, scroll
+pictures stay clipped and opaque.  A buffer switch turns a page
+(`neomacs-buffer-transition-effect` is `page-curl`, 0.2 seconds; the page
+peels from a corner, and the back of the sheet is a shade of the frame
+background).
+`neomacs-buffer-transition-mode` toggles
+`neomacs-buffer-transition-enabled`.  Child-frame animations, scroll
 transitions, cursor-size transitions, and the decorative gallery start off.
 Cursor blink follows GNU's `blink-cursor-mode` rather than an effect
 default.  Setting `neomacs-cursor-blink-enabled` directly overrides that

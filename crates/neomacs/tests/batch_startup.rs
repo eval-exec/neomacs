@@ -204,7 +204,7 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
 
 /// Lisp master defaults. Window animations and buffer transitions ship on.
 /// Child-frame animations stay nil. `neomacs-buffer-transition-effect` is
-/// `crossfade`. `neomacs-cursor-size-transition-duration` is 0.1 and that
+/// `page-curl`. `neomacs-cursor-size-transition-duration` is 0.1 and that
 /// transition stays disabled until the user enables it.
 #[test]
 fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
@@ -237,7 +237,7 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout,
-        "(t nil t crossfade 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
+        "(t nil t page-curl 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
     );
 }
 
