@@ -1835,9 +1835,18 @@ fn unchanged_mtime_restore_does_not_roll_back_no_bytecode_generated_el_into_rebu
     );
 
     let captured = UnchangedSourceMtimes::capture(&root.join("lisp")).unwrap();
-    // Generator rewrites uni-name.el with identical bytes and a fresh mtime
-    // newer than unidata.txt.
-    write_file_newer_than(&uni_name, ";; uni-name bytes\n", &unidata_txt);
+    // Generator rewrites uni-name.el with IDENTICAL bytes and a fresh mtime
+    // strictly newer than unidata.txt (so the digest check matches and ONLY the
+    // `.elc`-sibling filter prevents rolling its mtime backwards).
+    let unidata_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    let fresh_mtime = unidata_mtime + std::time::Duration::from_secs(2);
+    fs::write(&uni_name, ";; uni-name bytes\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&uni_name)
+        .unwrap()
+        .set_modified(fresh_mtime)
+        .unwrap();
     let restored = captured.restore_unchanged().unwrap();
     assert_eq!(
         restored, 0,

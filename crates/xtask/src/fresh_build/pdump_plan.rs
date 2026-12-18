@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::Result;
 use crate::fresh_build::bootstrap_inputs::{InvalidationDomain, InvalidationSet};
@@ -175,15 +175,59 @@ pub(crate) fn pdump_paths(
     (fingerprinted, canonical)
 }
 
+/// Path to the persisted loaddefs scan-start watermark beside `final_bin`.
+///
+/// Records the `SystemTime` captured immediately BEFORE a successful
+/// `loaddefs-generate--emacs-batch` run so that:
+/// - edits made *after* a scan starts (even while `compile-main` is still
+///   running before `neomacs.fresh-build-stamp` is written) are always
+///   detected on the next build, and
+/// - sources already scanned before that watermark whose autoloads did not
+///   change (leaving `loaddefs.el` untouched) do not re-trigger scans forever.
+pub(crate) fn loaddefs_scan_watermark_path(final_bin: &Path) -> PathBuf {
+    let mut name = final_bin.as_os_str().to_os_string();
+    name.push(".loaddefs-scan-stamp");
+    PathBuf::from(name)
+}
+
+/// Persist the scan-start watermark after `loaddefs-generate--emacs-batch`
+/// succeeds.
+pub(crate) fn write_loaddefs_scan_watermark(
+    final_bin: &Path,
+    scan_started_at: SystemTime,
+) -> Result<()> {
+    let elapsed = scan_started_at
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    let body = format!("{}.{}\n", elapsed.as_secs(), elapsed.subsec_nanos());
+    let path = loaddefs_scan_watermark_path(final_bin);
+    neomacs_atomic_publish::write_atomically(&path, body.as_bytes())?;
+    Ok(())
+}
+
+/// Read the previously persisted loaddefs scan-start watermark, if present and
+/// well-formed.
+pub(crate) fn read_loaddefs_scan_watermark(final_bin: &Path) -> Option<SystemTime> {
+    let contents = fs::read_to_string(loaddefs_scan_watermark_path(final_bin)).ok()?;
+    let trimmed = contents.trim();
+    let (secs, nanos) = trimmed.split_once('.')?;
+    let secs: u64 = secs.parse().ok()?;
+    let nanos: u32 = nanos.parse().ok()?;
+    if nanos >= 1_000_000_000 {
+        return None;
+    }
+    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+}
+
 /// True when `loaddefs-generate--emacs-batch` must run to refresh autoloads.
 ///
 /// Mirrors GNU's incremental autoload scan while skipping the subprocess when:
 /// - `Bytecode` is not invalidated and no generator will run,
 /// - primary `loaddefs.el` and `theme-loaddefs.el` exist,
 /// - no recorded loaddefs source is missing from disk,
-/// - `loaddefs-gen` is not newer than `loaddefs.el`,
-/// - no non-generated `.el` file under `loaddefs_dirs` is newer than
-///   `loaddefs.el`, and
+/// - a persisted scan-start watermark exists from a prior successful scan,
+/// - `loaddefs-gen` and every non-generated `.el` file under `loaddefs_dirs`
+///   is no newer than `scan_watermark`, and
 /// - no directory in `loaddefs_dirs` changed since the previous `fresh-build`
 ///   stamp was written (catching added/deleted/renamed files, including copies
 ///   with preserved old mtimes, without false-triggering on `.elc` writes from
@@ -200,31 +244,25 @@ pub(crate) fn loaddefs_needs_scan(
     }
     let loaddefs_el = paths.lisp_root.join("loaddefs.el");
     let theme_loaddefs_el = paths.lisp_root.join("theme-loaddefs.el");
-    let Ok(loaddefs_mtime) = fs::metadata(&loaddefs_el).and_then(|m| m.modified()) else {
-        return Ok(true);
-    };
-    if !theme_loaddefs_el.is_file() {
+    if !loaddefs_el.is_file() || !theme_loaddefs_el.is_file() {
         return Ok(true);
     }
     if !loaddefs_files_with_missing_sources(paths)?.is_empty() {
         return Ok(true);
     }
 
-    // Compare directory, generator, and source mtimes against the previous
-    // fresh-build stamp (written after loaddefs and compile-main finished):
-    // - `.elc` outputs written during the prior build's compile-main do not
-    //   look like post-build directory edits,
-    // - a `.el` (or `loaddefs-gen.elc`) rebuilt before the previous stamp whose
-    //   output was unchanged (leaving `loaddefs.el` untouched) is not
-    //   re-scanned forever, and
-    // - any post-build file add, edit, delete, or rename immediately triggers
-    //   a rescan.
+    let Some(scan_watermark) = read_loaddefs_scan_watermark(&paths.final_bin) else {
+        return Ok(true);
+    };
     let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
     let Ok(stamp_mtime) = fs::metadata(&stamp).and_then(|m| m.modified()) else {
         return Ok(true);
     };
-    let source_reference_mtime = loaddefs_mtime.max(stamp_mtime);
-    if path_newer_than(loaddefs_gen, source_reference_mtime) {
+    // Sources and `loaddefs-gen` are checked against the scan-start watermark
+    // (not `loaddefs.el` or the later build-completion stamp) so an edit made
+    // during the scan or while compile-main was running is never treated as
+    // already scanned.
+    if path_newer_than(loaddefs_gen, scan_watermark) {
         return Ok(true);
     }
 
@@ -248,7 +286,7 @@ pub(crate) fn loaddefs_needs_scan(
             if is_generated_loaddefs_skip_name(name) {
                 continue;
             }
-            if path_newer_than(&path, source_reference_mtime) {
+            if path_newer_than(&path, scan_watermark) {
                 return Ok(true);
             }
         }

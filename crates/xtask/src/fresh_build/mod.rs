@@ -37,6 +37,7 @@ use crate::fresh_build::options::{
 };
 use crate::fresh_build::pdump_plan::{
     BootstrapConsumerWork, DumpDecision, plan_bootstrap_pdump, plan_final_pdump,
+    write_loaddefs_scan_watermark,
 };
 use crate::fresh_build::plan::{
     apply_bootstrap_clean_sweep, finalize_fresh_build_stamp, info_selection,
@@ -291,6 +292,7 @@ pub(crate) fn run_fresh_build_pipeline(
             &loaddefs_el,
             &theme_loaddefs_el,
         )?;
+        let loaddefs_scan_started = std::time::SystemTime::now();
         run_captured_step(
             options,
             &options.repo_root,
@@ -298,6 +300,9 @@ pub(crate) fn run_fresh_build_pipeline(
             &loaddefs_args,
             &envs,
         )?;
+        if !options.dry_run {
+            write_loaddefs_scan_watermark(&paths.final_bin, loaddefs_scan_started)?;
+        }
         remove_loaddefs_outputs_still_recording_a_removed_source(&bytecode_plan, options, &paths)?;
 
         if bytecode_plan.invalidates(bootstrap_inputs::InvalidationDomain::Bytecode) {

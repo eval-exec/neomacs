@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::Result;
 use crate::fresh_build::bootstrap_inputs;
@@ -488,7 +488,10 @@ pub(crate) fn run_sed_unicode_data_to_output(
     let cmd_output = Command::new(&sed)
         .args(args.iter().map(OsString::as_os_str))
         .stdin(input_file)
-        .output()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?
+        .wait_with_output()?;
     if !cmd_output.status.success() {
         return Err(redirected_command_failure(
             &sed,
@@ -505,7 +508,7 @@ pub(crate) fn run_sed_unicode_data_to_output(
     if fs::read(output).is_ok_and(|existing| existing == cmd_output.stdout) {
         return Ok(());
     }
-    neomacs_atomic_publish::write_atomically(output, &cmd_output.stdout)?;
+    neomacs_atomic_publish::rewrite_atomically(output, &cmd_output.stdout)?;
     Ok(())
 }
 

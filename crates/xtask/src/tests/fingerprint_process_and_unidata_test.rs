@@ -563,6 +563,11 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
     let theme_loaddefs_el = lisp.join("theme-loaddefs.el");
     write_file_newer_than(&loaddefs_el, ";; loaddefs\n", &lisp.join("leaf.el"));
     write_file_newer_than(&theme_loaddefs_el, ";; theme\n", &loaddefs_el);
+    let scan_watermark = fs::metadata(&theme_loaddefs_el)
+        .unwrap()
+        .modified()
+        .unwrap();
+    write_loaddefs_scan_watermark(&paths.final_bin, scan_watermark).unwrap();
     // Write stamp strictly newer than all lisp dirs so prior fixture writes do
     // not look like post-build directory changes.
     let stamp_path = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
@@ -575,18 +580,33 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
         "up-to-date tree must skip loaddefs-generate--emacs-batch"
     );
 
-    // Editing any non-generated .el file after the previous stamp triggers a scan.
-    write_file_newer_than(&lisp.join("leaf.el"), "(defun leaf-a () 2)\n", &stamp_path);
-    assert!(
-        loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        "edited .el newer than previous stamp must trigger loaddefs scan"
+    // Editing a .el file AFTER the scan started but BEFORE build completion
+    // (so mtime is between scan_watermark and stamp_mtime) MUST still trigger
+    // a rescan on the next build.
+    write_file_newer_than(
+        &lisp.join("leaf.el"),
+        "(defun leaf-a () 2)\n",
+        &theme_loaddefs_el,
     );
-
-    // Once a subsequent build finishes and writes a newer stamp (even if
-    // loaddefs.el itself was unchanged), the next incremental run settles.
     write_file_newer_than(&stamp_path, "stamp-v2\n", &lisp.join("leaf.el"));
     assert!(
+        loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        "edit made after scan_watermark must not be masked by a later build-completion stamp"
+    );
+
+    // Once a subsequent scan succeeds and advances the scan watermark past
+    // leaf.el (even if loaddefs.el itself was unchanged), the next run settles.
+    let leaf_mtime = fs::metadata(lisp.join("leaf.el"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    write_loaddefs_scan_watermark(
+        &paths.final_bin,
+        leaf_mtime + std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(
         !loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        "source already scanned before the latest stamp must settle"
+        "source scanned before the latest scan watermark must settle"
     );
 }
