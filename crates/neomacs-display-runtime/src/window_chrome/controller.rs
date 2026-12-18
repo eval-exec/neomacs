@@ -1,4 +1,6 @@
-use neomacs_display_protocol::{Color, ContentInsets, NativeTitlebarStyle, WindowChromePolicy};
+use neomacs_display_protocol::{
+    Color, ContentInsets, NativeTitlebarStyle, NativeWindowAppearance, WindowChromePolicy,
+};
 use winit::dpi::PhysicalSize;
 use winit::window::{Window, WindowAttributes};
 
@@ -11,23 +13,38 @@ pub(crate) struct WindowChromeController {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct NativeAppearance {
     pub policy: WindowChromePolicy,
+    pub appearance: NativeWindowAppearance,
     pub background: Color,
 }
 
 impl WindowChromeController {
-    pub fn prepare(attrs: WindowAttributes, decorated: bool) -> WindowAttributes {
-        super::platform::prepare(attrs, Self::policy(decorated))
+    pub fn prepare(
+        attrs: WindowAttributes,
+        decorated: bool,
+        transparent_titlebar: Option<bool>,
+    ) -> WindowAttributes {
+        super::platform::prepare(attrs, Self::policy(decorated, transparent_titlebar))
     }
 
-    fn policy(decorated: bool) -> WindowChromePolicy {
-        if decorated {
-            WindowChromePolicy::Native(std::cfg_select! {
-                target_os = "macos" => { NativeTitlebarStyle::Overlay }
-                _ => { NativeTitlebarStyle::System }
-            })
-        } else {
-            WindowChromePolicy::ClientDecorated
+    pub(super) fn policy(
+        decorated: bool,
+        transparent_titlebar: Option<bool>,
+    ) -> WindowChromePolicy {
+        if !decorated {
+            return WindowChromePolicy::ClientDecorated;
         }
+        WindowChromePolicy::Native(std::cfg_select! {
+            target_os = "macos" => {
+                match transparent_titlebar {
+                    Some(false) => NativeTitlebarStyle::System,
+                    None | Some(true) => NativeTitlebarStyle::Overlay,
+                }
+            }
+            _ => {{
+                let _ = transparent_titlebar;
+                NativeTitlebarStyle::System
+            }}
+        })
     }
 
     /// An external native-style operation may invalidate the cached appearance.
@@ -35,13 +52,21 @@ impl WindowChromeController {
         self.applied = None;
     }
 
-    pub fn synchronize(&mut self, window: &dyn Window, decorated: bool, background: Color) {
+    pub fn synchronize(
+        &mut self,
+        window: &dyn Window,
+        decorated: bool,
+        transparent_titlebar: Option<bool>,
+        appearance: NativeWindowAppearance,
+        background: Color,
+    ) {
         let desired = NativeAppearance {
-            policy: Self::policy(decorated),
+            policy: Self::policy(decorated, transparent_titlebar),
+            appearance,
             background,
         };
-        if let Err(error) = self.apply(desired, |appearance| {
-            super::platform::apply(window, appearance.policy, appearance.background)
+        if let Err(error) = self.apply(desired, |state| {
+            super::platform::apply(window, state.policy, state.appearance, state.background)
         }) {
             tracing::error!(?error, "could not apply native frame chrome");
         }
@@ -61,11 +86,15 @@ impl WindowChromeController {
         Ok(())
     }
 
-    pub fn insets(window: &dyn Window, decorated: bool) -> ContentInsets {
+    pub fn insets(
+        window: &dyn Window,
+        decorated: bool,
+        transparent_titlebar: Option<bool>,
+    ) -> ContentInsets {
         if window.fullscreen().is_some() {
             return ContentInsets::default();
         }
-        match Self::policy(decorated) {
+        match Self::policy(decorated, transparent_titlebar) {
             WindowChromePolicy::Native(NativeTitlebarStyle::Overlay) => {
                 let insets = window.safe_area();
                 ContentInsets::new(insets.left, insets.top, insets.right, insets.bottom)
@@ -80,9 +109,10 @@ impl WindowChromeController {
     pub fn request_initial_content_size(
         window: &dyn Window,
         decorated: bool,
+        transparent_titlebar: Option<bool>,
         content: PhysicalSize<u32>,
     ) -> PhysicalSize<u32> {
-        let insets = Self::insets(window, decorated);
+        let insets = Self::insets(window, decorated, transparent_titlebar);
         if insets == ContentInsets::default() {
             return window.surface_size();
         }

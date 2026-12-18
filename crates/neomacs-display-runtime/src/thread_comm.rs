@@ -549,6 +549,15 @@ pub enum WindowCommand {
     },
     /// Set window decorations (title bar, borders)
     SetWindowDecorated { decorated: bool },
+    /// Set the native window appearance (`ns-appearance` frame parameter).
+    /// `frame.raw_id() == 0` also targets the adopted primary window.
+    SetFrameAppearance {
+        frame: FrameRef,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    },
+    /// Set whether the native titlebar appears transparent (`ns-transparent-titlebar`).
+    /// `frame.raw_id() == 0` also targets the adopted primary window.
+    SetFrameTransparentTitlebar { frame: FrameRef, transparent: bool },
     /// Create a new OS window for a top-level Emacs frame
     CreateWindow {
         frame: FrameRef,

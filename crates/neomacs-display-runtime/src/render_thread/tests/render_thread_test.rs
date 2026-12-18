@@ -948,6 +948,64 @@ fn pre_bootstrap_window_decorations_update_native_fallback_chrome() {
 }
 
 #[test]
+fn set_frame_appearance_and_transparent_titlebar_update_primary_and_pending_windows() {
+    use neomacs_display_protocol::NativeWindowAppearance;
+
+    let mut app = make_test_app();
+
+    app.handle_window(WindowCommand::SetFrameAppearance {
+        frame: FrameRef::Primary,
+        appearance: NativeWindowAppearance::Dark,
+    });
+    app.handle_window(WindowCommand::SetFrameTransparentTitlebar {
+        frame: FrameRef::Primary,
+        transparent: false,
+    });
+    {
+        let chrome = app
+            .frame_windows
+            .primary_window()
+            .expect("primary window state")
+            .chrome();
+        assert_eq!(chrome.appearance, NativeWindowAppearance::Dark);
+        assert_eq!(chrome.transparent_titlebar, Some(false));
+    }
+
+    app.handle_window(WindowCommand::CreateWindow {
+        frame: FrameRef::Frame(0x42),
+        width: 800,
+        height: 600,
+        title: String::from("secondary"),
+        geometry_hints: GuiFrameGeometryHints {
+            base_width: 0,
+            base_height: 0,
+            min_width: 1,
+            min_height: 1,
+            width_inc: 8,
+            height_inc: 16,
+        },
+        visibility: crate::thread_comm::WindowVisibility::Visible,
+    });
+    app.handle_window(WindowCommand::SetFrameAppearance {
+        frame: FrameRef::Frame(0x42),
+        appearance: NativeWindowAppearance::Light,
+    });
+    app.handle_window(WindowCommand::SetFrameTransparentTitlebar {
+        frame: FrameRef::Frame(0x42),
+        transparent: true,
+    });
+
+    let pending = app
+        .frame_windows
+        .pending_creates
+        .iter()
+        .find(|p| p.emacs_frame_id == 0x42)
+        .expect("pending secondary window");
+    assert_eq!(pending.appearance, NativeWindowAppearance::Light);
+    assert_eq!(pending.transparent_titlebar, Some(true));
+}
+
+#[test]
 fn adopt_primary_window_command_updates_existing_primary_render_state_identity() {
     let mut app = make_test_app();
     let Some(device) = make_test_device() else {

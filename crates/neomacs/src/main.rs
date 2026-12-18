@@ -2907,6 +2907,33 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn set_gui_frame_appearance(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    ) -> Result<(), String> {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameAppearance { frame, appearance }),
+            "failed to update GUI frame appearance",
+        )
+    }
+
+    fn set_gui_frame_transparent_titlebar(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        transparent: bool,
+    ) -> Result<(), String> {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
+                frame,
+                transparent,
+            }),
+            "failed to update GUI frame transparent titlebar",
+        )
+    }
+
     fn set_gui_frame_pointer_visible(
         &mut self,
         frame_id: neovm_core::window::FrameId,

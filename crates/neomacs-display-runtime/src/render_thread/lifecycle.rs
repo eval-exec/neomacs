@@ -384,7 +384,7 @@ impl RenderApp {
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
         if needs_native && self.gpu_startup.is_none() {
-            let (width, height, title, decorations_enabled, visibility) = {
+            let (width, height, title, decorations_enabled, transparent_titlebar, visibility) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
                 let chrome = primary.lifecycle.chrome();
@@ -393,6 +393,7 @@ impl RenderApp {
                     h,
                     chrome.title.clone(),
                     chrome.decorations_enabled,
+                    chrome.transparent_titlebar,
                     primary.visibility,
                 )
             };
@@ -402,8 +403,11 @@ impl RenderApp {
                 .with_surface_size(window_size_from_emacs_pixels(width, height))
                 .with_decorations(decorations_enabled)
                 .with_transparent(true);
-            let attrs =
-                crate::window_chrome::WindowChromeController::prepare(attrs, decorations_enabled);
+            let attrs = crate::window_chrome::WindowChromeController::prepare(
+                attrs,
+                decorations_enabled,
+                transparent_titlebar,
+            );
             let attrs = crate::window_identity::apply_platform_window_identity(
                 attrs,
                 event_loop,
@@ -467,6 +471,7 @@ impl RenderApp {
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
                             decorations_enabled,
+                            transparent_titlebar,
                             window_size_from_emacs_pixels(width, height)
                                 .to_physical(raw_scale_factor),
                         );
@@ -1442,13 +1447,15 @@ impl RenderApp {
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
         if let Some(pending) = &self.gpu_startup {
             let window = pending.window();
-            let decorated = self
-                .frame_windows
-                .primary_window()
-                .unwrap()
-                .chrome()
-                .decorations_enabled;
-            let insets = crate::window_chrome::WindowChromeController::insets(window, decorated);
+            let (decorated, transparent_titlebar) = {
+                let chrome = self.frame_windows.primary_window().unwrap().chrome();
+                (chrome.decorations_enabled, chrome.transparent_titlebar)
+            };
+            let insets = crate::window_chrome::WindowChromeController::insets(
+                window,
+                decorated,
+                transparent_titlebar,
+            );
             let content = insets.content_size(surface.width, surface.height);
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 content.0,

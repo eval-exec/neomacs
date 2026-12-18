@@ -9117,6 +9117,10 @@ pub fn builtin_x_create_frame(
                 "focus redirects",
                 super::frame::sync_gui_frame_focus_redirects(eval),
             ),
+            (
+                "ns chrome",
+                super::frame::sync_gui_frame_ns_chrome(eval, FrameId(id)),
+            ),
         ] {
             if let Err(err) = sync {
                 tracing::warn!(

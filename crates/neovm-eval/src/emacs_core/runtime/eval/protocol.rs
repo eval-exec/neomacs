@@ -732,6 +732,24 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Apply the `ns-appearance` frame parameter (`light`, `dark`, or system
+    /// default) to the platform window (GNU `src/nsterm.m` `ns_set_appearance`).
+    fn set_gui_frame_appearance(
+        &mut self,
+        _frame_id: FrameId,
+        _appearance: neomacs_display_protocol::NativeWindowAppearance,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Apply the `ns-transparent-titlebar` frame parameter to the platform
+    /// window (GNU `src/nsterm.m` `ns_set_transparent_titlebar`).
+    fn set_gui_frame_transparent_titlebar(
+        &mut self,
+        _frame_id: FrameId,
+        _transparent: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// Show or hide the platform window's mouse pointer for `FRAME`
     /// (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
     /// GNU `src/frame.c:6973-6998`).

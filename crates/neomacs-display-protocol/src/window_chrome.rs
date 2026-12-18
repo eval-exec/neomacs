@@ -7,6 +7,19 @@ pub enum NativeTitlebarStyle {
     Overlay,
 }
 
+/// Native window appearance requested by the `ns-appearance` frame parameter
+/// (GNU Emacs `src/nsterm.m` `ns_set_appearance_1` / `[EmacsWindow setAppearance]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NativeWindowAppearance {
+    /// Inherit the operating system's current appearance (`nil` / unset / unrecognized).
+    #[default]
+    System,
+    /// Force light Aqua appearance (`light`).
+    Light,
+    /// Force dark Aqua appearance (`dark`).
+    Dark,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowChromePolicy {
     Native(NativeTitlebarStyle),

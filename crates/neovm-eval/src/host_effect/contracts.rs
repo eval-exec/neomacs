@@ -393,6 +393,14 @@ pub enum FrameHostRequest {
         frame: u64,
         undecorated: bool,
     },
+    Appearance {
+        frame: u64,
+        appearance: neomacs_display_protocol::NativeWindowAppearance,
+    },
+    TransparentTitlebar {
+        frame: u64,
+        transparent: bool,
+    },
     PointerVisible {
         frame: u64,
         visible: bool,
@@ -529,6 +537,8 @@ impl FrameHostRequest {
         match self {
             Self::Position { frame, .. }
             | Self::Undecorated { frame, .. }
+            | Self::Appearance { frame, .. }
+            | Self::TransparentTitlebar { frame, .. }
             | Self::PointerVisible { frame, .. }
             | Self::Fullscreen { frame, .. }
             | Self::Visibility { frame, .. }

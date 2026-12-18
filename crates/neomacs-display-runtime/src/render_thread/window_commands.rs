@@ -347,6 +347,31 @@ impl RenderApp {
                     });
                 }
             }
+            WindowCommand::SetFrameAppearance { frame, appearance } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self
+                    .frame_windows
+                    .set_appearance(emacs_frame_id, appearance, &self.comms)
+                {
+                    tracing::warn!(
+                        "SetFrameAppearance requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
+            WindowCommand::SetFrameTransparentTitlebar { frame, transparent } => {
+                let emacs_frame_id = frame.raw_id();
+                if !self.frame_windows.set_transparent_titlebar(
+                    emacs_frame_id,
+                    transparent,
+                    &self.comms,
+                ) {
+                    tracing::warn!(
+                        "SetFrameTransparentTitlebar requested for unknown frame_id=0x{:x}",
+                        emacs_frame_id
+                    );
+                }
+            }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self
                     .frame_windows
