@@ -1862,7 +1862,9 @@ fn read_primary_window_size(shared: &SharedPrimaryWindowSize) -> PrimaryWindowSi
     }
 }
 
-fn prime_initial_monitor_snapshot(shared: &SharedMonitorInfo) {
+fn wait_initial_monitor_snapshot(
+    shared: &SharedMonitorInfo,
+) -> Vec<neovm_core::emacs_core::builtins::NeomacsMonitorInfo> {
     let (lock, ready) = &**shared;
     let monitors = match lock.lock() {
         Ok(guard) => match ready.wait_timeout_while(guard, Duration::from_secs(2), |monitors| {
@@ -1873,9 +1875,13 @@ fn prime_initial_monitor_snapshot(shared: &SharedMonitorInfo) {
         },
         Err(poisoned) => poisoned.into_inner().clone(),
     };
-    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(
-        input_bridge::convert_monitor_infos(&monitors),
-    );
+    input_bridge::convert_monitor_infos(&monitors)
+}
+
+fn prime_initial_monitor_snapshot(shared: &SharedMonitorInfo) {
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(wait_initial_monitor_snapshot(
+        shared,
+    ));
 }
 
 fn record_primary_window_resize(shared: &SharedPrimaryWindowSize, event: &DisplayInputEvent) {
@@ -2631,16 +2637,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.primary_frame.is_awaiting()
     }
 
-    fn wait_for_initial_window_ready(&self, map_timeout: std::time::Duration) {
+    fn wait_for_initial_window_ready(
+        &self,
+        map_timeout: std::time::Duration,
+    ) -> neovm_core::emacs_core::eval::InitialWindowReadyOutcome {
         if self.primary_frame.is_awaiting_or_claimed() {
-            return;
+            return neovm_core::emacs_core::eval::InitialWindowReadyOutcome::Ready;
         }
         if self
             .gui_startup
             .as_ref()
             .is_some_and(|startup| startup.publisher.is_waiting())
         {
-            return;
+            return neovm_core::emacs_core::eval::InitialWindowReadyOutcome::Ready;
         }
         // A window the compositor has not mapped within `map_timeout` (from
         // GNU's `x-wait-for-event-timeout` / `pgtk-wait-for-event-timeout`)
@@ -2655,7 +2664,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 ?phase,
                 "renderer not ready (window unmapped or GPU still starting); frame-size request stays queued"
             );
+            return neovm_core::emacs_core::eval::InitialWindowReadyOutcome::MapTimedOut;
         }
+        neovm_core::emacs_core::eval::InitialWindowReadyOutcome::Ready
     }
 
     fn native_x11_window_ids(&self, frame_id: neovm_core::window::FrameId) -> Option<(u64, u64)> {
@@ -5743,7 +5754,27 @@ struct LateGuiConnectionHandle {
 struct ActiveLateGuiConnection {
     cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
     render_waker: GuiEventLoopWaker,
+    render_state: SharedImageRenderState,
     render_thread: std::thread::JoinHandle<()>,
+}
+
+impl ActiveLateGuiConnection {
+    fn stop_and_join_bounded(self, timeout: Duration) {
+        // Out-of-band atomic shutdown cannot be dropped by a full command queue.
+        self.render_state.request_shutdown();
+        let _ = self
+            .cmd_tx
+            .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
+        self.render_waker.wake();
+        if self.render_state.wait_until_renderer_exited(timeout) {
+            let _ = self.render_thread.join();
+        } else {
+            tracing::warn!(
+                ?timeout,
+                "late graphical render loop did not exit within bound; continuing shutdown"
+            );
+        }
+    }
 }
 
 impl LateGuiConnectionHandle {
@@ -5762,11 +5793,7 @@ impl LateGuiConnectionHandle {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(active) = active {
-            let _ = active
-                .cmd_tx
-                .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
-            active.render_waker.wake();
-            let _ = active.render_thread.join();
+            active.stop_and_join_bounded(Duration::from_secs(2));
         }
     }
 }
@@ -5987,13 +6014,19 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     font_display,
                 ) {
                     // Disconnect first-window handshake and stop the render
-                    // thread cleanly before reporting failure.
+                    // thread cleanly (with QSBR reclamation suspended) before
+                    // reporting failure.
                     drop(host);
-                    let _ = emacs_comms
-                        .cmd_tx
-                        .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
-                    render_waker.wake();
-                    let _ = render_thread.join();
+                    let active = ActiveLateGuiConnection {
+                        cmd_tx: emacs_comms.cmd_tx,
+                        render_waker,
+                        render_state: gui_image_metadata,
+                        render_thread,
+                    };
+                    eval.with_reclaim_suspended_for_os_wait(
+                        "main::late_gui_rollback_shutdown",
+                        |_| active.stop_and_join_bounded(Duration::from_secs(2)),
+                    );
                     return Err(error);
                 }
                 // The daemon's own terminals hold the same publisher, so this
@@ -6017,13 +6050,18 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     &emacs_comms.auxiliary_scroll_coverage,
                     Some(&render_waker),
                 );
-                prime_initial_monitor_snapshot(&shared_monitors);
+                let initial_monitors = eval
+                    .with_reclaim_suspended_for_os_wait("main::late_gui_initial_monitors", |_| {
+                        wait_initial_monitor_snapshot(&shared_monitors)
+                    });
+                neovm_core::emacs_core::builtins::set_neomacs_monitor_info(initial_monitors);
                 *font_observer_owner
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(font_observer);
                 connection_handle.install(ActiveLateGuiConnection {
                     cmd_tx: emacs_comms.cmd_tx,
                     render_waker,
+                    render_state: gui_image_metadata,
                     render_thread,
                 });
                 Ok(())

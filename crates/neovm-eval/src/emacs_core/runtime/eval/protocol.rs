@@ -993,7 +993,12 @@ pub trait DisplayHost {
     /// `map_timeout` bounds how long to wait for an unmapped primary window to
     /// be configured by the compositor (matching GNU's
     /// `pgtk-wait-for-event-timeout` / `x-wait-for-event-timeout`).
-    fn wait_for_initial_window_ready(&self, _map_timeout: std::time::Duration) {}
+    fn wait_for_initial_window_ready(
+        &self,
+        _map_timeout: std::time::Duration,
+    ) -> crate::host_effect::contracts::InitialWindowReadyOutcome {
+        crate::host_effect::contracts::InitialWindowReadyOutcome::Ready
+    }
 
     /// Native X11 window ids `(window-id, outer-window-id)` for `frame_id`.
     ///

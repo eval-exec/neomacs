@@ -174,3 +174,24 @@ fn renderer_phase_transitions_are_monotonic() {
     state.mark_renderer_ready();
     assert_eq!(state.renderer_phase(), RendererPhase::Exited);
 }
+
+#[test]
+fn out_of_band_shutdown_and_bounded_exit_wait_behave_deterministically() {
+    use crate::render_thread::ImageRenderState;
+
+    let state = std::sync::Arc::new(ImageRenderState::default());
+    assert!(!state.shutdown_requested());
+    state.request_shutdown();
+    assert!(state.shutdown_requested());
+
+    // Bounded wait returns false promptly if renderer never exits.
+    assert!(!state.wait_until_renderer_exited(std::time::Duration::from_millis(20)));
+
+    // Bounded wait wakes and returns true once mark_renderer_exited runs.
+    let writer = std::sync::Arc::clone(&state);
+    let handle = std::thread::spawn(move || {
+        writer.mark_renderer_exited();
+    });
+    assert!(state.wait_until_renderer_exited(std::time::Duration::from_secs(2)));
+    handle.join().unwrap();
+}

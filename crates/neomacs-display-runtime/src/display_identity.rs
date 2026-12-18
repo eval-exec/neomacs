@@ -344,20 +344,43 @@ pub fn should_open_daemon_gui_host() -> bool {
 /// accepting connections: an absolute path as given, otherwise the name under
 /// `runtime_dir` (`XDG_RUNTIME_DIR`), matching libwayland's resolution rules.
 ///
-/// Using `UnixStream::connect` instead of `Path::exists` rejects stale socket
-/// files left behind by an exited compositor so winit's one-shot event loop is
-/// never burned on an unreachable path.
+/// Uses a non-blocking `AF_UNIX` `connect` (`SOCK_NONBLOCK | SOCK_CLOEXEC`) so
+/// a stale socket file left by an exited compositor returns `false`
+/// (`ECONNREFUSED`) while a paused/busy compositor with a full listen backlog
+/// returns `true` (`EAGAIN` / `EINPROGRESS`) immediately without blocking.
 #[cfg(target_os = "linux")]
 pub(crate) fn wayland_display_socket_reachable(
     display: &str,
     runtime_dir: Option<&std::ffi::OsStr>,
 ) -> bool {
+    use rustix::io::Errno;
+    use rustix::net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with,
+    };
+
     let socket = if display.starts_with('/') {
         Some(std::path::PathBuf::from(display))
     } else {
         runtime_dir.map(|runtime| std::path::Path::new(runtime).join(display))
     };
-    socket.is_some_and(|socket| std::os::unix::net::UnixStream::connect(socket).is_ok())
+    let Some(socket) = socket else {
+        return false;
+    };
+    let Ok(addr) = SocketAddrUnix::new(&socket) else {
+        return false;
+    };
+    let Ok(fd) = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    ) else {
+        return false;
+    };
+    match connect(&fd, &addr) {
+        Ok(()) | Err(Errno::AGAIN | Errno::INPROGRESS) => true,
+        Err(_) => false,
+    }
 }
 
 /// Decision for a daemon attempting to establish a late graphical connection.
@@ -432,6 +455,20 @@ pub fn plan_late_daemon_display_from_env(requested: Option<&str>) -> LateDaemonD
     #[cfg(target_os = "linux")]
     {
         let env = LinuxDisplayEnv::capture();
+        if env.wayland_socket.is_some() {
+            return LateDaemonDisplayPlan::NoDisplayAvailable;
+        }
+        // An explicit request matching DISPLAY does not need to probe Wayland
+        // at all, so a broken or slow Wayland socket cannot interfere with it.
+        if let Some(name) = requested
+            && !name.is_empty()
+            && env.x11_display.as_deref() == Some(name)
+        {
+            return LateDaemonDisplayPlan::Ready(Some(ExplicitDisplayRequest {
+                backend: LinuxDisplayBackend::X11,
+                display: name.to_owned(),
+            }));
+        }
         let wayland_reachable = env.wayland_display.as_deref().is_some_and(|display| {
             wayland_display_socket_reachable(
                 display,

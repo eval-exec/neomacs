@@ -666,11 +666,26 @@ pub enum PrepareInitialGuiFrameReply {
     },
 }
 
+/// Outcome of waiting for one-time initial GUI window / GPU startup before
+/// measuring a bounded `x-wait-for-event-timeout` configure wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitialWindowReadyOutcome {
+    /// Renderer is ready (or no primary window startup wait was needed);
+    /// callers may proceed to their bounded configure wait.
+    Ready,
+    /// The primary window did not map within `map_timeout` (e.g. a compositor
+    /// that waits for Lisp placement first); callers should return without
+    /// starting a second blocking configure wait.
+    MapTimedOut,
+}
+
 /// The host's answer: done, or the host's error message, which the caller
 /// signals as `(error MESSAGE)` exactly as the direct body does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameHostReply {
     Done,
+    /// The answer to `WaitForInitialWindowReady`.
+    InitialWindowReady(InitialWindowReadyOutcome),
     /// The answer to `GraphicalConnectionIdentity`: the connection's shared
     /// native identity handle, or `None` when no connection is hosted.
     ConnectionIdentity(Option<SharedHandle<GraphicalDisplayIdentityPayload>>),

@@ -128,6 +128,9 @@ pub struct ImageRenderState {
     renderer_phase: std::sync::atomic::AtomicU8,
     renderer_phase_lock: Mutex<()>,
     renderer_phase_changed: Condvar,
+    /// Out-of-band shutdown signal that never competes for bounded command
+    /// queue capacity.
+    shutdown_requested: std::sync::atomic::AtomicBool,
 }
 
 /// Lifecycle of the renderer that owns the image cache.
@@ -195,6 +198,7 @@ impl Default for ImageRenderState {
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
             renderer_phase_lock: Mutex::new(()),
             renderer_phase_changed: Condvar::new(),
+            shutdown_requested: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -439,6 +443,24 @@ impl ImageRenderState {
                 Err(poisoned) => poisoned.into_inner().0,
             };
         }
+    }
+
+    /// Request render-thread shutdown out-of-band so a full command queue
+    /// cannot drop the stop signal.
+    pub fn request_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::Release);
+    }
+
+    /// Whether an out-of-band shutdown request has been issued.
+    #[must_use]
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested.load(Ordering::Acquire)
+    }
+
+    /// Wait up to `timeout` for the renderer to reach `RendererPhase::Exited`.
+    #[must_use]
+    pub fn wait_until_renderer_exited(&self, timeout: std::time::Duration) -> bool {
+        self.wait_for_phase_change(timeout, || self.renderer_phase() == RendererPhase::Exited)
     }
 
     /// Whether the renderer has exited (or is exiting).

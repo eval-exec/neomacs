@@ -1284,7 +1284,11 @@ impl Context {
             }
         };
 
-        match establisher.open(display) {
+        let open_result = self
+            .with_reclaim_suspended_for_os_wait("eval::open_graphical_connection", |_| {
+                establisher.open(display)
+            });
+        match open_result {
             Ok(Some(opened)) => {
                 let identity = opened.identity;
                 if let Err(error) = (opened.install)(self) {
