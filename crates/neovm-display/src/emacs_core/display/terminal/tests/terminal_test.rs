@@ -787,6 +787,52 @@ fn make_terminal_frame_is_eval_backed_frame_creation() {
     assert_eq!(eval.frame_manager().frame_list().len(), 1);
 }
 
+/// GH #1069: a daemon's `neomacsclient -nw` frame showed `*scratch*` in its
+/// minibuffer window, which then grew to fit that buffer ("split screen").
+/// GNU `make_frame` binds the mini-window to the car of `Vminibuffer_list`,
+/// i.e. ` *Minibuf-0*`, never to the root window's current buffer
+/// (`src/frame.c:1293-1297`); a TTY frame's mini-window starts one line tall.
+#[test]
+fn make_terminal_frame_binds_its_mini_window_to_the_minibuffer() {
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let minibuffer = eval.edit.buffers.create_buffer(" *Minibuf-0*");
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    eval.edit.buffers.set_current(scratch);
+    super::pure::mark_selected_terminal_usable_for_test(&eval);
+
+    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+        .expect("make-terminal-frame");
+    let frame_id = crate::window::FrameId(frame.as_frame_id().expect("terminal frame"));
+    let frame = eval.frame_manager().get(frame_id).expect("terminal frame");
+
+    let crate::window::Window::Leaf {
+        buffer_id: root_buffer,
+        ..
+    } = frame.root_window()
+    else {
+        panic!("a new terminal frame's root window is a leaf");
+    };
+    assert_eq!(*root_buffer, scratch);
+    let mini = frame
+        .minibuffer_leaf
+        .as_ref()
+        .expect("a terminal frame has its own minibuffer window");
+    let crate::window::Window::Leaf {
+        buffer_id: mini_buffer,
+        ..
+    } = mini
+    else {
+        panic!("the minibuffer window is a leaf");
+    };
+    assert_eq!(
+        *mini_buffer, minibuffer,
+        "the mini-window must show ` *Minibuf-0*`, not the root window's buffer"
+    );
+    assert_eq!(mini.bounds().height, 1.0);
+}
+
 #[test]
 fn make_terminal_frame_opens_and_owns_an_explicit_secondary_tty() {
     crate::test_utils::init_test_tracing();
