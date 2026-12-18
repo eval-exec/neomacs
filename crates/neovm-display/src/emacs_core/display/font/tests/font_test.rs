@@ -884,7 +884,8 @@ fn find_font_eval_returns_gnu_canonical_ultra_light_weight_symbol() {
     crate::test_utils::init_test_tracing();
     let last_request = Rc::new(RefCell::new(None));
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    // Font drivers exist only on window-system frames.
+    ensure_selected_gui_frame(&mut eval);
     eval.set_display_host(Box::new(CapturingFindFontDisplayHost {
         last_request: Rc::clone(&last_request),
         matched: Some(ResolvedFontSpecMatch {
@@ -1289,13 +1290,23 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
         Value::fixnum(24)
     );
 
-    // 2. Non-GUI frame still returns nil even after GUI frames resolved the name.
-    let tty_info = font_info(
+    // 2. A non-GUI frame is refused even after GUI frames resolved the name:
+    // GNU `Ffont_info` decodes FRAME with `decode_window_system_frame`.
+    match font_info(
         &mut eval,
         vec![Value::string("AuditMono"), Value::make_frame(tty_frame.0)],
     )
-    .unwrap();
-    assert!(tty_info.is_nil());
+    .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(
+                sig.data,
+                vec![Value::string("Window system frame should be used")]
+            );
+        }
+        other => panic!("expected the window-system frame error, got {other:?}"),
+    }
 
     // 3. Nonexistent font returns nil, never serving a cached font.
     let missing_info = font_info(
@@ -4094,6 +4105,162 @@ fn listing_xlfd_numeric_overflow_keeps_gnu_condition_and_original_digits() {
             "{digits}"
         );
     }
+}
+
+/// GNU registers font drivers only on window-system frames, and
+/// `list-fonts`, `find-font` and `font-family-list` walk the frame's
+/// `font_driver_list` (src/font.c).  A terminal frame in a process whose
+/// font host serves a GUI frame (a daemon with a `-nw` client) therefore
+/// lists nothing, and the host is never asked on its behalf.
+#[test]
+fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let gui = ensure_selected_gui_frame(&mut eval);
+    let buffer = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let tty = eval
+        .frame_manager_mut()
+        .create_frame("tty-client", 80, 24, buffer);
+    let spec =
+        font_spec(vec![Value::keyword("family"), Value::string("Alpha Mono")]).expect("font spec");
+
+    let requested_frame = Rc::new(RefCell::new(None));
+    eval.set_display_host(Box::new(FontFamilyListDisplayHost {
+        requested_frame: Rc::clone(&requested_frame),
+        families: vec![AvailableFontFamilyName::from_utf8("Alpha Mono").expect("family")],
+    }));
+    assert!(
+        font_family_list(&mut eval, vec![Value::make_frame(tty.0)])
+            .unwrap()
+            .is_nil()
+    );
+    assert_eq!(
+        *requested_frame.borrow(),
+        None,
+        "font-family-list asked the host"
+    );
+    assert!(
+        !font_family_list(&mut eval, vec![Value::make_frame(gui.0)])
+            .unwrap()
+            .is_nil(),
+        "the GUI frame keeps its drivers"
+    );
+
+    let last_request = Rc::new(RefCell::new(None));
+    eval.set_display_host(Box::new(CapturingFindFontDisplayHost {
+        last_request: Rc::clone(&last_request),
+        matched: None,
+    }));
+    assert!(
+        find_font(&mut eval, vec![spec, Value::make_frame(tty.0)])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(last_request.borrow().is_none(), "find-font asked the host");
+
+    let queries = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(ListingFontDisplayHost {
+        queries: Rc::clone(&queries),
+        fonts: Vec::new(),
+    }));
+    assert!(
+        list_fonts(&mut eval, vec![spec, Value::make_frame(tty.0)])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(queries.borrow().is_empty(), "list-fonts asked the host");
+    // Argument checks still precede the empty driver walk.
+    for (args, predicate) in [
+        (
+            vec![Value::fixnum(1), Value::make_frame(tty.0)],
+            "font-spec",
+        ),
+        (vec![spec, Value::make_frame(tty.0), Value::T], "fixnump"),
+        (
+            vec![spec, Value::make_frame(tty.0), Value::NIL, Value::T],
+            "font-spec",
+        ),
+    ] {
+        match list_fonts(&mut eval, args).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "wrong-type-argument");
+                assert_eq!(sig.data[0], Value::symbol(predicate));
+            }
+            other => panic!("expected {predicate}, got {other:?}"),
+        }
+    }
+}
+
+/// `Ffind_font` is `Flist_fonts (FONT-SPEC, FRAME, 1, nil)`, whose
+/// `decode_live_frame` runs before `CHECK_FONT_SPEC`.
+#[test]
+fn find_font_decodes_frame_before_checking_the_spec() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    match find_font(&mut eval, vec![Value::fixnum(1), Value::fixnum(42)]).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data[0], Value::symbol("frame-live-p"));
+        }
+        other => panic!("expected frame-live-p, got {other:?}"),
+    }
+}
+
+/// GNU `Fx_list_fonts` checks `check_window_system (NULL)`: an open display
+/// connection anywhere in the process.  A daemon with a GUI connection
+/// accepts the call from a selected `-nw` frame, then lists for that TTY
+/// and finds nothing; without any connection the call still signals.
+#[test]
+fn x_list_fonts_from_a_terminal_frame_needs_a_display_not_a_gui_selected_frame() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let tty = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(tty)
+        .unwrap()
+        .set_window_system(None);
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    match crate::emacs_core::display::builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
+        .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => assert_eq!(
+            sig.data,
+            vec![Value::string(
+                "Window system is not in use or not initialized"
+            )]
+        ),
+        other => panic!("expected no window system, got {other:?}"),
+    }
+
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::X11,
+            ":97",
+        )
+        .unwrap(),
+    ));
+    let queries = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(ListingFontDisplayHost {
+        queries: Rc::clone(&queries),
+        fonts: Vec::new(),
+    }));
+    assert!(
+        crate::emacs_core::display::builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(queries.borrow().is_empty());
 }
 
 #[test]

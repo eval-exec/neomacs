@@ -1070,6 +1070,16 @@ fn terminal_name_for_id(id: u64) -> Option<String> {
 /// startup, and TTY terminals are all excluded. The chain — not frames and
 /// not the DISPLAY variable — is the source, because a display connection
 /// outlives its last frame.
+/// Whether any live terminal is a window-system display connection: GNU's
+/// `x_display_list != NULL`.
+pub(crate) fn has_graphical_display() -> bool {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .live_terminals()
+            .any(|terminal| matches!(terminal.output_method, TerminalOutputMethod::WindowSystem))
+    })
+}
+
 pub(crate) fn graphical_display_names() -> Vec<String> {
     with_terminal_manager(|slot| {
         slot.borrow()

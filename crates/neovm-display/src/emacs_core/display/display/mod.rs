@@ -363,6 +363,25 @@ pub fn x_window_system_active(eval: &neovm_eval::emacs_core::eval::Context) -> b
     active_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
 }
 
+/// GNU `window_system_available (NULL)`, that is `display_available ()`
+/// (`src/frame.h:1495`, `src/frame.c:117`): the process holds an open display
+/// connection, whatever kind of frame is selected.  A daemon serving a GUI
+/// frame and a `-nw` client frame answers true from either frame.
+///
+/// Each of these implies an open connection, as it does in GNU: a live
+/// window-system terminal; a live window-system frame, whose display stays
+/// on `x_display_list` while the frame lives; and the startup window system,
+/// whose initial display GNU opens before Lisp runs.
+pub(crate) fn display_available(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+    super::terminal::pure::has_graphical_display()
+        || eval.frame_manager().frames().any(|frame| {
+            frame
+                .effective_window_system()
+                .is_some_and(gui_window_system_active_value)
+        })
+        || global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+}
+
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn x_window_system_active_in_state(
     vars: VariableView<'_>,
@@ -3666,7 +3685,9 @@ pub fn builtin_x_list_fonts(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("x-list-fonts", &args, 1, 5)?;
-    if !x_window_system_active(eval) {
+    // GNU `check_window_system (NULL)`: any open display, not the selected
+    // frame's kind (xfaces.c:Fx_list_fonts).
+    if !display_available(eval) {
         return Err(window_system_not_initialized_error());
     }
     super::font::x_list_fonts(eval, args)

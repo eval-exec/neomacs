@@ -3238,7 +3238,7 @@ fn list_fonts_for_pattern(
 ) -> EvalResult {
     expect_min_args("list-fonts", &args, 1)?;
     expect_max_args("list-fonts", &args, 4)?;
-    let frame_id = find_font_frame_id(eval, args.get(1))?;
+    let font_frame = FontFrame::decode(eval, args.get(1))?;
     if !is_font_spec(&args[0]) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -3262,7 +3262,7 @@ fn list_fonts_for_pattern(
         None => None,
     };
     let prefer = match args.get(3).filter(|value| !value.is_nil()) {
-        Some(value) if is_font_spec(value) => Some(font_list_query(eval, value, frame_id)?),
+        Some(value) if is_font_spec(value) => Some(*value),
         Some(value) => {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
@@ -3271,6 +3271,15 @@ fn list_fonts_for_pattern(
         }
         None => None,
     };
+    // GNU `font_list_entities` walks the frame's font drivers, after every
+    // argument check.
+    let FontFrame::WindowSystem(frame) = font_frame else {
+        return Ok(Value::NIL);
+    };
+    let frame_id = frame.id();
+    let prefer = prefer
+        .map(|value| font_list_query(eval, &value, frame_id))
+        .transpose()?;
     let query = font_list_query(eval, &args[0], frame_id)?;
     let ignored = eval.variable_value_or_nil(intern("face-ignored-fonts"));
     let patterns: Vec<_> = list_iter(ignored)
@@ -3484,29 +3493,23 @@ pub(crate) fn x_list_fonts(
             vec![Value::symbol("fixnump"), *width],
         ));
     }
-    let requested_frame = find_font_frame_id(eval, args.get(2))?;
-    let terminal_target = eval
-        .frame_manager()
-        .get(requested_frame)
-        .is_some_and(|frame| {
-            FrameFontRealization::for_frame(frame) == FrameFontRealization::Terminal
-        });
-    // GNU clears FACE and defaults FRAME to the selected frame when the
-    // requested frame is a TTY (xfaces.c:Fx_list_fonts).
-    let frame_id = if terminal_target {
-        super::window_cmds::ensure_selected_frame_id(eval)
-    } else {
-        requested_frame
+    let requested = FontFrame::decode(eval, args.get(2))?;
+    let terminal_target = requested.window_system().is_none();
+    // GNU clears FACE and passes a nil FRAME on to `list-fonts`, which lists
+    // for the selected frame, when the requested frame is a TTY
+    // (xfaces.c:Fx_list_fonts).
+    let listing = match requested {
+        FontFrame::WindowSystem(_) => requested,
+        FontFrame::Terminal => FontFrame::decode(eval, None)?,
     };
     let spec = font_spec_from_name(&pattern)?
         .ok_or_else(|| signal("error", vec![Value::string("Invalid font name"), args[0]]))?;
     // A process-wide Fontconfig service does not give a TTY font drivers.
     // Keep argument and font-name validation before observing that miss.
-    if eval.frame_manager().get(frame_id).is_some_and(|frame| {
-        FrameFontRealization::for_frame(frame) == FrameFontRealization::Terminal
-    }) {
+    let FontFrame::WindowSystem(listing) = listing else {
         return Ok(Value::NIL);
-    }
+    };
+    let frame_id = listing.id();
     // SPEC is freshly parsed and read after the FACE's font opening and
     // the listing, which hop on a worker (S3b.1 hop-roots).
     let entities = eval.routed_host_hop(&spec, |eval| {
@@ -3609,6 +3612,80 @@ fn find_font_frame_id(
     }
 }
 
+/// A live frame as GNU's font primitives see it: `decode_live_frame`, then
+/// the frame's `font_driver_list`.
+///
+/// GNU registers font drivers only on window-system frames
+/// (`font_update_drivers` from each `x_create_frame`); a frame made by
+/// `make_terminal_frame` has none.  Every primitive that walks
+/// `f->font_driver_list` (`list-fonts`, `find-font`, `font-family-list`,
+/// `src/font.c`) therefore finds nothing on a terminal frame, even in a
+/// daemon whose graphical connection serves another frame's fonts.  The
+/// process-wide font host must not answer for such a frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FontFrame {
+    WindowSystem(WindowSystemFrame),
+    /// No font drivers: the answer is nil before the host is consulted.
+    Terminal,
+}
+
+/// Proof that a frame has font drivers: GNU `decode_window_system_frame`
+/// (`src/frame.c:124`).  Only [`FontFrame::decode`] constructs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WindowSystemFrame(FrameId);
+
+impl FontFrame {
+    /// FRAME nil or absent is the selected frame; a non-live FRAME signals
+    /// `frame-live-p`.
+    pub(crate) fn decode(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        frame: Option<&Value>,
+    ) -> Result<Self, Flow> {
+        let id = find_font_frame_id(eval, frame)?;
+        Ok(
+            match eval
+                .frame_manager()
+                .get(id)
+                .map(FrameFontRealization::for_frame)
+            {
+                Some(FrameFontRealization::WindowSystem) => {
+                    Self::WindowSystem(WindowSystemFrame(id))
+                }
+                Some(FrameFontRealization::Terminal) | None => Self::Terminal,
+            },
+        )
+    }
+
+    pub(crate) fn window_system(self) -> Option<WindowSystemFrame> {
+        match self {
+            Self::WindowSystem(frame) => Some(frame),
+            Self::Terminal => None,
+        }
+    }
+}
+
+impl WindowSystemFrame {
+    /// GNU `decode_window_system_frame`: a live frame without font drivers
+    /// signals `check_window_system`'s "Window system frame should be used".
+    pub(crate) fn decode(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        frame: Option<&Value>,
+    ) -> Result<Self, Flow> {
+        FontFrame::decode(eval, frame)?
+            .window_system()
+            .ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Window system frame should be used")],
+                )
+            })
+    }
+
+    pub(crate) fn id(self) -> FrameId {
+        self.0
+    }
+}
+
 fn font_spec_resolve_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     font_spec: &Value,
@@ -3663,14 +3740,21 @@ pub(crate) fn find_font(
 ) -> EvalResult {
     expect_min_args("find-font", &args, 1)?;
     expect_max_args("find-font", &args, 2)?;
+    // GNU `Ffind_font` is `Flist_fonts (FONT-SPEC, FRAME, 1, nil)`, which
+    // decodes FRAME before checking FONT-SPEC.
+    let font_frame = FontFrame::decode(eval, args.get(1))?;
     if !is_font_spec(&args[0]) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-spec"), args[0]],
         ));
     }
+    let FontFrame::WindowSystem(frame) = font_frame else {
+        return Ok(Value::NIL);
+    };
 
-    let request = font_spec_resolve_request(eval, &args[0], args.get(1))?;
+    let request =
+        font_spec_resolve_request(eval, &args[0], Some(&Value::make_frame(frame.id().0)))?;
     match_font_spec_request(eval, request)
 }
 
@@ -3720,7 +3804,10 @@ pub(crate) fn font_family_list(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("font-family-list", &args, 1)?;
-    let frame_id = find_font_frame_id(eval, args.first())?;
+    let FontFrame::WindowSystem(frame) = FontFrame::decode(eval, args.first())? else {
+        return Ok(Value::NIL);
+    };
+    let frame_id = frame.id();
     // Where the display host is: main directly, a hosted worker over the
     // host-service hop (S3b.1 class 1a).
     let families = match eval.font_host(
@@ -5680,29 +5767,7 @@ pub(crate) fn font_info(
         )
     })?;
 
-    let frame_id = match args.get(1) {
-        None => super::window_cmds::ensure_selected_frame_id(eval),
-        Some(v) if v.is_nil() => super::window_cmds::ensure_selected_frame_id(eval),
-        Some(frame) if live_frame_designator_in_state(&eval.frame_manager(), frame) => {
-            frame_id_from_designator(frame)
-                .expect("live frame designator should decode to frame id")
-        }
-        Some(other) => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("frame-live-p"), *other],
-            ));
-        }
-    };
-    let has_window_system = eval
-        .frame_manager()
-        .get(frame_id)
-        .ok_or_else(|| signal("error", vec![Value::string("No selected frame")]))?
-        .window_system
-        .is_some();
-    if !has_window_system {
-        return Ok(Value::NIL);
-    }
+    let frame_id = WindowSystemFrame::decode(eval, args.get(1))?.id();
 
     let (entity, size) = match target {
         FontInfoTarget::Opened(opened) => return Ok(opened.info_vector()),
