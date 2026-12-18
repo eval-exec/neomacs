@@ -1034,6 +1034,17 @@ impl QueryOpening {
         }
     }
 
+    /// GNU `font->pixel_size` once the strike is measured. A driver that
+    /// reports what it opened reports the strike that was actually usable,
+    /// which `font_open_entity`'s retry may have grown past the request
+    /// (`src/ftcrfont.c:207`); a driver that repeats the request keeps it.
+    pub fn reported_for_strike(self, strike: u32) -> DriverPixelSize {
+        match self.reported {
+            DriverPixelSize::Opened(_) => DriverPixelSize::opened_strike(strike),
+            DriverPixelSize::AsRequested(requested) => DriverPixelSize::AsRequested(requested),
+        }
+    }
+
     /// What a driver opened for a size of zero or less; `None` when nothing
     /// opens.
     pub fn driver_chosen(opened: DriverChosenOpen) -> Option<Self> {

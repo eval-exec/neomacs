@@ -1199,3 +1199,23 @@ fn gdi_height_follows_w32font_sign_of_the_requested_size() {
     };
     assert_eq!(metric.character_em(), std::num::NonZeroU32::new(16));
 }
+
+#[test]
+fn a_measured_strike_replaces_an_opened_report_but_not_a_repeated_request() {
+    use super::{DriverChosenOpen, NonPositivePixelSize, QueryOpening};
+    use neovm_core::emacs_core::display_host::DriverPixelSize;
+    use std::num::NonZeroU32;
+    // GNU font_open_entity can grow a 1px request to the first usable
+    // strike, and ftcrfont reports that strike (`src/ftcrfont.c:207`).
+    let grown = QueryOpening::exact(NonZeroU32::MIN).reported_for_strike(3);
+    assert_eq!(grown, DriverPixelSize::Opened(NonZeroU32::new(3).unwrap()));
+    // w32font repeats the request whatever GDI rendered.
+    let requested = NonPositivePixelSize::ZERO;
+    let repeated = QueryOpening::driver_chosen(DriverChosenOpen::ReportsRequest {
+        render: NonZeroU32::new(16).unwrap(),
+        requested,
+    })
+    .expect("opens")
+    .reported_for_strike(16);
+    assert_eq!(repeated, DriverPixelSize::AsRequested(requested));
+}

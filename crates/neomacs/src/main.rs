@@ -3562,6 +3562,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         else {
             return Ok(None);
         };
+        let driver_pixel_size = opening.reported_for_strike(selected.metrics.pixel_size);
         let capability = selected
             .resolved
             .identity
@@ -3574,7 +3575,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             });
         Ok(Some(neovm_core::emacs_core::eval::OpenedFontEntity {
             font: core_opened_font_from_selection(selected, |_, _| capability.clone()),
-            driver_pixel_size: opening.reported,
+            driver_pixel_size,
             reported_size,
             spacing: matched.metadata.spacing,
         }))
@@ -3615,8 +3616,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     asset => font_otf_capability_for_asset(asset),
                 };
                 return Ok(Some(ResolvedFontEntityMetrics {
+                    driver_pixel_size: query_opening.reported_for_strike(metrics.pixel_size),
                     metrics: core_font_px_metrics(metrics),
-                    driver_pixel_size: query_opening.reported,
                     file,
                     capability,
                 }));
@@ -3670,8 +3671,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 asset => font_otf_capability_for_asset(asset),
             };
             return Ok(Some(ResolvedFontEntityMetrics {
+                driver_pixel_size: query_opening.reported_for_strike(opened.metrics.pixel_size),
                 metrics: core_font_px_metrics(opened.metrics),
-                driver_pixel_size: query_opening.reported,
                 file,
                 capability,
             }));
@@ -3703,8 +3704,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let capability = self.font_otf_capability(file, 0).ok().flatten();
         Ok(Some(ResolvedFontEntityMetrics {
+            driver_pixel_size: file_opening.reported_for_strike(metrics.pixel_size),
             metrics: core_font_px_metrics(metrics),
-            driver_pixel_size: file_opening.reported,
             file: request.file,
             capability,
         }))
