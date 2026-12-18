@@ -2981,6 +2981,51 @@ fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request()
 }
 
 #[test]
+fn partial_json_objects_inherit_struct_defaults_for_missing_fields() {
+    let mut value = serde_json::to_value(&VisualConfig::default()).unwrap();
+    let root = value.as_object_mut().unwrap();
+    root.insert(
+        "window_animations".to_owned(),
+        serde_json::json!({ "slowdown": 2.0 }),
+    );
+    root.insert(
+        "buffer_transition".to_owned(),
+        serde_json::json!({ "effect": "slide" }),
+    );
+    root.insert("visual_effects".to_owned(), serde_json::json!({}));
+    root.insert(
+        "child_frame_animations".to_owned(),
+        serde_json::json!({ "slowdown": 1.5 }),
+    );
+    root.insert("cursor_blink".to_owned(), serde_json::json!({}));
+
+    let parsed: VisualConfig = serde_json::from_value(value).unwrap();
+    assert!(
+        parsed.window_animations.enabled,
+        "window_animations.enabled must inherit Default::default() (true) when omitted"
+    );
+    assert_eq!(parsed.window_animations.slowdown, 2.0);
+    assert!(
+        parsed.buffer_transition.enabled,
+        "buffer_transition.enabled must inherit Default::default() (true) when omitted"
+    );
+    assert_eq!(parsed.buffer_transition.effect, TransitionEffect::Slide);
+    assert!(
+        parsed.visual_effects.enabled,
+        "visual_effects.enabled must inherit Default::default() (true) when omitted"
+    );
+    assert!(
+        !parsed.child_frame_animations.enabled,
+        "child_frame_animations.enabled must inherit Default::default() (false) when omitted"
+    );
+    assert_eq!(parsed.child_frame_animations.slowdown, 1.5);
+    assert!(
+        parsed.cursor_blink.enabled,
+        "cursor_blink.enabled must inherit Default::default() (true) when omitted"
+    );
+}
+
+#[test]
 fn every_effect_publishes_a_schema_for_every_property_it_accepts() {
     // The schema is emitted from the same declaration that defines the fields,
     // so it cannot list a property the struct lacks. What it *can* do is fall
