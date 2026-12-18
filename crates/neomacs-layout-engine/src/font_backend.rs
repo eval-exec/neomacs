@@ -67,6 +67,19 @@ impl FontFamilyName {
     }
 }
 
+/// FAMILIES at their first occurrence, in order.  The Fontconfig and
+/// CoreText listings keep the one-name-per-family form they have always had.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn distinct_families(
+    families: impl IntoIterator<Item = FontFamilyName>,
+) -> Vec<FontFamilyName> {
+    let mut seen = std::collections::HashSet::new();
+    families
+        .into_iter()
+        .filter(|family| seen.insert(family.clone()))
+        .collect()
+}
+
 impl AsRef<str> for FontFamilyName {
     fn as_ref(&self) -> &str {
         self.as_str()
@@ -1182,11 +1195,15 @@ pub trait FontBackend: Send {
     /// Native platform implementation represented by this adapter.
     fn kind(&self) -> FontBackendKind;
 
-    /// Enumerate the font families visible to this platform adapter.
+    /// The frame's `font-family-list` on this platform.
     ///
-    /// This is GNU's `font_driver::list_family` operation.  It is deliberately
-    /// required rather than defaulted: a new platform backend must implement
-    /// the public `font-family-list` contract before it can compile.
+    /// GNU's `Ffont_family_list` concatenates the `list_family` answers of
+    /// every font driver on the frame and removes no name that an earlier
+    /// driver already listed (`src/font.c:4442-4462`), so the order and any
+    /// repetition are this backend's contract; the resolver passes the list
+    /// through unchanged.  It is deliberately required rather than
+    /// defaulted: a new platform backend must implement the public
+    /// `font-family-list` contract before it can compile.
     fn list_families(&self) -> Vec<FontFamilyName>;
 
     /// Resolve a generic family alias ("monospace", "sans-serif", …) to the

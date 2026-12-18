@@ -184,10 +184,11 @@ impl FontBackend for CoreTextBackend {
     }
 
     fn list_families(&self) -> Vec<FontFamilyName> {
-        core_text_calls::available_family_names()
-            .into_iter()
-            .filter_map(FontFamilyName::new)
-            .collect()
+        super::distinct_families(
+            core_text_calls::available_family_names()
+                .into_iter()
+                .filter_map(FontFamilyName::new),
+        )
     }
 
     fn resolve_family(&self, family: &str) -> String {

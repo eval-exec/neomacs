@@ -95,7 +95,10 @@ fn clearing_resolver_caches_advances_the_backend_catalog_generation() {
 }
 
 #[test]
-fn family_listing_preserves_native_order_and_removes_duplicates() {
+fn family_listing_is_the_backends_frame_listing() {
+    // GNU's `Ffont_family_list` keeps a name another frame driver already
+    // listed (w32 lists each OpenType face twice), so the resolver neither
+    // reorders nor deduplicates the backend's answer.
     let resolver = FontResolver::new(Box::new(FamilyListingBackend));
 
     assert_eq!(
@@ -103,6 +106,7 @@ fn family_listing_preserves_native_order_and_removes_duplicates() {
         vec![
             FontFamilyName::new("Zed Sans").expect("fixture family"),
             FontFamilyName::new("Alpha Mono").expect("fixture family"),
+            FontFamilyName::new("Zed Sans").expect("fixture family"),
         ]
     );
 }

@@ -491,15 +491,12 @@ impl FontResolver {
         self.backend.published_catalog_generation()
     }
 
-    /// List platform families in native discovery order, removing duplicate
-    /// names just as GNU's frame-level font-driver dispatcher does.
+    /// The frame's `font-family-list`, exactly as the platform backend lists
+    /// it.  GNU's `Ffont_family_list` removes no name that another frame
+    /// driver already listed (`src/font.c:4442-4462`), so whether a name can
+    /// repeat is the backend's contract, not this layer's.
     pub fn list_families(&self) -> Vec<FontFamilyName> {
-        let mut seen = HashSet::default();
-        self.backend
-            .list_families()
-            .into_iter()
-            .filter(|family| seen.insert(family.clone()))
-            .collect()
+        self.backend.list_families()
     }
 
     pub fn resolve_family(&self, family: &str) -> String {
