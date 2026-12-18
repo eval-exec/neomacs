@@ -141,6 +141,8 @@ mod macos_delete_keys_oracle;
 mod macos_frame_geometry_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]
 mod macos_move_frame_functions_oracle;
+#[path = "macos_ns_appearance_titlebar.rs"]
+mod macos_ns_appearance_titlebar;
 #[path = "monitor_workarea_x11_gui_oracle.rs"]
 mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
