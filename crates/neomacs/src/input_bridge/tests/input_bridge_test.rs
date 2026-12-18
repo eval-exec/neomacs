@@ -621,6 +621,42 @@ fn positioned_pixel_scroll_maps_typed_pixels_to_core_smooth_scroll() {
 }
 
 #[test]
+fn positioned_pinch_maps_to_core_pinch_event() {
+    let events: Vec<_> = super::convert_display_event(&unpresented_pointer(
+        32.0,
+        64.0,
+        44,
+        PointerAction::Pinch {
+            dx: 0.01,
+            dy: 0.0,
+            scale: 1.25,
+            angle: 0.0,
+            modifiers: keyboard::RENDER_CTRL_MASK,
+        },
+    ))
+    .into_iter()
+    .collect();
+
+    assert!(matches!(
+        events.as_slice(),
+        [KbInputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            x: 32.0,
+            y: 64.0,
+            modifiers,
+            target_frame_id: 44,
+        }] if (*dx - 0.01).abs() < 1e-12
+            && *dy == 0.0
+            && (*scale - 1.25).abs() < 1e-12
+            && *angle == 0.0
+            && modifiers.ctrl
+    ));
+}
+
+#[test]
 fn tracked_pointer_receipt_wraps_the_action_after_its_position_observation() {
     let stream = neomacs_display_protocol::input_progress::InputStream::default();
     let receipt = stream.issue().unwrap();

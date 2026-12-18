@@ -1058,6 +1058,7 @@ pub(crate) struct GuiFrameRenderState {
     /// Last known pointer position in native root-surface logical coordinates.
     pub mouse_pos: (f32, f32),
     pub(super) scroll_input: super::scroll_input::ScrollInput,
+    pub(super) pinch_input: super::pinch_input::PinchInput,
     /// Whether the native window currently owns the pointer. The last position
     /// remains useful for input coordinates after leave, but must not reactivate
     /// a visual range on a captured release.
@@ -1311,6 +1312,7 @@ impl GuiFrameRenderState {
             last_presented_frame: None,
             mouse_pos: (0.0, 0.0),
             scroll_input: super::scroll_input::ScrollInput::default(),
+            pinch_input: super::pinch_input::PinchInput::default(),
             pointer_inside: false,
             native_resize_awaiting: None,
             native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),

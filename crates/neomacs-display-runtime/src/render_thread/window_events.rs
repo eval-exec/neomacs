@@ -73,6 +73,10 @@ impl RenderApp {
                 self.handle_mouse_wheel(window_id, device_id, delta, phase, source);
                 Ok(())
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                self.handle_pinch_gesture(window_id, delta, phase);
+                Ok(())
+            }
             other => Err(other),
         }
     }
@@ -207,7 +211,8 @@ impl RenderApp {
                 state: ElementState::Pressed,
                 ..
             }
-            | WindowEvent::MouseWheel { .. } => live_owner,
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. } => live_owner,
             WindowEvent::KeyboardInput { event, .. } => {
                 live_owner && event.state == ElementState::Pressed
             }
@@ -588,7 +593,8 @@ impl RenderApp {
             | WindowEvent::PointerEntered { .. }
             | WindowEvent::PointerMoved { .. }
             | WindowEvent::PointerLeft { .. }
-            | WindowEvent::MouseWheel { .. }) => {
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }) => {
                 let _ = self.dispatch_pointer_window_event(window_id, event);
             }
 
