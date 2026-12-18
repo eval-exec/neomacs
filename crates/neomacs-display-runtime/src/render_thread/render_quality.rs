@@ -401,7 +401,7 @@ fn software_compat_visual_config(requested: &VisualConfig) -> VisualConfig {
     // A software adapter redraws the whole surface for every frame of a morph.
     // Disabling it there is the honest setting, and it also costs nothing: the
     // compositor builds no motion at all for a disabled spec.
-    effective.window_animations.off = true;
+    effective.window_animations.enabled = false;
     effective.effects = effective.effects.with_catalog_disabled();
     // Thickness, not an animation. A software adapter still paints GNU's
     // scroll bar, at the half-band width rather than a custom one.

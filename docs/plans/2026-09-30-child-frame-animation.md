@@ -16,7 +16,9 @@ per lifecycle event:
 | `child-frame-movement` | **off** | placement drift toward a re-anchored frame |
 | `child-frame-resize` | **off**, reserved | wired for a future content crossfade |
 
-Plus two globals: `child-frame-animations.off` (master switch) and
+Plus two globals: `child-frame-animations.enabled` (master switch, Lisp
+`neomacs-child-frame-animations-enabled` and
+`neomacs-child-frame-animations-mode`) and
 `child-frame-animations.slowdown` (shared multiplier, 0.05–20.0).
 
 The slots ship `open`/`close` **on** and `movement`/`resize` **off**:
@@ -105,7 +107,8 @@ Elisp, one defcustom per property, as `lisp/neomacs-effects.el` does for
 windows: a new `neomacs-child-frame` group, generated through
 `neomacs-effects--defslot` (extended with `:group`, `:master`, `:enabled-doc`
 and `:slide` keys — all optional, the window slots unchanged), the master
-switch `neomacs-child-frame-animations-off`, and
+switch `neomacs-child-frame-animations-enabled` (toggled by
+`neomacs-child-frame-animations-mode`), and
 `neomacs-child-frame-animations-slowdown`. Everything pushes through the
 existing `neomacs-effects--set` → `neomacs--effect-set` → `VisualConfig`
 registry path — no new plumbing — and `neomacs-effects--check-schema`
@@ -116,7 +119,7 @@ verifies the options still match the Rust schema at load time.
 (setq neomacs-child-frame-open-slide-pixels 8.0)        ; shipped default
 (setq neomacs-child-frame-close-enabled nil)            ; instant dismissal
 (setq neomacs-child-frame-animations-slowdown 10.0)     ; watch mode
-(setq neomacs-child-frame-animations-off t)             ; reclaim it all
+(setq neomacs-child-frame-animations-enabled nil)       ; reclaim it all
 ```
 
 ## Shipped after the first pass

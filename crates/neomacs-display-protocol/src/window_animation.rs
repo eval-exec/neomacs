@@ -134,7 +134,7 @@ impl WindowAnimation {
     /// registry, with a good error.
     #[must_use]
     pub fn motion(&self, globals: WindowAnimationsConfig) -> MotionSpec {
-        if !self.enabled || globals.off {
+        if !self.enabled || !globals.enabled {
             return MotionSpec::Instant;
         }
         let slowdown = if globals.slowdown.is_finite() {
@@ -212,14 +212,14 @@ pub(crate) const MAX_SLOWDOWN: f32 = 20.0;
 
 /// Global controls over every slot, matching niri's `animations { }` block.
 ///
-/// The master ships **off**: pane motion is opt-in in Neomacs, so an ordinary
-/// configuration gets GNU's instant layout changes. Clearing `off` (or
-/// `neomacs-window-animations-off` from Lisp) enables the four window slots at
-/// their own defaults.
+/// The master ships **enabled**, matching
+/// `neomacs-window-animations-enabled`. Open, resize, and movement run at
+/// their own defaults. Close stays off. Setting `enabled` to false makes
+/// every slot instant and drops the offscreen texture ring.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowAnimationsConfig {
-    /// Master off switch. Every slot resolves to `MotionSpec::Instant`.
-    pub off: bool,
+    /// Master switch. When false, every slot resolves to `MotionSpec::Instant`.
+    pub enabled: bool,
     /// Multiplies every slot's wall-clock length. `1.0` is normal speed.
     pub slowdown: f32,
 }
@@ -227,7 +227,7 @@ pub struct WindowAnimationsConfig {
 impl Default for WindowAnimationsConfig {
     fn default() -> Self {
         Self {
-            off: true,
+            enabled: true,
             slowdown: 1.0,
         }
     }
@@ -235,8 +235,8 @@ impl Default for WindowAnimationsConfig {
 
 /// Opening a window: niri's `window-open`, 150ms ease-out-expo.
 ///
-/// The master switch ships off, so this slot's settings are dormant until the
-/// user clears `WindowAnimationsConfig::off`.
+/// The master ships enabled, so this slot runs unless
+/// `WindowAnimationsConfig::enabled` is turned off.
 #[must_use]
 pub fn default_window_open() -> WindowAnimation {
     WindowAnimation::easing(150, TransitionEasing::EaseOutExpo)
@@ -307,6 +307,6 @@ crate::effect_schema!(WindowAnimation {
     stiffness: u32,
 });
 crate::effect_schema!(WindowAnimationsConfig {
-    off: bool,
+    enabled: bool,
     slowdown: f32
 });

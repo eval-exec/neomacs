@@ -10,14 +10,15 @@
 ;; an option with `setopt' or through \\[customize] is the whole interface.
 ;; (`setq' stores the value but does not push it to the renderer.)
 ;;
-;; Animation defaults: window and child-frame animations are off, buffer,
-;; scroll and cursor-size transitions are off, and the decorative gallery is
-;; off.  Cursor motion and the cursor color cycle stay on, and cursor blink
-;; follows GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
+;; Animation defaults: window animations and buffer transitions are on.
+;; The window close slot stays off.  Child-frame animations, scroll and
+;; cursor-size transitions, and the decorative gallery are off.  Cursor
+;; motion and the cursor color cycle stay on, and cursor blink follows
+;; GNU's `blink-cursor-mode'.  `neomacs-visual-effects-mode' is the
 ;; global minor mode that allows every Neomacs-only animation and decorative
-;; effect.  It ships on.  Turn it off and none of them are allowed.  The slot
-;; masters below are the one-line way to opt back into
-;; layout and popup animation.
+;; effect.  It ships on.  Turn it off and none of them are allowed.  Each
+;; slot master is a minor mode plus an `-enabled' option.  The window
+;; master ships t.  The child-frame master ships nil.
 ;;
 ;; The properties themselves are defined in Rust and published by
 ;; `neomacs-effect-schema', which reports each property's kind, its bounds and,
@@ -52,9 +53,9 @@ windows abut, so two panes animating on separate clocks would disagree about
 where their shared edge is, and a one-pixel gap on a moving seam is far more
 visible than the motion itself.
 
-The master switch `neomacs-window-animations-off' ships on, so a stock
-configuration gets instant layout changes.  Clear it to use the four slots at
-their own defaults."
+`neomacs-window-animations-mode' and `neomacs-window-animations-enabled'
+ship t, so open, resize, and movement run.  The close slot stays off.
+Set the option to nil, or turn the mode off, for an instant layout."
   :group 'neomacs
   :prefix "neomacs-window-")
 
@@ -117,8 +118,8 @@ forty hand-copied docstrings would drift apart at the first edit.
 
 DEFAULTS also accepts three keys that shape the options rather than the slot:
 `:group' overrides the customization group (default `neomacs-window-animation');
-`:master' names the master off-switch option the `enabled' docstring points at
-(default `neomacs-window-animations-off'); `:enabled-doc' replaces the
+`:master' names the master option the `enabled' docstring points at
+(default `neomacs-window-animations-enabled'); `:enabled-doc' replaces the
 paragraph that paragraph family keeps about the offscreen composition ring,
 which only applies to slots whose animation reads the previous frame;
 `:slide' non-nil adds the slot's extra `slide-pixels' option, which the
@@ -138,7 +139,7 @@ schema publishes for slots that displace while they fade."
          (group (or (funcall unquote (plist-get defaults :group))
                     'neomacs-window-animation))
          (master (or (funcall unquote (plist-get defaults :master))
-                     'neomacs-window-animations-off))
+                     'neomacs-window-animations-enabled))
          (get (lambda (property fallback)
                 (if (plist-member defaults property)
                     (plist-get defaults property)
@@ -148,8 +149,8 @@ schema publishes for slots that displace while they fade."
           ,(format "Whether %s is animated.
 When nil, %s happens immediately.
 
-The master switch `%s' ships on, so nothing is animated by default.  Set it
-to nil to let this slot's value take effect.
+This slot runs only while the master `%s' is non-nil.  Set that option
+to t, or turn on its mode, to let this slot's value take effect.
 
 %s"
                    summary occasion master
@@ -323,9 +324,9 @@ size changes.  They share the shape of the `neomacs-window-animation' slots —
 one curve, spring or easing — but no geometry is shared with other panes, so
 each child frame runs its own clock freely.
 
-`open' and `close' are on when the master is cleared, but the master
-`neomacs-child-frame-animations-off' ships on, so all four slots are dormant
-by default.  A popup fading in costs nothing beyond drawing the popup across
+`open' and `close' are on when the master is on, but
+`neomacs-child-frame-animations-enabled' ships nil, so all four slots are
+dormant by default.  A popup fading in costs nothing beyond drawing the popup across
 its own animation, and a dismissed popup's ground was always the parent frame
 showing through — a deleted *window*'s fade shows the window that replaces it
 half-transparent underneath, but a popup has no successor.
@@ -342,7 +343,7 @@ popups are the kind that follow the cursor."
   "a child frame appearing"
   "a popup is simply there on the next frame"
   :group 'neomacs-child-frame
-  :master 'neomacs-child-frame-animations-off
+  :master 'neomacs-child-frame-animations-enabled
   :enabled-doc "Nothing else needs to be composed offscreen for it."
   :kind 'easing :duration 0.15 :easing 'ease-out-expo :slide 8.0 :scale 1.0)
 
@@ -350,7 +351,7 @@ popups are the kind that follow the cursor."
   "a child frame going away"
   "a dismissed popup vanishes on the next frame"
   :group 'neomacs-child-frame
-  :master 'neomacs-child-frame-animations-off
+  :master 'neomacs-child-frame-animations-enabled
   :enabled-doc "Nothing else needs to be composed offscreen for it."
   :kind 'easing :duration 0.15 :easing 'ease-out-quad :slide 0.0 :scale 1.0)
 
@@ -358,7 +359,7 @@ popups are the kind that follow the cursor."
   "a child frame whose anchor moved"
   "a re-anchored popup jumps to its new position"
   :group 'neomacs-child-frame
-  :master 'neomacs-child-frame-animations-off
+  :master 'neomacs-child-frame-animations-enabled
   :enabled nil
   :enabled-doc "Nothing else needs to be composed offscreen for it."
   :slide 0.0 :scale 1.0)
@@ -367,7 +368,7 @@ popups are the kind that follow the cursor."
   "a child frame whose size changes"
   "a resized popup snaps to its new size"
   :group 'neomacs-child-frame
-  :master 'neomacs-child-frame-animations-off
+  :master 'neomacs-child-frame-animations-enabled
   :enabled nil
   :enabled-doc "Nothing else needs to be composed offscreen for it.
 Turning this on today does nothing: the slot is wired for a future
@@ -378,23 +379,48 @@ does it."
 
 ;;;; Global controls
 
-(defcustom neomacs-window-animations-off t
-  "Whether to disable every window-animation slot at once.
+(defcustom neomacs-window-animations-enabled t
+  "Whether window-layout animations run.
 
-Ships on, so a stock configuration changes window layout instantly.  Set it
-to nil to enable the four slots at their own defaults.
+When t, the default, the four slots run at their own defaults: open,
+resize and movement on, close off.  When nil, a layout change is instant
+and the offscreen texture ring is not kept.
 
-This is the master switch, and it is cheaper than turning the four slots off
-individually.  Animating a layout change requires the frame as it was *before*
-the change, so while any slot is on, every frame is composed through an
-offscreen ring — two full-frame textures and one extra blit per frame, whether
-or not anything is moving.  Setting this reclaims that; clearing an individual
-slot's `enabled' does not, because the others still need the previous picture."
+`neomacs-window-animations-mode' toggles this.  `setq' stores the value but
+does not push it to the renderer.  Use the mode command, `setopt', or
+Customize.
+
+Animating a layout change requires the frame as it was before the change, so
+while this is t every frame is composed through an offscreen ring — two
+full-frame textures and one extra blit per frame, whether or not anything is
+moving.  Turning one slot off does not reclaim that ring, because the other
+slots still need the previous picture."
   :type 'boolean
   :group 'neomacs-window-animation
   :set (lambda (symbol value)
          (set-default symbol value)
-         (neomacs-effects--set 'window-animations :off value)))
+         (neomacs-effects--set 'window-animations :enabled value)
+         (when (boundp 'global-minor-modes)
+           (if value
+               (add-to-list 'global-minor-modes
+                            'neomacs-window-animations-mode)
+             (setq global-minor-modes
+                   (delq 'neomacs-window-animations-mode
+                         global-minor-modes))))))
+
+(define-minor-mode neomacs-window-animations-mode
+  "Animate window layout changes.
+
+When on, the default, open, resize, and movement run.  The close slot
+stays off.  When off, layout changes are instant.
+
+The boolean is `neomacs-window-animations-enabled'."
+  :global t
+  :init-value t
+  :lighter nil
+  :variable neomacs-window-animations-enabled
+  (neomacs-effects--set 'window-animations :enabled
+                        neomacs-window-animations-enabled))
 
 (defcustom neomacs-window-animations-slowdown 1.0
   "Multiplier on the length of every window animation.
@@ -412,23 +438,46 @@ probe."
          (set-default symbol value)
          (neomacs-effects--set 'window-animations :slowdown value)))
 
-(defcustom neomacs-child-frame-animations-off t
-  "Whether to disable every child-frame-animation slot at once.
+(defcustom neomacs-child-frame-animations-enabled nil
+  "Whether child-frame animations run.
 
-Ships on, so popups appear and vanish instantly by default.  Set it to nil to
-enable the four slots at their own defaults (open and close on; movement and
-resize off).
+When nil, the default, popups appear and vanish instantly.  When t, the four
+slots run at their own defaults: open and close on, movement and resize off.
 
-This is the master switch, and it is cheaper than turning the four slots off
-individually: while any slot is enabled, a popup's install and dismissal
-carry an animation state and a standing scheduler demand, and every frame of
-a fade redraws the popup.  Setting this reclaims that; clearing an
-individual slot's `enabled' does not, because the others still need it."
+`neomacs-child-frame-animations-mode' toggles this.  `setq' stores the value
+but does not push it to the renderer.  Use the mode command, `setopt', or
+Customize.
+
+While this is t, a popup's install and dismissal carry an animation state
+and a standing scheduler demand, and every frame of a fade redraws the
+popup.  Turning one slot off does not reclaim that, because the other slots
+still need it."
   :type 'boolean
   :group 'neomacs-child-frame
   :set (lambda (symbol value)
          (set-default symbol value)
-         (neomacs-effects--set 'child-frame-animations :off value)))
+         (neomacs-effects--set 'child-frame-animations :enabled value)
+         (when (boundp 'global-minor-modes)
+           (if value
+               (add-to-list 'global-minor-modes
+                            'neomacs-child-frame-animations-mode)
+             (setq global-minor-modes
+                   (delq 'neomacs-child-frame-animations-mode
+                         global-minor-modes))))))
+
+(define-minor-mode neomacs-child-frame-animations-mode
+  "Animate child-frame popups.
+
+When on, open and close run at their own defaults.  When off, the default,
+popups appear and vanish instantly.
+
+The boolean is `neomacs-child-frame-animations-enabled'."
+  :global t
+  :init-value nil
+  :lighter nil
+  :variable neomacs-child-frame-animations-enabled
+  (neomacs-effects--set 'child-frame-animations :enabled
+                        neomacs-child-frame-animations-enabled))
 
 (defcustom neomacs-child-frame-animations-slowdown 1.0
   "Multiplier on the length of every child-frame animation.
@@ -599,8 +648,9 @@ between characters of different widths."
 
 ;;;; Content transitions
 
-(defcustom neomacs-buffer-transition-enabled nil
+(defcustom neomacs-buffer-transition-enabled t
   "Whether switching the buffer shown in a window is animated.
+When t, the default, the switch uses `neomacs-buffer-transition-effect'.
 When nil the new buffer is drawn on the next frame."
   :type 'boolean
   :group 'neomacs-transitions

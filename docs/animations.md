@@ -5,10 +5,10 @@ frame scheduler drives interactive animation up to the display rate while allowi
 effects to declare a lower cadence; cursor color cycling defaults to 24 Hz when enabled.
 Everything is configurable from Elisp — see [Configuration](#configuration).
 
-By default only cursor motion, cursor blink and the cursor color cycle animate.
-Window and child-frame animations, buffer and scroll transitions, cursor size
-transitions and the decorative gallery all start off, so a stock configuration
-gets GNU's instant layout changes.
+By default cursor motion, cursor blink, the cursor color cycle, window layout
+animation, and buffer switches animate.  The window close slot stays off.
+Child-frame animations, scroll transitions, cursor-size transitions, and the
+decorative gallery start off.
 
 `neomacs-visual-effects-mode` is a global minor mode and defaults to on, so
 each effect keeps its own option. Turn it off and no Neomacs-only animation
@@ -52,8 +52,9 @@ ahead and trailing corners stretch behind, controlled by a `trail-size` paramete
 
 ## Buffer Switch
 
-Buffer switches are not animated by default; set
-`neomacs-buffer-transition-enabled` to use the catalog below.  Effect,
+Buffer switches crossfade by default.  Set
+`neomacs-buffer-transition-enabled` to nil for an instant switch, or pick
+another style from the catalog below.  Effect,
 orientation, and direction are independent typed settings:
 
 - `crossfade` and `scale-zoom` have no direction.
@@ -113,11 +114,12 @@ is no group named `neomacs-effects`.  The groups under it are
 `neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
 `neomacs-transitions`, and `neomacs-effects-gallery`.
 
-`neomacs-window-animations-off` also drops the offscreen texture ring (two
-full-frame textures and one extra blit per frame).  Clearing one slot's
-enabled flag does not, because the other slots still need the previous
-picture.  `neomacs-child-frame-animations-off` is the same kind of switch for
-popups.
+Setting `neomacs-window-animations-enabled` to nil also drops the offscreen
+texture ring (two full-frame textures and one extra blit per frame).
+Clearing one slot's enabled flag does not, because the other slots still
+need the previous picture.  `neomacs-child-frame-animations-enabled` is the
+same kind of switch for popups.  `neomacs-window-animations-mode` and
+`neomacs-child-frame-animations-mode` toggle those options.
 
 `neomacs-window-animations-slowdown` and
 `neomacs-child-frame-animations-slowdown` multiply every animation in that
@@ -136,13 +138,14 @@ does not signal.
 ;; On by default. Off disallows them without forgetting the options below.
 (neomacs-visual-effects-mode -1)
 
-;; Window animations are off by default.  Clearing the master switch enables
-;; the four slots at their own defaults (open, resize and movement on; close
-;; off).
-(setopt neomacs-window-animations-off nil)
+;; Window animations ship on.  Open, resize, and movement run; close stays
+;; off.  `neomacs-window-animations-mode' is the same switch.  Nil makes the
+;; layout instant and drops the offscreen texture ring.
+(setopt neomacs-window-animations-enabled t)
 
 ;; Child-frame (popup) animations are off by default too.
-(setopt neomacs-child-frame-animations-off nil)
+;; `neomacs-child-frame-animations-mode' is the same switch.
+(setopt neomacs-child-frame-animations-enabled t)
 
 ;; Cursor motion is on by default; tune it here.
 (setopt neomacs-cursor-motion-speed 15.0
@@ -153,7 +156,7 @@ does not signal.
 ;; Cursor color cycling is on by default; turn it off with:
 (customize-set-variable 'neomacs-effect-cursor-color-cycle '(:enabled nil))
 
-;; Buffer and scroll transitions are off by default; opt in here.
+;; Buffer switches ship on.  Scroll transitions stay off; opt in here.
 (setopt neomacs-buffer-transition-enabled t
         neomacs-buffer-transition-effect 'slide
         neomacs-buffer-transition-duration 0.2)

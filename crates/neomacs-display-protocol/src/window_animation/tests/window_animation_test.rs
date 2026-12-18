@@ -2,30 +2,38 @@ use super::*;
 use crate::motion_spec::MotionSpec;
 
 fn globals() -> WindowAnimationsConfig {
-    // The curve tests are about a slot's own behaviour; the product master
-    // ships off, so opt it back in here rather than letting the default hide
-    // every tween and spring under `MotionSpec::Instant`.
+    // The curve tests are about a slot's own behaviour. Pin the master on so
+    // they do not depend on the product default.
     WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: 1.0,
     }
 }
 
 #[test]
-fn the_window_animation_master_ships_off() {
+fn the_window_animation_master_ships_on() {
     let defaults = WindowAnimationsConfig::default();
-    assert!(defaults.off, "window animations are opt-in");
-    for (label, motion) in [
-        ("window-open", default_window_open().motion(defaults)),
-        ("window-close", default_window_close().motion(defaults)),
-        ("window-resize", default_window_resize().motion(defaults)),
-        (
-            "window-movement",
-            default_window_movement().motion(defaults),
-        ),
-    ] {
-        assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
-    }
+    assert!(defaults.enabled, "window animations ship on");
+    assert_ne!(
+        default_window_open().motion(defaults),
+        MotionSpec::Instant,
+        "window-open runs"
+    );
+    assert_eq!(
+        default_window_close().motion(defaults),
+        MotionSpec::Instant,
+        "window-close stays off"
+    );
+    assert_ne!(
+        default_window_resize().motion(defaults),
+        MotionSpec::Instant,
+        "window-resize runs"
+    );
+    assert_ne!(
+        default_window_movement().motion(defaults),
+        MotionSpec::Instant,
+        "window-movement runs"
+    );
 }
 
 #[test]
@@ -50,7 +58,7 @@ fn slowdown_divides_omega_and_multiplies_a_duration() {
     // solution only ever multiplied by t, so dividing it is the same motion
     // played slower -- which is the whole reason a spring can be watched at all.
     let slow = WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: 10.0,
     };
 
@@ -70,7 +78,7 @@ fn a_disabled_slot_and_the_master_switch_both_resolve_to_instant() {
     // Instant is what makes disabling free: a caller holding it builds no
     // motion and takes no offscreen composition.
     let off = WindowAnimationsConfig {
-        off: true,
+        enabled: false,
         slowdown: 1.0,
     };
     assert_eq!(default_window_resize().motion(off), MotionSpec::Instant);
@@ -120,7 +128,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     assert!((spec.damping.get() - 1.0).abs() < 1e-6);
 
     let wild_globals = WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: f32::INFINITY,
     };
     assert!(matches!(

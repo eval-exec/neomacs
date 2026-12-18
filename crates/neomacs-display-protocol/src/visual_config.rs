@@ -90,13 +90,10 @@ pub struct BufferTransitionConfig {
 impl Default for BufferTransitionConfig {
     fn default() -> Self {
         Self {
-            // Off until the user opts in: switching buffers repaints instantly,
-            // matching stock Emacs, the same choice ScrollTransitionConfig makes
-            // below. Opt in with
-            //   (setopt neomacs-buffer-transition-enabled t)
-            // The effect matches Lisp `neomacs-buffer-transition-effect'
-            // (`crossfade'). These values apply once the option is enabled.
-            enabled: false,
+            // On, matching Lisp `neomacs-buffer-transition-enabled'. The effect
+            // matches `neomacs-buffer-transition-effect' (`crossfade'). Set
+            // the option to nil for an instant switch. Scroll stays off.
+            enabled: true,
             duration: Duration::from_millis(200),
             effect: TransitionEffect::Crossfade,
             easing: TransitionEasing::EaseOutQuad,
@@ -201,12 +198,11 @@ pub struct VisualConfig {
 
 /// Written out rather than derived, because the four window-animation slots do
 /// not share a default: opening and closing are easings, resizing and moving
-/// are springs, and closing ships disabled. Those per-slot values are what a
-/// user gets after clearing the master, which itself ships off so that an
-/// ordinary configuration has instant layout changes. A `#[derive(Default)]`
-/// would give all four the same value and silently ignore the
-/// `#[serde(default = ...)]` attributes above, which only apply to
-/// deserialization.
+/// are springs, and closing ships disabled. The master ships enabled, so
+/// open, resize, and movement run; close stays off until its own option is
+/// set. A `#[derive(Default)]` would give all four the same value and
+/// silently ignore the `#[serde(default = ...)]` attributes above, which
+/// only apply to deserialization.
 impl Default for VisualConfig {
     fn default() -> Self {
         Self {
@@ -493,8 +489,8 @@ impl VisualConfig {
         effective.cursor_size_transition.enabled = false;
         effective.buffer_transition.enabled = false;
         effective.scroll_transition.enabled = false;
-        effective.window_animations.off = true;
-        effective.child_frame_animations.off = true;
+        effective.window_animations.enabled = false;
+        effective.child_frame_animations.enabled = false;
         effective.effects = effective.effects.with_catalog_disabled();
         effective
     }

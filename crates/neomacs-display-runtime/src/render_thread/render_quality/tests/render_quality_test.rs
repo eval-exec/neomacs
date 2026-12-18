@@ -87,8 +87,8 @@ fn hardware_visual_effects_off_strips_extras_and_refuses_their_frame_plan() {
     requested.cursor_size_transition.enabled = true;
     requested.buffer_transition.enabled = true;
     requested.scroll_transition.enabled = true;
-    requested.window_animations.off = false;
-    requested.child_frame_animations.off = false;
+    requested.window_animations.enabled = true;
+    requested.child_frame_animations.enabled = true;
     requested.effects.cursor_glow.enabled = true;
     requested.effects.cursor_color_cycle.enabled = true;
     requested.effects.bg_pattern.style = 1;
@@ -107,8 +107,8 @@ fn hardware_visual_effects_off_strips_extras_and_refuses_their_frame_plan() {
     assert!(!effective.cursor_size_transition.enabled);
     assert!(!effective.buffer_transition.enabled);
     assert!(!effective.scroll_transition.enabled);
-    assert!(effective.window_animations.off);
-    assert!(effective.child_frame_animations.off);
+    assert!(!effective.window_animations.enabled);
+    assert!(!effective.child_frame_animations.enabled);
     assert!(!effective.effects.cursor_glow.enabled);
     assert!(!effective.effects.cursor_color_cycle.enabled);
     assert_eq!(effective.effects.bg_pattern.style, 0);
