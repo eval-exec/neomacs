@@ -27,7 +27,7 @@ use crate::fresh_build::generators::charsets::run_early_international_generation
 use crate::fresh_build::generators::custom_finder::{
     loaddefs_dirs, loaddefs_generation_args,
     remove_loaddefs_outputs_still_recording_a_removed_source,
-    remove_primary_loaddefs_for_regeneration, restore_tracked_ldefs_boot,
+    remove_primary_loaddefs_for_scan_mode, restore_tracked_ldefs_boot,
     run_custom_finder_generation, run_gen_lisp, validate_primary_loaddefs, write_ldefs_boot,
 };
 use crate::fresh_build::generators::unidata::run_unidata_lisp_generation;
@@ -36,7 +36,9 @@ use crate::fresh_build::options::{
     AotPreloadMode, FreshBuildOptions, PipelinePaths, RequestedCargoFeature, pipeline_paths,
 };
 use crate::fresh_build::pdump_plan::{
-    BootstrapConsumerWork, DumpDecision, plan_bootstrap_pdump, plan_final_pdump,
+    BootstrapConsumerWork, DumpDecision, LoaddefsScanPlan, capture_loaddefs_scan_watermark,
+    collect_secondary_loaddefs_outputs, plan_bootstrap_pdump, plan_final_pdump,
+    write_loaddefs_scan_watermark,
 };
 use crate::fresh_build::plan::{
     apply_bootstrap_clean_sweep, finalize_fresh_build_stamp, info_selection,
@@ -272,7 +274,8 @@ pub(crate) fn run_fresh_build_pipeline(
         run_gen_lisp(options, &paths, &envs)?;
     }
 
-    if work.loaddefs_needed {
+    let mut pending_loaddefs_watermark = None;
+    if let LoaddefsScanPlan::Run(scan_mode) = work.loaddefs_plan {
         // Re-check compiled loaddefs-gen.elc because COMPILE_FIRST above may
         // have just built it on a cold or Bytecode-invalidated run.
         let loaddefs_gen = {
@@ -284,13 +287,19 @@ pub(crate) fn run_fresh_build_pipeline(
             }
         };
         let loaddefs_args = loaddefs_generation_args(&loaddefs_gen, &loaddefs_dirs);
-        remove_primary_loaddefs_for_regeneration(
+        remove_primary_loaddefs_for_scan_mode(
             &bytecode_plan,
+            scan_mode,
             options,
             &paths,
             &loaddefs_el,
             &theme_loaddefs_el,
         )?;
+        let captured_watermark = if !options.dry_run {
+            capture_loaddefs_scan_watermark(&paths.lisp_root, &loaddefs_dirs)?
+        } else {
+            None
+        };
         run_captured_step(
             options,
             &options.repo_root,
@@ -313,21 +322,38 @@ pub(crate) fn run_fresh_build_pipeline(
         } else if !options.dry_run {
             validate_primary_loaddefs(&loaddefs_el)?;
         }
+        // Hold watermark publication until after `validate_primary_loaddefs`
+        // succeeds AND `unchanged_source_mtimes.restore_unchanged()` finishes
+        // below, so restored mtimes do not look like post-scan overwrites.
+        pending_loaddefs_watermark = captured_watermark;
     }
 
     if work.custom_finder_needed {
         run_custom_finder_generation(options, &paths, &envs)?;
     }
 
-    if let Some(captured) = &unchanged_source_mtimes {
+    let restored_paths = if let Some(captured) = &unchanged_source_mtimes {
         let restored = captured.restore_unchanged()?;
-        if restored > 0 {
+        if !restored.is_empty() {
             print_synthetic_step("restore mtimes of regenerated-but-unchanged Lisp sources");
             println!(
-                "  INFO  restored {restored} generated .el file{} that were rewritten with identical bytes",
-                if restored == 1 { "" } else { "s" }
+                "  INFO  restored {} generated .el file{} that were rewritten with identical bytes",
+                restored.len(),
+                if restored.len() == 1 { "" } else { "s" }
             );
         }
+        restored
+    } else {
+        Vec::new()
+    };
+
+    if let Some(mut watermark) = pending_loaddefs_watermark {
+        watermark.refresh_restored_sources(&paths.lisp_root, &restored_paths);
+        watermark.set_outputs(collect_secondary_loaddefs_outputs(
+            &paths.lisp_root,
+            &loaddefs_dirs,
+        )?);
+        write_loaddefs_scan_watermark(&paths.final_bin, &watermark)?;
     }
 
     if !options.no_byte_compile && work.preloaded_compile_needed {

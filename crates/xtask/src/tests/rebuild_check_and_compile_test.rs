@@ -509,8 +509,9 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -1759,7 +1760,8 @@ fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
     let restored = captured.restore_unchanged().unwrap();
 
     assert_eq!(
-        restored, 1,
+        restored.len(),
+        1,
         "exactly the identical rewrite is undone; the real change and the file \
          nothing touched are left alone"
     );
@@ -1808,6 +1810,93 @@ fn the_mtime_capture_covers_every_el_under_the_tree_and_no_elc() {
          timestamp, and restoring an old one could make it older than the .el \
          it was just compiled from"
     );
+}
+
+/// Regression: generated `.el` files with NO `.elc` sibling (such as
+/// `uni-*.el` and `charprop.el`) must NOT have their mtimes rolled backwards
+/// below a newer intermediate input (e.g. `admin/unidata/unidata.txt`), which
+/// otherwise causes every subsequent incremental build to regenerate all 18
+/// Unicode files forever (~5-6s per build).
+#[test]
+fn unchanged_mtime_restore_does_not_roll_back_no_bytecode_generated_el_into_rebuild_loop() {
+    let root = test_temp_dir();
+    let admin = root.join("admin/unidata");
+    let intl = root.join("lisp/international");
+    fs::create_dir_all(&admin).unwrap();
+    fs::create_dir_all(&intl).unwrap();
+
+    let unidata_txt = admin.join("unidata.txt");
+    let uni_name = intl.join("uni-name.el");
+    fs::write(&uni_name, ";; uni-name bytes\n").unwrap();
+    // Simulate a tree where unidata.txt is newer than uni-name.el (and
+    // uni-name.el has NO .elc sibling, matching GNU Emacs).
+    write_file_newer_than(&unidata_txt, "(#x0041 \"A\")\n", &uni_name);
+    assert!(
+        generated_file_needs_rebuild(&uni_name, std::slice::from_ref(&unidata_txt)),
+        "precondition: uni-name.el starts older than unidata.txt"
+    );
+
+    let captured = UnchangedSourceMtimes::capture(&root.join("lisp")).unwrap();
+    // Generator rewrites uni-name.el with IDENTICAL bytes and a fresh mtime
+    // strictly newer than unidata.txt (so the digest check matches and ONLY the
+    // `.elc`-sibling filter prevents rolling its mtime backwards).
+    let unidata_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    let fresh_mtime = unidata_mtime + std::time::Duration::from_secs(2);
+    fs::write(&uni_name, ";; uni-name bytes\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&uni_name)
+        .unwrap()
+        .set_modified(fresh_mtime)
+        .unwrap();
+    let restored = captured.restore_unchanged().unwrap();
+    assert_eq!(
+        restored.len(),
+        0,
+        "generated .el with no .elc sibling must not have its mtime rolled back"
+    );
+    assert!(
+        !generated_file_needs_rebuild(&uni_name, std::slice::from_ref(&unidata_txt)),
+        "uni-name.el must stay newer than unidata.txt so the next incremental build settles"
+    );
+
+    // Also verify run_sed_unicode_data_to_output preserves mtime when bytes are
+    // identical (write-if-changed).
+    let unicode_data = admin.join("UnicodeData.txt");
+    fs::write(&unicode_data, "0041;LATIN CAPITAL LETTER A\n").unwrap();
+    let options = FreshBuildOptions::parse_with_env(
+        root.path().to_path_buf(),
+        ["--profile", "dev"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    run_sed_unicode_data_to_output(&options, &unicode_data, &unidata_txt).unwrap();
+    let first_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    run_sed_unicode_data_to_output(&options, &unicode_data, &unidata_txt).unwrap();
+    let second_mtime = fs::metadata(&unidata_txt).unwrap().modified().unwrap();
+    assert_eq!(
+        first_mtime, second_mtime,
+        "identical sed output must not rewrite admin/unidata/unidata.txt or bump its mtime"
+    );
+
+    // Calling make_output_writable on an already-writable file must be a no-op
+    // so it does not bump POSIX ctime on unchanged generated sources (such as
+    // charscript.el / emoji-zwj.el) and trigger spurious loaddefs rescans.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let before = fs::metadata(&unidata_txt).unwrap();
+        let before_ctime = (before.ctime(), before.ctime_nsec());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        make_output_writable(&options, &unidata_txt).unwrap();
+        let after = fs::metadata(&unidata_txt).unwrap();
+        let after_ctime = (after.ctime(), after.ctime_nsec());
+        assert_eq!(
+            before_ctime, after_ctime,
+            "make_output_writable must not chmod (bump ctime) when the file is already writable"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1896,8 +1985,9 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -1972,8 +2062,9 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -2036,8 +2127,9 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
     };
     let plan = BytecodePlan::of(&options);
 
-    remove_primary_loaddefs_for_regeneration(
+    remove_primary_loaddefs_for_scan_mode(
         &plan,
+        LoaddefsScanMode::IncrementalUpdate,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),

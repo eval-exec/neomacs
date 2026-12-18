@@ -13,6 +13,7 @@ use crate::fresh_build::generators::{
     run_generated_lisp_jobs,
 };
 use crate::fresh_build::options::{FreshBuildOptions, PipelinePaths};
+use crate::fresh_build::pdump_plan::{FullRegenerateReason, LoaddefsScanMode};
 use crate::fresh_build::plan::{
     BytecodePlan, CustomFinderClean, DomainCleanPermit, remove_generated_bytecode,
 };
@@ -221,8 +222,9 @@ pub(crate) fn remove_stale_generated_custom_finder_sources(
     Ok(())
 }
 
-pub(crate) fn remove_primary_loaddefs_for_regeneration(
+pub(crate) fn remove_primary_loaddefs_for_scan_mode(
     plan: &BytecodePlan,
+    scan_mode: LoaddefsScanMode,
     options: &FreshBuildOptions,
     paths: &PipelinePaths,
     loaddefs_el: &Path,
@@ -230,26 +232,56 @@ pub(crate) fn remove_primary_loaddefs_for_regeneration(
 ) -> Result<()> {
     if plan.uses_incremental_loaddefs() {
         // A partial update keeps the section of every source it does not
-        // find, so a deleted or renamed autoloaded library would keep
-        // autoloads pointing at the old filename.  Deleting the affected
-        // generated file alone is not enough: with the primary output still
-        // present the generator stays in update mode (loaddefs-gen.el:602-620)
-        // and skips every surviving source older than it, so the regenerated
-        // file would lose their sections too.  Removing the primary source
-        // outputs makes `updating` nil and regenerates every output in full
-        // (loaddefs-gen.el:630-668); the secondary outputs stay as loadable
-        // seeds, and no bytecode is touched.
-        let affected = loaddefs_files_with_missing_sources(paths)?;
-        if affected.is_empty() {
-            // GNU's plain `autoloads` target: the generator scans and
-            // rewrites only the files whose content changed.  Keeping the
-            // existing sources is what makes that path reachable.
-            print_synthetic_step("incremental loaddefs scan (existing sources kept)");
-            return Ok(());
-        }
-        print_synthetic_step("regenerate all loaddefs after a recorded source was removed");
-        for file in &affected {
-            println!("  INFO  records a missing source: {}", file.display());
+        // find, and skips every source whose mtime is no newer than
+        // `loaddefs.el` (`loaddefs-gen.el:594,602-620`). Removing the primary
+        // source outputs makes `updating` nil and regenerates every output in
+        // full (`loaddefs-gen.el:630-668`); the secondary outputs stay as
+        // loadable seeds, and no bytecode is touched.
+        match scan_mode {
+            LoaddefsScanMode::IncrementalUpdate => {
+                let affected = loaddefs_files_with_missing_sources(paths)?;
+                if affected.is_empty() {
+                    // GNU's plain `autoloads` target: the generator scans and
+                    // rewrites only the files whose content changed.  Keeping
+                    // the existing sources is what makes that path reachable.
+                    print_synthetic_step("incremental loaddefs scan (existing sources kept)");
+                    return Ok(());
+                }
+                print_synthetic_step("regenerate all loaddefs after a recorded source was removed");
+                for file in &affected {
+                    println!("  INFO  records a missing source: {}", file.display());
+                }
+            }
+            LoaddefsScanMode::FullRegenerate(reason) => match reason {
+                FullRegenerateReason::MissingRecordedSources => {
+                    let affected = loaddefs_files_with_missing_sources(paths)?;
+                    print_synthetic_step(
+                        "regenerate all loaddefs after a recorded source was removed",
+                    );
+                    for file in &affected {
+                        println!("  INFO  records a missing source: {}", file.display());
+                    }
+                }
+                FullRegenerateReason::PrimaryRequired => {
+                    print_synthetic_step("regenerate all loaddefs (primary outputs missing)");
+                }
+                FullRegenerateReason::MissingWatermark => {
+                    print_synthetic_step("regenerate all loaddefs (no prior scan watermark)");
+                }
+                FullRegenerateReason::GeneratorChanged => {
+                    print_synthetic_step("regenerate all loaddefs after loaddefs-gen changed");
+                }
+                FullRegenerateReason::MembershipOrOutputChanged => {
+                    print_synthetic_step(
+                        "regenerate all loaddefs after source membership or output changed",
+                    );
+                }
+                FullRegenerateReason::PreservedOrStaleMtimeEdit => {
+                    print_synthetic_step(
+                        "regenerate all loaddefs after preserved-mtime or mid-scan source edit",
+                    );
+                }
+            },
         }
         for file in [loaddefs_el, theme_loaddefs_el] {
             if options.dry_run {

@@ -11,11 +11,14 @@
 //!   preloaded Lisp/bytecode, `loaddefs`, or early international tables changed
 //!   relative to `<bin_dir>/neomacs-<FINGERPRINT>.pdump`.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::fresh_build::bootstrap_inputs::{InvalidationDomain, InvalidationSet};
@@ -31,6 +34,55 @@ use crate::fresh_build::options::{FreshBuildOptions, PipelinePaths};
 use crate::fresh_build::plan::BytecodePlan;
 use crate::fresh_build::rebuild_check;
 
+/// Why a full primary `loaddefs.el` + `theme-loaddefs.el` regeneration is
+/// required instead of GNU's incremental update mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FullRegenerateReason {
+    /// `Bytecode` domain was invalidated or primary loaddefs outputs are missing.
+    PrimaryRequired,
+    /// One or more existing loaddefs files record a source file that no longer exists.
+    MissingRecordedSources,
+    /// No valid persisted scan watermark exists from a previous completed scan.
+    MissingWatermark,
+    /// `loaddefs-gen.el` or `loaddefs-gen.elc` changed since the last scan.
+    GeneratorChanged,
+    /// Eligible `.el` source membership (under `lisp/` or `etc/themes/`) or a
+    /// recorded secondary `*-loaddefs.el` output changed.
+    MembershipOrOutputChanged,
+    /// An eligible `.el` source changed with an mtime no newer than its target
+    /// loaddefs output (e.g. `cp -p` preserved mtime or a mid-scan edit), so
+    /// GNU's incremental mtime check (`loaddefs-gen.el:594`) would skip it.
+    PreservedOrStaleMtimeEdit,
+}
+
+/// How `loaddefs-generate--emacs-batch` should run when a scan is needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoaddefsScanMode {
+    /// Keep existing primary outputs; every changed source is newer than its
+    /// loaddefs output so GNU's incremental update mode will parse it.
+    IncrementalUpdate,
+    /// Remove primary `loaddefs.el` and `theme-loaddefs.el` before scanning so
+    /// GNU's generator runs with `updating = nil`.
+    FullRegenerate(FullRegenerateReason),
+}
+
+/// Result of planning the `loaddefs-generate--emacs-batch` step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LoaddefsScanPlan {
+    /// Primary and secondary loaddefs outputs exist and every eligible source
+    /// matches the last completed scan watermark; skip the subprocess.
+    #[default]
+    Skip,
+    /// Run `loaddefs-generate--emacs-batch` in the selected mode.
+    Run(LoaddefsScanMode),
+}
+
+impl LoaddefsScanPlan {
+    pub(crate) fn needs_scan(self) -> bool {
+        matches!(self, Self::Run(_))
+    }
+}
+
 /// Pre-computed summary of which `bootstrap-neomacs` consumers actually have
 /// work to do in this pipeline run.
 #[derive(Debug, Clone, Default)]
@@ -39,7 +91,7 @@ pub(crate) struct BootstrapConsumerWork {
     pub(crate) unidata_needed: bool,
     pub(crate) gen_lisp_needed: bool,
     pub(crate) custom_finder_needed: bool,
-    pub(crate) loaddefs_needed: bool,
+    pub(crate) loaddefs_plan: LoaddefsScanPlan,
     pub(crate) preloaded_compile_needed: bool,
 }
 
@@ -82,14 +134,23 @@ impl BootstrapConsumerWork {
             || domains.contains(InvalidationDomain::CustomFinder)
             || !generated.custom_finder.is_empty();
         let generators_will_run = unidata_needed || gen_lisp_needed || custom_finder_needed;
-        let loaddefs_needed = options.dry_run
-            || loaddefs_needs_scan(
+        let loaddefs_plan = if options.dry_run {
+            if bytecode_plan.uses_incremental_loaddefs() {
+                LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate)
+            } else {
+                LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+                    FullRegenerateReason::PrimaryRequired,
+                ))
+            }
+        } else {
+            plan_loaddefs_scan(
                 paths,
                 loaddefs_dirs,
                 loaddefs_gen,
                 bytecode_plan,
                 generators_will_run,
-            )?;
+            )?
+        };
         let preloaded_compile_needed = preloaded_lisp_needs_compile(options, paths, bytecode_plan)?;
 
         Ok(Self {
@@ -97,7 +158,7 @@ impl BootstrapConsumerWork {
             unidata_needed,
             gen_lisp_needed,
             custom_finder_needed,
-            loaddefs_needed,
+            loaddefs_plan,
             preloaded_compile_needed,
         })
     }
@@ -109,7 +170,7 @@ impl BootstrapConsumerWork {
             || self.unidata_needed
             || self.gen_lisp_needed
             || self.custom_finder_needed
-            || self.loaddefs_needed
+            || self.loaddefs_plan.needs_scan()
             || self.preloaded_compile_needed
     }
 
@@ -119,7 +180,7 @@ impl BootstrapConsumerWork {
         self.unidata_needed
             || self.gen_lisp_needed
             || self.custom_finder_needed
-            || self.loaddefs_needed
+            || self.loaddefs_plan.needs_scan()
             || !bytecode_plan.invalidated_domains().is_empty()
     }
 }
@@ -175,60 +236,195 @@ pub(crate) fn pdump_paths(
     (fingerprinted, canonical)
 }
 
-/// True when `loaddefs-generate--emacs-batch` must run to refresh autoloads.
-///
-/// Mirrors GNU's incremental autoload scan while skipping the subprocess when:
-/// - `Bytecode` is not invalidated and no generator will run,
-/// - primary `loaddefs.el` and `theme-loaddefs.el` exist,
-/// - no recorded loaddefs source is missing from disk,
-/// - `loaddefs-gen` is not newer than `loaddefs.el`,
-/// - no non-generated `.el` file under `loaddefs_dirs` is newer than
-///   `loaddefs.el`, and
-/// - no directory in `loaddefs_dirs` changed since the previous `fresh-build`
-///   stamp was written (catching added/deleted/renamed files, including copies
-///   with preserved old mtimes, without false-triggering on `.elc` writes from
-///   the prior build's `compile-main`).
-pub(crate) fn loaddefs_needs_scan(
-    paths: &PipelinePaths,
-    loaddefs_dirs: &[PathBuf],
-    loaddefs_gen: &Path,
-    bytecode_plan: &BytecodePlan,
-    generators_will_run: bool,
-) -> Result<bool> {
-    if !bytecode_plan.uses_incremental_loaddefs() || generators_will_run {
-        return Ok(true);
-    }
-    let loaddefs_el = paths.lisp_root.join("loaddefs.el");
-    let theme_loaddefs_el = paths.lisp_root.join("theme-loaddefs.el");
-    let Ok(loaddefs_mtime) = fs::metadata(&loaddefs_el).and_then(|m| m.modified()) else {
-        return Ok(true);
-    };
-    if !theme_loaddefs_el.is_file() {
-        return Ok(true);
-    }
-    if !loaddefs_files_with_missing_sources(paths)?.is_empty() {
-        return Ok(true);
-    }
-    if path_newer_than(loaddefs_gen, loaddefs_mtime) {
-        return Ok(true);
-    }
+const LOADDEFS_WATERMARK_VERSION: u32 = 3;
 
-    // Compare directory mtimes against the previous fresh-build stamp (written
-    // after compile-main finishes), so `.elc` outputs written by the prior
-    // build do not look like directory edits while any post-build file add,
-    // delete, or rename immediately triggers a rescan.
-    let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
-    let Ok(stamp_mtime) = fs::metadata(&stamp).and_then(|m| m.modified()) else {
-        return Ok(true);
-    };
+/// Validated `(secs, nanos)` Unix timestamp with consistent `nanos < 1e9`
+/// checks across serialization boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct UnixTimestamp {
+    secs: u64,
+    nanos: u32,
+}
 
-    for dir in loaddefs_dirs {
-        if path_newer_than(dir, stamp_mtime) {
-            return Ok(true);
+impl UnixTimestamp {
+    fn from_system_time(time: SystemTime) -> Self {
+        let elapsed = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+        Self {
+            secs: elapsed.as_secs(),
+            nanos: elapsed.subsec_nanos(),
         }
+    }
+
+    fn to_system_time(self) -> Option<SystemTime> {
+        if self.nanos >= 1_000_000_000 {
+            return None;
+        }
+        UNIX_EPOCH.checked_add(Duration::new(self.secs, self.nanos))
+    }
+}
+
+/// Per-file stamp recorded for each eligible `.el` source.
+///
+/// Captures `(len, mtime)` on all platforms, plus:
+/// - on Unix: `(ctime, ino)`, because POSIX kernels unconditionally advance
+///   `ctime` on any write, rename, or timestamp change (including `cp -p` /
+///   `tar xf` preserving an older mtime and identical byte length) with zero
+///   file reads;
+/// - on non-Unix (e.g. Windows): `content_sha256` (computed in parallel via
+///   `rayon` using `generators::file_content_digest`), so same-length
+///   overwrites preserving an older mtime are also detected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SourceFileStamp {
+    len: u64,
+    mtime: UnixTimestamp,
+    #[cfg(unix)]
+    ctime_secs: i64,
+    #[cfg(unix)]
+    ctime_nanos: i64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(not(unix))]
+    content_sha256: [u8; 32],
+}
+
+impl SourceFileStamp {
+    fn from_path_and_metadata(path: &Path, meta: &fs::Metadata) -> Option<Self> {
+        let modified = meta.modified().ok()?;
+        let mtime = UnixTimestamp::from_system_time(modified);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let _ = path;
+            Some(Self {
+                len: meta.len(),
+                mtime,
+                ctime_secs: meta.ctime(),
+                ctime_nanos: meta.ctime_nsec(),
+                ino: meta.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let content_sha256 = crate::fresh_build::generators::file_content_digest(path).ok()?;
+            Some(Self {
+                len: meta.len(),
+                mtime,
+                content_sha256,
+            })
+        }
+    }
+
+    fn mtime(self) -> Option<SystemTime> {
+        self.mtime.to_system_time()
+    }
+}
+
+/// Snapshot of the loaddefs scan boundary captured immediately BEFORE
+/// `loaddefs-generate--emacs-batch` runs and persisted only after it succeeds,
+/// validates `loaddefs.el`, and finishes `UnchangedSourceMtimes` restoration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LoaddefsScanWatermark {
+    version: u32,
+    scan_started: UnixTimestamp,
+    sources: BTreeMap<String, SourceFileStamp>,
+    theme_sources: BTreeMap<String, SourceFileStamp>,
+    outputs: Vec<String>,
+}
+
+impl LoaddefsScanWatermark {
+    pub(crate) fn new(
+        scan_started_at: SystemTime,
+        sources: BTreeMap<String, SourceFileStamp>,
+        theme_sources: BTreeMap<String, SourceFileStamp>,
+        outputs: Vec<String>,
+    ) -> Self {
+        Self {
+            version: LOADDEFS_WATERMARK_VERSION,
+            scan_started: UnixTimestamp::from_system_time(scan_started_at),
+            sources,
+            theme_sources,
+            outputs,
+        }
+    }
+
+    pub(crate) fn scan_started_at(&self) -> Option<SystemTime> {
+        self.scan_started.to_system_time()
+    }
+
+    /// Update entries whose mtimes were intentionally rolled back by
+    /// `UnchangedSourceMtimes::restore_unchanged` (which only touches files
+    /// whose bytes are identical to pre-generation), so the post-restore
+    /// `mtime`/`ctime` does not trigger a spurious `FullRegenerate` on the
+    /// next incremental build.
+    pub(crate) fn refresh_restored_sources(&mut self, lisp_root: &Path, restored: &[PathBuf]) {
+        for path in restored {
+            let rel = path.strip_prefix(lisp_root).unwrap_or(path);
+            let key = source_key(rel);
+            if !self.sources.contains_key(&key) {
+                continue;
+            }
+            if let Ok(meta) = fs::metadata(path)
+                && meta.is_file()
+                && let Some(stamp) = SourceFileStamp::from_path_and_metadata(path, &meta)
+            {
+                self.sources.insert(key, stamp);
+            }
+        }
+    }
+
+    /// Record the secondary `*-loaddefs.el` outputs present on disk after
+    /// `loaddefs-generate--emacs-batch` finishes so deleting any of them
+    /// forces regeneration on the next build.
+    pub(crate) fn set_outputs(&mut self, outputs: Vec<String>) {
+        self.outputs = outputs;
+    }
+}
+
+/// Path to the persisted loaddefs scan watermark beside `final_bin`.
+pub(crate) fn loaddefs_scan_watermark_path(final_bin: &Path) -> PathBuf {
+    let mut name = final_bin.as_os_str().to_os_string();
+    name.push(".loaddefs-scan-stamp");
+    PathBuf::from(name)
+}
+
+fn source_key(rel: &Path) -> String {
+    match rel.to_str() {
+        Some(utf8) => format!("u:{utf8}"),
+        None => {
+            let mut hex = String::with_capacity(2 + rel.as_os_str().as_encoded_bytes().len() * 2);
+            hex.push_str("b:");
+            for byte in rel.as_os_str().as_encoded_bytes() {
+                use fmt::Write as _;
+                let _ = write!(&mut hex, "{byte:02X}");
+            }
+            hex
+        }
+    }
+}
+
+/// Directory GNU's `loaddefs-generate--emacs-batch` scans to produce
+/// `theme-loaddefs.el` (`lisp/emacs-lisp/loaddefs-gen.el:765`).
+pub(crate) fn loaddefs_themes_dir(lisp_root: &Path) -> Option<PathBuf> {
+    let themes = lisp_root.parent()?.join("etc/themes");
+    themes.is_dir().then_some(themes)
+}
+
+/// Enumerate eligible `.el` files under `dirs` and collect their
+/// `SourceFileStamp`s keyed by `base_root`-relative path.
+///
+/// Mirrors GNU's `loaddefs-generate` file filter (`loaddefs-gen.el:565`):
+/// ignores names starting with `.` or `=` (including Emacs `.#foo.el` dangling
+/// lockfile symlinks) and skips non-regular files.
+pub(crate) fn collect_el_stamps_in_dirs(
+    base_root: &Path,
+    dirs: &[PathBuf],
+    skip_generated_names: bool,
+) -> Result<Option<BTreeMap<String, SourceFileStamp>>> {
+    let mut entries_to_stamp = Vec::new();
+    for dir in dirs {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
-            Err(_) => return Ok(true),
+            Err(_) => return Ok(None),
         };
         for entry in entries {
             let entry = entry?;
@@ -239,16 +435,303 @@ pub(crate) fn loaddefs_needs_scan(
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if is_generated_loaddefs_skip_name(name) {
+            // Match `loaddefs-gen.el:565`: `\A[^=.].*\.el\z` skips lockfiles
+            // like `.#foo.el` and dotfiles.
+            if name.starts_with('.') || name.starts_with('=') {
                 continue;
             }
-            if path_newer_than(&path, loaddefs_mtime) {
-                return Ok(true);
+            if skip_generated_names && is_generated_loaddefs_skip_name(name) {
+                continue;
             }
+            let Ok(meta) = fs::metadata(&path) else {
+                // Skip dangling symlinks rather than failing the whole scan.
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let key = source_key(path.strip_prefix(base_root).unwrap_or(&path));
+            entries_to_stamp.push((key, path, meta));
         }
     }
 
-    Ok(false)
+    #[cfg(unix)]
+    let stamped: Option<BTreeMap<String, SourceFileStamp>> = entries_to_stamp
+        .into_iter()
+        .map(|(key, path, meta)| {
+            SourceFileStamp::from_path_and_metadata(&path, &meta).map(|stamp| (key, stamp))
+        })
+        .collect();
+
+    #[cfg(not(unix))]
+    let stamped: Option<BTreeMap<String, SourceFileStamp>> = {
+        use rayon::prelude::*;
+        entries_to_stamp
+            .into_par_iter()
+            .map(|(key, path, meta)| {
+                SourceFileStamp::from_path_and_metadata(&path, &meta).map(|stamp| (key, stamp))
+            })
+            .collect()
+    };
+
+    Ok(stamped)
+}
+
+/// Enumerate eligible non-generated `.el` files under `loaddefs_dirs`.
+pub(crate) fn collect_loaddefs_scan_inputs(
+    lisp_root: &Path,
+    loaddefs_dirs: &[PathBuf],
+) -> Result<Option<BTreeMap<String, SourceFileStamp>>> {
+    collect_el_stamps_in_dirs(lisp_root, loaddefs_dirs, true)
+}
+
+/// Enumerate eligible `.el` theme files under `../etc/themes/` when present.
+pub(crate) fn collect_theme_loaddefs_scan_inputs(
+    lisp_root: &Path,
+) -> Result<Option<BTreeMap<String, SourceFileStamp>>> {
+    let Some(themes_dir) = loaddefs_themes_dir(lisp_root) else {
+        return Ok(Some(BTreeMap::new()));
+    };
+    collect_el_stamps_in_dirs(&themes_dir, &[themes_dir.clone()], false)
+}
+
+/// Collect sorted `lisp_root`-relative paths of secondary `*-loaddefs.el`
+/// outputs (excluding `theme-loaddefs.el`, checked separately as primary).
+pub(crate) fn collect_secondary_loaddefs_outputs(
+    lisp_root: &Path,
+    loaddefs_dirs: &[PathBuf],
+) -> Result<Vec<String>> {
+    let mut outputs = Vec::new();
+    for dir in loaddefs_dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name == "theme-loaddefs.el" || !name.ends_with("-loaddefs.el") {
+                continue;
+            }
+            if !path.is_file() {
+                continue;
+            }
+            if let Ok(rel) = path.strip_prefix(lisp_root)
+                && let Some(rel_str) = rel.to_str()
+            {
+                outputs.push(rel_str.to_string());
+            }
+        }
+    }
+    outputs.sort();
+    outputs.dedup();
+    Ok(outputs)
+}
+
+/// Capture the pre-scan timestamp first, then snapshot all eligible `.el`
+/// source stamps (both `lisp/` and `etc/themes/`) before
+/// `loaddefs-generate--emacs-batch` starts.
+pub(crate) fn capture_loaddefs_scan_watermark(
+    lisp_root: &Path,
+    loaddefs_dirs: &[PathBuf],
+) -> Result<Option<LoaddefsScanWatermark>> {
+    let scan_started_at = SystemTime::now();
+    let Some(sources) = collect_loaddefs_scan_inputs(lisp_root, loaddefs_dirs)? else {
+        return Ok(None);
+    };
+    let Some(theme_sources) = collect_theme_loaddefs_scan_inputs(lisp_root)? else {
+        return Ok(None);
+    };
+    Ok(Some(LoaddefsScanWatermark::new(
+        scan_started_at,
+        sources,
+        theme_sources,
+        Vec::new(),
+    )))
+}
+
+/// Persist the scan watermark after `loaddefs-generate--emacs-batch` succeeds
+/// and validation/restoration complete.
+pub(crate) fn write_loaddefs_scan_watermark(
+    final_bin: &Path,
+    watermark: &LoaddefsScanWatermark,
+) -> Result<()> {
+    let body = serde_json::to_vec(watermark)?;
+    let path = loaddefs_scan_watermark_path(final_bin);
+    neomacs_atomic_publish::write_atomically(&path, &body)?;
+    Ok(())
+}
+
+/// Read the previously persisted loaddefs scan watermark, if present, current
+/// schema version, and well-formed.
+pub(crate) fn read_loaddefs_scan_watermark(final_bin: &Path) -> Option<LoaddefsScanWatermark> {
+    let bytes = fs::read(loaddefs_scan_watermark_path(final_bin)).ok()?;
+    let watermark: LoaddefsScanWatermark = serde_json::from_slice(&bytes).ok()?;
+    if watermark.version != LOADDEFS_WATERMARK_VERSION {
+        return None;
+    }
+    watermark.scan_started_at()?;
+    Some(watermark)
+}
+
+fn compare_source_map(
+    current: &BTreeMap<String, SourceFileStamp>,
+    recorded: &BTreeMap<String, SourceFileStamp>,
+    scan_started_at: SystemTime,
+    target_output_mtime: SystemTime,
+) -> LoaddefsScanPlan {
+    if current.len() != recorded.len() {
+        return LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MembershipOrOutputChanged,
+        ));
+    }
+    let mut needs_incremental = false;
+    for (key, current_stamp) in current {
+        let Some(prev_stamp) = recorded.get(key) else {
+            return LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+                FullRegenerateReason::MembershipOrOutputChanged,
+            ));
+        };
+        let Some(current_mtime) = current_stamp.mtime() else {
+            return LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+                FullRegenerateReason::PreservedOrStaleMtimeEdit,
+            ));
+        };
+        if prev_stamp != current_stamp || current_mtime > scan_started_at {
+            // GNU's incremental update (`loaddefs-gen.el:594`) only parses
+            // files strictly newer than `output-file`. Any modified source
+            // whose mtime is not strictly newer than its target output
+            // (e.g. `cp -p` preserved mtime or a mid-scan edit) requires
+            // full regeneration.
+            if current_mtime <= target_output_mtime {
+                return LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+                    FullRegenerateReason::PreservedOrStaleMtimeEdit,
+                ));
+            }
+            needs_incremental = true;
+        }
+    }
+    if needs_incremental {
+        LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate)
+    } else {
+        LoaddefsScanPlan::Skip
+    }
+}
+
+/// Plan whether `loaddefs-generate--emacs-batch` can be skipped, run in GNU's
+/// incremental update mode, or must perform a full regeneration.
+pub(crate) fn plan_loaddefs_scan(
+    paths: &PipelinePaths,
+    loaddefs_dirs: &[PathBuf],
+    loaddefs_gen: &Path,
+    bytecode_plan: &BytecodePlan,
+    generators_will_run: bool,
+) -> Result<LoaddefsScanPlan> {
+    if !bytecode_plan.uses_incremental_loaddefs() {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::PrimaryRequired,
+        )));
+    }
+    let loaddefs_el = paths.lisp_root.join("loaddefs.el");
+    let theme_loaddefs_el = paths.lisp_root.join("theme-loaddefs.el");
+    let Ok(loaddefs_mtime) = fs::metadata(&loaddefs_el).and_then(|m| m.modified()) else {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::PrimaryRequired,
+        )));
+    };
+    let Ok(theme_loaddefs_mtime) = fs::metadata(&theme_loaddefs_el).and_then(|m| m.modified())
+    else {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::PrimaryRequired,
+        )));
+    };
+    if !loaddefs_files_with_missing_sources(paths)?.is_empty() {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MissingRecordedSources,
+        )));
+    }
+
+    let Some(watermark) = read_loaddefs_scan_watermark(&paths.final_bin) else {
+        // Without a watermark we cannot prove that preserved-older-mtime
+        // sources are already reflected in `loaddefs.el`; do a one-time full
+        // regeneration before writing a fresh watermark.
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MissingWatermark,
+        )));
+    };
+    let Some(scan_started_at) = watermark.scan_started_at() else {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MissingWatermark,
+        )));
+    };
+
+    // Check both `loaddefs-gen.el` source AND the resolved `loaddefs_gen`
+    // (`.elc` when present), because `COMPILE_FIRST` has not recompiled a
+    // stale `.elc` yet at planning time.
+    let loaddefs_gen_el = paths.lisp_root.join("emacs-lisp/loaddefs-gen.el");
+    if path_newer_than(loaddefs_gen, scan_started_at)
+        || path_newer_than(&loaddefs_gen_el, scan_started_at)
+    {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::GeneratorChanged,
+        )));
+    }
+
+    if watermark
+        .outputs
+        .iter()
+        .any(|rel| !paths.lisp_root.join(rel).is_file())
+    {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MembershipOrOutputChanged,
+        )));
+    }
+
+    let Some(current_sources) = collect_loaddefs_scan_inputs(&paths.lisp_root, loaddefs_dirs)?
+    else {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MembershipOrOutputChanged,
+        )));
+    };
+    let Some(current_theme_sources) = collect_theme_loaddefs_scan_inputs(&paths.lisp_root)? else {
+        return Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(
+            FullRegenerateReason::MembershipOrOutputChanged,
+        )));
+    };
+
+    let lisp_plan = compare_source_map(
+        &current_sources,
+        &watermark.sources,
+        scan_started_at,
+        loaddefs_mtime,
+    );
+    if matches!(
+        lisp_plan,
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(_))
+    ) {
+        return Ok(lisp_plan);
+    }
+
+    let theme_plan = compare_source_map(
+        &current_theme_sources,
+        &watermark.theme_sources,
+        scan_started_at,
+        theme_loaddefs_mtime,
+    );
+    if matches!(
+        theme_plan,
+        LoaddefsScanPlan::Run(LoaddefsScanMode::FullRegenerate(_))
+    ) {
+        return Ok(theme_plan);
+    }
+
+    if generators_will_run || lisp_plan.needs_scan() || theme_plan.needs_scan() {
+        Ok(LoaddefsScanPlan::Run(LoaddefsScanMode::IncrementalUpdate))
+    } else {
+        Ok(LoaddefsScanPlan::Skip)
+    }
 }
 
 fn is_generated_loaddefs_skip_name(name: &str) -> bool {

@@ -164,10 +164,19 @@ pub(crate) fn make_output_writable(options: &FreshBuildOptions, output: &Path) -
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        permissions.set_mode(permissions.mode() | 0o200);
+        let mode = permissions.mode();
+        if mode & 0o200 != 0 {
+            return Ok(());
+        }
+        permissions.set_mode(mode | 0o200);
     }
     #[cfg(not(unix))]
-    permissions.set_readonly(false);
+    {
+        if !permissions.readonly() {
+            return Ok(());
+        }
+        permissions.set_readonly(false);
+    }
     fs::set_permissions(output, permissions)?;
     Ok(())
 }
@@ -222,10 +231,11 @@ pub(crate) fn elisp_string_literal(path: &Path) -> String {
 ///
 /// So this is not a list of filenames, and it is not per-generator: it captures
 /// **every `.el` under `lisp/`** and restores the mtime of every one whose
-/// bytes are unchanged.  A generator added next year is covered without being
-/// told about, because the guard works on the outcome rather than on the
-/// producer -- the same reason ledger 197's feature scan reads `features` out
-/// of a live runtime instead of grepping for `provide`.
+/// bytes are unchanged AND that has a sibling `.elc` file to protect from
+/// false source-newer-than-bytecode staleness.  A generator added next year is
+/// covered without being told about, because the guard works on the outcome
+/// rather than on the producer -- the same reason ledger 197's feature scan
+/// reads `features` out of a live runtime instead of grepping for `provide`.
 ///
 /// `.elc` is deliberately NOT captured.  A recompiled `.elc` legitimately gets
 /// a new timestamp, and restoring an old one could make it older than the `.el`
@@ -253,34 +263,44 @@ impl UnchangedSourceMtimes {
     }
 
     /// Put the recorded mtime back on every captured file whose bytes are
-    /// still the ones that were recorded.
+    /// still the ones that were recorded AND that has a sibling `.elc` file
+    /// whose freshness would otherwise be invalidated.
     ///
-    /// Returns the number of files restored -- which is the number of
-    /// pointless rewrites this build performed, and worth printing.
-
-    pub(crate) fn restore_unchanged(&self) -> Result<usize> {
+    /// Generated `.el` files with no `.elc` sibling (such as `uni-*.el`,
+    /// `charprop.el`, `cus-load.el`, and `finder-inf.el`) must keep their
+    /// fresh post-generation mtime: rolling them back below a newer input
+    /// (e.g. `admin/unidata/unidata.txt`) has no bytecode benefit and creates
+    /// an infinite regeneration loop on every subsequent incremental build.
+    ///
+    /// Returns the paths whose mtimes were restored -- i.e. the pointless
+    /// rewrites against compiled bytecode this build undid.
+    pub(crate) fn restore_unchanged(&self) -> Result<Vec<PathBuf>> {
         let restored = self
             .entries
             .par_iter()
-            .filter(|(path, (digest, mtime))| {
-                let Ok(metadata) = fs::metadata(path) else {
-                    return false;
-                };
+            .filter_map(|(path, (digest, mtime))| {
+                // Only roll back mtimes when a compiled `.elc` sibling exists
+                // to protect from false source-newer-than-bytecode staleness.
+                if !path.with_extension("elc").is_file() {
+                    return None;
+                }
+                let metadata = fs::metadata(path).ok()?;
                 // Nothing to undo if the timestamp never moved.
                 if metadata.modified().is_ok_and(|current| current == *mtime) {
-                    return false;
+                    return None;
                 }
                 if file_content_digest(path).ok().as_ref() != Some(digest) {
-                    return false;
+                    return None;
                 }
                 #[expect(clippy::disallowed_methods, reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam.")]
                 fs::File::options()
                     .write(true)
                     .open(path)
                     .and_then(|file| file.set_modified(*mtime))
-                    .is_ok()
+                    .ok()?;
+                Some(path.clone())
             })
-            .count();
+            .collect();
         Ok(restored)
     }
 }
