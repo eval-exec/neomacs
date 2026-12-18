@@ -2748,7 +2748,7 @@ fn every_window_animation_slot_reaches_the_registry_as_scalars() {
         .map(|(property, _)| property)
         .collect();
     globals.sort();
-    assert_eq!(globals, vec!["off", "slowdown"]);
+    assert_eq!(globals, vec!["enabled", "slowdown"]);
 
     // Every slot carries all six properties whichever `kind` it is, and that is
     // the registry's requirement rather than a modelling choice: a property key
@@ -2756,10 +2756,9 @@ fn every_window_animation_slot_reaches_the_registry_as_scalars() {
     // the active variant's fields would make switching kind unreachable.
     let sprung = config
         .apply_effects(&[
-            // The window-animation master ships off; clear it so the slot's
-            // curve is observable. This test is about the slot's registry
-            // shape, not the product default.
-            EffectOperation::set("window-animations", [("off", EffectValue::Bool(false))]),
+            // Pin the master on so the slot's curve is observable. This test
+            // is about the slot's registry shape, not the product default.
+            EffectOperation::set("window-animations", [("enabled", EffectValue::Bool(true))]),
             EffectOperation::set(
                 "window-open",
                 [
@@ -2788,7 +2787,7 @@ fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
     let off = VisualConfig::default()
         .apply_effects(&[EffectOperation::set(
             "window-animations",
-            [("off", EffectValue::Bool(true))],
+            [("enabled", EffectValue::Bool(false))],
         )])
         .expect("window-animations accepts its own properties");
     assert_eq!(
@@ -2831,12 +2830,12 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
         "the cursor color cycle stays on"
     );
     assert!(
-        config.window_animations.off,
-        "window animations ship off through the master switch"
+        !config.window_animations.enabled,
+        "window animations ship disabled through the master switch"
     );
     assert!(
-        config.child_frame_animations.off,
-        "child-frame animations ship off through the master switch"
+        !config.child_frame_animations.enabled,
+        "child-frame animations ship disabled through the master switch"
     );
     assert!(!config.cursor_size_transition.enabled);
     assert!(!config.buffer_transition.enabled);
@@ -2851,7 +2850,7 @@ fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
     // The flags above are only the control plane; assert the motion the
     // renderer actually receives. The four window and four child-frame slots
     // must all resolve to Instant even though their per-slot defaults are
-    // preserved for the day the master is cleared.
+    // preserved for the day the master is set.
     for (label, motion) in [
         (
             "window-open",
@@ -2906,8 +2905,8 @@ fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request()
     requested.cursor_motion.enabled = true;
     requested.buffer_transition.enabled = true;
     requested.scroll_transition.enabled = true;
-    requested.window_animations.off = false;
-    requested.child_frame_animations.off = false;
+    requested.window_animations.enabled = true;
+    requested.child_frame_animations.enabled = true;
     requested.effects.cursor_glow.enabled = true;
     requested.effects.bg_pattern.style = 2;
     requested.effects.mode_line_separator.style = 1;
@@ -2933,8 +2932,8 @@ fn visual_effects_off_projects_a_plain_snapshot_without_forgetting_the_request()
     assert!(!plain.cursor_size_transition.enabled);
     assert!(!plain.buffer_transition.enabled);
     assert!(!plain.scroll_transition.enabled);
-    assert!(plain.window_animations.off);
-    assert!(plain.child_frame_animations.off);
+    assert!(!plain.window_animations.enabled);
+    assert!(!plain.child_frame_animations.enabled);
     assert!(!plain.effects.cursor_color_cycle.enabled);
     assert!(!plain.effects.cursor_glow.enabled);
     assert_eq!(plain.effects.bg_pattern.style, 0);

@@ -3,10 +3,10 @@ use crate::motion_spec::MotionSpec;
 
 fn globals() -> WindowAnimationsConfig {
     // The curve tests are about a slot's own behaviour; the product master
-    // ships off, so opt it back in here rather than letting the default hide
-    // every tween and spring under `MotionSpec::Instant`.
+    // ships disabled, so opt it back in here rather than letting the default
+    // hide every tween and spring under `MotionSpec::Instant`.
     WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: 1.0,
     }
 }
@@ -14,7 +14,7 @@ fn globals() -> WindowAnimationsConfig {
 #[test]
 fn the_window_animation_master_ships_off() {
     let defaults = WindowAnimationsConfig::default();
-    assert!(defaults.off, "window animations are opt-in");
+    assert!(!defaults.enabled, "window animations are opt-in");
     for (label, motion) in [
         ("window-open", default_window_open().motion(defaults)),
         ("window-close", default_window_close().motion(defaults)),
@@ -50,7 +50,7 @@ fn slowdown_divides_omega_and_multiplies_a_duration() {
     // solution only ever multiplied by t, so dividing it is the same motion
     // played slower -- which is the whole reason a spring can be watched at all.
     let slow = WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: 10.0,
     };
 
@@ -70,7 +70,7 @@ fn a_disabled_slot_and_the_master_switch_both_resolve_to_instant() {
     // Instant is what makes disabling free: a caller holding it builds no
     // motion and takes no offscreen composition.
     let off = WindowAnimationsConfig {
-        off: true,
+        enabled: false,
         slowdown: 1.0,
     };
     assert_eq!(default_window_resize().motion(off), MotionSpec::Instant);
@@ -120,7 +120,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     assert!((spec.damping.get() - 1.0).abs() < 1e-6);
 
     let wild_globals = WindowAnimationsConfig {
-        off: false,
+        enabled: true,
         slowdown: f32::INFINITY,
     };
     assert!(matches!(

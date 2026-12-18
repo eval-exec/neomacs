@@ -113,11 +113,12 @@ is no group named `neomacs-effects`.  The groups under it are
 `neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
 `neomacs-transitions`, and `neomacs-effects-gallery`.
 
-`neomacs-window-animations-off` also drops the offscreen texture ring (two
-full-frame textures and one extra blit per frame).  Clearing one slot's
-enabled flag does not, because the other slots still need the previous
-picture.  `neomacs-child-frame-animations-off` is the same kind of switch for
-popups.
+Setting `neomacs-window-animations-enabled` to nil also drops the offscreen
+texture ring (two full-frame textures and one extra blit per frame).
+Clearing one slot's enabled flag does not, because the other slots still
+need the previous picture.  `neomacs-child-frame-animations-enabled` is the
+same kind of switch for popups.  `neomacs-window-animations-mode` and
+`neomacs-child-frame-animations-mode` toggle those options.
 
 `neomacs-window-animations-slowdown` and
 `neomacs-child-frame-animations-slowdown` multiply every animation in that
@@ -136,13 +137,14 @@ does not signal.
 ;; On by default. Off disallows them without forgetting the options below.
 (neomacs-visual-effects-mode -1)
 
-;; Window animations are off by default.  Clearing the master switch enables
-;; the four slots at their own defaults (open, resize and movement on; close
-;; off).
-(setopt neomacs-window-animations-off nil)
+;; Window animations are off by default.  Setting the option to t, or turning
+;; on `neomacs-window-animations-mode', runs the four slots at their own
+;; defaults (open, resize and movement on; close off).
+(setopt neomacs-window-animations-enabled t)
 
 ;; Child-frame (popup) animations are off by default too.
-(setopt neomacs-child-frame-animations-off nil)
+;; `neomacs-child-frame-animations-mode' is the same switch.
+(setopt neomacs-child-frame-animations-enabled t)
 
 ;; Cursor motion is on by default; tune it here.
 (setopt neomacs-cursor-motion-speed 15.0

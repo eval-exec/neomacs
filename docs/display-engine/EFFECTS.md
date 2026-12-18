@@ -26,8 +26,8 @@ the animations that are off by default; cursor motion and the cursor color
 cycle are already on and are tuned in place:
 
 ```elisp
-(setopt neomacs-window-animations-off nil
-        neomacs-child-frame-animations-off nil
+(setopt neomacs-window-animations-enabled t
+        neomacs-child-frame-animations-enabled t
         neomacs-cursor-size-transition-enabled t
         neomacs-buffer-transition-enabled t
         neomacs-scroll-transition-enabled t)
@@ -72,8 +72,11 @@ ordinary configuration gets GNU's instant layout changes.  Cursor blink
 follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
 `neomacs-cursor-blink-enabled` directly overrides that mirror until
 `blink-cursor-mode` or `blink-cursor-interval` next changes.
-`(blink-cursor-mode -1)` turns blinking off.  `neomacs-window-animations-off`
-also frees the offscreen texture ring; clearing one window slot does not.
+`(blink-cursor-mode -1)` turns blinking off.  Setting
+`neomacs-window-animations-enabled` to nil also frees the offscreen texture
+ring; clearing one window slot does not.  `neomacs-window-animations-mode`
+toggles that option, and `neomacs-child-frame-animations-mode` does the same
+for popups.
 
 `neomacs-visual-effects-mode` is a global minor mode and defaults to on.
 Turn it off and no Neomacs-only animation or decorative effect is allowed,

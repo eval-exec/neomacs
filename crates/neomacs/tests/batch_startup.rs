@@ -202,8 +202,9 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     );
 }
 
-/// Lisp master defaults after PR #977, plus the two dormant values the
-/// renderer stores. Window and child-frame animations ship off (`t`).
+/// Lisp master defaults. Window and child-frame animations ship disabled
+/// (`neomacs-window-animations-enabled` and
+/// `neomacs-child-frame-animations-enabled` are nil).
 /// `neomacs-buffer-transition-effect` is `crossfade` and
 /// `neomacs-cursor-size-transition-duration` is 0.1. Both stay disabled
 /// until the user enables them.
@@ -221,8 +222,8 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
           (setopt neomacs-visual-effects-mode nil)
           (setopt neomacs-visual-effects-mode t)
           (princ (format "%S"
-                         (list neomacs-window-animations-off
-                               neomacs-child-frame-animations-off
+                         (list neomacs-window-animations-enabled
+                               neomacs-child-frame-animations-enabled
                                neomacs-buffer-transition-effect
                                neomacs-cursor-size-transition-duration
                                neomacs-visual-effects-mode
@@ -237,6 +238,6 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout,
-        "(t t crossfade 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
+        "(nil nil crossfade 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
     );
 }
