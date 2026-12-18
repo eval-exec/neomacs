@@ -173,7 +173,7 @@ impl LayoutDriver {
         }
     }
 
-    /// Pin the picture this motion fades *from*, if it has not been pinned.
+    /// Pin the old picture the nine-patch samples, if it has not been pinned.
     ///
     /// Called by the render pass on every frame of a motion, with the ring's
     /// previous composition. Only the first call stores anything: on the first
@@ -291,10 +291,10 @@ impl LayoutDriver {
                 tracing::debug!(
                     progress = sample.motion.geometry.progress,
                     panes = sample.panes.len(),
-                    // The travelling frontier, not a pane's painted width:
-                    // since a placement carries what it *paints*, a shrinking
-                    // pane's own quad is its destination size from the first
-                    // frame and says nothing about how far along the motion is.
+                    // The travelling frontier is `bounds`, where the box is now.
+                    // A shrinking pane's destination underlayer paints only the
+                    // settled size, so that quad would report the seam as
+                    // already arrived.
                     frontier = sample
                         .panes
                         .iter()

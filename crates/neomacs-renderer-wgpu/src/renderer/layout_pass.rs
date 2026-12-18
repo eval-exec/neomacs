@@ -90,16 +90,16 @@ impl WgpuRenderer {
         let mut vertices = Vec::with_capacity((panes.len() + 1) * 6);
         let mut departing = Vec::new();
         // The settled picture, underneath everything: the frame the motion is
-        // travelling toward. It is a backdrop, not the animation — every pane
-        // draws over it at where the motion currently puts it, and the parts of
-        // the frame no pane owns (echo area, tab bar, tool bar, padding) are
-        // visible because of it.
+        // travelling toward. It is a backdrop. The parts of the frame no pane
+        // owns (echo area, tab bar, tool bar, padding) stay visible because of
+        // it, and a growing pane's gap shows it where the old picture has no
+        // pixels.
         //
-        // What makes the motion visible is the `Previous`-sourced group drawn
-        // on top of this and fading out. That group is the only place the
-        // picture from *before* the change exists, which is why the composition
-        // ring has to already be warm when the change lands: see
-        // `RenderFeaturePlan::compose_offscreen`.
+        // The `Previous`-sourced group draws on top at the weight the blit
+        // carries. A layout change sets that weight to 1, so the old picture
+        // covers the settled mode line until the moving edge arrives. That
+        // group is why the composition ring has to already be warm when the
+        // change lands: see `RenderFeaturePlan::compose_offscreen`.
         vertices.extend_from_slice(&[
             corner(0.0, 0.0, 0.0, 0.0, 1.0),
             corner(frame_width, 0.0, 1.0, 0.0, 1.0),
@@ -139,18 +139,16 @@ impl WgpuRenderer {
             ];
             match pane.source {
                 PaneSource::Destination => vertices.extend_from_slice(&quad),
-                // Dropped silently when there is no previous composition — the
-                // first frame a window is ever drawn on has no history to fade
-                // from, and inventing one would fade in from an empty texture.
+                // Dropped when there is no previous composition. The first frame a
+                // window is ever drawn on has no history, and an unwritten
+                // texture would show whatever that memory held.
                 PaneSource::Previous if previous.is_some() => departing.extend_from_slice(&quad),
                 PaneSource::Previous => {}
             }
         }
-        // The previous-sourced group draws last, over the destination: it
-        // holds the outgoing picture at `1.0 - content_mix`, so it starts
-        // opaque — the frame as it was — and fades to reveal the new layout
-        // underneath. Drawn first it would be hidden from the very first frame
-        // and the motion would be invisible again.
+        // The previous-sourced group draws last, over the destination. Drawn
+        // first, the old picture would be covered from the first frame and the
+        // settled mode line would look parked in the middle.
         let destination_vertices = vertices.len() as u32;
         vertices.extend_from_slice(&departing);
         let upload = self
@@ -196,8 +194,9 @@ impl WgpuRenderer {
             pass.set_bind_group(1, source, &[]);
             pass.set_vertex_buffer(0, upload.buffer_slice());
             pass.draw(0..6, 0..1);
-            // Entering destination patches also interpolate with the backdrop,
-            // rather than replacing it with a faded (less opaque) picture.
+            // A destination patch mixes with the backdrop by its blit weight.
+            // Weight 1 replaces the backdrop in that rect. A layout change
+            // passes 1.
             pass.set_pipeline(&self.pipelines.picture_interpolate);
             for start in (6..destination_vertices).step_by(6) {
                 let weight = vertices[start as usize].color[3] as f64;
@@ -214,9 +213,9 @@ impl WgpuRenderer {
             {
                 pass.set_pipeline(&self.pipelines.picture_interpolate);
                 pass.set_bind_group(1, previous, &[]);
-                // Each patch can have a different old-picture weight (held
-                // strips are 1, reflow patches fade). Interpolate RGBA without
-                // treating two alternative backgrounds as source-over layers.
+                // The old picture uses the same mix. The weight is the blit
+                // opacity, not the texture's pixel alpha, so two backgrounds
+                // do not compound the way source-over would.
                 for start in (destination_vertices..vertices.len() as u32).step_by(6) {
                     let weight = vertices[start as usize].color[3] as f64;
                     pass.set_blend_constant(wgpu::Color {

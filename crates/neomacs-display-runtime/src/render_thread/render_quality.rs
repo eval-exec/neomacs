@@ -218,13 +218,14 @@ impl RenderQualityPolicy {
         if self.mode != QualityMode::Full {
             return WindowAnimationSpecs::INSTANT;
         }
-        let config = &self.effective_visual_config;
-        let globals = config.window_animations;
+        let motion = self.effective_visual_config.window_animations.motion();
+        // One spring for every box. Open and close stay instant: a layout
+        // change does not fade a picture.
         WindowAnimationSpecs {
-            resize: config.window_resize.motion(globals),
-            movement: config.window_movement.motion(globals),
-            open: config.window_open.motion(globals),
-            close: config.window_close.motion(globals),
+            resize: motion,
+            movement: motion,
+            open: MotionSpec::Instant,
+            close: MotionSpec::Instant,
         }
     }
 
@@ -314,11 +315,11 @@ impl WindowAnimationSpecs {
     /// about the roles that actually read the previous picture, not merely
     /// whether some animation is on.
     ///
-    /// Geometry does: a shrinking pane's vacated strip and its reflow crossfade
-    /// are both drawn from the old picture. Closing does: a departing pane is
-    /// absent from the destination entirely, so the old picture is the only
-    /// place its pixels exist. Opening does not -- an entering pane fades in
-    /// from the destination, which is already in hand.
+    /// Geometry does: a shrinking pane's nine-patch and a departing pane are
+    /// both drawn from the old picture. A departing pane is absent from the
+    /// destination entirely, so the old picture is the only place its pixels
+    /// exist. Opening does not: an entering pane is sampled from the
+    /// destination, which is already in hand.
     pub(super) const fn needs_previous_picture(self) -> bool {
         !self.resize.is_instant() || !self.movement.is_instant() || !self.close.is_instant()
     }
@@ -342,8 +343,8 @@ impl WindowAnimationSpecs {
 ///
 /// Resize wins a mixed morph. In an edge-to-edge tiling a pure move is the rare
 /// case -- moving one pane's edge resizes its neighbour -- so the mixed morph is
-/// the common one, and resize is the change the reflow crossfade and the
-/// vacated strip are built for.
+/// the common one, and resize is the clock the nine-patch and the vacated
+/// strip follow.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GeometryRole {
     Resize,

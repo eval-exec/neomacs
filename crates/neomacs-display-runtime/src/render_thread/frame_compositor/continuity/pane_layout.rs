@@ -58,11 +58,13 @@ pub(in crate::render_thread) enum PaneChange {
     },
     /// A window the destination has and the source did not.
     ///
-    /// There is nothing to move it from, so it is placed at its destination.
-    /// Fading it in is step 8's business, once snapshots exist to fade.
+    /// It grows in the gap the neighbour is giving up. `insets` are that
+    /// window's own chrome in the destination picture, so its mode line stays
+    /// on the stable edge while the seam clips the body.
     Entered {
         window: LiveDisplayWindowId,
         to: Rect,
+        insets: ChromeInsets,
     },
     /// A window the source had and the destination does not.
     ///
@@ -99,16 +101,15 @@ pub(in crate::render_thread) struct PaneLayoutMorph {
     /// a moving seam is far more visible than the motion itself. niri gives
     /// every window its own curve because its windows have gaps between them.
     ///
-    /// `None` when no pane persists, or when the geometry slot is disabled --
+    /// `None` when no pane persists, or when the layout spring is off --
     /// then every pane is placed at rest, which for an entering or leaving pane
     /// is exactly where it belongs.
     geometry: Option<Motion>,
-    /// Opacity of entering panes. Independent, and safe to be: an `Entered`
-    /// pane is placed at its destination unconditionally, so its curve cannot
-    /// move a seam.
+    /// Unused. A new window grows in the gap; it does not fade, and a second
+    /// clock beside the geometry spring would tear the seam.
     open: Option<Motion>,
-    /// Opacity of leaving panes. Independent for the same reason -- an `Exited`
-    /// pane holds the rect it had, and what *uncovers* it is the geometry.
+    /// Unused. A deleted window stays opaque and is uncovered. Fading it
+    /// would draw the old window and its replacement in the same pixels.
     close: Option<Motion>,
     first: PaneChange,
     additional: Vec<PaneChange>,
@@ -142,98 +143,22 @@ struct PendingRetarget {
 pub(in crate::render_thread) struct RoleSamples {
     pub(in crate::render_thread) geometry: MotionSample,
     open: MotionSample,
-    /// `None` when the close slot is disabled, which is not the same as a
-    /// close motion that has arrived.
-    ///
-    /// Every other role collapses a disabled slot to [`rest`], because
-    /// "arrived" is what a disabled slot should look like: a pane that is not
-    /// travelling is at its destination, one that is not fading in is opaque.
-    /// A departing pane inverts that. Its opacity runs `1 - mix`, so "arrived"
-    /// would mean *gone* -- a window that vanishes the instant it is deleted,
-    /// which is precisely the jump the morph exists to remove. Disabled has to
-    /// mean "never fades", and only an absent sample can say that.
+    /// Always absent. Layout pictures stay opaque; a close sample is not a
+    /// fade curve.
     close: Option<MotionSample>,
 }
 
 /// A role with no motion samples as *arrived*, never as absent.
 ///
-/// A disabled slot must place its panes at their destination. Sampling it as
-/// progress zero would instead pin them at the start forever, so "open on,
-/// resize off" would leave every pane at its old rect for the length of the
-/// open fade.
+/// The layout clock is the only one that runs. Open and close sample as
+/// arrived so they cannot hold a morph open after the boxes have landed.
 impl RoleSamples {
-    /// How opaque the outgoing picture of a *resizing* pane should be.
+    /// Whether the boxes have arrived.
     ///
-    /// Held near one while the pane is far from its destination, falling only
-    /// as it arrives -- not `1 - progress`, which is what made a `C-x 3` show
-    /// the left window's scroll bar at its final position from the first frame.
-    ///
-    /// Holding it is defensible for the pane's *body*: a window whose lines are
-    /// truncated renders, at width w, very nearly the leftmost w pixels of its
-    /// old picture, so the old picture clipped to the travelling rect is close
-    /// to right rather than a placeholder.
-    ///
-    /// It is NOT right for the pane's *chrome*, and an earlier version of this
-    /// comment claimed otherwise. A window's rect ends in a right fringe, a
-    /// right divider, a scroll bar and a mode line, and all four are at or
-    /// determined by the right edge -- the mode line's right-aligned segments
-    /// most of all. Clipping the old picture puts old body pixels exactly where
-    /// the new chrome belongs, so the destination's divider and mode line are
-    /// hidden on the first frame and arrive through this crossfade. That is why
-    /// it cannot simply be held at 1.0 and snapped: every window re-chromes,
-    /// even one that never rewraps a line.
-    ///
-    /// niri and Hyprland avoid the question by scaling the window's pixels onto
-    /// the animating rect. That is fine for a photo or a toolbar and bad for
-    /// text: the source is already-rasterized, hinted glyphs, and a split
-    /// scales one axis only.
-    ///
-    /// # Why this is not skipped for windows that do not rewrap
-    ///
-    /// The obvious optimisation is to hold this at 1.0 and snap when the pane's
-    /// lines are truncated, since narrowing then changes no line break. It buys
-    /// nothing, and the reason is worth writing down because the idea is
-    /// recurrent.
-    ///
-    /// A crossfade between two pictures that *agree* is exact, not blurry --
-    /// blending an image with itself returns the image. Measured on a 40-line
-    /// buffer of long lines, comparing the full-width window's leftmost 600px
-    /// against the same region after `split-window-right`: with
-    /// `truncate-lines` t the body differs by 454 of 282000 pixels (0.16%,
-    /// essentially the cursor), and with wrapping enabled by 26265 (9.3%). So
-    /// in the truncating case this crossfade is already invisible over the
-    /// body, and in the wrapping case it is doing exactly the work it exists
-    /// for.
-    ///
-    /// What stays soft when truncating is the chrome, and that is the one thing
-    /// a skip could not fix: the fringe, divider, scroll bar and mode line
-    /// differ at the two widths in every window, rewrapping or not.
-    fn outgoing_opacity(self) -> f32 {
-        let arrived = self.geometry.content_mix.get();
-        1.0 - arrived * arrived * arrived
-    }
-
-    /// Whether every role has arrived.
-    ///
-    /// All of them, not the geometry alone: an entering pane's fade outlasts a
-    /// spring that has already settled, and dropping the morph at the first
-    /// role to finish would cut that fade off mid-way. A role with no motion
-    /// samples as arrived, so it never holds the morph open.
+    /// Open and close are not started, so this is the geometry clock. A fade
+    /// must not keep the morph alive after the seam has stopped.
     pub(in crate::render_thread) fn finished(self) -> bool {
         self.geometry.finished && self.open.finished && self.close.is_none_or(|c| c.finished)
-    }
-
-    /// How opaque a pane that is leaving should be drawn.
-    ///
-    /// Opaque when the close slot is disabled: the pane holds the ground it
-    /// has not yet given up and is *uncovered* by whatever grows across it,
-    /// rather than blended with it. That is the shipped default, because
-    /// fading a departing pane over a backdrop already showing the settled
-    /// layout is a double exposure -- the deleted window and the pane replacing
-    /// it both half-visible for the length of the motion.
-    fn departing_opacity(self) -> f32 {
-        self.close
-            .map_or(1.0, |close| 1.0 - close.content_mix.get())
     }
 }
 
@@ -329,8 +254,8 @@ impl PixelGrid {
 /// Which geometry slot a morph's changes ask for, or `None` if no pane travels.
 ///
 /// Resize wins a mixed morph: in an edge-to-edge tiling, moving one pane's edge
-/// resizes its neighbour, so the mixed morph is the common one, and resize is
-/// the change the reflow crossfade and the vacated strip are built for.
+/// resizes its neighbour, so the mixed morph is the common one. The vacated
+/// strip and the nine-patch both follow this one clock.
 fn geometry_role(changes: impl Iterator<Item = PaneChange>) -> Option<GeometryRole> {
     let mut role = None;
     for change in changes {
@@ -401,23 +326,24 @@ impl PaneLayoutMorph {
         let after = panes_by_window(next);
 
         let mut changes = Vec::new();
-        for (window, (to, _)) in &after {
+        for (window, (to, insets)) in &after {
             match before.get(window) {
                 // The insets come from the *previous* presentation: they
                 // describe the picture being animated away, which is the only
                 // one this pane's outgoing patches sample.
-                Some(&(from, insets)) if rect_changed(from, *to) => {
+                Some(&(from, previous_insets)) if rect_changed(from, *to) => {
                     changes.push(PaneChange::Persisted {
                         window: *window,
                         from,
                         to: *to,
-                        insets,
+                        insets: previous_insets,
                     });
                 }
                 Some(_) => {}
                 None => changes.push(PaneChange::Entered {
                     window: *window,
                     to: *to,
+                    insets: *insets,
                 }),
             }
         }
@@ -468,17 +394,9 @@ impl PaneLayoutMorph {
     ) -> (Option<Motion>, Option<Motion>, Option<Motion>) {
         let geometry = geometry_role(changes.iter().copied())
             .and_then(|role| Motion::start(specs.geometry(role), origin));
-        let open = changes
-            .iter()
-            .any(|change| matches!(change, PaneChange::Entered { .. }))
-            .then(|| Motion::start(specs.open, origin))
-            .flatten();
-        let close = changes
-            .iter()
-            .any(|change| matches!(change, PaneChange::Exited { .. }))
-            .then(|| Motion::start(specs.close, origin))
-            .flatten();
-        (geometry, open, close)
+        // Open and close do not run. A new window grows in the gap and a
+        // deleted window is uncovered; neither picture fades.
+        (geometry, None, None)
     }
 
     /// Where these panes are currently heading, ordered by window id.
@@ -490,15 +408,15 @@ impl PaneLayoutMorph {
         if let Some(pending) = self.pending.as_ref() {
             return pending.destination.clone();
         }
-        let mut destination: Vec<(LiveDisplayWindowId, Rect)> =
-            self.changes()
-                .filter_map(|change| match change {
-                    PaneChange::Persisted { window, to, .. }
-                    | PaneChange::Entered { window, to } => Some((window, to)),
-                    // A pane that is leaving has no destination to head for.
-                    PaneChange::Exited { .. } => None,
-                })
-                .collect();
+        let mut destination: Vec<(LiveDisplayWindowId, Rect)> = self
+            .changes()
+            .filter_map(|change| match change {
+                PaneChange::Persisted { window, to, .. }
+                | PaneChange::Entered { window, to, .. } => Some((window, to)),
+                // A pane that is leaving has no destination to head for.
+                PaneChange::Exited { .. } => None,
+            })
+            .collect();
         destination.sort_by_key(|(window, _)| window.get());
         destination
     }
@@ -573,8 +491,9 @@ impl PaneLayoutMorph {
         let insets_before: std::collections::HashMap<LiveDisplayWindowId, ChromeInsets> = self
             .changes()
             .filter_map(|change| match change {
-                PaneChange::Persisted { window, insets, .. } => Some((window, insets)),
-                PaneChange::Entered { .. } | PaneChange::Exited { .. } => None,
+                PaneChange::Persisted { window, insets, .. }
+                | PaneChange::Entered { window, insets, .. } => Some((window, insets)),
+                PaneChange::Exited { .. } => None,
             })
             .collect();
 
@@ -594,6 +513,7 @@ impl PaneLayoutMorph {
                 None => changes.push(PaneChange::Entered {
                     window: *window,
                     to: *to,
+                    insets: ChromeInsets::ZERO,
                 }),
             }
         }
@@ -627,27 +547,17 @@ impl PaneLayoutMorph {
         let role = geometry_role(changes.iter().copied());
         let geometry =
             role.and_then(|role| resume(pending.specs.geometry(role), samples.geometry.rate));
-        let open = changes
-            .iter()
-            .any(|change| matches!(change, PaneChange::Entered { .. }))
-            .then(|| resume(pending.specs.open, samples.open.rate))
-            .flatten();
-        let close = changes
-            .iter()
-            .any(|change| matches!(change, PaneChange::Exited { .. }))
-            .then(|| resume(pending.specs.close, samples.close.map_or(0.0, |c| c.rate)))
-            .flatten();
-        // Only when *no* role is live is there nothing left to animate. A `?`
-        // on one role's resume would abort the splice on another's behalf.
-        if geometry.is_none() && open.is_none() && close.is_none() {
+        // The layout clock is the only one. A fade must not hold the morph
+        // open after the boxes have arrived.
+        if geometry.is_none() {
             return None;
         }
         let mut changes = changes.into_iter();
         let first = changes.next()?;
         Some(Self {
             geometry,
-            open,
-            close,
+            open: None,
+            close: None,
             first,
             additional: changes.collect(),
             pending: None,
@@ -831,29 +741,17 @@ impl PanePlacement {
                     opacity: 1.0,
                 }
             }
-            // An entering pane has nowhere to travel from, so it sits at its
-            // destination and fades in. Fading rather than appearing outright
-            // is what distinguishes it from the frame simply being redrawn: a
-            // new window arriving instantly at full opacity is exactly the jump
-            // the morph exists to remove.
-            PaneChange::Entered { window, to } => {
-                // Slid in from the divider, not revealed in place. Its size is
-                // constant, so its content can travel with it -- the case a
-                // resizing pane cannot use, because there the destination
-                // picture is laid out for a size the pane does not yet have.
-                let (dx, dy) = entry_offset(to, vacated);
-                let arriving = Rect {
-                    x: to.x + dx,
-                    y: to.y + dy,
-                    ..to
-                };
+            // An entering pane grows in the gap. `place` draws it; this rect
+            // is where a splice resumes from.
+            PaneChange::Entered { window, to, .. } => {
+                let bounds = entered_bounds(to, vacated);
                 Self {
                     window,
-                    bounds: arriving,
-                    painted: arriving,
+                    bounds,
+                    painted: bounds,
                     content_origin: (to.x, to.y),
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
-                    opacity: motion.open.content_mix.get(),
+                    opacity: 1.0,
                 }
             }
             // A leaving pane holds still at the rect it had reached, reading
@@ -871,7 +769,9 @@ impl PanePlacement {
                 painted: from,
                 content_origin: (from.x, from.y),
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
-                opacity: motion.departing_opacity(),
+                // Opaque. The survivor uncovers it. Fading it would draw the
+                // deleted window and its replacement in the same pixels.
+                opacity: 1.0,
             },
         })
     }
@@ -977,22 +877,16 @@ const REFLOW_WIDTH_EPSILON: f32 = 1.0;
 /// A pane that only *moved* contributes one: its text did not rewrap, so the
 /// destination picture is correct for it at every instant.
 ///
-/// A pane that *shrank* contributes up to three, because two different things
-/// are true of it at once. Its text rewrapped, so the destination picture shows
-/// line breaks the pane is not yet the right shape for — that is the reflow
-/// crossfade, over the area the pane keeps. And it has not yet given up the
-/// area it is vacating — that is the strip, and it is what a split actually
-/// looks like: the old picture holding its ground while the divider sweeps
-/// across it.
+/// A pane whose size changed contributes the old picture, fitted onto the
+/// rect it occupies right now, and a destination underlayer. The old picture
+/// is opaque and drawn last, so the settled mode line stays covered until the
+/// edge that carries the old one arrives. Glyphs are clipped, not scaled and
+/// not crossfaded. A growing axis leaves a gap the destination shows through.
 ///
-/// The strip is opaque, and that is the whole point. Fading it instead —
-/// which is what a single full-width crossfade does — leaves the old text and
-/// the new pane's text both visible across the vacated area for the length of
-/// the motion. That renders as doubled, half-transparent text and reads as a
-/// dissolve rather than a split, because with every pane already at its
-/// destination nothing in the frame is moving. Holding it opaque means the
-/// frame is partitioned at every instant: new pane, old picture, new pane —
-/// and the boundary between them is the divider, travelling.
+/// An entering pane contributes only the destination, sized to the gap. At
+/// the first instant that gap has no area, so nothing is drawn for it. An
+/// exiting pane stays opaque and is clipped to the ground the survivor has
+/// not yet claimed.
 fn place(
     change: PaneChange,
     motion: RoleSamples,
@@ -1001,109 +895,36 @@ fn place(
     out: &mut Vec<PanePlacement>,
 ) {
     let bounds = placed_bounds(change, motion);
+    if let PaneChange::Entered { window, to, insets } = change {
+        // The new window is the gap: its stable edges stay where they will
+        // settle, and the seam clips the rest. Opaque. No full-size slide.
+        push_fitted(
+            out,
+            window,
+            to,
+            entered_bounds(to, vacated),
+            insets,
+            neomacs_renderer_wgpu::PaneSource::Destination,
+        );
+        return;
+    }
     if let PaneChange::Persisted {
         window, from, to, ..
     } = change
+        && ((from.width - to.width).abs() > REFLOW_WIDTH_EPSILON
+            || (from.height - to.height).abs() > REFLOW_WIDTH_EPSILON)
     {
-        // The pane's old picture over the area it keeps, fading out as the
-        // destination underneath fades in. Anchored where the old picture
-        // actually *is* -- never carried along with the travelling pane, which
-        // is what made `delete-window` draw doubled, half-transparent text
-        // across the whole frame: the ghost sampled the old picture at the
-        // pane's old origin but drew it at the pane's current one, so the two
-        // pictures showed the same buffer at two wrap widths from two
-        // different offsets.
-        //
-        // A growing pane keeps everything it had, so its ghost is its whole old
-        // rect standing still while the destination is revealed over it. It
-        // must not be dropped: a delete-window is *only* visible because of it.
-        // The survivor's own area is where the divider, the second mode line
-        // and the reflowed text all change, and a pure geometric reveal leaves
-        // that area showing the destination from the first frame -- while the
-        // ground the survivor has not yet taken shows old and new pixels that
-        // are identical. The whole change would snap on frame one.
-        if grows(from, to) {
-            out.push(PanePlacement {
-                window,
-                bounds: from,
-                painted: from,
-                content_origin: (from.x, from.y),
-                source: neomacs_renderer_wgpu::PaneSource::Previous,
-                opacity: motion.outgoing_opacity(),
-            });
-        } else if from.width - to.width > REFLOW_WIDTH_EPSILON
-            || from.height - to.height > REFLOW_WIDTH_EPSILON
-        {
-            // Either axis. Rewrapping is not the only thing that changes when a
-            // pane shrinks: a mode line moves with the bottom edge, a header
-            // line with the top, fringes and margins with their sides. The
-            // outgoing picture covers that chrome until the pane arrives, and
-            // is needed on whichever axis gives ground.
-            //
-            // Cut into bands rather than blitted whole, so the chrome inside it
-            // rides the interpolated edge instead of being clipped away while
-            // its replacement dissolves in somewhere else. `ChromeInsets` say
-            // how thick the bands are; at zero this collapses to a single patch
-            // covering `bounds` and reproduces a plain whole-picture blit
-            // exactly.
-            let insets = insets_of(change);
-            // Cut an axis only where the pane is actually giving ground on it.
-            // An unchanged axis has chrome that does not move, so cutting it
-            // would emit three spans describing one unbroken picture.
-            //
-            // Neither axis can be *growing* here: `grows` is checked first and
-            // takes the branch above. That matters, because a growing axis has
-            // no source pixels past its old end and the clamp inside `cut_axis`
-            // would leave a gap for the backdrop to show through.
-            let (lead_x, trail_x) = if from.width - to.width > REFLOW_WIDTH_EPSILON {
-                (insets.left, insets.right)
-            } else {
-                (0.0, 0.0)
-            };
-            let (lead_y, trail_y) = if from.height - to.height > REFLOW_WIDTH_EPSILON {
-                (insets.top, insets.bottom)
-            } else {
-                (0.0, 0.0)
-            };
-            // The area the pane keeps. Inside it a patch is crossfading into
-            // its replacement; beyond it the pane simply has not let go yet, so
-            // the old picture is opaque.
-            let kept_right = bounds.x + bounds.width.min(to.width);
-            let kept_bottom = bounds.y + bounds.height.min(to.height);
-            let columns = split_spans_at(
-                cut_axis(from.x, from.width, bounds.x, bounds.width, lead_x, trail_x),
-                kept_right,
-            );
-            let rows = split_spans_at(
-                cut_axis(
-                    from.y,
-                    from.height,
-                    bounds.y,
-                    bounds.height,
-                    lead_y,
-                    trail_y,
-                ),
-                kept_bottom,
-            );
-            for row in &rows {
-                for column in &columns {
-                    let inside_kept =
-                        column.dest < kept_right - 0.01 && row.dest < kept_bottom - 0.01;
-                    out.push(PanePlacement {
-                        window,
-                        bounds: Rect::new(column.dest, row.dest, column.extent, row.extent),
-                        painted: Rect::new(column.dest, row.dest, column.extent, row.extent),
-                        content_origin: (column.source, row.source),
-                        source: neomacs_renderer_wgpu::PaneSource::Previous,
-                        opacity: if inside_kept {
-                            motion.outgoing_opacity()
-                        } else {
-                            1.0
-                        },
-                    });
-                }
-            }
-        }
+        // The old picture, opaque, chrome pinned to the current edges. It is
+        // drawn after the destination, so the settled mode line stays covered
+        // until the edge that carries the old one arrives.
+        push_fitted(
+            out,
+            window,
+            from,
+            bounds,
+            insets_of(change),
+            neomacs_renderer_wgpu::PaneSource::Previous,
+        );
     }
     let Some(mut placement) = PanePlacement::at(change, motion, vacated) else {
         return;
@@ -1131,34 +952,84 @@ fn old_picture_origin(from: Rect, bounds: Rect, visible: Rect) -> (f32, f32) {
     )
 }
 
-/// How far an entering pane still is from where it will settle.
+/// The rect an entering window occupies right now.
 ///
-/// A window created by a split is carved out of its neighbour, so it arrives
-/// *through* the ground that neighbour is giving up: its leading edge rides the
-/// vacated strip's edge, which is the divider. That ties its position to the
-/// geometry motion rather than to its own curve -- deliberately, because two
-/// clocks either side of a moving seam is exactly what tears one. `window-open`
-/// shapes its opacity; the divider decides where it is.
+/// Its stable edges are the edges of `to` that the neighbour is not sweeping.
+/// The moving edge is the seam, the far side of the strip that neighbour has
+/// not given up. At the first instant the strip reaches the stable edge and
+/// this rect has no area, so the frame is still one window.
 ///
-/// Placing it at its destination instead is what made a split read as "the new
-/// buffer was already there": the pane was uncovered in place, so nothing about
-/// it ever moved and it never looked attached to the window it belongs to.
-///
-/// `(0, 0)` when no vacated strip touches it -- a window that appears without
-/// anything shrinking to make room has nowhere to travel from, and fades in
-/// where it belongs.
-fn entry_offset(to: Rect, vacated: &[VacatedStrip]) -> (f32, f32) {
-    vacated
-        .iter()
-        .find(|strip| {
-            intersection(strip.bounds, to).is_some_and(|shared| {
-                shared.width > REFLOW_WIDTH_EPSILON && shared.height > REFLOW_WIDTH_EPSILON
-            })
+/// With no strip touching `to`, the window has nowhere to grow from and is
+/// already at its destination.
+fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
+    let Some(strip) = vacated.iter().find(|strip| {
+        intersection(strip.bounds, to).is_some_and(|shared| {
+            shared.width > REFLOW_WIDTH_EPSILON && shared.height > REFLOW_WIDTH_EPSILON
         })
-        .map_or((0.0, 0.0), |strip| match strip.axis {
-            StripAxis::Horizontal => (strip.bounds.x + strip.bounds.width - to.x, 0.0),
-            StripAxis::Vertical => (0.0, strip.bounds.y + strip.bounds.height - to.y),
-        })
+    }) else {
+        return to;
+    };
+    match strip.axis {
+        StripAxis::Horizontal => {
+            let seam = strip.bounds.x + strip.bounds.width;
+            let right = to.x + to.width;
+            Rect::new(seam, to.y, (right - seam).max(0.0), to.height)
+        }
+        StripAxis::Vertical => {
+            let seam = strip.bounds.y + strip.bounds.height;
+            let bottom = to.y + to.height;
+            Rect::new(to.x, seam, to.width, (bottom - seam).max(0.0))
+        }
+    }
+}
+
+/// Draw `src` onto `dst` as a nine-patch: chrome pinned to the current edges,
+/// the body clipped rather than scaled, every patch opaque.
+///
+/// An axis whose edges did not move is one span. Cutting it would describe one
+/// picture three times. A growing axis leaves a gap between the body and the
+/// trailing chrome, because the old picture has no pixels there; the
+/// destination placement underneath shows through that gap.
+fn push_fitted(
+    out: &mut Vec<PanePlacement>,
+    window: LiveDisplayWindowId,
+    src: Rect,
+    dst: Rect,
+    insets: ChromeInsets,
+    source: neomacs_renderer_wgpu::PaneSource,
+) {
+    if dst.width <= 0.0 || dst.height <= 0.0 || src.width <= 0.0 || src.height <= 0.0 {
+        return;
+    }
+    let moved_x = (src.width - dst.width).abs() > REFLOW_WIDTH_EPSILON
+        || (src.x - dst.x).abs() > REFLOW_WIDTH_EPSILON;
+    let moved_y = (src.height - dst.height).abs() > REFLOW_WIDTH_EPSILON
+        || (src.y - dst.y).abs() > REFLOW_WIDTH_EPSILON;
+    let (lead_x, trail_x) = if moved_x {
+        (insets.left, insets.right)
+    } else {
+        (0.0, 0.0)
+    };
+    let (lead_y, trail_y) = if moved_y {
+        (insets.top, insets.bottom)
+    } else {
+        (0.0, 0.0)
+    };
+    let columns = cut_axis(src.x, src.width, dst.x, dst.width, lead_x, trail_x);
+    let rows = cut_axis(src.y, src.height, dst.y, dst.height, lead_y, trail_y);
+    for row in &rows {
+        for column in &columns {
+            let rect = Rect::new(column.dest, row.dest, column.extent, row.extent);
+            out.push(PanePlacement {
+                window,
+                bounds: rect,
+                painted: rect,
+                content_origin: (column.source, row.source),
+                source,
+                opacity: 1.0,
+            });
+        }
+    }
 }
 
 /// The four edge insets that make one window a nine-patch.
@@ -1225,10 +1096,8 @@ impl ChromeInsets {
 /// How thick this pane's chrome was in the picture being animated away.
 const fn insets_of(change: PaneChange) -> ChromeInsets {
     match change {
-        PaneChange::Persisted { insets, .. } => insets,
-        // An entering pane has no old picture, and a leaving pane's old picture
-        // is drawn at its old rect where its chrome is already correct.
-        PaneChange::Entered { .. } | PaneChange::Exited { .. } => ChromeInsets::ZERO,
+        PaneChange::Persisted { insets, .. } | PaneChange::Entered { insets, .. } => insets,
+        PaneChange::Exited { .. } => ChromeInsets::ZERO,
     }
 }
 
@@ -1296,42 +1165,11 @@ fn cut_axis(
     .collect()
 }
 
-/// Split every span that straddles `boundary`, so each one is wholly on one
-/// side of it.
+/// One rectangle of ground a shrinking pane has not given up.
 ///
-/// The boundary is the edge of the area the pane keeps. Patches inside it are
-/// crossfading into their replacement; patches beyond it are ground the pane
-/// has not yet given up and are opaque. Splitting here means a patch never has
-/// to carry two opacities.
-fn split_spans_at(spans: Vec<Span>, boundary: f32) -> Vec<Span> {
-    spans
-        .into_iter()
-        .flat_map(|span| {
-            let offset = boundary - span.dest;
-            if offset > 0.0 && offset < span.extent {
-                vec![
-                    Span {
-                        extent: offset,
-                        ..span
-                    },
-                    Span {
-                        dest: boundary,
-                        source: span.source + offset,
-                        extent: span.extent - offset,
-                    },
-                ]
-            } else {
-                vec![span]
-            }
-        })
-        .collect()
-}
-
-/// One rectangle of the old picture that a shrinking pane has not vacated.
-///
-/// Only its extent and axis matter: `entry_offset` reads them to slide an
-/// entering pane in through the gap. The old pixels inside the strip are
-/// placed by `place`, which cuts the shrinking pane's picture into bands.
+/// `entered_bounds` reads the far edge: that is the seam the new window grows
+/// from. The old pixels inside the shrinking pane are placed by `place`, which
+/// fits the old picture onto the pane's current rect.
 struct VacatedStrip {
     bounds: Rect,
     axis: StripAxis,

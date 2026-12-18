@@ -312,6 +312,16 @@ is lost."
              (fboundp 'neomacs-effects--set))
     (neomacs-effects--set 'window-animations :enabled
                           (default-value 'neomacs-window-animations-enabled)))
+  ;; Same reason as `enabled': a `:set' that ran before the renderer existed
+  ;; was dropped, and the mode's `:init-value' does not run the body.
+  (when (and (boundp 'neomacs-window-animations-damping-ratio)
+             (fboundp 'neomacs-effects--set))
+    (neomacs-effects--set 'window-animations :damping-ratio
+                          (default-value 'neomacs-window-animations-damping-ratio)))
+  (when (and (boundp 'neomacs-window-animations-stiffness)
+             (fboundp 'neomacs-effects--set))
+    (neomacs-effects--set 'window-animations :stiffness
+                          (default-value 'neomacs-window-animations-stiffness)))
   (when (and (boundp 'neomacs-buffer-transition-enabled)
              (fboundp 'neomacs-effects--set))
     (neomacs-effects--set 'buffer-transition :enabled

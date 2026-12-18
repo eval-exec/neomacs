@@ -20,18 +20,13 @@
 //!   few-pixels-behind target as a positioning bug. They are fully
 //!   configurable for users who prefer the drift.
 //!
-//! # Why a copy of the ten window-animation slots rather than a shared type
+//! # Why these slots are their own type
 //!
-//! [`crate::window_animation::WindowAnimation`] is deliberately flat: the
-//! effect registry reflects config structs through serde and can carry only
-//! scalar property values. Two slots here need one property the window ones
-//! do not have — `slide-pixels`, how far the frame displaces while it fades
-//! — and nesting a `WindowAnimation` inside this struct would serialize to
-//! an object and break `neomacs-effect-get` for the slot. So the ten scalars
-//! are restated here and the conversion to a [`MotionSpec`] mirrors
-//! [`crate::window_animation::WindowAnimation::motion`] instead of sharing
-//! code. The test beside the definition pins the two behaviours together;
-//! that is cheaper than a registry that cannot express the slot.
+//! The effect registry reflects config structs through serde and can carry
+//! only scalar property values. A child frame fades and may slide or scale,
+//! which a tiled layout must not do, so these ten scalars are not the layout
+//! spring. The conversion to a [`MotionSpec`] follows the same clamping rules
+//! as [`crate::window_animation::WindowAnimationsConfig::motion`].
 
 use crate::motion_spec::{
     AngularFrequency, DampingRatio, MotionDuration, MotionSpec, SpringSpec, TweenSpec, UnitBezier,
@@ -120,7 +115,7 @@ impl ChildFrameAnimation {
     /// animate.
     ///
     /// Clamped rather than rejected, for the same reason
-    /// [`crate::window_animation::WindowAnimation::motion`] is: a partial
+    /// [`crate::window_animation::WindowAnimationsConfig::motion`] is: a partial
     /// effect-profile push must not silently revert the user's whole child
     /// frame configuration because one number was out of range.
     #[must_use]
@@ -170,8 +165,8 @@ impl ChildFrameAnimation {
     /// This slot's undamped angular frequency, in radians per second.
     ///
     /// Same parameterisation as
-    /// [`crate::window_animation::WindowAnimation::omega`]; see that method
-    /// for the niri conversion.
+    /// [`crate::window_animation::WindowAnimationsConfig::omega`]: mass is 1,
+    /// so `omega = sqrt(stiffness)`.
     #[must_use]
     pub fn omega(&self) -> f32 {
         f64::from(self.stiffness.max(1)).sqrt() as f32

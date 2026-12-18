@@ -5,9 +5,9 @@ Status: implemented (open/close with fade+slide; movement/resize wired, reserved
 
 ## What this is
 
-Child frames — posframe popups, Corfu, company — get the same four-slot
-lifecycle animation vocabulary the window animations use (niri's). One slot
-per lifecycle event:
+Child frames — posframe popups, Corfu, company — get a four-slot lifecycle
+animation. Window layout is a separate event and is one spring; these slots
+are only the popup. One slot per lifecycle event:
 
 | Slot | Default | Animates |
 |------|---------|----------|
@@ -26,8 +26,8 @@ The slots ship `open`/`close` **on** and `movement`/`resize` **off**:
 * Open: a popup fading in costs only the frames it animates. Nothing needs
   the previous picture, so there is no offscreen composition demand.
 * Close: a deleted child frame's ground is the parent frame that was always
-  underneath — unlike a deleted *window*, whose fade shows its successor
-  half-drawn underneath (the documented reason `window-close` ships off).
+  underneath. A deleted *window* is not faded: the survivor uncovers it, so
+  the old window and its replacement are never both half-visible.
 * Movement/resize: both animate toward where Emacs *will* anchor the popup,
   and a tooltip pointing at one character reads a few pixels behind as a
   positioning bug. Exactness is the stock default.
