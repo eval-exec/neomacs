@@ -286,10 +286,18 @@ impl RebuildCheck {
         }
 
         if self.has_work() {
-            if self.bootstrap_needed() {
-                if let Some(summary) = self.bootstrap_drift.drift_summary(repo_root) {
+            if self.bootstrap_needed()
+                && let Some(summary) = self.bootstrap_drift.drift_summary(repo_root)
+            {
+                let scope = self.bootstrap_drift.scope();
+                if scope.is_full_bootstrap() {
                     println!(
                         "bootstrap needed: {summary} (default fresh-build will auto-escalate to --bootstrap-clean)"
+                    );
+                } else {
+                    println!(
+                        "domain invalidation needed: {summary} (default fresh-build will rebuild [{}])",
+                        scope.format_label()
                     );
                 }
             }

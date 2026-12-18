@@ -1264,64 +1264,84 @@ fn parse_incremental_rejects_no_byte_compile() {
 #[test]
 fn bytecode_plan_defaults_to_incremental_and_opts_into_bootstrap_clean() {
     let incremental = BytecodePlan::of(&parse_options(&["--release"]));
-    assert!(!incremental.is_bootstrap_clean());
+    assert!(!incremental.is_full_bootstrap_clean());
+    assert!(!incremental.has_forced_invalidation());
     assert!(incremental.bootstrap_clean_proof().is_none());
 
     let explicit = BytecodePlan::of(&parse_options(&["--release", "--incremental"]));
-    assert!(!explicit.is_bootstrap_clean());
+    assert!(!explicit.is_full_bootstrap_clean());
+    assert!(!explicit.has_forced_invalidation());
 
     let bootstrap = BytecodePlan::of(&parse_options(&["--release", "--bootstrap-clean"]));
-    assert!(bootstrap.is_bootstrap_clean());
+    assert!(bootstrap.is_full_bootstrap_clean());
     assert!(bootstrap.bootstrap_clean_proof().is_some());
 
     let keep = BytecodePlan::of(&parse_options(&["--release", "--no-byte-compile"]));
-    assert!(!keep.is_bootstrap_clean());
+    assert!(!keep.is_full_bootstrap_clean());
+    assert!(!keep.has_forced_invalidation());
     assert!(keep.bootstrap_clean_proof().is_none());
 }
 
 /// GNU's `make bootstrap` removes the Info files before building
 /// (doc/misc/Makefile.in:297), so every manual is compiled again; plain `make`
-/// recompiles only what the prerequisites select.
+/// recompiles only what the prerequisites select.  Only plans that invalidate
+/// [`bootstrap_inputs::InvalidationDomain::InfoManuals`] (explicit
+/// `--bootstrap-clean`, missing stamp, or xtask drift) rebuild all manuals;
+/// narrower domain invalidations keep Info incremental.
 #[test]
 fn info_selection_follows_the_resolved_bootstrap_clean_build() {
-    use BytecodePlan::{Bootstrap, Incremental, KeepExisting};
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
 
-    // An incremental build, and one that keeps the bytecode.
+    let incremental = BytecodePlan::Scoped {
+        proof: WillRecompileLisp(()),
+        domains: InvalidationSet::EMPTY,
+        forced_preloaded: BTreeSet::new(),
+    };
+    let bytecode_only = BytecodePlan::Scoped {
+        proof: WillRecompileLisp(()),
+        domains: InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        forced_preloaded: BTreeSet::new(),
+    };
+    let full_bootstrap = BytecodePlan::Scoped {
+        proof: WillRecompileLisp(()),
+        domains: InvalidationSet::ALL,
+        forced_preloaded: BTreeSet::new(),
+    };
+
+    // An incremental build, bytecode-only drift, and one that keeps bytecode.
     assert_eq!(
-        info_selection(
-            &parse_options(&["--release"]),
-            Incremental(WillRecompileLisp(()))
-        ),
+        info_selection(&parse_options(&["--release"]), &incremental),
         InfoSelection::Stale
     );
     assert_eq!(
         info_selection(
             &parse_options(&["--release", "--incremental"]),
-            Incremental(WillRecompileLisp(()))
+            &incremental
         ),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(&parse_options(&["--release"]), &bytecode_only),
         InfoSelection::Stale
     );
     assert_eq!(
         info_selection(
             &parse_options(&["--release", "--no-byte-compile"]),
-            KeepExisting
+            &BytecodePlan::KeepExisting
         ),
         InfoSelection::Stale
     );
 
-    // A build that escalated to a bootstrap-clean sweep, with no flag given.
+    // A build that escalated to full bootstrap (all domains), with no flag given.
     assert_eq!(
-        info_selection(
-            &parse_options(&["--release"]),
-            Bootstrap(WillRecompileLisp(()))
-        ),
+        info_selection(&parse_options(&["--release"]), &full_bootstrap),
         InfoSelection::All
     );
     // One asked for with the flag.
     assert_eq!(
         info_selection(
             &parse_options(&["--release", "--bootstrap-clean"]),
-            Bootstrap(WillRecompileLisp(()))
+            &full_bootstrap
         ),
         InfoSelection::All
     );
@@ -1329,7 +1349,7 @@ fn info_selection_follows_the_resolved_bootstrap_clean_build() {
     assert_eq!(
         info_selection(
             &parse_options(&["--release", "--bootstrap-clean", "--no-byte-compile"]),
-            KeepExisting
+            &BytecodePlan::KeepExisting
         ),
         InfoSelection::All
     );
@@ -2057,7 +2077,7 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
     let plan = BytecodePlan::of(&options);
 
     remove_primary_loaddefs_for_regeneration(
-        plan,
+        &plan,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -2107,7 +2127,7 @@ fn incremental_cleanup_removes_secondary_outputs_still_recording_a_removed_sourc
     let paths = pipeline_paths(&options);
 
     remove_loaddefs_outputs_still_recording_a_removed_source(
-        BytecodePlan::of(&options),
+        &BytecodePlan::of(&options),
         &options,
         &paths,
     )
@@ -4207,7 +4227,7 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
     let plan = BytecodePlan::of(&options);
 
     remove_primary_loaddefs_for_regeneration(
-        plan,
+        &plan,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -4283,7 +4303,7 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     let plan = BytecodePlan::of(&options);
 
     remove_primary_loaddefs_for_regeneration(
-        plan,
+        &plan,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -4347,7 +4367,7 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
     let plan = BytecodePlan::of(&options);
 
     remove_primary_loaddefs_for_regeneration(
-        plan,
+        &plan,
         &options,
         &paths,
         &lisp.join("loaddefs.el"),
@@ -4790,30 +4810,56 @@ fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
 }
 
 /// TDD case (1): changing any bootstrap-sensitive Rust or reference input on
-/// an incremental tree promotes default `fresh-build` to `Bootstrap`, performs
-/// the full clean sweep, and updates the stamp so the next run settles back to
-/// `Incremental`.
+/// an incremental tree invalidates ONLY the exact domain(s) governed by that
+/// input class (never nuking unrelated generated trees like Unidata, LEIM,
+/// semantic grammars, or Info manuals), and updates the stamp so the next run
+/// settles back to pure incremental.
 #[test]
 fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_settles() {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 
-    for (rel, updated) in [
-        ("crates/xtask/src/main.rs", "// xtask generator v2\n"),
-        ("crates/neovm-core/build.rs", "// neovm-core build.rs v2\n"),
+    for (rel, updated, expected_domains) in [
+        (
+            "crates/xtask/src/main.rs",
+            "// xtask generator v2\n",
+            InvalidationSet::ALL,
+        ),
+        (
+            "crates/neovm-core/build.rs",
+            "// neovm-core build.rs v2\n",
+            InvalidationSet::ALL,
+        ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/pdump/mod.rs",
             "// pdump v2\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
         ),
         (
             "crates/neovm-eval/src/upper_subrs.generated.rs",
             "// upper subrs v2\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
         ),
-        ("leim/leim-ext.el", ";; leim ext v2\n"),
-        ("admin/grammars/c.by", ";; c.by v2\n"),
-        ("lisp/cus-dep.el", ";; cus-dep v2\n"),
+        (
+            "leim/leim-ext.el",
+            ";; leim ext v2\n",
+            InvalidationSet::singleton(InvalidationDomain::Leim),
+        ),
+        (
+            "admin/grammars/c.by",
+            ";; c.by v2\n",
+            InvalidationSet::singleton(InvalidationDomain::SemanticGrammars),
+        ),
+        (
+            "lisp/cus-dep.el",
+            ";; cus-dep v2\n",
+            InvalidationSet::singleton(InvalidationDomain::CustomFinder),
+        ),
     ] {
         // Restore generated artifacts before each sub-case so we prove the
-        // clean sweep removes them again on each drift class.
+        // sweep removes ONLY the affected domain's artifacts and leaves
+        // unrelated generated domains intact.
         write_fresh_elc(&lisp.join("leaf.el"));
         fs::write(lisp.join("cus-load.el"), ";; generated custom\n").unwrap();
         fs::write(lisp.join("leim/quail/Punct.el"), ";; generated leim\n").unwrap();
@@ -4826,41 +4872,53 @@ fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_set
         fs::write(root.join(rel), updated).unwrap();
 
         let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-        assert!(
-            plan.is_bootstrap_clean(),
-            "editing {rel} must auto-escalate default fresh-build to Bootstrap"
+        assert_eq!(
+            plan.invalidated_domains(),
+            expected_domains,
+            "editing {rel} must invalidate exactly {expected_domains}, got {}",
+            plan.invalidated_domains()
         );
         match &resolution.decision {
             BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
                 assert_eq!(drift.changed_paths(), &[rel.to_string()]);
                 let reason = drift.escalation_reason(&root).unwrap();
                 assert!(
-                    reason.contains("auto-escalated to bootstrap-clean:")
-                        && reason.contains(rel)
-                        && reason.contains("changed since last stamp"),
+                    reason.contains(rel) && reason.contains("changed since last stamp"),
                     "{reason}"
                 );
             }
             other => panic!("expected AutoEscalatedBootstrapClean for {rel}, got {other:?}"),
         }
 
-        // The bootstrap-clean sweep removes existing bytecode and generated
-        // Lisp sources before regeneration.
-        apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
-        assert!(
+        // Domain-scoped sweep removes ONLY the invalidated domain's outputs.
+        apply_bootstrap_clean_sweep(&plan, &options, &paths).unwrap();
+        assert_eq!(
             !lisp.join("leaf.elc").exists(),
-            "escalated bootstrap sweep must delete existing .elc ({rel})"
+            expected_domains.contains(InvalidationDomain::Bytecode),
+            "leaf.elc deletion must match Bytecode invalidation ({rel})"
         );
-        assert!(!lisp.join("cus-load.el").exists());
-        assert!(!lisp.join("leim/quail/Punct.el").exists());
-        assert!(!lisp.join("cedet/semantic/bovine/c-by.el").exists());
+        assert_eq!(
+            !lisp.join("cus-load.el").exists(),
+            expected_domains.contains(InvalidationDomain::CustomFinder),
+            "cus-load.el deletion must match CustomFinder invalidation ({rel})"
+        );
+        assert_eq!(
+            !lisp.join("leim/quail/Punct.el").exists(),
+            expected_domains.contains(InvalidationDomain::Leim),
+            "LEIM deletion must match Leim invalidation ({rel})"
+        );
+        assert_eq!(
+            !lisp.join("cedet/semantic/bovine/c-by.el").exists(),
+            expected_domains.contains(InvalidationDomain::SemanticGrammars),
+            "semantic grammar deletion must match SemanticGrammars invalidation ({rel})"
+        );
 
         // Writing the final stamp updates the recorded fingerprint so a
-        // subsequent default run settles back to Incremental.
+        // subsequent default run settles back to pure Incremental.
         finalize_fresh_build_stamp(&paths, &resolution).unwrap();
         let (next_plan, next_resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
         assert!(
-            !next_plan.is_bootstrap_clean(),
+            !next_plan.has_forced_invalidation(),
             "after stamp update, the next default run must settle back to Incremental ({rel})"
         );
         assert_eq!(
@@ -4889,13 +4947,13 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
 
     let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
     assert!(
-        !plan.is_bootstrap_clean(),
+        !plan.has_forced_invalidation(),
         "a leaf lisp/*.el edit must stay Incremental"
     );
     assert_eq!(resolution.decision, BootstrapPlanDecision::IncrementalClean);
 
     // Incremental sweep leaves existing .elc and generated sources untouched.
-    apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
+    apply_bootstrap_clean_sweep(&plan, &options, &paths).unwrap();
     assert!(lisp.join("loadup.elc").is_file());
     assert!(lisp.join("cus-load.el").is_file());
     assert!(lisp.join("leim/quail/Punct.el").is_file());
@@ -4907,8 +4965,8 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
 }
 
 /// TDD case (3): a missing stamp or an unreadable (legacy/unknown-header) stamp
-/// escalates once and then settles back to Incremental once a valid stamp is
-/// written.
+/// escalates once to full bootstrap and then settles back to Incremental once a
+/// valid stamp is written.
 #[test]
 fn missing_or_legacy_stamp_escalates_once_then_settles() {
     let (_root, lisp, options, paths) = bootstrap_escalation_fixture();
@@ -4919,19 +4977,19 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
     ))
     .unwrap();
     let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(plan.is_bootstrap_clean());
+    assert!(plan.is_full_bootstrap_clean());
     assert!(matches!(
         resolution.decision,
         BootstrapPlanDecision::AutoEscalatedBootstrapClean(
             bootstrap_inputs::BootstrapInputDrift::StampMissing { .. }
         )
     ));
-    apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
+    apply_bootstrap_clean_sweep(&plan, &options, &paths).unwrap();
     assert!(!lisp.join("leaf.elc").exists());
 
     finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     let (settled_plan, settled_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(!settled_plan.is_bootstrap_clean());
+    assert!(!settled_plan.has_forced_invalidation());
     assert_eq!(
         settled_res.decision,
         BootstrapPlanDecision::IncrementalClean
@@ -4944,7 +5002,7 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
     )
     .unwrap();
     let (v1_plan, v1_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(v1_plan.is_bootstrap_clean());
+    assert!(v1_plan.is_full_bootstrap_clean());
     assert!(matches!(
         v1_res.decision,
         BootstrapPlanDecision::AutoEscalatedBootstrapClean(
@@ -4953,7 +5011,7 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
     ));
     finalize_fresh_build_stamp(&paths, &v1_res).unwrap();
     let (settled_plan, settled_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(!settled_plan.is_bootstrap_clean());
+    assert!(!settled_plan.has_forced_invalidation());
     assert_eq!(
         settled_res.decision,
         BootstrapPlanDecision::IncrementalClean
@@ -4979,7 +5037,7 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
 
     let (plan, resolution) = resolve_bootstrap_plan(&inc_options, &paths).unwrap();
     assert!(
-        !plan.is_bootstrap_clean(),
+        !plan.has_forced_invalidation(),
         "--incremental must honor explicit opt-out"
     );
     assert!(matches!(
@@ -4988,7 +5046,7 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
             bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
         )
     ));
-    apply_bootstrap_clean_sweep(plan, &inc_options, &paths).unwrap();
+    apply_bootstrap_clean_sweep(&plan, &inc_options, &paths).unwrap();
     assert!(
         lisp.join("leaf.elc").is_file(),
         "--incremental opt-out must keep existing bytecode"
@@ -4999,7 +5057,7 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
     finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     let (next_auto_plan, next_auto_res) = resolve_bootstrap_plan(&auto_options, &paths).unwrap();
     assert!(
-        next_auto_plan.is_bootstrap_clean(),
+        next_auto_plan.is_full_bootstrap_clean(),
         "an --incremental opt-out must not silently mark drifted bootstrap inputs clean"
     );
     assert!(matches!(
@@ -5011,10 +5069,12 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
 }
 
 /// r3 Finding #1 (RED before fix): editing a COMPILE_FIRST byte-compiler file
-/// declared in lisp/Makefile.in must auto-escalate default fresh-build to
-/// Bootstrap and report bootstrap needed in --check.
+/// declared in lisp/Makefile.in must invalidate `Bytecode` (without forcing
+/// unrelated domains like `Unidata`) and report work needed in --check.
 #[test]
 fn compile_first_byte_compiler_edit_auto_escalates() {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
     let (root, lisp) = check_fixture(
         "COMPILE_FIRST = $(lisp)/emacs-lisp/macroexp.elc \\\n\
          \t$(lisp)/emacs-lisp/bytecomp.elc\n\
@@ -5038,9 +5098,10 @@ fn compile_first_byte_compiler_edit_auto_escalates() {
     fs::write(lisp.join("emacs-lisp/bytecomp.el"), ";; compiler v2\n").unwrap();
 
     let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(
-        plan.is_bootstrap_clean(),
-        "editing COMPILE_FIRST bytecomp.el must auto-escalate to Bootstrap"
+    assert_eq!(
+        plan.invalidated_domains(),
+        InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        "editing COMPILE_FIRST bytecomp.el must invalidate Bytecode without forcing Unidata/LEIM/Info"
     );
     assert_eq!(
         match &resolution.decision {
@@ -5055,7 +5116,8 @@ fn compile_first_byte_compiler_edit_auto_escalates() {
 }
 
 /// r3 Finding #2 (RED before fix): editing crates/xtask/compile-deps.el or
-/// crates/xtask/Cargo.toml must auto-escalate default fresh-build to Bootstrap.
+/// crates/xtask/Cargo.toml must auto-escalate default fresh-build to full
+/// bootstrap (`InvalidationSet::ALL`).
 #[test]
 fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
     let (root, _lisp, options, paths) = bootstrap_escalation_fixture();
@@ -5077,8 +5139,8 @@ fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
         fs::write(root.join(rel), updated).unwrap();
         let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
         assert!(
-            plan.is_bootstrap_clean(),
-            "editing {rel} must auto-escalate to Bootstrap"
+            plan.is_full_bootstrap_clean(),
+            "editing {rel} must auto-escalate to full Bootstrap"
         );
         match &resolution.decision {
             BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
@@ -5092,12 +5154,14 @@ fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
     }
 }
 
-/// r3 Findings #3, #5, and Item 8 (RED before fix): direct Lisp generator
-/// modules, outer dump-path Rust sources, and non-generated preloaded core
-/// Lisp files must auto-escalate, while generated preloaded outputs never
+/// r3 Findings #3, #5, and Item 8: direct Lisp generator modules, outer
+/// dump-path Rust sources, and non-generated preloaded core Lisp files must
+/// invalidate their exact domain, while generated preloaded outputs never
 /// trigger self-drift.
 #[test]
 fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate() {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
     fs::write(
         lisp.join("loadup.el"),
@@ -5107,24 +5171,58 @@ fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate(
     write_fresh_elc(&lisp.join("loadup.el"));
 
     let watched = [
-        ("lisp/cedet/semantic/grammar.el", ";; semantic grammar v1\n"),
-        ("lisp/cedet/semantic/grm-wy-boot.el", ";; grm-wy-boot v1\n"),
-        ("lisp/emacs-lisp/generate-lisp-file.el", ";; gen v1\n"),
-        ("lisp/emacs-lisp/lisp-mnt.el", ";; lisp-mnt v1\n"),
-        ("lisp/international/emoji.el", ";; emoji v1\n"),
-        ("lisp/subr.el", ";; subr v1\n"),
-        ("lisp/emacs-lisp/cl-macs.el", ";; cl-macs v1\n"),
-        ("lisp/emacs-lisp/rx.el", ";; rx v1\n"),
+        (
+            "lisp/cedet/semantic/grammar.el",
+            ";; semantic grammar v1\n",
+            InvalidationSet::singleton(InvalidationDomain::SemanticGrammars),
+        ),
+        (
+            "lisp/cedet/semantic/grm-wy-boot.el",
+            ";; grm-wy-boot v1\n",
+            InvalidationSet::singleton(InvalidationDomain::SemanticGrammars),
+        ),
+        (
+            "lisp/emacs-lisp/generate-lisp-file.el",
+            ";; gen v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/lisp-mnt.el",
+            ";; lisp-mnt v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/international/emoji.el",
+            ";; emoji v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Unidata),
+        ),
+        (
+            "lisp/subr.el",
+            ";; subr v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/cl-macs.el",
+            ";; cl-macs v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/rx.el",
+            ";; rx v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
         (
             "crates/neovm-core/src/emacs_core/commands/system_entries/mod.rs",
             "// dump-emacs-portable v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/jit/aot.rs",
             "// aot preload v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
         ),
     ];
-    for (rel, content) in watched {
+    for (rel, content, _) in watched {
         let full = root.join(rel);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
         fs::write(&full, content).unwrap();
@@ -5139,17 +5237,18 @@ fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate(
     fs::write(lisp.join("international/charprop.el"), ";; gen charprop\n").unwrap();
     let (plan, res) = resolve_bootstrap_plan(&options, &paths).unwrap();
     assert!(
-        !plan.is_bootstrap_clean(),
+        !plan.has_forced_invalidation(),
         "generated preloaded outputs must not cause self-drift: {:?}",
         res.decision
     );
 
-    for (rel, initial) in watched {
+    for (rel, initial, expected_domains) in watched {
         fs::write(root.join(rel), format!("{initial};; edited\n")).unwrap();
         let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-        assert!(
-            plan.is_bootstrap_clean(),
-            "editing {rel} must auto-escalate to Bootstrap"
+        assert_eq!(
+            plan.invalidated_domains(),
+            expected_domains,
+            "editing {rel} must invalidate {expected_domains}"
         );
         match &resolution.decision {
             BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
@@ -5254,7 +5353,7 @@ fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
     };
     let (bootstrap_plan, _) =
         BytecodePlan::resolve(&force_opts, bootstrap_inputs::BootstrapInputDrift::Clean);
-    run_unidata_lisp_generation(&force_opts, &paths, &[], bootstrap_plan).unwrap();
+    run_unidata_lisp_generation(&force_opts, &paths, &[], &bootstrap_plan).unwrap();
 
     let unidata_txt = fs::read_to_string(admin.join("unidata.txt")).unwrap();
     assert!(
@@ -5292,14 +5391,28 @@ fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
         );
     }
 
-    // Conversely, Incremental with newer outputs must NOT re-run unidata.
+    // Conversely, Incremental (or a Bytecode-only drift like pdump/subr.el)
+    // with newer outputs must NOT re-run unidata.
     fs::remove_file(&log_file).unwrap();
     let (inc_plan, _) =
         BytecodePlan::resolve(&options, bootstrap_inputs::BootstrapInputDrift::Clean);
-    run_unidata_lisp_generation(&options, &paths, &[], inc_plan).unwrap();
+    run_unidata_lisp_generation(&options, &paths, &[], &inc_plan).unwrap();
     assert!(
         !log_file.exists(),
         "Incremental must skip up-to-date unidata outputs"
+    );
+
+    let bytecode_only_plan = BytecodePlan::Scoped {
+        proof: WillRecompileLisp(()),
+        domains: bootstrap_inputs::InvalidationSet::singleton(
+            bootstrap_inputs::InvalidationDomain::Bytecode,
+        ),
+        forced_preloaded: BTreeSet::new(),
+    };
+    run_unidata_lisp_generation(&options, &paths, &[], &bytecode_only_plan).unwrap();
+    assert!(
+        !log_file.exists(),
+        "Bytecode-only invalidation (e.g. pdump/compiler edit) must NOT regenerate up-to-date unidata outputs"
     );
 }
 
@@ -5313,7 +5426,7 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
     let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
     fs::write(&stamp, "NEOMACS-FRESH-BUILD-STAMP v2\nbroken\n").unwrap();
     let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-    assert!(plan.is_bootstrap_clean());
+    assert!(plan.is_full_bootstrap_clean());
     assert!(matches!(
         resolution.decision,
         BootstrapPlanDecision::AutoEscalatedBootstrapClean(
@@ -5335,13 +5448,13 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
     )
     .unwrap();
     let (nbc_plan, nbc_res) = resolve_bootstrap_plan(&nbc_options, &paths).unwrap();
-    assert!(!nbc_plan.is_bootstrap_clean());
+    assert!(!nbc_plan.has_forced_invalidation());
     assert_eq!(nbc_res.decision, BootstrapPlanDecision::KeepExisting);
     finalize_fresh_build_stamp(&paths, &nbc_res).unwrap();
 
     let (after_plan, after_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
     assert!(
-        after_plan.is_bootstrap_clean(),
+        after_plan.is_full_bootstrap_clean(),
         "--no-byte-compile must not silently clear un-bootstrapped input drift"
     );
     assert!(matches!(
@@ -5352,30 +5465,59 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
     ));
 }
 
-/// r4 Item 8 (RED before fix): the entire `lisp/emacs-lisp/` compiler/macro
-/// tree (including pcase, gv, subr-x, cl-lib, inline — closed as a class),
-/// semantic grammar drivers (`bovine/grammar.el`, `wisent/grammar.el`), and
-/// `crates/neovm-core/build_support/` must auto-escalate on edit, while
-/// generated outputs inside `lisp/emacs-lisp/` (`cl-loaddefs.el`, `subdirs.el`,
-/// `*.elc`) must never cause self-drift.
+/// r4 Item 8: the entire `lisp/emacs-lisp/` compiler/macro tree, semantic
+/// grammar drivers, and `crates/neovm-core/build_support/` must invalidate
+/// their exact respective domains, while generated outputs inside
+/// `lisp/emacs-lisp/` never cause self-drift.
 #[test]
 fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 
     let watched = [
-        ("lisp/emacs-lisp/pcase.el", ";; pcase v1\n"),
-        ("lisp/emacs-lisp/gv.el", ";; gv v1\n"),
-        ("lisp/emacs-lisp/subr-x.el", ";; subr-x v1\n"),
-        ("lisp/emacs-lisp/cl-lib.el", ";; cl-lib v1\n"),
-        ("lisp/emacs-lisp/inline.el", ";; inline v1\n"),
-        ("lisp/cedet/semantic/bovine/grammar.el", ";; bovine v1\n"),
-        ("lisp/cedet/semantic/wisent/grammar.el", ";; wisent v1\n"),
+        (
+            "lisp/emacs-lisp/pcase.el",
+            ";; pcase v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/gv.el",
+            ";; gv v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/subr-x.el",
+            ";; subr-x v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/cl-lib.el",
+            ";; cl-lib v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/emacs-lisp/inline.el",
+            ";; inline v1\n",
+            InvalidationSet::singleton(InvalidationDomain::Bytecode),
+        ),
+        (
+            "lisp/cedet/semantic/bovine/grammar.el",
+            ";; bovine v1\n",
+            InvalidationSet::singleton(InvalidationDomain::SemanticGrammars),
+        ),
+        (
+            "lisp/cedet/semantic/wisent/grammar.el",
+            ";; wisent v1\n",
+            InvalidationSet::singleton(InvalidationDomain::SemanticGrammars),
+        ),
         (
             "crates/neovm-core/build_support/generated_lisp.rs",
             "// generated_lisp v1\n",
+            InvalidationSet::ALL,
         ),
     ];
-    for (rel, content) in watched {
+    for (rel, content, _) in watched {
         let full = root.join(rel);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
         fs::write(&full, content).unwrap();
@@ -5388,17 +5530,18 @@ fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
     fs::write(lisp.join("emacs-lisp/pcase.elc"), ";ELC\n").unwrap();
     let (clean_plan, clean_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
     assert!(
-        !clean_plan.is_bootstrap_clean(),
+        !clean_plan.has_forced_invalidation(),
         "generated files under lisp/emacs-lisp/ must not trigger self-drift: {:?}",
         clean_res.decision
     );
 
-    for (rel, initial) in watched {
+    for (rel, initial, expected_domains) in watched {
         fs::write(root.join(rel), format!("{initial};; edited\n")).unwrap();
         let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
-        assert!(
-            plan.is_bootstrap_clean(),
-            "editing {rel} must auto-escalate to Bootstrap"
+        assert_eq!(
+            plan.invalidated_domains(),
+            expected_domains,
+            "editing {rel} must invalidate {expected_domains}"
         );
         match &resolution.decision {
             BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
@@ -5410,6 +5553,106 @@ fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
         assert!(report.bootstrap_needed(), "--check must report {rel} drift");
         finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     }
+}
+
+/// Editing a pure-library preloaded Lisp file in `lisp/loadup.el` (like
+/// `lisp/term/neo-preload.el`) must force-recompile ONLY that file (leaving
+/// Unidata, LEIM, semantic grammars, Info manuals, and unrelated `.elc` files
+/// intact). Adding a compile-time macro (`defmacro`) promotes it to `Bytecode`
+/// while still keeping Unidata/LEIM/grammars/Info intact.
+#[test]
+fn preloaded_library_without_macros_forces_only_that_source_while_macro_addition_invalidates_bytecode()
+ {
+    use bootstrap_inputs::{InvalidationDomain, InvalidationSet};
+
+    let (_root, lisp, options, paths) = bootstrap_escalation_fixture();
+    fs::create_dir_all(lisp.join("term")).unwrap();
+    let neo_preload = lisp.join("term/neo-preload.el");
+    fs::write(&neo_preload, "(defun neo-preload-fn () 1)\n").unwrap();
+    write_fresh_elc(&neo_preload);
+    fs::write(lisp.join("loadup.el"), "(load \"term/neo-preload\")\n").unwrap();
+    write_fresh_elc(&lisp.join("loadup.el"));
+    write_matching_bootstrap_stamp(&options);
+
+    // 1. Edit pure library preloaded file (no macros/inlines).
+    fs::write(&neo_preload, "(defun neo-preload-fn () 2)\n").unwrap();
+    let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert_eq!(
+        plan.invalidated_domains(),
+        InvalidationSet::EMPTY,
+        "editing a pure library preloaded file must not invalidate whole domains"
+    );
+    assert!(
+        plan.is_forced_preloaded(&lisp, &neo_preload),
+        "edited preloaded file must be marked for forced recompile even if mtime is unchanged"
+    );
+    assert!(!plan.invalidates(InvalidationDomain::Unidata));
+    assert!(!plan.invalidates(InvalidationDomain::Bytecode));
+    assert!(!plan.invalidates(InvalidationDomain::InfoManuals));
+    apply_bootstrap_clean_sweep(&plan, &options, &paths).unwrap();
+    assert!(
+        lisp.join("leaf.elc").is_file(),
+        "pure preloaded library edit must not delete unrelated .elc files"
+    );
+    finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+
+    // 2. Adding a compile-time macro promotes it to Bytecode (still skipping
+    // Unidata, LEIM, semantic grammars, CustomFinder, and InfoManuals).
+    fs::write(&neo_preload, "(defmacro neo-preload-mac (x) `(list ,x))\n").unwrap();
+    let (macro_plan, _) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert_eq!(
+        macro_plan.invalidated_domains(),
+        InvalidationSet::singleton(InvalidationDomain::Bytecode)
+    );
+    assert!(!macro_plan.invalidates(InvalidationDomain::Unidata));
+    assert!(!macro_plan.invalidates(InvalidationDomain::InfoManuals));
+}
+
+/// Switching profiles (e.g. `release-fast` -> `dev`) on a shared `lisp/` tree
+/// reuses a verified sibling stamp whose `lisp_manifest_sha256` matches disk,
+/// avoiding a redundant full bootstrap-clean, while rejecting any sibling
+/// stamp whose `lisp_manifest_sha256` does not match the current `lisp/` tree.
+#[test]
+fn missing_profile_stamp_reuses_verified_sibling_profile_stamp_and_rejects_mismatched_manifest() {
+    let (root, lisp, release_options, _release_paths) = bootstrap_escalation_fixture();
+    let dev_options = FreshBuildOptions::parse_with_env(
+        root.path().to_path_buf(),
+        ["--profile", "dev"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let dev_paths = pipeline_paths(&dev_options);
+    fs::create_dir_all(dev_paths.final_bin.parent().unwrap()).unwrap();
+    fs::write(&dev_paths.final_bin, b"dev-binary").unwrap();
+
+    // `target/release/neomacs.fresh-build-stamp` exists and attests the exact
+    // current `lisp/` manifest; `target/debug/neomacs.fresh-build-stamp` does
+    // not exist yet.
+    assert!(!neomacs_test_env::fresh_build_stamp::stamp_path(&dev_paths.final_bin).exists());
+    let _ = release_options;
+
+    let (dev_plan, dev_res) = resolve_bootstrap_plan(&dev_options, &dev_paths).unwrap();
+    assert!(
+        !dev_plan.has_forced_invalidation(),
+        "switching to --profile dev with a verified sibling stamp must stay incremental: {:?}",
+        dev_res.decision
+    );
+    assert_eq!(dev_res.decision, BootstrapPlanDecision::IncrementalClean);
+
+    // If `lisp/` diverges from the sibling stamp's recorded manifest, sibling
+    // reuse is rejected and the missing stamp safely escalates to full bootstrap.
+    fs::write(lisp.join("extra-untracked.el"), ";; modified tree\n").unwrap();
+    let (drifted_plan, drifted_res) = resolve_bootstrap_plan(&dev_options, &dev_paths).unwrap();
+    assert!(
+        drifted_plan.is_full_bootstrap_clean(),
+        "sibling stamp with mismatched lisp_manifest_sha256 must not be reused"
+    );
+    assert!(matches!(
+        drifted_res.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::StampMissing { .. }
+        )
+    ));
 }
 
 /// r4 real-workspace sanity guard (RED before fix): compute the bootstrap
