@@ -2169,6 +2169,7 @@ impl GuiFrameRenderState {
         let before = self.active_pointer_damage();
         let visual_changed = self.pointer_appearance.cancel();
         self.pointer_inside = false;
+        self.pinch_input.reset();
         self.chrome.interaction.clear_menu_bar();
         self.clear_presented_capture();
         self.chrome.interaction.clear_toolbar();

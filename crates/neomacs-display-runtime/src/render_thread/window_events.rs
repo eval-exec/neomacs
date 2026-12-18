@@ -73,8 +73,13 @@ impl RenderApp {
                 self.handle_mouse_wheel(window_id, device_id, delta, phase, source);
                 Ok(())
             }
-            WindowEvent::PinchGesture { delta, phase, .. } => {
-                self.handle_pinch_gesture(window_id, delta, phase);
+            WindowEvent::PinchGesture {
+                device_id,
+                delta,
+                phase,
+                ..
+            } => {
+                self.handle_pinch_gesture(window_id, device_id, delta, phase);
                 Ok(())
             }
             other => Err(other),

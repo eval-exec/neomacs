@@ -341,6 +341,47 @@ fn startup_input_defers_pointer_entered_before_mouse_wheel() {
     assert!(input.is_empty());
 }
 
+#[test]
+fn pending_native_input_defers_and_replays_pinch_gesture_in_order() {
+    use winit::{dpi::PhysicalPosition, event::PointerKind};
+
+    let mut input = StartupInputReplay::new(WindowId::from_raw(1));
+    let events = vec![
+        WindowEvent::PointerEntered {
+            device_id: None,
+            position: PhysicalPosition::new(100.0, 120.0),
+            primary: true,
+            kind: PointerKind::Mouse,
+        },
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.1,
+            phase: TouchPhase::Started,
+        },
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.2,
+            phase: TouchPhase::Moved,
+        },
+        WindowEvent::PinchGesture {
+            device_id: None,
+            delta: 0.0,
+            phase: TouchPhase::Ended,
+        },
+        WindowEvent::ModifiersChanged(Modifiers::default()),
+    ];
+    for event in &events {
+        input.defer_input(event.clone()).unwrap();
+    }
+
+    let mut replayed = Vec::new();
+    while let Some(event) = input.pop_front() {
+        replayed.push(event);
+    }
+    assert_eq!(replayed, events);
+    assert!(input.is_empty());
+}
+
 fn adapter_info(backend: wgpu::Backend, driver: &str, driver_info: &str) -> wgpu::AdapterInfo {
     let mut info = wgpu::AdapterInfo::new(wgpu::DeviceType::Cpu, backend);
     info.driver = driver.into();

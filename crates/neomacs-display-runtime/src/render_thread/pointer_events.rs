@@ -1582,7 +1582,6 @@ impl RenderApp {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             window_state.render.clear_pointer_hover();
             window_state.render.scroll_input.reset();
-            window_state.render.pinch_input.reset();
         }
     }
 
@@ -1757,6 +1756,7 @@ impl RenderApp {
     pub(super) fn handle_pinch_gesture(
         &mut self,
         window_id: WindowId,
+        device: Option<DeviceId>,
         delta: f64,
         phase: TouchPhase,
     ) {
@@ -1778,6 +1778,18 @@ impl RenderApp {
                 y: ev_y,
                 target_frame_id: target_fid,
             };
+            // Update per-device pinch accumulation before target lookup so a
+            // transient target failure never drops a finite delta or leaves
+            // terminal/started gesture state out of sync.
+            let pinch = match window_state
+                .render
+                .pinch_input
+                .convert(device, delta, phase)
+            {
+                super::pinch_input::PinchConversion::Emit(pinch) => pinch,
+                super::pinch_input::PinchConversion::IgnoredNonFinite
+                | super::pinch_input::PinchConversion::NoActiveGesture => return,
+            };
             let target = match Self::positioned_pointer_target(
                 &window_state.render,
                 pointer_owner,
@@ -1785,7 +1797,12 @@ impl RenderApp {
             ) {
                 Ok(target) => target,
                 Err(error) => {
-                    window_state.render.pinch_input.reset();
+                    if pinch.dx == 0.0 {
+                        window_state
+                            .render
+                            .pinch_input
+                            .mark_start_undelivered(device);
+                    }
                     tracing::error!(
                         ?error,
                         target_fid,
@@ -1796,21 +1813,19 @@ impl RenderApp {
                     return;
                 }
             };
-            if let Some(pinch) = window_state.render.pinch_input.convert(delta, phase) {
-                let action = PointerAction::Pinch {
-                    dx: pinch.dx,
-                    dy: pinch.dy,
-                    scale: pinch.scale,
-                    angle: pinch.angle,
-                    modifiers: self.modifiers,
-                };
-                let input = InputEvent::PositionedPointer(PositionedPointerInput {
+            let action = PointerAction::Pinch {
+                dx: pinch.dx,
+                dy: pinch.dy,
+                scale: pinch.scale,
+                angle: pinch.angle,
+                modifiers: self.modifiers,
+            };
+            self.comms
+                .send_input(InputEvent::PositionedPointer(PositionedPointerInput {
                     position,
                     target,
                     action,
-                });
-                self.comms.send_input(input);
-            }
+                }));
             self.record_idle_dim_activity(window_id);
         }
     }
