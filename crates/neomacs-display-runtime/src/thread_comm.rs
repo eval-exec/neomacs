@@ -104,6 +104,13 @@ pub enum PointerAction {
         delta: ScrollDelta,
         modifiers: u32,
     },
+    Pinch {
+        dx: f64,
+        dy: f64,
+        scale: f64,
+        angle: f64,
+        modifiers: u32,
+    },
 }
 
 /// Atomic display-to-evaluator pointer input.
@@ -1513,6 +1520,7 @@ impl RenderComms {
                 PointerAction::Button { .. } => "positioned-pointer-button",
                 PointerAction::Move { .. } => "positioned-pointer-move",
                 PointerAction::Scroll { .. } => "positioned-pointer-scroll",
+                PointerAction::Pinch { .. } => "positioned-pointer-pinch",
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",

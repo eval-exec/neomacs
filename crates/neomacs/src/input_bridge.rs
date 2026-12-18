@@ -410,6 +410,22 @@ fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorI
                 },
             }
         }
+        PointerAction::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            modifiers,
+        } => KbInputEvent::Pinch {
+            dx,
+            dy,
+            scale,
+            angle,
+            x: position.x,
+            y: position.y,
+            modifiers: keyboard::render_modifiers_to_modifiers(modifiers),
+            target_frame_id: position.target_frame_id,
+        },
     };
     EvaluatorInputBatch::positioned(observation, action)
 }

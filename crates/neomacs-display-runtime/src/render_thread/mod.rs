@@ -45,6 +45,7 @@ mod modifier_policy_cooking_test;
 mod modifier_sides;
 mod monitor_tracker;
 mod native_size_move;
+mod pinch_input;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;

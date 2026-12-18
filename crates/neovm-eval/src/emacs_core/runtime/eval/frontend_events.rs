@@ -302,6 +302,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::MouseRelease { .. }
         | InputEvent::MouseScroll { .. }
         | InputEvent::PixelScroll { .. }
+        | InputEvent::Pinch { .. }
         | InputEvent::MenuSelection { .. }
         | InputEvent::FileDrop { .. }
         | InputEvent::ToolBarClick { .. }

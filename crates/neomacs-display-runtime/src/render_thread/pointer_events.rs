@@ -1582,6 +1582,7 @@ impl RenderApp {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             window_state.render.clear_pointer_hover();
             window_state.render.scroll_input.reset();
+            window_state.render.pinch_input.reset();
         }
     }
 
@@ -1741,6 +1742,67 @@ impl RenderApp {
                 {
                     tracing::warn!(%view, %error, "dropping WebView scroll input");
                 }
+            }
+            self.record_idle_dim_activity(window_id);
+        }
+    }
+
+    pub(super) fn handle_pinch_gesture(
+        &mut self,
+        window_id: WindowId,
+        delta: f64,
+        phase: TouchPhase,
+    ) {
+        if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+            let pointer_owner = Self::pointer_owner(
+                window_state,
+                window_state.render.mouse_pos.0,
+                window_state.render.mouse_pos.1,
+            );
+            let (ev_x, ev_y, target_fid) = pointer_owner.raw_target().unwrap_or_else(|| {
+                Self::pointer_target_for_frame_window(
+                    window_state,
+                    window_state.render.mouse_pos.0,
+                    window_state.render.mouse_pos.1,
+                )
+            });
+            let position = PointerPosition {
+                x: ev_x,
+                y: ev_y,
+                target_frame_id: target_fid,
+            };
+            let target = match Self::positioned_pointer_target(
+                &window_state.render,
+                pointer_owner,
+                position,
+            ) {
+                Ok(target) => target,
+                Err(error) => {
+                    window_state.render.pinch_input.reset();
+                    tracing::error!(
+                        ?error,
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                        "dropping incoherent pinch-gesture input"
+                    );
+                    return;
+                }
+            };
+            if let Some(pinch) = window_state.render.pinch_input.convert(delta, phase) {
+                let action = PointerAction::Pinch {
+                    dx: pinch.dx,
+                    dy: pinch.dy,
+                    scale: pinch.scale,
+                    angle: pinch.angle,
+                    modifiers: self.modifiers,
+                };
+                let input = InputEvent::PositionedPointer(PositionedPointerInput {
+                    position,
+                    target,
+                    action,
+                });
+                self.comms.send_input(input);
             }
             self.record_idle_dim_activity(window_id);
         }

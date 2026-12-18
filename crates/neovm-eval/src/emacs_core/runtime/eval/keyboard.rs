@@ -1506,6 +1506,17 @@ pub enum InputEvent {
         modifiers: Modifiers,
         target_frame_id: u64,
     },
+    /// Trackpad / touchscreen pinch gesture (GNU `PINCH_EVENT`).
+    Pinch {
+        dx: f64,
+        dy: f64,
+        scale: f64,
+        angle: f64,
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+        target_frame_id: u64,
+    },
     /// A display dependency changed and evaluator layout must be republished.
     LayoutInvalidated,
     /// Renderer image-cache lifecycle changed for a stable image identity.
@@ -2287,6 +2298,7 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -2408,6 +2420,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::PixelScroll {
+                target_frame_id, ..
+            }
+            | Self::Pinch {
                 target_frame_id, ..
             }
             | Self::FileDrop {
@@ -2532,6 +2547,7 @@ impl InputEvent {
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
@@ -7147,6 +7163,56 @@ impl crate::emacs_core::eval::Context {
                         Value::make_float(delta_x as f64),
                         Value::make_float(delta_y as f64),
                     ),
+                ]);
+                self.command_loop.store_kbd_macro_event(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::Pinch {
+                dx,
+                dy,
+                scale,
+                angle,
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+            } => {
+                self.forget_last_mouse_glyph();
+                if !dx.is_finite()
+                    || !dy.is_finite()
+                    || !scale.is_finite()
+                    || !angle.is_finite()
+                    || scale <= 0.0
+                {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                let mut symbol = String::new();
+                Self::append_modifier_prefix(&modifiers, &mut symbol);
+                symbol.push_str("pinch");
+                Self::mark_event_head_kind(self, "pinch", "pinch");
+                Self::mark_event_head_kind(self, &symbol, "pinch");
+                let base_id = intern("pinch");
+                let head_id = intern(&symbol);
+                let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                    self,
+                    vec![Value::from_sym_id(base_id)],
+                );
+                if head_id != base_id {
+                    let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
+                        self,
+                        vec![Value::from_sym_id(head_id)],
+                    );
+                }
+                let position = Self::make_mouse_position(x, y, target_frame_id, self);
+                // GNU keyboard.c make_lispy_event (PINCH_EVENT):
+                // (HEAD POSITION DX DY SCALE ANGLE).
+                let event = Value::list(vec![
+                    Value::from_sym_id(head_id),
+                    position,
+                    Value::make_float(dx),
+                    Value::make_float(dy),
+                    Value::make_float(scale),
+                    Value::make_float(angle),
                 ]);
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
