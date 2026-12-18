@@ -13,9 +13,18 @@
 //! is not proof of display. Input deliberately uses the latest submitted
 //! projection without waiting for optional compositor confirmation.
 
+use super::surface::FrameRenderFailure;
 use super::{RenderApp, RenderedFrameSurface};
 use crate::render_thread::frame_sched::SubmissionResult;
 use crate::render_thread::{frame_stats, surface_readback};
+
+/// A hidden X11 window's swapchain can report `Outdated` after a configure:
+/// the window manager has sized it but not mapped it yet. Treat that like
+/// occlusion so exposure, not a tight redraw loop, drives the recovery.
+#[cfg(target_os = "linux")]
+fn surface_lost_while_hidden(failure: &FrameRenderFailure, window_visible: Option<bool>) -> bool {
+    matches!(failure, FrameRenderFailure::SurfaceLost) && window_visible == Some(false)
+}
 
 impl RenderApp {
     /// Render and present one top-level frame window, preserving the precise
@@ -113,6 +122,24 @@ impl RenderApp {
             Err(failure) => {
                 #[cfg(feature = "video")]
                 renderer.cancel_video_surface_render();
+                // X11 (and only X11 among the platforms whose `is_visible`
+                // reports `Some`) can deliver a configure while a window
+                // manager has not mapped the window yet: EXWM resizes a
+                // managed client before MapWindow. Its Vulkan swapchain then
+                // reports `Outdated` on every acquire until the window is
+                // exposed again. Sleep as occluded so the exposure event can
+                // reconfigure the surface instead of spinning on it.
+                #[cfg(target_os = "linux")]
+                {
+                    let visible = self
+                        .frame_windows
+                        .get(emacs_frame_id)
+                        .and_then(|ws| ws.window())
+                        .and_then(|window| window.is_visible());
+                    if surface_lost_while_hidden(&failure, visible) {
+                        return SubmissionResult::Occluded;
+                    }
+                }
                 return failure.submission_result();
             }
         };
@@ -219,5 +246,35 @@ impl RenderApp {
             );
         }
         SubmissionResult::Submitted
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::render_thread::render_pass::surface::FrameRenderFailure;
+
+    #[test]
+    fn hidden_surface_lost_is_treated_as_occlusion_only_on_x11_hidden_windows() {
+        assert!(surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            Some(false)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            Some(true)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceLost,
+            None
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceTimeout,
+            Some(false)
+        ));
+        assert!(!surface_lost_while_hidden(
+            &FrameRenderFailure::SurfaceOccluded,
+            Some(false)
+        ));
     }
 }

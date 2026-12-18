@@ -22,6 +22,19 @@ pub enum GraphicalBackend {
     Web,
 }
 
+impl GraphicalBackend {
+    /// The GNU window-system symbol this backend presents to clients, when
+    /// Neomacs can impersonate a GNU toolkit. Only X11 currently installs the
+    /// matching Lisp dispatch and GUI admission; every other backend keeps
+    /// Neomacs's own `neo` symbol.
+    pub const fn window_system_symbol(self) -> Option<&'static str> {
+        match self {
+            Self::X11 => Some("x"),
+            Self::Wayland | Self::Cocoa | Self::Windows | Self::Android | Self::Web => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InvalidDisplayName {
     Empty,

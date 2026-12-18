@@ -640,7 +640,7 @@ fn macos_child_frame_tool_bar_lines_reports_external_and_zero_gpu_bar() {
     assert!(child.has_external_macos_tool_bar());
     let child_val = Value::make_frame(child_id.0);
     let geom =
-        neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(&ctx, Some(&child_val))
+        neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(&mut ctx, Some(&child_val))
             .expect("child geometry");
     let printed = neovm_eval::emacs_core::print::print_value(&geom);
     assert!(

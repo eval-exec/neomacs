@@ -734,6 +734,21 @@ pub(crate) fn builtin_neomacs_display_monitor_attributes_list(
     Ok(Value::list(alists))
 }
 
+/// X11-dispatched monitor attributes: Neomacs publishes the monitor facts,
+/// so an X11-presented frame must answer with the same list as the `neo`
+/// surface instead of the batch/no-X error.
+pub(crate) fn builtin_x_display_monitor_attributes_list(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    let target_is_x = display::display_window_system_symbol_eval(eval, args.first())?
+        .is_some_and(display::gui_window_system_active_value);
+    if !target_is_x {
+        return display::builtin_x_display_monitor_attributes_list(eval, args);
+    }
+    builtin_neomacs_display_monitor_attributes_list(eval, args)
+}
+
 pub(crate) fn builtin_remember_mouse_glyph(
     eval: &mut super::eval::Context,
     args: Vec<Value>,

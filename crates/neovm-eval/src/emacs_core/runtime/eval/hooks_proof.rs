@@ -96,6 +96,7 @@ pub struct WaitServiceHooks {
             &mut Context,
             Option<Instant>,
             keyboard::IdleTransitionPolicy,
+            bool,
         ) -> Result<input_hooks::CommandInputWaitOutcome, Flow>,
     #[doc(hidden)]
     pub wait_for_resize_ack_until: fn(&mut Context, Instant) -> Result<bool, Flow>,
@@ -347,8 +348,14 @@ pub(crate) mod wait {
         ctx: &mut Context,
         deadline: Option<Instant>,
         idle_policy: keyboard::IdleTransitionPolicy,
+        command_read_unbounded: bool,
     ) -> Result<input_hooks::CommandInputWaitOutcome, Flow> {
-        (installed().wait.wait_for_command_input_with_idle_policy)(ctx, deadline, idle_policy)
+        (installed().wait.wait_for_command_input_with_idle_policy)(
+            ctx,
+            deadline,
+            idle_policy,
+            command_read_unbounded,
+        )
     }
 
     pub(crate) fn wait_for_resize_ack_until(

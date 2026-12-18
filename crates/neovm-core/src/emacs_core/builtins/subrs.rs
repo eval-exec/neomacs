@@ -1145,6 +1145,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         ),
         SubrArity::new(0, None),
     )));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "x-display-monitor-attributes-list",
+        NativeFn::ContextVec(
+            crate::emacs_core::display_entries::builtin_x_display_monitor_attributes_list
+        ),
+        SubrArity::new(0, Some(1)),
+    )));
     crate::emacs_core::display_subrs::register_window_discard_buffer_from_window(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "remember-mouse-glyph",
@@ -1539,8 +1547,8 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-backspace-delete-keys-p",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_backspace_delete_keys_p(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval(ctx, args)
         }),
         SubrArity::new(0, Some(1)),
     )));
@@ -1638,8 +1646,8 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-get-atom-name",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_get_atom_name(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_get_atom_name_eval(ctx, args)
         }),
         SubrArity::new(1, Some(2)),
     )));

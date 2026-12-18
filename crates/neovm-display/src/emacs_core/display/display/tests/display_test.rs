@@ -2,6 +2,29 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 #[path = "resources_test.rs"]
 mod resources_test;
 
+#[test]
+fn window_system_symbol_for_backend_preserves_gnu_x11_name() {
+    assert_eq!(
+        crate::emacs_core::display::window_system_symbol_for_backend(GraphicalBackend::X11),
+        "x"
+    );
+    // Only X11 installs Neo's GNU-identity Lisp dispatch. Other native
+    // backends keep `neo` so their frame creation, selection methods, and
+    // GUI admission continue to match the loaded Lisp layer.
+    for backend in [
+        GraphicalBackend::Cocoa,
+        GraphicalBackend::Windows,
+        GraphicalBackend::Android,
+        GraphicalBackend::Wayland,
+        GraphicalBackend::Web,
+    ] {
+        assert_eq!(
+            crate::emacs_core::display::window_system_symbol_for_backend(backend),
+            "neo"
+        );
+    }
+}
+
 use super::*;
 use crate::emacs_core::dispnew::pure::{
     builtin_internal_show_cursor, builtin_internal_show_cursor_p, builtin_open_termscript,
@@ -2271,6 +2294,32 @@ fn x_display_pixel_size_errors_match_batch_shapes() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
+}
+
+#[test]
+fn x_backspace_delete_keys_p_accepts_a_live_x11_frame() {
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame = eval
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame");
+    frame.set_window_system(Some(Value::symbol("x")));
+    frame.set_display_identity(FrameDisplayIdentity::Graphical(
+        GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+    ));
+
+    // Startup's normal-erase-is-backspace setup calls this through the X arm.
+    // The synthetic display has no server, so the auxiliary query falls back
+    // to the standard keyboard instead of failing startup.
+    assert_eq!(
+        builtin_x_backspace_delete_keys_p_eval(&mut eval, vec![Value::make_frame(frame_id.0)],)
+            .unwrap(),
+        Value::T
+    );
 }
 
 #[test]
@@ -4703,6 +4752,35 @@ fn x_focus_frame_activates_the_host_window() {
     builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
 
     assert_eq!(&*requests.borrow(), &[(frame_id, false), (frame_id, true)]);
+}
+
+#[test]
+fn x_focus_frame_no_activate_skips_x11_host_activation() {
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame = eval
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame");
+    frame.set_window_system(Some(Value::symbol("x")));
+    frame.set_display_identity(FrameDisplayIdentity::Graphical(
+        GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+    ));
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(FocusRecordingDisplayHost {
+        requests: Rc::clone(&requests),
+    }));
+
+    // GNU NOACTIVATE on X11 only sets input focus; sending `_NET_ACTIVE_WINDOW`
+    // would make EXWM's workspace handler call x-focus-frame NOACTIVATE again.
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
+    assert!(requests.borrow().is_empty());
+
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    assert_eq!(&*requests.borrow(), &[(frame_id, false)]);
 }
 
 #[test]

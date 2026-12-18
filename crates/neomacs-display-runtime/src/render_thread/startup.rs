@@ -117,6 +117,7 @@ pub struct InitialWindowPreparation {
     pub size: InitialWindowSize,
     pub visibility: crate::thread_comm::WindowVisibility,
     pub decorated: bool,
+    pub override_redirect: bool,
     pub window_identity: crate::window_identity::WindowIdentity,
 }
 
@@ -501,6 +502,8 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                     .expect("initial primary window state");
                 primary.set_visibility(preparation.visibility);
                 primary.set_decorations(preparation.decorated);
+                app.frame_windows
+                    .set_primary_override_redirect(preparation.override_redirect);
                 app.gpu_startup_cancelled = self.gpu_cancelled.clone();
                 app.monitor_refresh_gate = std::mem::replace(
                     &mut self.monitor_refresh_gate,
