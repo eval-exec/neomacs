@@ -654,7 +654,9 @@ fn macos_atlas_uses_native_monaco_masks() {
             font_weight: fontdb::Weight::NORMAL,
             flags: cosmic_text::CacheKeyFlags::empty(),
         };
-        let expected = reference.rasterize(&font, &name, key).unwrap();
+        let expected = reference
+            .rasterize(&font, &name, key, &[], FontSynthesis::None)
+            .unwrap();
         let actual = atlas
             .render_cache_key_image(key, false, &[], FontSynthesis::None)
             .unwrap();
@@ -670,13 +672,13 @@ fn macos_atlas_uses_native_monaco_masks() {
         );
         assert_eq!(actual.data, expected.data);
 
-        // Synthetic styles must decline the native path and keep Swash's skew;
-        // otherwise the fallback silently renders an upright glyph.
+        // Synthetic oblique styles must apply the native shear rather than
+        // silently rendering an upright glyph.
         let mut synthetic = key;
         synthetic.flags = cosmic_text::CacheKeyFlags::FAKE_ITALIC;
         let slanted = atlas
             .render_cache_key_image(synthetic, false, &[], FontSynthesis::None)
-            .expect("fake italic still renders through Swash");
+            .expect("fake italic renders natively through CoreText/CoreGraphics");
         assert!(slanted.data.iter().any(|&p| p > 0));
         assert_ne!(
             slanted.data, actual.data,
@@ -1927,11 +1929,11 @@ fn outline_variation_coords_route_pinned_primary_and_isolate_shaped_fallback() {
 
 /// GNU macfont draws a synthetic bold glyph with a stroke
 /// `0.024 * size` wide and a synthetic italic one with a 0.25 shear
-/// (`src/macfont.m:111-112`, `:3019-3045`); both decline the native mask,
-/// which can only draw the real face.
+/// (`src/macfont.m:111-112`, `:3019-3045`); both route through the native
+/// CoreText/CoreGraphics rasterizer so macOS font smoothing stays active.
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_synthetic_styles_render_through_swash() {
+fn macos_synthetic_styles_render_through_core_graphics() {
     let Some(mut atlas) = try_test_atlas() else {
         eprintln!("SKIP: no Metal device available for synthetic style test");
         return;
@@ -1944,13 +1946,18 @@ fn macos_synthetic_styles_render_through_swash() {
             ..Default::default()
         })
         .expect("macOS supplies Monaco");
-    let glyph_id = atlas
+    let name = atlas
+        .font_system
+        .db()
+        .face(id)
+        .unwrap()
+        .post_script_name
+        .clone();
+    let font = atlas
         .font_system
         .get_font(id, fontdb::Weight::NORMAL)
-        .unwrap()
-        .as_swash()
-        .charmap()
-        .map('l');
+        .unwrap();
+    let glyph_id = font.as_swash().charmap().map('l');
     let key = cosmic_text::CacheKey {
         font_id: id,
         glyph_id,
@@ -1971,6 +1978,23 @@ fn macos_synthetic_styles_render_through_swash() {
     let italic = atlas
         .render_cache_key_image(key, false, &[], FontSynthesis::Italic)
         .expect("synthetic italic glyph");
+    let mut reference = super::macos::NativeRasterizer::default();
+    assert_eq!(
+        bold.data,
+        reference
+            .rasterize(&font, &name, key, &[], FontSynthesis::Bold)
+            .unwrap()
+            .data,
+        "synthetic bold must route through native CoreGraphics"
+    );
+    assert_eq!(
+        italic.data,
+        reference
+            .rasterize(&font, &name, key, &[], FontSynthesis::Italic)
+            .unwrap()
+            .data,
+        "synthetic italic must route through native CoreGraphics"
+    );
     assert!(
         ink(&bold) > ink(&upright),
         "a synthetic bold stroke adds ink: bold {} vs upright {}",

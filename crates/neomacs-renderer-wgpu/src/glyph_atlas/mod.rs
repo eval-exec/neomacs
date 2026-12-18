@@ -10,7 +10,6 @@ mod linux;
 mod macos;
 pub mod pages;
 pub mod types;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
 mod variations;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -1768,7 +1767,6 @@ impl WgpuGlyphAtlas {
         &mut self,
         cache_key: cosmic_text::CacheKey,
         enable_subpixel: bool,
-        #[cfg_attr(target_os = "macos", allow(unused_variables))]
         explicit_variations: &[neomacs_display_protocol::font::FontVariationCoord],
         synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
@@ -1776,10 +1774,11 @@ impl WgpuGlyphAtlas {
         let font = self
             .font_system
             .get_font(cache_key.font_id, cache_key.font_weight)?;
-        // macOS and Windows native rasterizers currently draw the real face
-        // only; Linux FreeType handles variable axes and synthetic oblique/bold
-        // directly so Fontconfig hinting and LCD subpixel filtering stay active.
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        // Windows DirectWrite currently draws the real face only for
+        // FontSynthesis::Bold; Linux FreeType and macOS CoreText handle
+        // variable axes and synthetic oblique/bold directly so native hinting
+        // and font smoothing stay active.
+        #[cfg(target_os = "windows")]
         let native_allowed = synthesis == FontSynthesis::None;
 
         // FreeType can replay Fontconfig's light/full hinting policy, while
@@ -1802,12 +1801,15 @@ impl WgpuGlyphAtlas {
         // it on the Alpha path; a future subpixel mode must stay on Swash (or
         // grow a subpixel mask of its own).
         #[cfg(target_os = "macos")]
-        if native_allowed
-            && render_mode == GlyphRenderMode::Alpha
+        if render_mode == GlyphRenderMode::Alpha
             && let Some(info) = self.font_system.db().face(cache_key.font_id)
-            && let Some(image) =
-                self.native_rasterizer
-                    .rasterize(&font, &info.post_script_name, cache_key)
+            && let Some(image) = self.native_rasterizer.rasterize(
+                &font,
+                &info.post_script_name,
+                cache_key,
+                explicit_variations,
+                synthesis,
+            )
         {
             return Some(image);
         }

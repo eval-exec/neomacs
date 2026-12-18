@@ -12,19 +12,78 @@
 //! Keep the native objects on the atlas owner and upload ordinary grayscale
 //! masks, so WGPU composition and layout advances remain shared.
 
-use super::{RasterContent, RasterGlyphImage};
+use super::variations::{
+    ResolvedAxisCoord, WeightFallback, extract_swash_variation_axes, resolve_variation_coords,
+};
+use super::{RasterContent, RasterGlyphImage, SYNTHETIC_BOLD_FACTOR};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
-use objc2_core_foundation::{CFArray, CFData, CFRetained, CFString, CGPoint};
+use neomacs_display_protocol::font::{FontSynthesis, FontVariationCoord};
+use objc2_core_foundation::{
+    CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CGAffineTransform, CGPoint,
+};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
+    CGTextDrawingMode,
 };
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromData, CTFontOrientation,
+    kCTFontVariationAttribute,
 };
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 use std::ptr::{self, NonNull};
 use swash::TableProvider;
+
+/// GNU `src/macfont.m:111`: horizontal shear `c = 0.25` (`atan(0.25) ≈ 14.04°`).
+const SYNTHETIC_ITALIC_SHEAR: f64 = 0.25;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CoreTextFontKey {
+    font_id: fontdb::ID,
+    font_size_bits: u32,
+    variations: Vec<ResolvedAxisCoord>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlantTransform {
+    Upright,
+    Oblique,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoldSynthesis {
+    None,
+    Stroke,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GlyphSynthesisPlan {
+    slant: SlantTransform,
+    bold: BoldSynthesis,
+}
+
+impl GlyphSynthesisPlan {
+    fn from_request(flags: CacheKeyFlags, synthesis: FontSynthesis) -> Self {
+        let slant = if flags.contains(CacheKeyFlags::FAKE_ITALIC) || synthesis.italic() {
+            SlantTransform::Oblique
+        } else {
+            SlantTransform::Upright
+        };
+        let bold = if synthesis.bold() {
+            BoldSynthesis::Stroke
+        } else {
+            BoldSynthesis::None
+        };
+        Self { slant, bold }
+    }
+
+    fn weight_fallback(self, font_weight: u16) -> WeightFallback {
+        match self.bold {
+            BoldSynthesis::None => WeightFallback::Allow(font_weight),
+            BoldSynthesis::Stroke => WeightFallback::Suppress,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct NativeRasterizer {
@@ -38,7 +97,7 @@ pub(super) struct NativeRasterizer {
     // scale is already multiplied in), so a DPI change adds entries instead
     // of invalidating existing ones. Failures are cached alongside fonts.
     sources: FxHashMap<fontdb::ID, Option<CFRetained<CTFont>>>,
-    fonts: FxHashMap<(fontdb::ID, u32), CFRetained<CTFont>>,
+    fonts: FxHashMap<CoreTextFontKey, CFRetained<CTFont>>,
 }
 
 impl NativeRasterizer {
@@ -53,8 +112,17 @@ impl NativeRasterizer {
         source: &Font,
         postscript_name: &str,
         key: CacheKey,
+        explicit_variations: &[FontVariationCoord],
+        synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
-        self.rasterize_with_polarity(source, postscript_name, key, MaskPolarity::DarkOnLight)
+        self.rasterize_with_polarity(
+            source,
+            postscript_name,
+            key,
+            explicit_variations,
+            synthesis,
+            MaskPolarity::DarkOnLight,
+        )
     }
 
     /// Rasterize with an explicit mask polarity. Production uses the
@@ -65,15 +133,16 @@ impl NativeRasterizer {
         source: &Font,
         postscript_name: &str,
         key: CacheKey,
+        explicit_variations: &[FontVariationCoord],
+        synthesis: FontSynthesis,
         polarity: MaskPolarity,
     ) -> Option<RasterGlyphImage> {
         let face = source.as_swash();
-        // Keep variable instances, synthetic styles and embedded strikes on
-        // their existing paths until the native adapter can replay their full
-        // contract. Color artwork has already been handled by glyph_image.
-        if face.variations().next().is_some()
-            || key.flags.contains(CacheKeyFlags::FAKE_ITALIC)
-            || key.flags.contains(CacheKeyFlags::PIXEL_FONT)
+        // Pixel fonts and embedded bitmap/color artwork tables keep their
+        // existing replay contracts. Variable fonts (`fvar`) and synthetic
+        // oblique/bold are rasterized natively through CoreText/CoreGraphics so
+        // macOS font smoothing and GNU `macfont.m` styling stay active.
+        if key.flags.contains(CacheKeyFlags::PIXEL_FONT)
             || [*b"sbix", *b"CBDT", *b"EBDT", *b"COLR", *b"SVG "]
                 .iter()
                 .any(|tag| face.table_by_tag(u32::from_be_bytes(*tag)).is_some())
@@ -81,9 +150,16 @@ impl NativeRasterizer {
             return None;
         }
         let size = f32::from_bits(key.font_size_bits);
-        if !size.is_finite() || size <= 0.0 {
+        if !size.is_finite() || size <= 0.0 || size > 8192.0 {
             return None;
         }
+        let plan = GlyphSynthesisPlan::from_request(key.flags, synthesis);
+        let font_axes = extract_swash_variation_axes(face);
+        let variations = resolve_variation_coords(
+            &font_axes,
+            explicit_variations,
+            plan.weight_fallback(key.font_weight.0),
+        );
         // Hash/compare only when a face is first opened, never per glyph or
         // size. Separate mappings of identical bytes share the native copy.
         let backing = &mut self.backing;
@@ -95,15 +171,16 @@ impl NativeRasterizer {
                 open_exact_font(&data, postscript_name, 1.0)
             })
             .as_ref()?;
+        let font_key = CoreTextFontKey {
+            font_id: key.font_id,
+            font_size_bits: key.font_size_bits,
+            variations,
+        };
         let font = self
             .fonts
-            .entry((key.font_id, key.font_size_bits))
-            .or_insert_with(|| {
-                // SAFETY: null preserves the base matrix; no attributes are
-                // overridden, so the copied font retains the same exact source.
-                unsafe { base.copy_with_attributes(size.into(), ptr::null(), None) }
-            });
-        rasterize(font, key, polarity)
+            .entry(font_key)
+            .or_insert_with_key(|entry_key| instantiate_ct_font(base, size, &entry_key.variations));
+        rasterize(font, key, plan, polarity)
     }
 }
 
@@ -186,7 +263,49 @@ fn open_exact_font(data: &CFData, postscript_name: &str, size: f32) -> Option<CF
     None
 }
 
-fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<RasterGlyphImage> {
+fn instantiate_ct_font(
+    base: &CTFont,
+    size: f32,
+    variations: &[ResolvedAxisCoord],
+) -> CFRetained<CTFont> {
+    if variations.is_empty() {
+        // SAFETY: null preserves the base matrix; no attributes are
+        // overridden, so the copied font retains the same exact source.
+        return unsafe { base.copy_with_attributes(size.into(), ptr::null(), None) };
+    }
+    // Build `kCTFontVariationAttribute => { axis_tag: axis_value, ... }`.
+    // CoreText variation keys are signed 32-bit integers encoding the big-endian
+    // OpenType 4-byte tag (e.g. 'wght' = 0x77676874).
+    let keys: Vec<CFRetained<CFNumber>> = variations
+        .iter()
+        .map(|coord| CFNumber::new_i32(coord.tag() as i32))
+        .collect();
+    let values: Vec<CFRetained<CFNumber>> = variations
+        .iter()
+        .map(|coord| CFNumber::new_f64(f64::from(coord.value())))
+        .collect();
+    let key_refs: Vec<&CFNumber> = keys.iter().map(|key| key.as_ref()).collect();
+    let val_refs: Vec<&CFNumber> = values.iter().map(|value| value.as_ref()).collect();
+    let var_dict = CFDictionary::<CFNumber, CFNumber>::from_slices(&key_refs, &val_refs);
+    // SAFETY: `kCTFontVariationAttribute` is a static CFString constant.
+    let attr_key: &CFString = unsafe { kCTFontVariationAttribute };
+    let attr_dict = CFDictionary::<CFString, CFDictionary<CFNumber, CFNumber>>::from_slices(
+        &[attr_key],
+        &[var_dict.as_ref()],
+    );
+    // SAFETY: `attr_dict` carries a valid `kCTFontVariationAttribute` entry.
+    let descriptor = unsafe { CTFontDescriptor::with_attributes(attr_dict.as_opaque()) };
+    // SAFETY: overlaying only `kCTFontVariationAttribute` on `base` preserves
+    // the exact in-memory font backing without family fallback.
+    unsafe { base.copy_with_attributes(size.into(), ptr::null(), Some(&descriptor)) }
+}
+
+fn rasterize(
+    font: &CTFont,
+    key: CacheKey,
+    plan: GlyphSynthesisPlan,
+    polarity: MaskPolarity,
+) -> Option<RasterGlyphImage> {
     let mut glyph = key.glyph_id;
     // SAFETY: one live glyph, no per-glyph output array, count is one.
     let bounds = unsafe {
@@ -212,11 +331,35 @@ fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<Ras
             blend: super::types::GlyphCoverageBlend::Standard,
         });
     }
-    // Leave room for native smoothing beyond the mathematical outline bounds.
-    let left = (bounds.origin.x + x_offset).floor() - 2.0;
-    let bottom = (bounds.origin.y + y_offset).floor() - 2.0;
-    let right = (bounds.origin.x + bounds.size.width + x_offset).ceil() + 2.0;
-    let top = (bounds.origin.y + bounds.size.height + y_offset).ceil() + 2.0;
+    let size = f64::from(f32::from_bits(key.font_size_bits));
+    let (x0, y0, x1, y1) = (
+        bounds.origin.x,
+        bounds.origin.y,
+        bounds.origin.x + bounds.size.width,
+        bounds.origin.y + bounds.size.height,
+    );
+    // GNU `src/macfont.m:1317-1326`: transform glyph bounds under the oblique
+    // shear `x' = x + 0.25 * y` (handling negative descenders cleanly).
+    let (bx0, bx1) = match plan.slant {
+        SlantTransform::Upright => (x0, x1),
+        SlantTransform::Oblique => (
+            x0 + SYNTHETIC_ITALIC_SHEAR * y0,
+            x1 + SYNTHETIC_ITALIC_SHEAR * y1,
+        ),
+    };
+    // GNU `src/macfont.m:112, 1327-1330, 3038`: `kCGTextFillStroke` expands ink
+    // outward by half the stroke width (`synthetic_bold_factor * size / 2`).
+    let stroke_width = match plan.bold {
+        BoldSynthesis::None => 0.0,
+        BoldSynthesis::Stroke => f64::from(SYNTHETIC_BOLD_FACTOR) * size,
+    };
+    let stroke_pad = (stroke_width * 0.5).ceil();
+    // Leave room for native smoothing (plus half-stroke expansion) beyond the
+    // mathematical outline bounds.
+    let left = (bx0 + x_offset).floor() - 2.0 - stroke_pad;
+    let bottom = (y0 + y_offset).floor() - 2.0 - stroke_pad;
+    let right = (bx1 + x_offset).ceil() + 2.0 + stroke_pad;
+    let top = (y1 + y_offset).ceil() + 2.0 + stroke_pad;
     let width = right - left;
     let height = top - bottom;
     if ![left, bottom, right, top, width, height]
@@ -268,22 +411,39 @@ fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<Ras
     CGContext::set_allows_font_subpixel_positioning(Some(&context), true);
     CGContext::set_should_subpixel_position_fonts(Some(&context), true);
     CGContext::set_should_subpixel_quantize_fonts(Some(&context), false);
-    if light_background {
-        CGContext::set_rgb_fill_color(Some(&context), 0.0, 0.0, 0.0, 1.0);
-    } else {
-        CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
+    let ink_rgb = if light_background { 0.0 } else { 1.0 };
+    CGContext::set_rgb_fill_color(Some(&context), ink_rgb, ink_rgb, ink_rgb, 1.0);
+    if matches!(plan.bold, BoldSynthesis::Stroke) {
+        CGContext::set_text_drawing_mode(Some(&context), CGTextDrawingMode::FillStroke);
+        CGContext::set_line_width(Some(&context), stroke_width);
+        CGContext::set_rgb_stroke_color(Some(&context), ink_rgb, ink_rgb, ink_rgb, 1.0);
     }
     // Match GNU macfont's ordinary-outline drawing operation. The font size
     // already includes backing scale; do not scale the context a second time.
+    // Place the glyph origin in `text_matrix.(tx, ty)` and draw at `(0, 0)` so
+    // an oblique shear (`c = 0.25`) pivots around the glyph's own baseline
+    // rather than shearing the bitmap translation offset.
+    let shear = match plan.slant {
+        SlantTransform::Upright => 0.0,
+        SlantTransform::Oblique => SYNTHETIC_ITALIC_SHEAR,
+    };
+    CGContext::set_text_matrix(
+        Some(&context),
+        CGAffineTransform {
+            a: 1.0,
+            b: 0.0,
+            c: shear,
+            d: 1.0,
+            tx: x_offset - left,
+            ty: y_offset - bottom,
+        },
+    );
     let graphics_font = unsafe { font.graphics_font(ptr::null_mut()) };
     CGContext::set_font(Some(&context), Some(&graphics_font));
-    CGContext::set_font_size(Some(&context), f32::from_bits(key.font_size_bits).into());
-    let position = CGPoint {
-        x: x_offset - left,
-        y: y_offset - bottom,
-    };
+    CGContext::set_font_size(Some(&context), size);
+    let origin = CGPoint { x: 0.0, y: 0.0 };
     // SAFETY: both pointers address one live element for this synchronous call.
-    unsafe { CGContext::show_glyphs_at_positions(Some(&context), &glyph, &position, 1) };
+    unsafe { CGContext::show_glyphs_at_positions(Some(&context), &glyph, &origin, 1) };
     drop(context);
     // Bitmap rows are top-down. Collapse any OS-dependent channel differences
     // to grayscale instead of assuming a physical LCD component order.

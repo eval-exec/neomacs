@@ -60,7 +60,7 @@ impl ResolvedAxisCoord {
         self.value_bits
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     #[inline]
     pub(super) fn value(self) -> f32 {
         f32::from_bits(self.value_bits)
@@ -79,7 +79,6 @@ pub(super) enum WeightFallback {
 }
 
 /// Extract all `fvar` variation axes declared by a Swash font face.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(super) fn extract_swash_variation_axes(face: swash::FontRef<'_>) -> Vec<VariationAxis> {
     face.variations()
         .map(|axis| VariationAxis {
