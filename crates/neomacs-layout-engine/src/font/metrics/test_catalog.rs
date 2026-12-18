@@ -359,11 +359,12 @@ impl FontBackend for TestFontCatalog {
     }
 
     fn list_families(&self) -> Vec<FontFamilyName> {
-        self.0
-            .candidates
-            .iter()
-            .filter_map(|(_, candidate)| FontFamilyName::new(&candidate.metadata.family))
-            .collect()
+        crate::font_backend::distinct_families(
+            self.0
+                .candidates
+                .iter()
+                .filter_map(|(_, candidate)| FontFamilyName::new(&candidate.metadata.family)),
+        )
     }
 
     fn resolve_family(&self, family: &str) -> String {

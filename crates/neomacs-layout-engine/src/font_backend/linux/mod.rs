@@ -302,7 +302,7 @@ impl FontBackend for FontconfigBackend {
     }
 
     fn list_families(&self) -> Vec<FontFamilyName> {
-        crate::font::fontconfig::list_families(
+        super::distinct_families(crate::font::fontconfig::list_families(
             #[cfg(test)]
             match &self.source {
                 TestFontconfigSource::System => {
@@ -312,7 +312,7 @@ impl FontBackend for FontconfigBackend {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
-        )
+        ))
     }
 
     fn resolve_family(&self, family: &str) -> String {
