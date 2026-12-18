@@ -27,7 +27,7 @@ use crate::fresh_build::generators::charsets::run_early_international_generation
 use crate::fresh_build::generators::custom_finder::{
     loaddefs_dirs, loaddefs_generation_args,
     remove_loaddefs_outputs_still_recording_a_removed_source,
-    remove_primary_loaddefs_for_regeneration, restore_tracked_ldefs_boot,
+    remove_primary_loaddefs_for_scan_plan, restore_tracked_ldefs_boot,
     run_custom_finder_generation, run_gen_lisp, validate_primary_loaddefs, write_ldefs_boot,
 };
 use crate::fresh_build::generators::unidata::run_unidata_lisp_generation;
@@ -273,7 +273,7 @@ pub(crate) fn run_fresh_build_pipeline(
         run_gen_lisp(options, &paths, &envs)?;
     }
 
-    if work.loaddefs_needed {
+    if work.loaddefs_plan.needs_scan() {
         // Re-check compiled loaddefs-gen.elc because COMPILE_FIRST above may
         // have just built it on a cold or Bytecode-invalidated run.
         let loaddefs_gen = {
@@ -285,8 +285,9 @@ pub(crate) fn run_fresh_build_pipeline(
             }
         };
         let loaddefs_args = loaddefs_generation_args(&loaddefs_gen, &loaddefs_dirs);
-        remove_primary_loaddefs_for_regeneration(
+        remove_primary_loaddefs_for_scan_plan(
             &bytecode_plan,
+            work.loaddefs_plan,
             options,
             &paths,
             &loaddefs_el,
@@ -305,7 +306,7 @@ pub(crate) fn run_fresh_build_pipeline(
             &envs,
         )?;
         if let Some(watermark) = loaddefs_watermark {
-            write_loaddefs_scan_watermark(&paths.final_bin, watermark)?;
+            write_loaddefs_scan_watermark(&paths.final_bin, &watermark)?;
         }
         remove_loaddefs_outputs_still_recording_a_removed_source(&bytecode_plan, options, &paths)?;
 
