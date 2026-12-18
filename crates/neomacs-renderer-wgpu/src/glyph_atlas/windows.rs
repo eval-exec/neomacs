@@ -16,15 +16,17 @@
 //! foreground-dependent gamma-1.4 / contrast / thin-font blend.
 
 use super::windows_mask::{
-    checked_dwrite_bounds_size, is_thin_font_family, pack_dwrite_alpha_texture,
+    DWriteVariationAxis, checked_dwrite_bounds_size, is_thin_font_family,
+    pack_dwrite_alpha_texture, resolve_dwrite_variation_coords,
 };
 use super::{GlyphRenderMode, RasterGlyphImage};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
 use dwrote::{
-    DWRITE_FONT_SIMULATIONS_NONE, DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXTURE_CLEARTYPE_3x1, FontFace, FontFile,
-    GlyphRunAnalysis,
+    DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_SIMULATIONS_OBLIQUE, DWRITE_GLYPH_RUN,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+    DWRITE_TEXTURE_CLEARTYPE_3x1, FontFace, FontFile, GlyphRunAnalysis,
 };
+use neomacs_display_protocol::font::FontVariationCoord;
 use neomacs_layout_engine::font::subpixel::{
     DirectWriteRenderingParams, query_windows_rendering_params,
 };
@@ -32,7 +34,15 @@ use rustc_hash::FxHashMap;
 use std::ptr;
 use std::sync::Arc;
 use swash::TableProvider;
-use winapi::shared::minwindef::FALSE;
+use winapi::Interface as _;
+use winapi::shared::minwindef::{FALSE, TRUE};
+use winapi::shared::winerror::S_OK;
+use winapi::um::dwrite::IDWriteFontFace;
+use winapi::um::dwrite_3::{
+    DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE, DWRITE_FONT_AXIS_VALUE, IDWriteFontFace5,
+    IDWriteFontResource,
+};
+use wio::com::ComPtr;
 
 struct FontBacking(Arc<Font>);
 
@@ -42,12 +52,11 @@ impl AsRef<[u8]> for FontBacking {
     }
 }
 
-struct CachedDWriteFace {
-    // Drop `face` before `_font_file` so `dwrote`'s in-memory `FontFileStream`
-    // stays registered in `FONT_FILE_STREAM_MAP` for the entire lifetime of
-    // `IDWriteFontFace`.
-    face: FontFace,
-    _font_file: FontFile,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DWriteFaceKey {
+    font_id: fontdb::ID,
+    oblique: bool,
+    variations: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +72,12 @@ pub(super) enum DWriteRasterError {
 }
 
 pub(super) struct NativeRasterizer {
-    faces: FxHashMap<fontdb::ID, Option<CachedDWriteFace>>,
+    // SAFETY (drop order): `faces` MUST be declared before `font_files` so
+    // every `IDWriteFontFace` (including variable `IDWriteFontFace5` instances)
+    // is released before its backing `dwrote::FontFile` unregisters its
+    // in-memory `FontFileStream` from `FONT_FILE_STREAM_MAP`.
+    faces: FxHashMap<DWriteFaceKey, Option<FontFace>>,
+    font_files: FxHashMap<fontdb::ID, Option<FontFile>>,
     rendering_params: DirectWriteRenderingParams,
 }
 
@@ -77,6 +91,7 @@ impl NativeRasterizer {
     pub(super) fn from_rendering_params(rendering_params: DirectWriteRenderingParams) -> Self {
         Self {
             faces: FxHashMap::default(),
+            font_files: FxHashMap::default(),
             rendering_params,
         }
     }
@@ -86,7 +101,10 @@ impl NativeRasterizer {
     }
 
     pub(super) fn clear(&mut self) {
+        // Release faces before font_files so in-memory FontFileStreams remain
+        // registered while every IDWriteFontFace is dropped.
         self.faces.clear();
+        self.font_files.clear();
     }
 
     pub(super) fn rasterize(
@@ -95,8 +113,10 @@ impl NativeRasterizer {
         info: &fontdb::FaceInfo,
         key: CacheKey,
         mode: GlyphRenderMode,
+        explicit_variations: &[FontVariationCoord],
     ) -> Option<RasterGlyphImage> {
-        self.rasterize_checked(source, info, key, mode).ok()
+        self.rasterize_checked(source, info, key, mode, explicit_variations)
+            .ok()
     }
 
     pub(super) fn rasterize_checked(
@@ -105,21 +125,22 @@ impl NativeRasterizer {
         info: &fontdb::FaceInfo,
         key: CacheKey,
         mode: GlyphRenderMode,
+        explicit_variations: &[FontVariationCoord],
     ) -> Result<RasterGlyphImage, DWriteRasterError> {
         let swash_face = source.as_swash();
         // Require a scalable outline table (`glyf`, `CFF `, or `CFF2`), and keep
-        // variable instances, unhinted requests (`IDWriteFactory::
-        // CreateGlyphRunAnalysis` cannot disable TrueType grid-fitting),
-        // synthetic styles, pixel fonts, and color artwork on their existing
-        // replay paths. Do not reject outline fonts merely because they also
-        // carry legacy `EBDT` bitmap strikes (classic Windows TrueType fonts).
+        // unhinted requests (`IDWriteFactory::CreateGlyphRunAnalysis` cannot
+        // disable TrueType grid-fitting), pixel fonts, and color artwork on
+        // their existing replay paths. Do not reject outline fonts merely
+        // because they also carry legacy `EBDT` bitmap strikes (classic Windows
+        // TrueType fonts). Variable fonts (`fvar`) and synthetic oblique
+        // (`FAKE_ITALIC`) are instantiated natively via DirectWrite 3 and
+        // `DWRITE_FONT_SIMULATIONS_OBLIQUE`.
         let has_outline = [*b"glyf", *b"CFF ", *b"CFF2"]
             .iter()
             .any(|tag| swash_face.table_by_tag(u32::from_be_bytes(*tag)).is_some());
         if !has_outline
-            || swash_face.variations().next().is_some()
             || key.flags.contains(CacheKeyFlags::DISABLE_HINTING)
-            || key.flags.contains(CacheKeyFlags::FAKE_ITALIC)
             || key.flags.contains(CacheKeyFlags::PIXEL_FONT)
             || [*b"sbix", *b"CBDT", *b"COLR", *b"SVG "]
                 .iter()
@@ -131,19 +152,48 @@ impl NativeRasterizer {
         if !size.is_finite() || size <= 0.0 || size > 8192.0 {
             return Err(DWriteRasterError::InvalidSize);
         }
-        let cached = self
+
+        let font_axes: Vec<DWriteVariationAxis> = swash_face
+            .variations()
+            .map(|axis| DWriteVariationAxis {
+                tag: axis.tag(),
+                min_value: axis.min_value(),
+                max_value: axis.max_value(),
+            })
+            .collect();
+        let variations =
+            resolve_dwrite_variation_coords(&font_axes, explicit_variations, key.font_weight.0);
+        let oblique = key.flags.contains(CacheKeyFlags::FAKE_ITALIC);
+        let simulations = if oblique {
+            DWRITE_FONT_SIMULATIONS_OBLIQUE
+        } else {
+            DWRITE_FONT_SIMULATIONS_NONE
+        };
+        let face_key = DWriteFaceKey {
+            font_id: key.font_id,
+            oblique,
+            variations,
+        };
+
+        let font_files = &mut self.font_files;
+        let face = self
             .faces
-            .entry(key.font_id)
-            .or_insert_with(|| {
-                let font_file =
-                    FontFile::new_from_buffer(Arc::new(FontBacking(Arc::clone(source))))?;
-                let face = font_file
-                    .create_face(info.index, DWRITE_FONT_SIMULATIONS_NONE)
-                    .ok()?;
-                Some(CachedDWriteFace {
-                    face,
-                    _font_file: font_file,
-                })
+            .entry(face_key)
+            .or_insert_with_key(|entry_key| {
+                let font_file = font_files
+                    .entry(entry_key.font_id)
+                    .or_insert_with(|| {
+                        FontFile::new_from_buffer(Arc::new(FontBacking(Arc::clone(source))))
+                    })
+                    .as_ref()?;
+                if entry_key.variations.is_empty() {
+                    font_file.create_face(info.index, simulations).ok()
+                } else {
+                    let base = font_file
+                        .create_face(info.index, DWRITE_FONT_SIMULATIONS_NONE)
+                        .ok()?;
+                    instantiate_dwrite_variable_face(&base, simulations, &entry_key.variations)
+                }
             })
             .as_ref()
             .ok_or(DWriteRasterError::FaceOpenFailed)?;
@@ -155,8 +205,8 @@ impl NativeRasterizer {
         let glyph_id = key.glyph_id;
         let advance = 0.0f32;
         let glyph_run = DWRITE_GLYPH_RUN {
-            // SAFETY: `cached.face` stays alive for the synchronous `GlyphRunAnalysis::create` call.
-            fontFace: unsafe { cached.face.as_ptr() },
+            // SAFETY: `face` stays alive for the synchronous `GlyphRunAnalysis::create` call.
+            fontFace: unsafe { face.as_ptr() },
             fontEmSize: size,
             glyphCount: 1,
             glyphIndices: &glyph_id,
@@ -221,6 +271,108 @@ impl NativeRasterizer {
         )
         .ok_or(DWriteRasterError::PackFailed)
     }
+}
+
+/// Instantiate a DirectWrite variable `IDWriteFontFace` at the requested
+/// `(be_tag, value_bits)` axis coordinates and simulations via
+/// `IDWriteFontFace5::GetFontResource` + `IDWriteFontResource::CreateFontFace`
+/// (Windows 10 1703+). Returns `None` if `IDWriteFontFace5` is unavailable so
+/// the caller can fall back to Swash.
+fn instantiate_dwrite_variable_face(
+    base: &FontFace,
+    simulations: u32,
+    variations: &[(u32, u32)],
+) -> Option<FontFace> {
+    let mut face5_raw: *mut IDWriteFontFace5 = ptr::null_mut();
+    // SAFETY: `base` owns a live `IDWriteFontFace`; `QueryInterface` writes a
+    // new owned `IDWriteFontFace5` reference on `S_OK`.
+    let hr = unsafe {
+        (*base.as_ptr()).QueryInterface(
+            &IDWriteFontFace5::uuidof(),
+            (&mut face5_raw as *mut *mut IDWriteFontFace5).cast(),
+        )
+    };
+    if hr != S_OK || face5_raw.is_null() {
+        return None;
+    }
+    // SAFETY: `QueryInterface` succeeded with a non-null owned pointer.
+    let face5 = unsafe { ComPtr::from_raw(face5_raw) };
+
+    // SAFETY: `face5` owns a live `IDWriteFontFace5`.
+    if unsafe { face5.HasVariations() } != TRUE {
+        return None;
+    }
+    // SAFETY: `face5` owns a live `IDWriteFontFace5`.
+    let axis_count = unsafe { face5.GetFontAxisValueCount() };
+    if axis_count == 0 {
+        return None;
+    }
+
+    let mut resource_raw: *mut IDWriteFontResource = ptr::null_mut();
+    // SAFETY: `face5` is live; `GetFontResource` writes a new owned ref on `S_OK`.
+    let hr = unsafe { face5.GetFontResource(&mut resource_raw) };
+    if hr != S_OK || resource_raw.is_null() {
+        return None;
+    }
+    // SAFETY: `GetFontResource` succeeded with a non-null owned pointer.
+    let resource = unsafe { ComPtr::from_raw(resource_raw) };
+
+    let mut axis_values = vec![
+        DWRITE_FONT_AXIS_VALUE {
+            axisTag: 0,
+            value: 0.0,
+        };
+        axis_count as usize
+    ];
+    // SAFETY: `axis_values` has room for `axis_count` elements.
+    let hr = unsafe { face5.GetFontAxisValues(axis_values.as_mut_ptr(), axis_count) };
+    if hr != S_OK {
+        return None;
+    }
+
+    let mut variable_axes: Vec<DWRITE_FONT_AXIS_VALUE> = axis_values
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, axis_value)| {
+            // SAFETY: `resource` is live and `index < axis_count`.
+            let attributes = unsafe { resource.GetFontAxisAttributes(index as u32) };
+            if attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE == 0 {
+                None
+            } else {
+                Some(axis_value)
+            }
+        })
+        .collect();
+
+    for &(tag, value_bits) in variations {
+        let Some(axis) = variable_axes
+            .iter_mut()
+            .find(|axis| axis.axisTag.swap_bytes() == tag)
+        else {
+            continue;
+        };
+        axis.value = f32::from_bits(value_bits);
+    }
+
+    let var_count = u32::try_from(variable_axes.len()).ok()?;
+    let mut var_face5_raw: *mut IDWriteFontFace5 = ptr::null_mut();
+    // SAFETY: `resource` is live, `variable_axes` has `var_count` initialized
+    // elements, and `CreateFontFace` writes a new owned `IDWriteFontFace5` on `S_OK`.
+    let hr = unsafe {
+        resource.CreateFontFace(
+            simulations,
+            variable_axes.as_ptr(),
+            var_count,
+            &mut var_face5_raw,
+        )
+    };
+    if hr != S_OK || var_face5_raw.is_null() {
+        return None;
+    }
+    // SAFETY: `CreateFontFace` succeeded with a non-null owned pointer.
+    let var_face5 = unsafe { ComPtr::from_raw(var_face5_raw) };
+    let var_face: ComPtr<IDWriteFontFace> = var_face5.cast().ok()?;
+    Some(FontFace::take(var_face))
 }
 
 #[cfg(test)]
