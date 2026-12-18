@@ -168,9 +168,9 @@ impl GnuOracle {
         let check = environment
             .command("bash")
             .args(["-c", checker, CHECK_SCRIPT])
-            .arg(&executable)
+            .arg(BashPathArg::of(&executable).as_os_str())
             .arg(&pin.emacs_version)
-            .arg(&installed_manifest)
+            .arg(BashPathArg::of(&installed_manifest).as_os_str())
             .arg(&pin.mirror_commit)
             .output()
             .map_err(|error| refusal(format!("run {CHECK_SCRIPT}: {error}")))?;
@@ -191,6 +191,44 @@ impl GnuOracle {
             recipe_check_output,
         })
     }
+}
+
+/// A filesystem path spelled as an argument the checker's `bash` reads back as
+/// the same path.
+///
+/// On Windows that `bash` is an MSYS2 or Cygwin program, whose runtime
+/// rebuilds `argv` from the native command line and treats a backslash as an
+/// escape, so `C:\Users\x` arrives as `C:Usersx`.  `canonicalize` also returns
+/// verbatim paths (`\\?\C:\...`), which MSYS does not map.  Forward slashes
+/// in the ordinary drive (`C:/...`) or UNC (`//server/share/...`) form are
+/// read unchanged.  Elsewhere the path is passed as it is.
+struct BashPathArg(std::ffi::OsString);
+
+impl BashPathArg {
+    fn of(path: &Path) -> Self {
+        if cfg!(windows) {
+            Self(msys_path_spelling(&path.to_string_lossy()).into())
+        } else {
+            Self(path.as_os_str().to_owned())
+        }
+    }
+
+    fn as_os_str(&self) -> &std::ffi::OsStr {
+        &self.0
+    }
+}
+
+/// The MSYS-readable spelling of a Windows path: no verbatim prefix, forward
+/// slashes.
+fn msys_path_spelling(path: &str) -> String {
+    let ordinary = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(drive) = path.strip_prefix(r"\\?\") {
+        drive.to_owned()
+    } else {
+        path.to_owned()
+    };
+    ordinary.replace('\\', "/")
 }
 
 /// Resolve once per process, returning a diagnostic instead of panicking.

@@ -381,8 +381,11 @@ fi
 # decoded by the native GDI+ image API (w32-use-native-image-API), which
 # this also covers through image-type-available-p.
 if [[ $profile == windows-w32 ]]; then
+    # cygpath: a caller may name the oracle as C:/..., whose drive colon
+    # would split a PATH entry.
     windows_dir=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")
-    PATH="$(dirname "$emacs"):$windows_dir/System32:$windows_dir" \
+    oracle_bin=$(cygpath -u "$(dirname "$emacs")")
+    PATH="$oracle_bin:$windows_dir/System32:$windows_dir" \
         "$emacs" --batch --quick --eval '(let (missing)
   (dolist (probe (list (cons "gnutls" (gnutls-available-p))
                        (cons "libxml2" (libxml-available-p))

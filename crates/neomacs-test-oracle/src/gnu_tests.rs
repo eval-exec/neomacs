@@ -311,3 +311,25 @@ fn manifest_override_cannot_replace_the_recipe_checker() {
         "the planted checker beside the overridden manifest must never run"
     );
 }
+
+#[test]
+fn checker_path_arguments_use_the_spelling_msys_bash_reads() {
+    // `canonicalize` on Windows returns verbatim paths, and an MSYS `bash`
+    // strips backslashes from its native command line.
+    assert_eq!(
+        msys_path_spelling(r"\\?\C:\Users\x\tmp\gnu-emacs-oracle\bin\emacs.exe"),
+        "C:/Users/x/tmp/gnu-emacs-oracle/bin/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling(r"\\?\UNC\server\share\oracle\bin\emacs.exe"),
+        "//server/share/oracle/bin/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling(r"C:\oracle\emacs.exe"),
+        "C:/oracle/emacs.exe"
+    );
+    assert_eq!(
+        msys_path_spelling("/opt/oracle/bin/emacs"),
+        "/opt/oracle/bin/emacs"
+    );
+}
