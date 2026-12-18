@@ -274,6 +274,12 @@ impl Modifiers {
         }
     }
 
+    /// Append Emacs modifier prefixes in GNU's canonical order
+    /// (`apply_modifiers_uncached`, `src/keyboard.c:7495-7500`): `A-C-H-M-S-s-`.
+    pub fn push_prefix(&self, out: &mut String) {
+        neovm_value::keyboard_pure::push_event_modifier_prefix(self.to_bits() as i64, out);
+    }
+
     /// Format as Emacs modifier prefix (e.g., "C-M-").
     ///
     /// The order is GNU's canonical modifier order (`event_modifier_prefix`,
@@ -282,29 +288,30 @@ impl Modifiers {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn prefix_string(&self) -> String {
         let mut s = String::new();
-        if self.alt {
-            s.push_str("A-");
-        }
-        if self.ctrl {
-            s.push_str("C-");
-        }
-        if self.hyper {
-            s.push_str("H-");
-        }
-        if self.meta {
-            s.push_str("M-");
-        }
-        if self.shift {
-            s.push_str("S-");
-        }
-        if self.super_ {
-            s.push_str("s-");
-        }
+        self.push_prefix(&mut s);
         s
     }
 
     pub fn is_empty(&self) -> bool {
         !self.ctrl && !self.meta && !self.shift && !self.super_ && !self.hyper && !self.alt
+    }
+}
+
+/// GNU `event-kind` symbol property set by `modify_event_symbol` /
+/// `apply_modifiers` (`src/keyboard.c:7818`, `7675-7682`) on synthesized
+/// pointer and gesture event heads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EventHeadKind {
+    MouseClick,
+    Pinch,
+}
+
+impl EventHeadKind {
+    const fn symbol_name(self) -> &'static str {
+        match self {
+            Self::MouseClick => "mouse-click",
+            Self::Pinch => "pinch",
+        }
     }
 }
 
@@ -2256,24 +2263,7 @@ pub fn apply_tool_bar_event_modifiers(key_name: &str, modifiers_bits: u32) -> St
     }
     let mods = render_modifiers_to_modifiers(modifiers_bits);
     let mut out = String::with_capacity(key_name.len() + 12);
-    if mods.alt {
-        out.push_str("A-");
-    }
-    if mods.ctrl {
-        out.push_str("C-");
-    }
-    if mods.hyper {
-        out.push_str("H-");
-    }
-    if mods.meta {
-        out.push_str("M-");
-    }
-    if mods.shift {
-        out.push_str("S-");
-    }
-    if mods.super_ {
-        out.push_str("s-");
-    }
+    mods.push_prefix(&mut out);
     out.push_str(key_name);
     out
 }
@@ -7093,8 +7083,8 @@ impl crate::emacs_core::eval::Context {
                 let mut sym = String::new();
                 Self::append_modifier_prefix(&modifiers, &mut sym);
                 sym.push_str(dir);
-                Self::mark_event_head_kind(self, dir, "mouse-click");
-                Self::mark_event_head_kind(self, &sym, "mouse-click");
+                Self::mark_event_head_kind(self, dir, EventHeadKind::MouseClick);
+                Self::mark_event_head_kind(self, &sym, EventHeadKind::MouseClick);
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
                 // Frontends accumulate fractional wheel units before this
                 // integral command boundary. Preserve multiple steps in GNU's
@@ -7138,8 +7128,8 @@ impl crate::emacs_core::eval::Context {
                 let mut symbol = String::new();
                 Self::append_modifier_prefix(&modifiers, &mut symbol);
                 symbol.push_str(direction);
-                Self::mark_event_head_kind(self, direction, "mouse-click");
-                Self::mark_event_head_kind(self, &symbol, "mouse-click");
+                Self::mark_event_head_kind(self, direction, EventHeadKind::MouseClick);
+                Self::mark_event_head_kind(self, &symbol, EventHeadKind::MouseClick);
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
                 // GNU keyboard.c make_lispy_event: (HEAD POS CLICK-COUNT
                 // LINE-COUNT (PIXEL-X . PIXEL-Y)). Normal command dispatch owns
@@ -7177,11 +7167,11 @@ impl crate::emacs_core::eval::Context {
                 {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                let mut symbol =
-                    neovm_value::keyboard_pure::event_modifier_prefix(modifiers.to_bits() as i64);
+                let mut symbol = String::new();
+                Self::append_modifier_prefix(&modifiers, &mut symbol);
                 symbol.push_str("pinch");
-                Self::mark_event_head_kind(self, "pinch", "pinch");
-                Self::mark_event_head_kind(self, &symbol, "pinch");
+                Self::mark_event_head_kind(self, "pinch", EventHeadKind::Pinch);
+                Self::mark_event_head_kind(self, &symbol, EventHeadKind::Pinch);
                 let base_id = intern("pinch");
                 let head_id = intern(&symbol);
                 let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
@@ -8829,8 +8819,12 @@ impl crate::emacs_core::eval::Context {
         // `apply_modifiers` copies that kind to every derived head
         // (`src/keyboard.c:7806-7823`, `7653-7670`).  The area-prefix gate
         // reads it (`src/keyboard.c:11403-11406`).
-        Self::mark_event_head_kind(eval, &format!("mouse-{button_num}"), "mouse-click");
-        Self::mark_event_head_kind(eval, &sym, "mouse-click");
+        Self::mark_event_head_kind(
+            eval,
+            &format!("mouse-{button_num}"),
+            EventHeadKind::MouseClick,
+        );
+        Self::mark_event_head_kind(eval, &sym, EventHeadKind::MouseClick);
         let head = Value::from_sym_id(intern((&sym).as_ref()));
 
         match payload {
@@ -8842,13 +8836,14 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    /// GNU `Fput (symbol, Qevent_kind, kind)` for a mouse event head.
-    #[doc(hidden)]
-    pub fn mark_event_head_kind(eval: &mut Self, head: &str, kind: &'static str) {
+    /// GNU `Fput (symbol, Qevent_kind, kind)` for a synthesized event head.
+    fn mark_event_head_kind(eval: &mut Self, head: &str, kind: EventHeadKind) {
         let key = intern("event-kind");
-        let _ = eval
-            .obarray_mut()
-            .put_property_id(intern(head), key, Value::symbol(kind));
+        let _ = eval.obarray_mut().put_property_id(
+            intern(head),
+            key,
+            Value::symbol(kind.symbol_name()),
+        );
     }
 
     #[doc(hidden)]
@@ -9875,24 +9870,12 @@ impl crate::emacs_core::eval::Context {
         ))
     }
 
-    /// Append modifier prefix characters to a symbol name string.
+    /// Append modifier prefix characters to a symbol name string in GNU's
+    /// canonical `A-C-H-M-S-s-` order (`apply_modifiers_uncached`,
+    /// `src/keyboard.c:7495-7500`).
     #[doc(hidden)]
     pub fn append_modifier_prefix(modifiers: &Modifiers, out: &mut String) {
-        if modifiers.ctrl {
-            out.push_str("C-");
-        }
-        if modifiers.meta {
-            out.push_str("M-");
-        }
-        if modifiers.shift {
-            out.push_str("S-");
-        }
-        if modifiers.super_ {
-            out.push_str("s-");
-        }
-        if modifiers.hyper {
-            out.push_str("H-");
-        }
+        modifiers.push_prefix(out);
     }
 
     #[doc(hidden)]

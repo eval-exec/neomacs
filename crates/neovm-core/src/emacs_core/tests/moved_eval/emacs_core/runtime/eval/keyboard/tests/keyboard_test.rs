@@ -390,6 +390,123 @@ fn pinch_event_uses_canonical_modifier_prefixes() {
 }
 
 #[test]
+fn mouse_wheel_and_pixel_scroll_events_use_canonical_modifier_prefixes() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval.buffer_manager_mut().create_buffer("mouse-mods-test");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("mouse-mods-test", 800, 600, buffer);
+
+    let all_mods = Modifiers {
+        ctrl: true,
+        meta: true,
+        shift: true,
+        super_: true,
+        hyper: true,
+        alt: true,
+    };
+    let hyper_meta = Modifiers {
+        hyper: true,
+        meta: true,
+        ..Modifiers::default()
+    };
+    let alt_only = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    let cases = [
+        (alt_only, "A-"),
+        (hyper_meta, "H-M-"),
+        (all_mods, "A-C-H-M-S-s-"),
+    ];
+
+    for (idx, (modifiers, expected_prefix)) in cases.into_iter().enumerate() {
+        let x = 20.0 + (idx as f32) * 50.0;
+        let mut formatted = String::new();
+        Context::append_modifier_prefix(&modifiers, &mut formatted);
+        assert_eq!(formatted, expected_prefix);
+
+        let press = eval
+            .handle_read_char_input_event(
+                InputEvent::MousePress {
+                    button: MouseButton::Left,
+                    x,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified mouse press must reach key binding dispatch");
+        let press_parts = neovm_value::value::list_to_vec(&press).unwrap();
+        let expected_press = format!("{expected_prefix}down-mouse-1");
+        assert_eq!(
+            press_parts[0].as_bare_symbol_name(),
+            Some(expected_press.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_press} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+
+        let wheel = eval
+            .handle_read_char_input_event(
+                InputEvent::MouseScroll {
+                    delta_x: 0.0,
+                    delta_y: 1.0,
+                    x: 20.0,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified mouse wheel must reach key binding dispatch");
+        let wheel_parts = neovm_value::value::list_to_vec(&wheel).unwrap();
+        let expected_wheel = format!("{expected_prefix}wheel-up");
+        assert_eq!(
+            wheel_parts[0].as_bare_symbol_name(),
+            Some(expected_wheel.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_wheel} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+
+        let pixel = eval
+            .handle_read_char_input_event(
+                InputEvent::PixelScroll {
+                    delta_x: 0.0,
+                    delta_y: -12.0,
+                    x: 20.0,
+                    y: 30.0,
+                    modifiers,
+                    target_frame_id: frame.0,
+                },
+                TtyInputDecoding::KeyboardCodingSystem,
+            )
+            .unwrap()
+            .expect("modified pixel scroll must reach key binding dispatch");
+        let pixel_parts = neovm_value::value::list_to_vec(&pixel).unwrap();
+        let expected_pixel = format!("{expected_prefix}wheel-down");
+        assert_eq!(
+            pixel_parts[0].as_bare_symbol_name(),
+            Some(expected_pixel.as_str())
+        );
+        assert_eq!(
+            eval.eval_str(&format!("(get '{expected_pixel} 'event-kind)"))
+                .unwrap(),
+            Value::symbol("mouse-click")
+        );
+    }
+}
+
+#[test]
 fn help_prefix_echo_faces_semantic_key_bindings() {
     let mut eval = crate::test_utils::new_context();
     eval.assign("help-char", Value::fixnum(8));

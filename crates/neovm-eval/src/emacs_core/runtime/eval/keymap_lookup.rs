@@ -1750,6 +1750,39 @@ pub enum KeyEvent {
     },
 }
 
+impl KeyEvent {
+    /// Extract the keyboard modifiers carried by this key event.
+    pub fn modifiers(&self) -> super::keyboard::Modifiers {
+        match *self {
+            Self::Char {
+                ctrl,
+                meta,
+                shift,
+                super_,
+                hyper,
+                alt,
+                ..
+            }
+            | Self::Function {
+                ctrl,
+                meta,
+                shift,
+                super_,
+                hyper,
+                alt,
+                ..
+            } => super::keyboard::Modifiers {
+                ctrl,
+                meta,
+                shift,
+                super_,
+                hyper,
+                alt,
+            },
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Conversion from keyboard::KeyEvent → keymap::KeyEvent
 // ---------------------------------------------------------------------------
@@ -1901,37 +1934,11 @@ pub fn key_event_to_emacs_event(event: &KeyEvent) -> Value {
             }
             Value::fixnum(bits)
         }
-        KeyEvent::Function {
-            name,
-            ctrl,
-            meta,
-            shift,
-            super_,
-            hyper,
-            alt,
-        } => {
-            let mut prefix = String::new();
-            if *alt {
-                prefix.push_str("A-");
-            }
-            if *ctrl {
-                prefix.push_str("C-");
-            }
-            if *hyper {
-                prefix.push_str("H-");
-            }
-            if *meta {
-                prefix.push_str("M-");
-            }
-            if *shift {
-                prefix.push_str("S-");
-            }
-            if *super_ {
-                prefix.push_str("s-");
-            }
-            Value::from_sym_id(intern(
-                (format!("{}{}", prefix, resolve_sym(*name))).as_ref(),
-            ))
+        KeyEvent::Function { name, .. } => {
+            let mut sym = String::new();
+            event.modifiers().push_prefix(&mut sym);
+            sym.push_str(resolve_sym(*name));
+            Value::from_sym_id(intern(&sym))
         }
     }
 }
