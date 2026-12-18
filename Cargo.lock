@@ -8625,7 +8625,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/neomacs-deps/wgpu?rev=d8bf664393b1b964959d5afe94c6c1c4092e243d#d8bf664393b1b964959d5afe94c6c1c4092e243d"
+source = "git+https://github.com/neomacs-deps/wgpu?rev=d530b8adff7949b25674db58ec3fb8aab6ea8a96#d530b8adff7949b25674db58ec3fb8aab6ea8a96"
 dependencies = [
  "android_system_properties",
  "arrayvec",

@@ -78,6 +78,10 @@ impl PopupSurface {
             view_formats: vec![],
             desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
         };
+        // SAFETY: this popup surface and device share the renderer instance; configure follows immediately.
+        unsafe {
+            neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &surface);
+        }
         surface.configure(device, &config);
         window.request_redraw();
         tracing::info!(window_id = ?window.id(), parent_id = ?parent.id(), ?role, "created native popup");

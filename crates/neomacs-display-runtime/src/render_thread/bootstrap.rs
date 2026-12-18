@@ -201,7 +201,6 @@ impl RenderApp {
             view_formats: vec![],
             desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
         };
-        #[cfg(target_os = "linux")]
         // SAFETY: this surface and device share the renderer instance; configure follows immediately.
         unsafe {
             neomacs_renderer_wgpu::native_presentation::prepare_surface(&device, &surface);
@@ -278,6 +277,7 @@ impl RenderApp {
                 last_reported_outer_position: None,
                 last_reported_fullscreen: None,
                 last_reported_frame_insets: None,
+                last_swapchain_background: None,
                 resize_tracker: super::frame_windows::NativeResizeTracker::default(),
                 move_gate: super::frame_windows::ProgrammaticMoveGate::host_default(),
                 #[cfg(target_os = "macos")]

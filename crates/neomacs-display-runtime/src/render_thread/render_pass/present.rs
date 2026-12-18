@@ -195,35 +195,30 @@ impl RenderApp {
         }
         // Let winit arm platform pacing (the Wayland surface frame
         // callback) for the upcoming present; a no-op elsewhere.
-        if let Some(window_state) = self.frame_windows.get(emacs_frame_id)
-            && let Some(window) = window_state.window()
-        {
+        if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
             let (width, height) = window_state.content_size();
+            let scale_factor = window_state.scale_factor();
             let logical_size = crate::render_thread::state::emacs_pixels_from_window_size(
                 width,
                 height,
-                window_state.scale_factor(),
+                scale_factor,
             );
-            self.presentation_observer.before_present(
-                window.as_ref(),
-                renderer.device(),
-                &window_state
-                    .lifecycle
-                    .native()
-                    .expect("live window")
-                    .surface,
-                window_state
-                    .lifecycle
-                    .native()
-                    .expect("live window")
-                    .surface_generation,
-                emacs_frame_id,
-                frame.presentation_id,
-                logical_size,
-                window_state.scale_factor(),
-                window_state.render.compositor.input_scroll.staged_tokens(),
-            );
-            window.pre_present_notify();
+            let staged_tokens = window_state.render.compositor.input_scroll.staged_tokens();
+            if let Some(native) = window_state.lifecycle.native_mut() {
+                native.sync_swapchain_background(frame.background);
+                self.presentation_observer.before_present(
+                    native.window.as_ref(),
+                    renderer.device(),
+                    &native.surface,
+                    native.surface_generation,
+                    emacs_frame_id,
+                    frame.presentation_id,
+                    logical_size,
+                    scale_factor,
+                    staged_tokens,
+                );
+                native.window.pre_present_notify();
+            }
         }
         renderer.queue().present(output);
         // This projection describes the frame just handed to the compositor.

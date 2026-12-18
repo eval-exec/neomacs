@@ -125,6 +125,13 @@ impl PopupHost {
             wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => output,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                // SAFETY: this popup surface and device share the renderer instance; configure follows immediately.
+                unsafe {
+                    neomacs_renderer_wgpu::native_presentation::prepare_surface(
+                        device,
+                        &popup.surface,
+                    );
+                }
                 popup.surface.configure(device, &popup.config);
                 popup.window.request_redraw();
                 return;
