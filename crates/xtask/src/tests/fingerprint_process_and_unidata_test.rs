@@ -563,25 +563,35 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
     let theme_loaddefs_el = lisp.join("theme-loaddefs.el");
     write_file_newer_than(&loaddefs_el, ";; loaddefs\n", &lisp.join("leaf.el"));
     write_file_newer_than(&theme_loaddefs_el, ";; theme\n", &loaddefs_el);
-    let scan_watermark = fs::metadata(&theme_loaddefs_el)
+
+    let dirs = loaddefs_dirs(&lisp).unwrap();
+    let (_, initial_digest) = collect_loaddefs_scan_inputs(&lisp, &dirs).unwrap().unwrap();
+    let scan_started_at = fs::metadata(&theme_loaddefs_el)
         .unwrap()
         .modified()
         .unwrap();
-    write_loaddefs_scan_watermark(&paths.final_bin, scan_watermark).unwrap();
-    // Write stamp strictly newer than all lisp dirs so prior fixture writes do
-    // not look like post-build directory changes.
+    write_loaddefs_scan_watermark(
+        &paths.final_bin,
+        LoaddefsScanWatermark {
+            scan_started_at,
+            sources_digest: initial_digest,
+        },
+    )
+    .unwrap();
+    // Write a newer build-completion stamp AND a .elc file (simulating
+    // compile-main finishing after loaddefs); neither must trigger a rescan.
     let stamp_path = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
-    write_file_newer_than(&stamp_path, "stamp\n", &theme_loaddefs_el);
+    write_file_newer_than(&lisp.join("leaf.elc"), ";ELC", &theme_loaddefs_el);
+    write_file_newer_than(&stamp_path, "stamp\n", &lisp.join("leaf.elc"));
 
-    let dirs = loaddefs_dirs(&lisp).unwrap();
     let clean_plan = BytecodePlan::scoped_for_test(InvalidationSet::EMPTY);
     assert!(
         !loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        "up-to-date tree must skip loaddefs-generate--emacs-batch"
+        "up-to-date tree with post-scan .elc outputs must skip loaddefs-generate--emacs-batch"
     );
 
     // Editing a .el file AFTER the scan started but BEFORE build completion
-    // (so mtime is between scan_watermark and stamp_mtime) MUST still trigger
+    // (so mtime is between scan_started_at and stamp_mtime) MUST still trigger
     // a rescan on the next build.
     write_file_newer_than(
         &lisp.join("leaf.el"),
@@ -591,7 +601,7 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
     write_file_newer_than(&stamp_path, "stamp-v2\n", &lisp.join("leaf.el"));
     assert!(
         loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
-        "edit made after scan_watermark must not be masked by a later build-completion stamp"
+        "edit made after scan_started_at must not be masked by a later build-completion stamp"
     );
 
     // Once a subsequent scan succeeds and advances the scan watermark past
@@ -600,13 +610,36 @@ fn loaddefs_needs_scan_detects_source_edits_and_skips_when_current() {
         .unwrap()
         .modified()
         .unwrap();
+    let settled_started_at = leaf_mtime + std::time::Duration::from_secs(1);
     write_loaddefs_scan_watermark(
         &paths.final_bin,
-        leaf_mtime + std::time::Duration::from_secs(1),
+        LoaddefsScanWatermark {
+            scan_started_at: settled_started_at,
+            sources_digest: initial_digest,
+        },
     )
     .unwrap();
     assert!(
         !loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
         "source scanned before the latest scan watermark must settle"
+    );
+
+    // Adding a new .el file with an OLD preserved mtime (e.g. `cp -p` during
+    // compile-main before build completion) MUST trigger a rescan even though
+    // its mtime is strictly older than scan_started_at and the directory mtime
+    // is older than stamp_mtime.
+    let preserved_copy = lisp.join("preserved-copy.el");
+    fs::write(&preserved_copy, ";;;###autoload\n(defun copied () t)\n").unwrap();
+    let old_mtime = scan_started_at - std::time::Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&preserved_copy)
+        .unwrap()
+        .set_modified(old_mtime)
+        .unwrap();
+    write_file_newer_than(&stamp_path, "stamp-v3\n", &lisp);
+    assert!(
+        loaddefs_needs_scan(&paths, &dirs, &loaddefs_gen, &clean_plan, false).unwrap(),
+        "preserved-mtime .el added after scan must change sources_digest and trigger a rescan"
     );
 }

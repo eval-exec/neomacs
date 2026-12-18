@@ -17,6 +17,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sha2::{Digest, Sha256};
+
 use crate::Result;
 use crate::fresh_build::bootstrap_inputs::{InvalidationDomain, InvalidationSet};
 use crate::fresh_build::compile::makefile_parse::{
@@ -175,48 +177,153 @@ pub(crate) fn pdump_paths(
     (fingerprinted, canonical)
 }
 
-/// Path to the persisted loaddefs scan-start watermark beside `final_bin`.
+/// Snapshot of the loaddefs scan boundary captured immediately BEFORE
+/// `loaddefs-generate--emacs-batch` runs and persisted only after it succeeds.
 ///
-/// Records the `SystemTime` captured immediately BEFORE a successful
-/// `loaddefs-generate--emacs-batch` run so that:
-/// - edits made *after* a scan starts (even while `compile-main` is still
-///   running before `neomacs.fresh-build-stamp` is written) are always
-///   detected on the next build, and
-/// - sources already scanned before that watermark whose autoloads did not
-///   change (leaving `loaddefs.el` untouched) do not re-trigger scans forever.
+/// Pairing `scan_started_at` with `sources_digest` (SHA-256 over the sorted
+/// eligible non-generated `.el` paths under `loaddefs_dirs`) guarantees:
+/// - edits made *after* a scan starts (even during the scan or while
+///   `compile-main` is still running before `neomacs.fresh-build-stamp` is
+///   written) have `mtime > scan_started_at`,
+/// - added, deleted, or renamed `.el` sources (including a `cp -p` file with
+///   an older preserved mtime added before build completion) change
+///   `sources_digest` without relying on directory mtimes or the later
+///   build-completion stamp, and
+/// - unchanged sources whose autoloads did not change (leaving `loaddefs.el`
+///   untouched) settle on the next build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoaddefsScanWatermark {
+    pub(crate) scan_started_at: SystemTime,
+    pub(crate) sources_digest: [u8; 32],
+}
+
+/// Path to the persisted loaddefs scan watermark beside `final_bin`.
 pub(crate) fn loaddefs_scan_watermark_path(final_bin: &Path) -> PathBuf {
     let mut name = final_bin.as_os_str().to_os_string();
     name.push(".loaddefs-scan-stamp");
     PathBuf::from(name)
 }
 
-/// Persist the scan-start watermark after `loaddefs-generate--emacs-batch`
-/// succeeds.
+/// Enumerate all eligible non-generated `.el` files under `loaddefs_dirs` and
+/// return them sorted together with a deterministic SHA-256 digest of their
+/// paths relative to `lisp_root`.
+///
+/// Returns `Ok(None)` if any directory in `loaddefs_dirs` cannot be read.
+pub(crate) fn collect_loaddefs_scan_inputs(
+    lisp_root: &Path,
+    loaddefs_dirs: &[PathBuf],
+) -> Result<Option<(Vec<PathBuf>, [u8; 32])>> {
+    let mut files = Vec::new();
+    for dir in loaddefs_dirs {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(_) => return Ok(None),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("el") {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_generated_loaddefs_skip_name(name) {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut hasher = Sha256::new();
+    for path in &files {
+        let rel = path.strip_prefix(lisp_root).unwrap_or(path);
+        let bytes = rel.as_os_str().as_encoded_bytes();
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let sources_digest: [u8; 32] = hasher.finalize().into();
+    Ok(Some((files, sources_digest)))
+}
+
+/// Capture the pre-scan timestamp first, then snapshot the eligible `.el`
+/// membership before `loaddefs-generate--emacs-batch` starts.
+pub(crate) fn capture_loaddefs_scan_watermark(
+    lisp_root: &Path,
+    loaddefs_dirs: &[PathBuf],
+) -> Result<Option<LoaddefsScanWatermark>> {
+    let scan_started_at = SystemTime::now();
+    let Some((_, sources_digest)) = collect_loaddefs_scan_inputs(lisp_root, loaddefs_dirs)? else {
+        return Ok(None);
+    };
+    Ok(Some(LoaddefsScanWatermark {
+        scan_started_at,
+        sources_digest,
+    }))
+}
+
+/// Persist the scan watermark after `loaddefs-generate--emacs-batch` succeeds.
 pub(crate) fn write_loaddefs_scan_watermark(
     final_bin: &Path,
-    scan_started_at: SystemTime,
+    watermark: LoaddefsScanWatermark,
 ) -> Result<()> {
-    let elapsed = scan_started_at
+    let elapsed = watermark
+        .scan_started_at
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO);
-    let body = format!("{}.{}\n", elapsed.as_secs(), elapsed.subsec_nanos());
+    let body = format!(
+        "{}.{} {}\n",
+        elapsed.as_secs(),
+        elapsed.subsec_nanos(),
+        uppercase_hex(&watermark.sources_digest),
+    );
     let path = loaddefs_scan_watermark_path(final_bin);
     neomacs_atomic_publish::write_atomically(&path, body.as_bytes())?;
     Ok(())
 }
 
-/// Read the previously persisted loaddefs scan-start watermark, if present and
+/// Read the previously persisted loaddefs scan watermark, if present and
 /// well-formed.
-pub(crate) fn read_loaddefs_scan_watermark(final_bin: &Path) -> Option<SystemTime> {
+pub(crate) fn read_loaddefs_scan_watermark(final_bin: &Path) -> Option<LoaddefsScanWatermark> {
     let contents = fs::read_to_string(loaddefs_scan_watermark_path(final_bin)).ok()?;
-    let trimmed = contents.trim();
-    let (secs, nanos) = trimmed.split_once('.')?;
+    let (ts_part, digest_hex) = contents.trim().split_once(' ')?;
+    let (secs, nanos) = ts_part.split_once('.')?;
     let secs: u64 = secs.parse().ok()?;
     let nanos: u32 = nanos.parse().ok()?;
     if nanos >= 1_000_000_000 {
         return None;
     }
-    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+    let scan_started_at = UNIX_EPOCH.checked_add(Duration::new(secs, nanos))?;
+    let sources_digest = decode_hex_32(digest_hex)?;
+    Some(LoaddefsScanWatermark {
+        scan_started_at,
+        sources_digest,
+    })
+}
+
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (slot, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let hi = decode_hex_nibble(chunk[0])?;
+        let lo = decode_hex_nibble(chunk[1])?;
+        *slot = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn decode_hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// True when `loaddefs-generate--emacs-batch` must run to refresh autoloads.
@@ -225,13 +332,13 @@ pub(crate) fn read_loaddefs_scan_watermark(final_bin: &Path) -> Option<SystemTim
 /// - `Bytecode` is not invalidated and no generator will run,
 /// - primary `loaddefs.el` and `theme-loaddefs.el` exist,
 /// - no recorded loaddefs source is missing from disk,
-/// - a persisted scan-start watermark exists from a prior successful scan,
-/// - `loaddefs-gen` and every non-generated `.el` file under `loaddefs_dirs`
-///   is no newer than `scan_watermark`, and
-/// - no directory in `loaddefs_dirs` changed since the previous `fresh-build`
-///   stamp was written (catching added/deleted/renamed files, including copies
-///   with preserved old mtimes, without false-triggering on `.elc` writes from
-///   the prior build's `compile-main`).
+/// - a persisted scan watermark exists from a prior successful scan,
+/// - the set of eligible non-generated `.el` files under `loaddefs_dirs`
+///   matches the previously scanned membership digest (catching added, deleted,
+///   or renamed sources — including preserved-mtime `cp -p` copies — without
+///   relying on directory mtimes or `.elc` publication), and
+/// - `loaddefs-gen` and every eligible `.el` source is no newer than
+///   `watermark.scan_started_at`.
 pub(crate) fn loaddefs_needs_scan(
     paths: &PipelinePaths,
     loaddefs_dirs: &[PathBuf],
@@ -251,45 +358,30 @@ pub(crate) fn loaddefs_needs_scan(
         return Ok(true);
     }
 
-    let Some(scan_watermark) = read_loaddefs_scan_watermark(&paths.final_bin) else {
-        return Ok(true);
-    };
-    let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
-    let Ok(stamp_mtime) = fs::metadata(&stamp).and_then(|m| m.modified()) else {
+    let Some(watermark) = read_loaddefs_scan_watermark(&paths.final_bin) else {
         return Ok(true);
     };
     // Sources and `loaddefs-gen` are checked against the scan-start watermark
     // (not `loaddefs.el` or the later build-completion stamp) so an edit made
     // during the scan or while compile-main was running is never treated as
     // already scanned.
-    if path_newer_than(loaddefs_gen, scan_watermark) {
+    if path_newer_than(loaddefs_gen, watermark.scan_started_at) {
         return Ok(true);
     }
 
-    for dir in loaddefs_dirs {
-        if path_newer_than(dir, stamp_mtime) {
-            return Ok(true);
-        }
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(_) => return Ok(true),
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("el") {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if is_generated_loaddefs_skip_name(name) {
-                continue;
-            }
-            if path_newer_than(&path, scan_watermark) {
-                return Ok(true);
-            }
-        }
+    let Some((sources, current_digest)) =
+        collect_loaddefs_scan_inputs(&paths.lisp_root, loaddefs_dirs)?
+    else {
+        return Ok(true);
+    };
+    if current_digest != watermark.sources_digest {
+        return Ok(true);
+    }
+    if sources
+        .iter()
+        .any(|path| path_newer_than(path, watermark.scan_started_at))
+    {
+        return Ok(true);
     }
 
     Ok(false)
