@@ -535,6 +535,9 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// Last native decoration insets (left, top, right, bottom, tool_bar_height)
     /// in logical Emacs pixels reported to the evaluator.
     pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32, u32)>,
+    /// Last linear frame background synced to the native swapchain fill color
+    /// (DX12 `IDXGISwapChain1::SetBackgroundColor` for `DXGI_SCALING_NONE`).
+    pub(super) last_swapchain_background: Option<neomacs_display_protocol::Color>,
     /// Resize publication and async configure tracking for this native window.
     pub(super) resize_tracker: NativeResizeTracker,
     /// Programmatic vs external move-frame notification gate.
@@ -842,7 +845,7 @@ impl GuiFrameNativeWindowState {
             match rebuilt {
                 Ok(surface) => {
                     self.surface = surface;
-                    #[cfg(target_os = "linux")]
+                    self.last_swapchain_background = None;
                     // SAFETY: the rebuilt surface and device share this renderer instance.
                     unsafe {
                         neomacs_renderer_wgpu::native_presentation::prepare_surface(
@@ -860,13 +863,26 @@ impl GuiFrameNativeWindowState {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
         // SAFETY: this surface and device share the renderer instance; configure follows immediately.
         unsafe {
             neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &self.surface);
         }
         self.surface.configure(device, &self.surface_config);
         false
+    }
+
+    /// Keep the native swapchain background fill color in sync with the frame's
+    /// linear background so uncovered margins under `DXGI_SCALING_NONE` match
+    /// the frame background instead of flashing black.
+    pub(super) fn sync_swapchain_background(&mut self, color: neomacs_display_protocol::Color) {
+        if self.last_swapchain_background == Some(color) {
+            return;
+        }
+        neomacs_renderer_wgpu::native_presentation::set_surface_background_color(
+            &self.surface,
+            color,
+        );
+        self.last_swapchain_background = Some(color);
     }
 }
 
@@ -2322,6 +2338,13 @@ impl GuiFrameRenderState {
 
 impl FrameLifecycle {
     pub fn native(&self) -> Option<&GuiFrameNativeWindowState> {
+        match self {
+            Self::Active { native, .. } => Some(native),
+            _ => None,
+        }
+    }
+
+    pub fn native_mut(&mut self) -> Option<&mut GuiFrameNativeWindowState> {
         match self {
             Self::Active { native, .. } => Some(native),
             _ => None,
@@ -3842,7 +3865,6 @@ impl GuiFrameWindowManager {
                         desired_maximum_frame_latency:
                             crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
                     };
-                    #[cfg(target_os = "linux")]
                     // SAFETY: this surface and device share the renderer instance; configure follows immediately.
                     unsafe {
                         neomacs_renderer_wgpu::native_presentation::prepare_surface(
@@ -3929,6 +3951,7 @@ impl GuiFrameWindowManager {
                                     last_reported_outer_position: None,
                                     last_reported_fullscreen: None,
                                     last_reported_frame_insets: None,
+                                    last_swapchain_background: None,
                                     resize_tracker: NativeResizeTracker::default(),
                                     move_gate: ProgrammaticMoveGate::host_default(),
                                     #[cfg(target_os = "macos")]
@@ -4457,7 +4480,6 @@ impl GuiFrameWindowManager {
                 view_formats: vec![],
                 desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
             };
-            #[cfg(target_os = "linux")]
             // SAFETY: this surface and device share the renderer instance; configure follows immediately.
             unsafe {
                 neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &surface);
@@ -4467,6 +4489,7 @@ impl GuiFrameWindowManager {
             // Replacing the fields drops the old-instance surface in place.
             native.surface = surface;
             native.surface_config = config;
+            native.last_swapchain_background = None;
             let scale_factor = native.scale_factor;
             window_state
                 .render

@@ -28,6 +28,10 @@ impl PopupSurface {
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
+        // SAFETY: this popup surface and device share the renderer instance; configure follows immediately.
+        unsafe {
+            neomacs_renderer_wgpu::native_presentation::prepare_surface(device, &self.surface);
+        }
         self.surface.configure(device, &self.config);
         self.window.request_redraw();
     }
