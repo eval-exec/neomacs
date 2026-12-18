@@ -654,7 +654,7 @@ fn macos_atlas_uses_native_monaco_masks() {
             flags: cosmic_text::CacheKeyFlags::empty(),
         };
         let expected = reference.rasterize(&font, &name, key).unwrap();
-        let actual = atlas.render_cache_key_image(key, false).unwrap();
+        let actual = atlas.render_cache_key_image(key, false, &[]).unwrap();
         assert_eq!(actual.content, super::RasterContent::Mask);
         assert!(
             !actual.data.is_empty() && actual.data.iter().any(|&p| p > 0),
@@ -672,7 +672,7 @@ fn macos_atlas_uses_native_monaco_masks() {
         let mut synthetic = key;
         synthetic.flags = cosmic_text::CacheKeyFlags::FAKE_ITALIC;
         let slanted = atlas
-            .render_cache_key_image(synthetic, false)
+            .render_cache_key_image(synthetic, false, &[])
             .expect("fake italic still renders through Swash");
         assert!(slanted.data.iter().any(|&p| p > 0));
         assert_ne!(
@@ -1112,7 +1112,11 @@ fn renderer_replays_named_instance_weight_on_the_exact_raw_face() {
 
     assert_eq!(face.index, identity.file_face_index());
     assert_eq!(cache_key.font_weight.0, 700);
-    assert!(atlas.render_cache_key_image(cache_key, false).is_some());
+    assert!(
+        atlas
+            .render_cache_key_image(cache_key, false, &[])
+            .is_some()
+    );
 }
 
 #[test]
@@ -1285,7 +1289,11 @@ fn renderer_replays_a_native_memory_asset_in_its_own_font_system() {
             .map(|face| &face.source),
         Some(fontdb::Source::Binary(_))
     ));
-    assert!(atlas.render_cache_key_image(cache_key, false).is_some());
+    assert!(
+        atlas
+            .render_cache_key_image(cache_key, false, &[])
+            .is_some()
+    );
 }
 
 #[test]
@@ -1551,7 +1559,7 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     );
 
     // The bug: Swash cannot paint this face's emoji glyphs at all.
-    let swash_only = atlas.render_cache_key_image(cache_key, false);
+    let swash_only = atlas.render_cache_key_image(cache_key, false, &[]);
     assert!(
         swash_only
             .as_ref()

@@ -1728,6 +1728,8 @@ impl WgpuGlyphAtlas {
         &mut self,
         cache_key: cosmic_text::CacheKey,
         enable_subpixel: bool,
+        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+        explicit_variations: &[neomacs_display_protocol::font::FontVariationCoord],
     ) -> Option<RasterGlyphImage> {
         let render_mode = self.render_mode(enable_subpixel);
         let font = self
@@ -1766,8 +1768,13 @@ impl WgpuGlyphAtlas {
             .db()
             .face(cache_key.font_id)
             .and_then(|info| {
-                self.native_rasterizer
-                    .rasterize(&font, info, cache_key, render_mode)
+                self.native_rasterizer.rasterize(
+                    &font,
+                    info,
+                    cache_key,
+                    render_mode,
+                    explicit_variations,
+                )
             });
         #[cfg(not(target_os = "windows"))]
         let native_image = None;
@@ -1852,19 +1859,45 @@ impl WgpuGlyphAtlas {
             cache_key.y_bin,
             resolved,
         );
+        let variation_coords = self.resolved_variation_coords(cache_key.font_id, resolved);
         match color {
             Ok(Some(image)) => Ok(image),
             Ok(None) => self
-                .render_cache_key_image(cache_key, enable_subpixel)
+                .render_cache_key_image(cache_key, enable_subpixel, variation_coords.as_slice())
                 .ok_or(GlyphAtlasError::RasterizeFailed),
             Err(error) => {
-                let fallback = self.render_cache_key_image(cache_key, enable_subpixel);
+                let fallback = self.render_cache_key_image(
+                    cache_key,
+                    enable_subpixel,
+                    variation_coords.as_slice(),
+                );
                 match fallback {
                     Some(image) if image.has_ink() == Ok(true) => Ok(image),
                     _ => Err(error),
                 }
             }
         }
+    }
+
+    fn resolved_variation_coords(
+        &self,
+        fontdb_id: fontdb::ID,
+        resolved: Option<ResolvedFontId>,
+    ) -> neomacs_display_protocol::font::FontVariationSet {
+        // The caller's resolved instance comes first: two file-backed
+        // instances of the same face share one fontdb id, so the reverse map
+        // cannot tell them apart. It remains the fallback for callers that
+        // only have the id (the reverse map keeps the latest binding).
+        resolved
+            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
+            .map(|font| font.identity.variation_coords.clone())
+            .or_else(|| {
+                self.resolved_fonts_by_fontdb
+                    .get(&fontdb_id)
+                    .and_then(|resolved_id| self.frame_fonts.get(resolved_id))
+                    .map(|font| font.identity.variation_coords.clone())
+            })
+            .unwrap_or_default()
     }
 
     /// Whether one raster holds any color glyph, which makes the whole
@@ -1933,20 +1966,7 @@ impl WgpuGlyphAtlas {
             })
             .unwrap_or([0, 0, 0, 255]);
         let weight = face.map(|face| face.font_weight).unwrap_or(400);
-        // The caller's resolved instance comes first: two file-backed
-        // instances of the same face share one fontdb id, so the reverse map
-        // cannot tell them apart.  It remains the fallback for callers that
-        // only have the id (the reverse map keeps the latest binding).
-        let coordinates = resolved
-            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
-            .map(|font| font.identity.variation_coords.clone())
-            .or_else(|| {
-                self.resolved_fonts_by_fontdb
-                    .get(&fontdb_id)
-                    .and_then(|resolved_id| self.frame_fonts.get(resolved_id))
-                    .map(|font| font.identity.variation_coords.clone())
-            })
-            .unwrap_or_default();
+        let coordinates = self.resolved_variation_coords(fontdb_id, resolved);
         let variations = color_variation_settings(&coordinates, weight);
         let request = ColorGlyphRequest {
             glyph_id,
