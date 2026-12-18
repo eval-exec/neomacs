@@ -1664,29 +1664,28 @@ impl RenderApp {
                     .scroll_input
                     .convert(delta, scroll_target, phase, source);
             #[cfg(feature = "webview")]
-            let webview_delivery = match outcome {
-                super::scroll_input::ScrollOutcome::Emit(_) => webview_scroll_delta(delta, scale)
-                    .and_then(|delta| {
-                        Self::webview_target_for_frame_window(
-                            &window_state.render,
-                            target_fid,
-                            ev_x,
-                            ev_y,
+            let webview_delivery = outcome
+                .forwards_to_webview()
+                .then(|| webview_scroll_delta(delta, scale))
+                .flatten()
+                .and_then(|delta| {
+                    Self::webview_target_for_frame_window(
+                        &window_state.render,
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                    )
+                    .map(|hit| {
+                        (
+                            WebViewDeliveryTarget::Current(hit.view),
+                            WebViewInput::Scroll {
+                                position: hit.position,
+                                delta,
+                                modifiers: Self::webview_modifiers(self.modifiers),
+                            },
                         )
-                        .map(|hit| {
-                            (
-                                WebViewDeliveryTarget::Current(hit.view),
-                                WebViewInput::Scroll {
-                                    position: hit.position,
-                                    delta,
-                                    modifiers: Self::webview_modifiers(self.modifiers),
-                                },
-                            )
-                        })
-                    }),
-                super::scroll_input::ScrollOutcome::TouchEnd
-                | super::scroll_input::ScrollOutcome::Suppress => None,
-            };
+                    })
+                });
             match outcome {
                 super::scroll_input::ScrollOutcome::Emit(delta) => {
                     let action = PointerAction::Scroll {
@@ -1754,7 +1753,8 @@ impl RenderApp {
                     });
                     self.comms.send_input(input);
                 }
-                super::scroll_input::ScrollOutcome::Suppress => {}
+                super::scroll_input::ScrollOutcome::Buffered
+                | super::scroll_input::ScrollOutcome::Suppress => {}
             }
             #[cfg(feature = "webview")]
             if let Some((delivery, input)) = webview_delivery

@@ -51,9 +51,24 @@ pub(super) enum ScrollOutcome {
     /// Emit a single GNU `TOUCH_END_EVENT` (`touch-end`) on the transition into
     /// a suppressed NS momentum phase (`src/nsterm.m:7803-7813`).
     TouchEnd,
-    /// Suppress the event without forwarding (zero-rounded fractional delta,
-    /// invalid input, or subsequent suppressed NS momentum sample).
+    /// Valid scroll sample whose Lisp displacement rounded to zero and was
+    /// retained in fractional debt. No Lisp event is emitted, while raw
+    /// subpixel consumers (such as embedded WebViews) still receive the sample.
+    Buffered,
+    /// Suppress the event without forwarding to Lisp or WebViews (subsequent
+    /// suppressed NS momentum sample, unsupported variant, or invalid input).
     Suppress,
+}
+
+impl ScrollOutcome {
+    /// Whether raw subpixel consumers (such as embedded WebViews) should still
+    /// receive the original scroll delta. Subpixel samples buffered for Lisp
+    /// fractional conservation still reach WebViews; suppressed NS momentum
+    /// and invalid samples do not.
+    #[cfg(any(test, feature = "webview"))]
+    pub(super) const fn forwards_to_webview(self) -> bool {
+        matches!(self, Self::Emit(_) | Self::Buffered)
+    }
 }
 
 #[derive(Default)]
@@ -162,7 +177,7 @@ impl ScrollInput {
         }
         let [x, y] = output.map(|n| n as f32);
         if x == 0.0 && y == 0.0 {
-            return ScrollOutcome::Suppress;
+            return ScrollOutcome::Buffered;
         }
         ScrollOutcome::Emit(if units == Units::Lines {
             ScrollDelta::Lines { x, y }

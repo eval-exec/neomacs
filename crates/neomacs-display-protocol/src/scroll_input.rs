@@ -145,7 +145,9 @@ impl<'de> serde::Deserialize<'de> for ScrollInputPolicy {
                 ns_delta_factor,
                 ns_use_mwheel_momentum,
             } => {
-                if ns_delta_factor.is_some() || ns_use_mwheel_momentum.is_some() {
+                let ns_active = ns_delta_factor.is_some_and(|v| v != 1.0)
+                    || ns_use_mwheel_momentum.is_some_and(|v| !v);
+                if ns_active {
                     Ok(Self::ns(
                         ns_delta_factor.unwrap_or(1.0),
                         ns_use_mwheel_momentum.unwrap_or(true),

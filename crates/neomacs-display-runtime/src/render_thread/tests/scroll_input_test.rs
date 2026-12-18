@@ -70,7 +70,7 @@ fn wheel_fractions_preserve_detents_and_horizontal_magnitude() {
                 TouchPhase::Moved,
                 ScrollSource::Wheel,
             ),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
     }
     assert_eq!(
@@ -126,15 +126,15 @@ fn fractional_debt_cannot_leak_across_input_targets() {
         let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.4));
         assert_eq!(
             input.convert(delta, original, TouchPhase::Moved, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
         assert_eq!(
             input.convert(delta, original, TouchPhase::Moved, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
         assert_eq!(
             input.convert(delta, new_target, TouchPhase::Moved, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
     }
 }
@@ -146,15 +146,15 @@ fn gesture_end_and_invalid_input_discard_fractional_debt() {
         let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.4));
         assert_eq!(
             input.convert(delta, target(), TouchPhase::Moved, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
         assert_eq!(
             input.convert(delta, target(), end, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
         assert_eq!(
             input.convert(delta, target(), TouchPhase::Moved, ScrollSource::Finger),
-            ScrollOutcome::Suppress
+            ScrollOutcome::Buffered
         );
     }
     let mut input = ScrollInput::default();
@@ -232,7 +232,8 @@ fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
         ScrollOutcome::Emit(ScrollDelta::Pixels { x: 2.0, y: -4.0 })
     );
 
-    // Zero factor suppresses pixel scrolling (GNU nsterm.m:7911-7915).
+    // Zero factor suppresses pixel scrolling for Lisp while remaining a valid
+    // buffered sample for raw consumers.
     t.policy = ScrollInputPolicy::ns(0.0, true);
     assert_eq!(
         input.convert(
@@ -241,7 +242,7 @@ fn ns_factor_scales_only_pixel_deltas_and_preserves_fractional_conservation() {
             TouchPhase::Moved,
             ScrollSource::Finger,
         ),
-        ScrollOutcome::Suppress
+        ScrollOutcome::Buffered
     );
 
     // Negative factor reverses direction per GNU nsterm.m:7911-7915.
@@ -375,4 +376,42 @@ fn ns_suppressed_momentum_emits_touch_end_once_per_momentum_sequence_like_gnu_ns
         ),
         ScrollOutcome::Emit(ScrollDelta::Pixels { x: 0.0, y: -2.0 })
     );
+}
+
+#[test]
+fn subpixel_buffered_samples_still_forward_to_webview_while_suppressed_momentum_does_not() {
+    let mut input = ScrollInput::default();
+    let mut t = target();
+    t.policy = ScrollInputPolicy::ns(1.0, false);
+
+    // Valid subpixel sample `(0.25, -0.5)` at scale 2.0 rounds to zero for Lisp
+    // (retained in fractional debt) yet must still forward to embedded WebViews.
+    let subpixel = input.convert(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.25, -0.5)),
+        t,
+        TouchPhase::Moved,
+        ScrollSource::Finger,
+    );
+    assert_eq!(subpixel, ScrollOutcome::Buffered);
+    assert!(subpixel.forwards_to_webview());
+
+    // Suppressed NS momentum emits TouchEnd once, then Suppress; neither forwards
+    // to WebViews.
+    let first_momentum = input.convert(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
+        t,
+        TouchPhase::Moved,
+        ScrollSource::Momentum,
+    );
+    assert_eq!(first_momentum, ScrollOutcome::TouchEnd);
+    assert!(!first_momentum.forwards_to_webview());
+
+    let next_momentum = input.convert(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
+        t,
+        TouchPhase::Moved,
+        ScrollSource::Momentum,
+    );
+    assert_eq!(next_momentum, ScrollOutcome::Suppress);
+    assert!(!next_momentum.forwards_to_webview());
 }

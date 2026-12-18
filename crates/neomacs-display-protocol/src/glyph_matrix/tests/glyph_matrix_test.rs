@@ -3433,7 +3433,9 @@ fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
         assert_eq!(restored.scroll_input_policy, policy);
     }
 
-    // Legacy flat JSON (pre-PlatformScrollPolicy enum) still deserializes cleanly.
+    // Legacy flat JSON (pre-PlatformScrollPolicy enum) still deserializes cleanly,
+    // including complete snapshots that serialized default NS fields alongside
+    // an active X11 scaling factor.
     let buf = crate::FrameGlyphBuffer::with_size(200.0, 64.0);
     let state = super::FrameDisplayState::from_frame_glyph_buffer(&buf);
     let mut legacy_x11 = serde_json::to_value(&state).unwrap();
@@ -3442,6 +3444,23 @@ fn scroll_input_policy_survives_matrix_materialization_and_legacy_json() {
     assert_eq!(
         restored_x11.scroll_input_policy,
         crate::ScrollInputPolicy::x11(0.25)
+    );
+
+    let mut legacy_complete_x11 = serde_json::to_value(&state).unwrap();
+    legacy_complete_x11["scroll_input_policy"] = serde_json::json!({
+        "x11_delta_factor": 0.25,
+        "ns_delta_factor": 1.0,
+        "ns_use_mwheel_momentum": true,
+    });
+    let restored_complete_x11: super::FrameDisplayState =
+        serde_json::from_value(legacy_complete_x11).unwrap();
+    assert_eq!(
+        restored_complete_x11.scroll_input_policy,
+        crate::ScrollInputPolicy::x11(0.25)
+    );
+    assert_eq!(
+        restored_complete_x11.scroll_input_policy.x11_delta_factor(),
+        0.25
     );
 
     let mut legacy_ns = serde_json::to_value(&state).unwrap();
