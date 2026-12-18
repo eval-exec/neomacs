@@ -184,6 +184,7 @@ fn native_identity_prefilter_uses_the_stable_key_even_with_an_opaque_url() {
         width: FontWidth::Normal,
         spacing: 0,
         variation_coords: Vec::new(),
+        bold_trait: false,
     };
     // A URL is not proof that ttf-parser can open the container. Keep this
     // candidate's native fallback even when its diagnostic name differs.
@@ -536,4 +537,119 @@ fn candidates_for_query_uncached_bypasses_candidate_cache() {
         2,
         "candidates_for_query_uncached must not populate candidate_cache"
     );
+}
+
+fn style_face(
+    name: &str,
+    italic: bool,
+    bold: bool,
+) -> (super::StyleTraits, crate::font_backend::FontCandidate) {
+    use crate::font_backend::{
+        FontCandidate, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontMetadata,
+        PlatformFontSize,
+    };
+    use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+    let metadata = PlatformFontMetadata {
+        foundry: None,
+        family: "Fixture".into(),
+        weight: Some(if bold { 700 } else { 400 }),
+        slant: if italic {
+            FontSlant::Italic
+        } else {
+            FontSlant::Normal
+        },
+        width: Some(FontWidth::Normal),
+        spacing: Some(100),
+        design_metrics: None,
+        size: PlatformFontSize::Scalable,
+    };
+    let identity = ResolvedFontIdentity::from_native_with_variations(
+        FontBackendKind::CoreText,
+        format!("coretext:{name}#0"),
+        0,
+        Some(name.into()),
+        Vec::new(),
+    );
+    (
+        super::StyleTraits { italic, bold },
+        FontCandidate {
+            matched: PlatformFontCandidate {
+                identity,
+                locator: PlatformFontCandidateLocator::Native,
+                metadata,
+            },
+        },
+    )
+}
+
+fn listed_styles(
+    faces: Vec<(super::StyleTraits, crate::font_backend::FontCandidate)>,
+) -> Vec<String> {
+    use neomacs_display_protocol::font::FontSynthesis;
+    super::with_synthetic_styles(faces)
+        .into_iter()
+        .map(|candidate| {
+            let identity = &candidate.matched.identity;
+            let synthesis = match identity.synthesis() {
+                FontSynthesis::None => "",
+                FontSynthesis::Italic => "+i",
+                FontSynthesis::Bold => "+b",
+                FontSynthesis::BoldItalic => "+bi",
+            };
+            format!(
+                "{}{synthesis} {} {:?}",
+                identity.postscript_name.as_deref().unwrap_or("?"),
+                candidate.matched.metadata.weight.unwrap_or(0),
+                candidate.matched.metadata.slant
+            )
+        })
+        .collect()
+}
+
+/// GNU `macfont_list` (`src/macfont.m:2512-2568`): a family with only a
+/// regular face lists it followed by synthetic italic, bold and bold-italic
+/// (the attested oracle shows Monaco this way).
+#[test]
+fn a_regular_only_family_lists_every_synthetic_style() {
+    assert_eq!(
+        listed_styles(vec![style_face("Mono-Regular", false, false)]),
+        [
+            "Mono-Regular 400 Normal",
+            "Mono-Regular+i 400 Italic",
+            "Mono-Regular+b 700 Normal",
+            "Mono-Regular+bi 700 Italic",
+        ]
+    );
+}
+
+/// With regular and bold, bold-italic is synthesized from the bold face,
+/// which is closer (a missing italic weighs 2, a missing bold 1), and no
+/// face synthesizes the bold that already exists.
+#[test]
+fn synthesis_uses_only_the_closest_real_face() {
+    assert_eq!(
+        listed_styles(vec![
+            style_face("Mono-Regular", false, false),
+            style_face("Mono-Bold", false, true),
+        ]),
+        [
+            "Mono-Regular 400 Normal",
+            "Mono-Regular+i 400 Italic",
+            "Mono-Bold 700 Normal",
+            "Mono-Bold+i 700 Italic",
+        ]
+    );
+}
+
+/// A family with all four real faces needs no synthesis (Menlo).
+#[test]
+fn a_complete_family_lists_only_its_real_faces() {
+    let listed = listed_styles(vec![
+        style_face("Mono-Regular", false, false),
+        style_face("Mono-Italic", true, false),
+        style_face("Mono-Bold", false, true),
+        style_face("Mono-BoldItalic", true, true),
+    ]);
+    assert_eq!(listed.len(), 4);
+    assert!(listed.iter().all(|entry| !entry.contains('+')));
 }

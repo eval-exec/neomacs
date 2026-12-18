@@ -7,8 +7,9 @@ use super::{
 };
 use neomacs_display_protocol::face::Face;
 use neomacs_display_protocol::font::{
-    CharFontTable, FontFileAsset, FontOutlineAsset, FontReplay, GlyphSampling, ResolvedCharGlyph,
-    ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyph, ResolvedGlyphId,
+    CharFontTable, FontFileAsset, FontOutlineAsset, FontReplay, FontSynthesis, GlyphSampling,
+    ResolvedCharGlyph, ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyph,
+    ResolvedGlyphId,
 };
 use neomacs_display_protocol::types::FaceId;
 
@@ -654,7 +655,9 @@ fn macos_atlas_uses_native_monaco_masks() {
             flags: cosmic_text::CacheKeyFlags::empty(),
         };
         let expected = reference.rasterize(&font, &name, key).unwrap();
-        let actual = atlas.render_cache_key_image(key, false, &[]).unwrap();
+        let actual = atlas
+            .render_cache_key_image(key, false, &[], FontSynthesis::None)
+            .unwrap();
         assert_eq!(actual.content, super::RasterContent::Mask);
         assert!(
             !actual.data.is_empty() && actual.data.iter().any(|&p| p > 0),
@@ -672,7 +675,7 @@ fn macos_atlas_uses_native_monaco_masks() {
         let mut synthetic = key;
         synthetic.flags = cosmic_text::CacheKeyFlags::FAKE_ITALIC;
         let slanted = atlas
-            .render_cache_key_image(synthetic, false, &[])
+            .render_cache_key_image(synthetic, false, &[], FontSynthesis::None)
             .expect("fake italic still renders through Swash");
         assert!(slanted.data.iter().any(|&p| p > 0));
         assert_ne!(
@@ -1114,7 +1117,7 @@ fn renderer_replays_named_instance_weight_on_the_exact_raw_face() {
     assert_eq!(cache_key.font_weight.0, 700);
     assert!(
         atlas
-            .render_cache_key_image(cache_key, false, &[])
+            .render_cache_key_image(cache_key, false, &[], FontSynthesis::None)
             .is_some()
     );
 }
@@ -1291,7 +1294,7 @@ fn renderer_replays_a_native_memory_asset_in_its_own_font_system() {
     ));
     assert!(
         atlas
-            .render_cache_key_image(cache_key, false, &[])
+            .render_cache_key_image(cache_key, false, &[], FontSynthesis::None)
             .is_some()
     );
 }
@@ -1559,7 +1562,7 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     );
 
     // The bug: Swash cannot paint this face's emoji glyphs at all.
-    let swash_only = atlas.render_cache_key_image(cache_key, false, &[]);
+    let swash_only = atlas.render_cache_key_image(cache_key, false, &[], FontSynthesis::None);
     assert!(
         swash_only
             .as_ref()
@@ -1920,4 +1923,59 @@ fn outline_variation_coords_route_pinned_primary_and_isolate_shaped_fallback() {
             .is_empty(),
         "unrelated fallback glyphs must not inherit another run's reverse-mapped variation coordinates"
     );
+}
+
+/// GNU macfont draws a synthetic bold glyph with a stroke
+/// `0.024 * size` wide and a synthetic italic one with a 0.25 shear
+/// (`src/macfont.m:111-112`, `:3019-3045`); both decline the native mask,
+/// which can only draw the real face.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_synthetic_styles_render_through_swash() {
+    let Some(mut atlas) = try_test_atlas() else {
+        eprintln!("SKIP: no Metal device available for synthetic style test");
+        return;
+    };
+    let id = atlas
+        .font_system
+        .db()
+        .query(&fontdb::Query {
+            families: &[fontdb::Family::Name("Monaco")],
+            ..Default::default()
+        })
+        .expect("macOS supplies Monaco");
+    let glyph_id = atlas
+        .font_system
+        .get_font(id, fontdb::Weight::NORMAL)
+        .unwrap()
+        .as_swash()
+        .charmap()
+        .map('l');
+    let key = cosmic_text::CacheKey {
+        font_id: id,
+        glyph_id,
+        font_size_bits: 32.0f32.to_bits(),
+        x_bin: SubpixelBin::Zero,
+        y_bin: SubpixelBin::Zero,
+        font_weight: fontdb::Weight::NORMAL,
+        flags: cosmic_text::CacheKeyFlags::empty(),
+    };
+    let ink =
+        |image: &super::RasterGlyphImage| image.data.iter().map(|&p| u64::from(p)).sum::<u64>();
+    let upright = atlas
+        .render_cache_key_image(key, false, &[], FontSynthesis::None)
+        .expect("upright glyph");
+    let bold = atlas
+        .render_cache_key_image(key, false, &[], FontSynthesis::Bold)
+        .expect("synthetic bold glyph");
+    let italic = atlas
+        .render_cache_key_image(key, false, &[], FontSynthesis::Italic)
+        .expect("synthetic italic glyph");
+    assert!(
+        ink(&bold) > ink(&upright),
+        "a synthetic bold stroke adds ink: bold {} vs upright {}",
+        ink(&bold),
+        ink(&upright)
+    );
+    assert_ne!(italic.data, upright.data, "a synthetic italic is sheared");
 }
