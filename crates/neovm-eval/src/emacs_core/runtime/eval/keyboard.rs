@@ -7225,6 +7225,18 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
             } => {
                 self.forget_last_mouse_glyph();
+                // GNU keyboard.c:6872-6873 (`case TOUCH_END_EVENT:`):
+                // ignore touch-end events queued for a deleted frame.
+                let target_live = if target_frame_id == 0 {
+                    self.frames.selected_frame().is_some()
+                } else {
+                    self.frames
+                        .get(neovm_value::display_vocab::FrameId(target_frame_id))
+                        .is_some()
+                };
+                if !target_live {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
                 // GNU keyboard.c:6865-6879 (`case TOUCH_END_EVENT:`):
                 // `(touch-end POSITION)` with no modifiers and `event-kind` nil.

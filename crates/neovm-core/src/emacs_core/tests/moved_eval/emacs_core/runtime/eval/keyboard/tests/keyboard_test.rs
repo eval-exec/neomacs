@@ -345,6 +345,21 @@ fn touch_end_event_builds_gnu_list_matching_keyboard_c() {
         eval.eval_str("(get 'touch-end 'event-kind)").unwrap(),
         Value::NIL
     );
+
+    // GNU keyboard.c:6872-6873: touch-end queued for a deleted frame is dropped.
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::TouchEnd {
+                x: 24.0,
+                y: 36.0,
+                target_frame_id: frame.0 + 9999,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .unwrap()
+        .is_none(),
+        "touch-end for a deleted frame must be consumed without emitting a Lisp event"
+    );
 }
 
 #[test]
