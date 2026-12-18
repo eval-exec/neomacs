@@ -8880,7 +8880,7 @@ impl Context {
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(super::print::format_value_for_diagnostic)
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 
@@ -9323,13 +9323,17 @@ pub enum CommandErrorSeverity {
 
 /// An owned snapshot of one uncaught command signal, captured before Lisp
 /// presentation code can alter the state used to classify or render it.
+///
+/// All text fields are sealed [`crate::emacs_core::print::DiagnosticText`]
+/// values so unbounded `print_value` output cannot enter command-loop
+/// diagnostics.
 #[doc(hidden)]
 pub struct CommandLoopDiagnostic {
     severity: CommandErrorSeverity,
-    condition: String,
-    message: String,
-    signal: String,
-    backtrace: String,
+    condition: crate::emacs_core::print::DiagnosticText,
+    message: crate::emacs_core::print::DiagnosticText,
+    signal: crate::emacs_core::print::DiagnosticText,
+    backtrace: crate::emacs_core::print::DiagnosticText,
 }
 
 impl CommandLoopDiagnostic {
@@ -9337,10 +9341,10 @@ impl CommandLoopDiagnostic {
     #[doc(hidden)]
     pub fn new(
         severity: CommandErrorSeverity,
-        condition: String,
-        message: String,
-        signal: String,
-        backtrace: String,
+        condition: crate::emacs_core::print::DiagnosticText,
+        message: crate::emacs_core::print::DiagnosticText,
+        signal: crate::emacs_core::print::DiagnosticText,
+        backtrace: crate::emacs_core::print::DiagnosticText,
     ) -> Self {
         Self {
             severity,

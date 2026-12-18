@@ -226,7 +226,7 @@ use neovm_core::emacs_core::load::{
     TEMACS_ROLE_BINARY_NAME, find_file_in_load_path, get_load_path, load_file,
 };
 #[cfg(test)]
-use neovm_core::emacs_core::print_value_with_eval;
+use neovm_core::emacs_core::print::format_value_for_diagnostic;
 use neovm_core::emacs_core::terminal::pure::{
     TerminalRuntimeConfig, configure_terminal_runtime, ensure_terminal_runtime_owner,
     reset_terminal_host, reset_terminal_runtime, set_initial_terminal_winsize_query,
@@ -8254,10 +8254,10 @@ fn run_gnu_startup_inner(eval: &mut Context) {
     if let Err(other) = result {
         let last_phase = eval
             .builtin_var_value_by_name("neomacs--startup-last-phase")
-            .map(|value| print_value_with_eval(eval, &value));
+            .map(|value| format_value_for_diagnostic(&value));
         let last_call = eval
             .builtin_var_value_by_name("neomacs--startup-last-call")
-            .map(|value| print_value_with_eval(eval, &value));
+            .map(|value| format_value_for_diagnostic(&value));
         panic!(
             "GNU startup via recursive_edit failed: {other} last-phase={last_phase:?} last-call={last_call:?}"
         );

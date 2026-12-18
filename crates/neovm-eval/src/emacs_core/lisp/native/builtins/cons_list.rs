@@ -1070,7 +1070,7 @@ fn builtin_member_values_scan<const OBSERVED: bool>(
     if list.is_t() {
         tracing::error!(
             "(member {} t) — list is bare t! target={:?}",
-            crate::emacs_core::print::print_value(&target),
+            crate::emacs_core::print::diagnostic_value(&target),
             target.kind()
         );
     }

@@ -3214,7 +3214,7 @@ pub(crate) unsafe fn try_run_compiled(
             let consts: Vec<String> = func
                 .constants()
                 .iter()
-                .map(crate::emacs_core::print::print_value)
+                .map(crate::emacs_core::print::format_value_for_diagnostic)
                 .collect();
             eprintln!(
                 "[jit-debug] id={id} args={} ops={:?} constants={consts:?}",
