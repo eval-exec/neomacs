@@ -1080,6 +1080,44 @@ fn tab_bar_button_relief_geometry(evaluator: &neovm_core::emacs_core::Context) -
     (horizontal_margin, vertical_margin, thickness)
 }
 
+/// The font geometry one frame's layout may consult.
+///
+/// GNU realizes fonts only for window-system frames.  A terminal frame has
+/// one-cell columns and lines (`src/frame.c:1184-1185`) and its faces carry no
+/// font (`realize_tty_face`, `src/xfaces.c`), so no face can make a terminal
+/// row taller than one line.  The decision is the frame's, whatever else the
+/// process can display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameFontAccess {
+    /// A window-system frame: faces realize fonts through `font_metrics`.
+    ConcreteFonts,
+    /// A terminal frame: every glyph is one character cell.
+    LogicalCells,
+}
+
+impl FrameFontAccess {
+    pub(crate) fn of_frame(frame: &neovm_core::window::Frame) -> Self {
+        if frame.effective_window_system().is_some() {
+            Self::ConcreteFonts
+        } else {
+            Self::LogicalCells
+        }
+    }
+}
+
+/// How entering a frame's [`FrameFontAccess`] changed the engine's font
+/// service, so that leaving restores exactly the enclosing state (a terminal
+/// frame's mode line can evaluate Lisp that lays out a window-system frame).
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontAccessTransition {
+    Unchanged,
+    /// A terminal frame moved the service aside.
+    Parked,
+    /// A window-system frame inside a terminal frame's pass took it back.
+    Unparked,
+}
+
 /// The main Rust layout engine.
 ///
 /// Called on the Emacs thread during redisplay. Reads buffer/state from
@@ -1119,11 +1157,21 @@ pub struct LayoutEngine {
     ///
     /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
     /// `None` for TTY mode, where all measurements go through the
-    /// character-cell grid. Replaces the previous
-    /// `use_cosmic_metrics: bool` runtime flag — the decision is
-    /// now made once at startup by the binary that constructs the
-    /// layout engine.
+    /// character-cell grid. A GUI-capable process can still lay out
+    /// terminal frames (a daemon's `neomacsclient -nw` clients); while one
+    /// of those is laid out the service is moved to `parked_font_metrics`,
+    /// so a frame sees fonts only when it is a window-system frame
+    /// ([`FrameFontAccess`]).
     pub font_metrics: Option<FontMetricsService>,
+    /// `font_metrics`, moved aside while a terminal frame is laid out.
+    ///
+    /// One engine lays out every frame of a process, and a daemon that holds a
+    /// graphical connection has terminal client frames too.  Fonts belong to
+    /// the frame, not the process: GNU realizes them only for window-system
+    /// frames, and a terminal frame has one-cell columns and lines
+    /// (`src/frame.c:1184-1185`) with faces that carry no font
+    /// (`realize_tty_face`, `src/xfaces.c`).  See [`FrameFontAccess`].
+    parked_font_metrics: Option<FontMetricsService>,
     /// Connection binding survives disabling or lazily recreating font metrics.
     display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     /// Converts Emacs face height units into layout pixels for this display.
@@ -2369,6 +2417,49 @@ impl Default for LayoutEngine {
 }
 
 impl LayoutEngine {
+    /// Give the font service to FRAME's layout only when FRAME is a
+    /// window-system frame ([`FrameFontAccess`]).  An unknown frame changes
+    /// nothing; the entry point reports it.
+    fn enter_frame_font_access(
+        &mut self,
+        evaluator: &neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+    ) -> FontAccessTransition {
+        let Some(access) = evaluator
+            .frame_manager()
+            .get(frame_id)
+            .map(FrameFontAccess::of_frame)
+        else {
+            return FontAccessTransition::Unchanged;
+        };
+        match access {
+            FrameFontAccess::LogicalCells => match self.font_metrics.take() {
+                Some(service) => {
+                    debug_assert!(self.parked_font_metrics.is_none());
+                    self.parked_font_metrics = Some(service);
+                    FontAccessTransition::Parked
+                }
+                None => FontAccessTransition::Unchanged,
+            },
+            FrameFontAccess::ConcreteFonts => match self.parked_font_metrics.take() {
+                Some(service) => {
+                    debug_assert!(self.font_metrics.is_none());
+                    self.font_metrics = Some(service);
+                    FontAccessTransition::Unparked
+                }
+                None => FontAccessTransition::Unchanged,
+            },
+        }
+    }
+
+    fn leave_frame_font_access(&mut self, transition: FontAccessTransition) {
+        match transition {
+            FontAccessTransition::Unchanged => {}
+            FontAccessTransition::Parked => self.font_metrics = self.parked_font_metrics.take(),
+            FontAccessTransition::Unparked => self.parked_font_metrics = self.font_metrics.take(),
+        }
+    }
+
     fn committed_gui_distant_cache(
         &self,
         frame_id: neovm_core::window::FrameId,
@@ -2921,6 +3012,7 @@ impl LayoutEngine {
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
             font_metrics: Some(FontMetricsService::new()),
+            parked_font_metrics: None,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
             frame_visual_histories: FrameVisualHistories::default(),
@@ -3022,6 +3114,7 @@ impl LayoutEngine {
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
             font_metrics: None,
+            parked_font_metrics: None,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
             frame_visual_histories: FrameVisualHistories::default(),
@@ -3128,6 +3221,7 @@ impl LayoutEngine {
     pub fn disable_cosmic_metrics(&mut self) {
         self.query_cache.clear();
         self.font_metrics = None;
+        self.parked_font_metrics = None;
     }
 
     /// Enable cosmic-text font measurement for GUI rendering.
@@ -3157,7 +3251,7 @@ impl LayoutEngine {
 
     pub fn enable_cosmic_metrics(&mut self) {
         self.query_cache.clear();
-        if self.font_metrics.is_none() {
+        if self.font_metrics.is_none() && self.parked_font_metrics.is_none() {
             let mut service = FontMetricsService::new();
             if let Some(identity) = self.display_identity.as_ref() {
                 service.set_display_identity(identity.clone());
@@ -3620,6 +3714,36 @@ impl LayoutEngine {
 
     #[allow(clippy::too_many_arguments)]
     fn layout_frame_rust_with_face_services<F: FaceServiceFactory>(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+        purpose: LayoutPurpose,
+        rows_lifetime: Option<&mut rows_lifetime::Producer>,
+        #[cfg(test)] rows_fontification_sink: Option<
+            &mut dyn FnMut(neovm_core::emacs_core::xdisp::RedisplayFontificationWitness),
+        >,
+        face_services: &F,
+        position_chrome: Option<&position_chrome::MeasuredPositionChrome>,
+        external_lisp_ledger: Option<&mut RedisplayLispLedger>,
+    ) -> FrameLayoutInnerOutcome {
+        let font_access = self.enter_frame_font_access(evaluator, frame_id);
+        let outcome = self.layout_frame_rust_with_face_services_in_font_access(
+            evaluator,
+            frame_id,
+            purpose,
+            rows_lifetime,
+            #[cfg(test)]
+            rows_fontification_sink,
+            face_services,
+            position_chrome,
+            external_lisp_ledger,
+        );
+        self.leave_frame_font_access(font_access);
+        outcome
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layout_frame_rust_with_face_services_in_font_access<F: FaceServiceFactory>(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
@@ -8055,6 +8179,32 @@ impl LayoutEngine {
     }
 
     fn query_window_layout_observed_with_policy(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+        window_id: neovm_core::window::WindowId,
+        scope: neovm_core::window::WindowLayoutQueryScope,
+        policy: &RowsQueryPolicy,
+        #[cfg(test)] report_sink: Option<
+            &mut dyn FnMut(&mut neovm_core::emacs_core::Context, rows_lifetime::Report),
+        >,
+    ) -> Result<neovm_core::window::WindowLayoutQuery, neovm_core::window::WindowLayoutQueryFailure>
+    {
+        let font_access = self.enter_frame_font_access(evaluator, frame_id);
+        let result = self.query_window_layout_observed_with_policy_in_font_access(
+            evaluator,
+            frame_id,
+            window_id,
+            scope,
+            policy,
+            #[cfg(test)]
+            report_sink,
+        );
+        self.leave_frame_font_access(font_access);
+        result
+    }
+
+    fn query_window_layout_observed_with_policy_in_font_access(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,

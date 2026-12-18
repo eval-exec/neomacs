@@ -7465,6 +7465,12 @@ fn tty_row_geometry_only_query_matches_full_presentation_rows_and_omits_points()
     let gui_frame = eval
         .frame_manager_mut()
         .create_frame("gui-row-geom-check", 320, 240, buffer);
+    // A GUI frame is a window-system frame; the engine's fonts alone do not
+    // make one.
+    eval.frame_manager_mut()
+        .get_mut(gui_frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
     eval.frame_manager_mut().select_frame(gui_frame);
     let gui_window = eval.frame_manager().get(gui_frame).unwrap().selected_window;
     let mut gui_engine = crate::font::metrics::test_catalog::query_engine();

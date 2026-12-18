@@ -134,6 +134,8 @@ mod overline_margin;
 mod sparse_exhaustion_test;
 #[path = "../../tests/engine_trailing_whitespace_test.rs"]
 mod trailing_whitespace;
+#[path = "../../tests/engine_tty_chrome_test.rs"]
+mod tty_chrome;
 
 #[path = "../../tests/engine_display_motion_test.rs"]
 mod display_motion;
@@ -34023,6 +34025,9 @@ fn layout_frame_rust_installs_frame_tab_bar_image_media() {
         .create_frame("layout-tab-bar-image", 640, 160, buf_id);
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        // Tab-bar images are window-system media: a terminal frame never
+        // realizes fonts or images, even in a process that can.
+        frame.set_window_system(Some(Value::symbol("neo")));
         frame.tab_bar_height = 17;
     }
     eval.store_variable_by_name("layout-target-frame", Value::make_frame(frame_id.0));
