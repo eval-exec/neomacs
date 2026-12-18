@@ -145,17 +145,31 @@ impl<'de> serde::Deserialize<'de> for ScrollInputPolicy {
                 ns_delta_factor,
                 ns_use_mwheel_momentum,
             } => {
+                let x11_active = x11_delta_factor != 1.0;
                 let ns_active = ns_delta_factor.is_some_and(|v| v != 1.0)
                     || ns_use_mwheel_momentum.is_some_and(|v| !v);
-                if ns_active {
-                    Ok(Self::ns(
+                // Legacy flat JSON carries no platform tag, while X11 and NS
+                // are mutually exclusive on any single host. Keep the core
+                // `PlatformScrollPolicy` enum free of mixed cross-platform
+                // variants: if a legacy snapshot contains both non-default X11
+                // and non-default NS fields, disambiguate by target host.
+                match (x11_active, ns_active) {
+                    (true, true) => {
+                        if cfg!(target_os = "macos") {
+                            Ok(Self::ns(
+                                ns_delta_factor.unwrap_or(1.0),
+                                ns_use_mwheel_momentum.unwrap_or(true),
+                            ))
+                        } else {
+                            Ok(Self::x11(x11_delta_factor))
+                        }
+                    }
+                    (false, true) => Ok(Self::ns(
                         ns_delta_factor.unwrap_or(1.0),
                         ns_use_mwheel_momentum.unwrap_or(true),
-                    ))
-                } else if x11_delta_factor != 1.0 {
-                    Ok(Self::x11(x11_delta_factor))
-                } else {
-                    Ok(Self::generic())
+                    )),
+                    (true, false) => Ok(Self::x11(x11_delta_factor)),
+                    (false, false) => Ok(Self::generic()),
                 }
             }
         }
