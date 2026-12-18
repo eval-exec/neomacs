@@ -2271,7 +2271,7 @@ impl Context {
             || self
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
                 .is_some_and(|value| value.is_truthy())
-            || self.redisplay_callback_in_progress()
+            || self.redisplay_callback_blocks_current_owner()
         {
             return Ok(Value::NIL);
         }
@@ -2292,6 +2292,7 @@ impl Context {
         struct RedisplayTransaction<'a> {
             scope: RedisplayTransactionScope<'a>,
             pass_id: Option<u64>,
+            saved_garbaged_retry_budget: u8,
             restrictions: Option<neovm_edit::buffer::buffer::OutermostRestrictionResetState>,
             binding_count: Option<usize>,
         }
@@ -2302,13 +2303,6 @@ impl Context {
                     return;
                 };
                 self.scope.eval.exit_display_var_fingerprint_memo_raw();
-                if self.scope.callback_active {
-                    self.scope.callback_active = false;
-                    self.scope.eval.set_redisplay_callback_in_progress(false);
-                }
-                if let Some(callback) = self.scope.callback.take() {
-                    self.scope.eval.redisplay_fn = Some(callback);
-                }
                 if let Some(preparation) = self.scope.preparation.take() {
                     self.scope.eval.redisplay_prepare_fn = Some(preparation);
                 }
@@ -2323,7 +2317,8 @@ impl Context {
                 // token still owns it (B2: an unwinding outer pass after a debugger or
                 // recursive-edit abort must not clear a parked worker's live pass).
                 self.scope.eval.end_redisplay_transaction_pass(pass_id);
-                self.scope.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
+                self.scope.eval.gnu_redisplay_hooks.garbaged_retry_budget =
+                    self.saved_garbaged_retry_budget;
             }
 
             fn finish(mut self, result: EvalResult) -> EvalResult {
@@ -2357,17 +2352,17 @@ impl Context {
         }
 
         let pass_id = self.begin_redisplay_transaction_pass();
+        let saved_garbaged_retry_budget = self.gnu_redisplay_hooks.garbaged_retry_budget;
         self.enter_display_var_fingerprint_memo_raw();
         let binding_count = self.specpdl.len();
         let restrictions = self.edit.buffers.reset_outermost_restrictions();
         let mut guard = RedisplayTransaction {
             scope: RedisplayTransactionScope {
                 eval: self,
-                callback_active: false,
-                callback: None,
                 preparation: None,
             },
             pass_id: Some(pass_id),
+            saved_garbaged_retry_budget,
             restrictions: Some(restrictions),
             binding_count: Some(binding_count),
         };
@@ -2614,8 +2609,6 @@ impl Context {
 /// Cannot be constructed outside that seam and owns no `Drop` or `unbind_to`.
 pub(super) struct RedisplayTransactionScope<'a> {
     eval: &'a mut Context,
-    callback_active: bool,
-    callback: Option<Box<dyn FnMut(&mut Context) -> RedisplayOutcome>>,
     preparation: Option<Box<dyn FnMut(&mut Context, RedisplayMiniGeometryRequest) -> EvalResult>>,
 }
 
@@ -2840,8 +2833,8 @@ impl RedisplayTransactionScope<'_> {
             }
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget =
                 MAX_GARBAGED_FRAME_RETRIES.saturating_sub(garbaged_frame_retries) as u8;
-            self.callback = self.eval.redisplay_fn.take();
-            if self.callback.is_some() {
+            let callback = self.eval.redisplay_fn.clone();
+            let outcome = if let Some(callback) = callback {
                 // GNU `redisplay_internal` visits the frame's windows and
                 // minibuffer/echo area via `set_buffer_internal`
                 // (`src/xdisp.c:13102,13330,14434,19255`), hitting
@@ -2849,26 +2842,18 @@ impl RedisplayTransactionScope<'_> {
                 // `last_known_column_point`. Neomacs lays out windows without
                 // switching `current_buffer`, so mirror that invalidation here.
                 neovm_edit::emacs_core::indent::invalidate_current_column();
-                self.eval.set_redisplay_callback_in_progress(true);
-                self.callback_active = true;
-            }
-            let outcome = self
-                .callback
-                .as_mut()
-                .map_or(RedisplayOutcome::Painted, |callback| callback(self.eval));
-            if self.callback_active {
-                self.callback_active = false;
-                self.eval.set_redisplay_callback_in_progress(false);
-            }
+                self.eval
+                    .with_redisplay_callback_scope(|eval| callback(eval))
+            } else {
+                RedisplayOutcome::Painted
+            };
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-            if let Some(callback) = self.callback.take() {
-                self.eval.redisplay_fn = Some(callback);
-            }
             // Main's mode-line and layout safe evaluators transfer non-local
             // exits through Context-owned slots. Drain BOTH slots at the same
             // restored transaction boundary before acknowledging a frame.
             if let Some(flow) = self.eval.take_deferred_display_flow() {
                 self.eval.no_safe_handled_frame = None;
+                *self.eval.last_redisplay_signature = None;
                 return Err(flow);
             }
             if outcome != RedisplayOutcome::Painted {

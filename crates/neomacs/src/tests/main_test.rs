@@ -13334,3 +13334,165 @@ fn neo_window_system_lisp_checks_cover_gui_faces_and_capabilities() {
         "((custom-button . t) (custom-button-mouse . t) (custom-button-pressed . t) (custom-face-edit-widget . t) (icon-button . t) (eww-form-submit . t) (eww-form-file . t) (eww-form-checkbox . t) (eww-form-select . t) (mule-enabled-neo) (mule-enabled-tty . t) (stipple-neo . t) (select-linux UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-linux-override UTF8_STRING) (select-darwin UTF8_STRING COMPOUND_TEXT STRING text/plain\\;charset=utf-8) (select-windows STRING) (yank-media-linux . t) (yank-media-darwin) (yank-media-windows))"
     );
 }
+
+/// Issue #1057: a minibuffer read (`y-or-n-p`, `read-from-minibuffer`, ...)
+/// started from `fontification-functions` during an outer redisplay must paint
+/// its minibuffer prompt while waiting for input (via re-entrant frontend
+/// redisplay + same-thread `EngineLease::Nested`), unwind the stale outer pass
+/// via `top-level` once answered, and allow the next normal redisplay to paint
+/// the buffer cleanly.
+#[test]
+fn minibuffer_read_from_fontification_paints_prompt_during_outer_redisplay() {
+    let (mut eval, _buffer_id, frame_id, _window_id) = initialized_redisplay_test_frame(
+        "issue-1057-fontify-minibuf",
+        800,
+        320,
+        "(message \"hi\")\n(defun x () 1)\n",
+        40,
+    );
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let tx = neovm_core::host_input::HostInputPublisher::install(&mut eval);
+    eval.init_input_system();
+    // Simulate running inside the interactive top-level command loop so
+    // `read-from-minibuffer` enters a nested recursive edit (`catches_exit`).
+    eval.command_loop_mut().recursive_depth = 1;
+
+    // Bare unit evaluator does not load `minibuffer.el` / `simple.el`, so bind
+    // minimal `command-execute`, `exit-minibuffer`, and `abort-recursive-edit`
+    // in `minibuffer-local-map`.
+    eval.eval_str(
+        "(progn
+           (fset 'command-execute (lambda (cmd &rest _rest) (funcall cmd)))
+           (fset 'exit-minibuffer (lambda () (interactive) (throw 'exit nil)))
+           (fset 'abort-recursive-edit (lambda () (interactive) (throw 'exit t)))
+           (setq minibuffer-local-map (make-sparse-keymap))
+           (define-key minibuffer-local-map \"\\r\" 'exit-minibuffer)
+           (define-key minibuffer-local-map [return] 'exit-minibuffer)
+           (define-key minibuffer-local-map \"\\C-g\" 'abort-recursive-edit))",
+    )
+    .expect("setup minibuffer-local-map");
+
+    // Safety fallback so a regression never hangs this test indefinitely:
+    // if the outer call hasn't completed within 2s, send C-g to abort.
+    let fallback_tx = tx.clone();
+    let test_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let test_done_for_fallback = std::sync::Arc::clone(&test_done);
+    let prompt_painted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fallback_thread = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(2) {
+            if test_done_for_fallback.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = fallback_tx.send(neovm_core::keyboard::InputEvent::KeyPress {
+            key: neovm_core::keyboard::KeyEvent::char('\x07'),
+            emacs_frame_id: frame_id.0,
+        });
+    });
+
+    let painted_frames = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let painted_frames_cb = std::rc::Rc::clone(&painted_frames);
+    let prompt_painted_cb = std::sync::Arc::clone(&prompt_painted);
+    eval.install_frontend_redisplay(move |eval| {
+        super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let mut all_rows = String::new();
+                {
+                    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+                    for entry in &display.window_matrices {
+                        for row in entry.matrix.rows.iter().filter(|row| row.enabled) {
+                            let mut line = String::new();
+                            for glyph in &row.glyphs[GlyphArea::Text.index()] {
+                                match &glyph.glyph_type {
+                                    GlyphType::Char { ch } => line.push(*ch),
+                                    GlyphType::Composite { text } => line.push_str(text),
+                                    _ => {}
+                                }
+                            }
+                            if !line.trim().is_empty() {
+                                all_rows.push_str(&format!(
+                                    "[w={:?} {:?}] {}\n",
+                                    entry.window_id, row.role, line
+                                ));
+                            }
+                        }
+                    }
+                }
+                let _ = display.activate(eval);
+                if all_rows.contains("JIT-PROMPT ")
+                    && !prompt_painted_cb.swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    // Only answer the prompt AFTER observing it painted!
+                    let _ = tx.send(neovm_core::keyboard::InputEvent::KeyPress {
+                        key: neovm_core::keyboard::KeyEvent::char('\r'),
+                        emacs_frame_id: frame_id.0,
+                    });
+                }
+                painted_frames_cb.borrow_mut().push(all_rows);
+            }
+        })
+    });
+
+    eval.eval_str(
+        "(progn
+           (defvar issue-1057-prompted nil)
+           (setq fontification-functions
+                 (list (lambda (_pos)
+                         (if (null issue-1057-prompted)
+                             (progn
+                               (setq issue-1057-prompted t)
+                               (put-text-property (point-min) (point-max) 'fontified t)
+                               (read-from-minibuffer \"JIT-PROMPT \")))))))",
+    )
+    .expect("install fontification hook");
+    eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
+        .expect("mark unfontified");
+
+    // Outer redisplay triggers fontification -> nested minibuffer -> nested
+    // paint of "JIT-PROMPT " -> RET exits minibuffer -> dsafe__call aborts the
+    // stale outer pass via `(throw 'top-level nil)`.
+    let outer_outcome = eval
+        .eval_str("(catch 'top-level (redisplay t) 'finished)")
+        .expect("catch top-level abort from dsafe__call");
+    test_done.store(true, std::sync::atomic::Ordering::Release);
+    let _ = fallback_thread.join();
+
+    assert!(
+        prompt_painted.load(std::sync::atomic::Ordering::Acquire),
+        "nested minibuffer prompt must be painted BEFORE waiting input is answered; painted frames: {:?}",
+        painted_frames.borrow()
+    );
+    assert!(
+        outer_outcome.is_nil(),
+        "dsafe__call must abort stale outer pass via (throw 'top-level nil) after nested redisplay, got: {}",
+        print_value_with_eval(&eval, &outer_outcome)
+    );
+
+    // Follow-up normal (non-forced) redisplay paints the fontified buffer cleanly.
+    let count_before_followup = painted_frames.borrow().len();
+    eval.eval_str("(redisplay)").expect("follow-up redisplay");
+    let frames = painted_frames.borrow();
+    assert!(
+        frames.len() > count_before_followup,
+        "follow-up non-forced redisplay must paint the buffer after top-level unwind"
+    );
+    let last_frame = frames.last().expect("follow-up painted frame");
+    assert!(
+        last_frame.contains("(defun x () 1)"),
+        "follow-up painted frame must contain buffer body, got: {last_frame:?}"
+    );
+    assert!(
+        !last_frame.contains("JIT-PROMPT "),
+        "follow-up painted frame must have cleared the exited minibuffer prompt, got: {last_frame:?}"
+    );
+}

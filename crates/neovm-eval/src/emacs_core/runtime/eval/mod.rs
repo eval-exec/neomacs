@@ -4038,7 +4038,7 @@ pub struct Context {
     /// only for a painted frame (C4b-redisplay R4).
     #[allow(clippy::type_complexity)]
     // frontend callback seam avoids a core/layout dependency cycle
-    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self) -> RedisplayOutcome>>,
+    pub redisplay_fn: Option<frontend_seams::RedisplayCallback>,
     /// First non-local mode-line exit deferred across the frontend's void
     /// redisplay callback. Each Context belongs to one mutator at a time;
     /// independent mutators own independent slots. Flow owns its payload's
@@ -8921,7 +8921,9 @@ pub(crate) mod frontend_seams;
 pub mod image_host;
 #[doc(hidden)]
 pub mod popup_host;
-pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
+pub use frontend_seams::{
+    RedisplayCallback, RedisplayOutcome, RedisplayPassReentry, redisplay_painting,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use frontend_seams::{
     redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,

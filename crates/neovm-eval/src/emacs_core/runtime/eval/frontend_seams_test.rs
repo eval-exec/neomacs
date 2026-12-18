@@ -139,6 +139,10 @@ fn green() -> Context {
         worker_without_frontend
     )));
     context.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
+        "r1057-worker-release-scope",
+        worker_out_of_order_release_scope
+    )));
+    context.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "r3-worker-shape",
         worker_shape
     )));
@@ -181,7 +185,7 @@ fn install_counting_frontend(context: &mut Context) {
 /// Run this owner's `redisplay_fn` the way `Context::redisplay` does: take
 /// the field for the call and put it back.
 fn redisplay_once(context: &mut Context) {
-    let mut callback = context.redisplay_fn.take().expect("a redisplay seam");
+    let callback = context.redisplay_fn.take().expect("a redisplay seam");
     callback(context);
     context.redisplay_fn = Some(callback);
 }
@@ -370,7 +374,7 @@ fn a_seam_comes_back_after_its_call_unwinds() {
             panic!("first redisplay unwinds");
         }
     });
-    let mut callback = main.redisplay_fn.take().unwrap();
+    let callback = main.redisplay_fn.take().unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| callback(&mut main))).is_err());
     main.redisplay_fn = Some(callback);
     // The loan's drop put the seam back: the second call runs it.
@@ -539,4 +543,133 @@ fn the_host_service_marker_belongs_to_the_thread_that_drives_the_turn() {
     drop(held);
     assert!(!main.in_host_service_turn());
     assert!(!crate::emacs_core::eval::host_service_turn_active_here());
+}
+
+#[test]
+fn callback_state_and_nested_release_scope_transitions_are_exact() {
+    let mut main = green();
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    assert!(!main.redisplay_callback_in_progress());
+    assert!(!main.redisplay_callback_blocks_current_owner());
+
+    main.with_redisplay_callback_scope(|eval| {
+        assert!(eval.redisplay_callback_in_progress());
+        assert!(eval.redisplay_callback_blocks_current_owner());
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::PrimaryOnly
+        );
+
+        // `recursive_edit_1` / `call_debugger` release unblocks same-owner
+        // nested passes and authorizes nested same-thread engine leasing.
+        eval.with_nested_redisplay_release_scope(|eval| {
+            assert!(!eval.redisplay_callback_in_progress());
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+            assert_eq!(
+                eval.redisplay_pass_reentry(),
+                RedisplayPassReentry::AllowSameThreadNested
+            );
+
+            // Inner callback re-arms `Active` at depth 2 while preserving
+            // `AllowSameThreadNested` for its engine lease, then restores
+            // `ReleasedForNested` at depth 1 on normal exit or panic.
+            eval.with_redisplay_callback_scope(|eval| {
+                assert!(eval.redisplay_callback_in_progress());
+                assert!(eval.redisplay_callback_blocks_current_owner());
+                assert_eq!(
+                    eval.redisplay_pass_reentry(),
+                    RedisplayPassReentry::AllowSameThreadNested
+                );
+            });
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+
+            let panicked = catch_unwind(AssertUnwindSafe(|| {
+                eval.with_redisplay_callback_scope(|_| panic!("inner callback unwind"));
+            }));
+            assert!(panicked.is_err());
+            assert!(!eval.redisplay_callback_blocks_current_owner());
+        });
+    });
+
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    assert!(!main.redisplay_callback_in_progress());
+    assert!(!main.redisplay_callback_blocks_current_owner());
+}
+
+fn worker_out_of_order_release_scope(context: &mut Context) -> EvalResult {
+    context.with_nested_redisplay_release_scope(|eval| {
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::AllowSameThreadNested
+        );
+        // Wait until Main exits its own release scope first (FIFO order).
+        eval.eval_str(
+            "(progn
+               (setq r1057-worker-entered t)
+               (while (null r1057-main-exited)
+                 (thread-yield)))",
+        )
+        .unwrap();
+        // Main's earlier exit must NOT have removed the worker's live scope.
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::AllowSameThreadNested
+        );
+        Ok(Value::T)
+    })?;
+    assert_eq!(
+        context.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    Ok(Value::T)
+}
+
+#[test]
+fn nested_release_scopes_are_tracked_per_owner_across_out_of_order_exit() {
+    let mut main = green();
+    main.eval_str("(progn (defvar r1057-worker-entered nil) (defvar r1057-main-exited nil))")
+        .unwrap();
+
+    let worker = main.with_nested_redisplay_release_scope(|eval| {
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::AllowSameThreadNested
+        );
+        let worker = eval
+            .eval_str(
+                "(let ((w (make-thread #'r1057-worker-release-scope)))
+                   (while (null r1057-worker-entered)
+                     (thread-yield))
+                   w)",
+            )
+            .unwrap();
+        assert_eq!(
+            eval.redisplay_pass_reentry(),
+            RedisplayPassReentry::AllowSameThreadNested
+        );
+        worker
+    });
+
+    // Main has exited its release scope while the worker is still inside hers.
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
+    main.assign("r1057-main-exited", Value::T);
+    let joined = main
+        .apply(Value::symbol("thread-join"), vec![worker])
+        .unwrap();
+    assert_eq!(joined, Value::T);
+
+    // Worker's later exit must NOT restore Main's expired release scope.
+    assert_eq!(
+        main.redisplay_pass_reentry(),
+        RedisplayPassReentry::PrimaryOnly
+    );
 }
