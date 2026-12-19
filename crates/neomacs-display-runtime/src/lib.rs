@@ -38,6 +38,8 @@ mod wayland_toplevel_icon;
 mod window_chrome;
 mod window_icon;
 mod window_identity;
+#[cfg(target_os = "linux")]
+pub mod x11_core_fonts;
 
 pub mod render_thread;
 

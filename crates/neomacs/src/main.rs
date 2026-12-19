@@ -1923,6 +1923,38 @@ impl PrimaryWindowDisplayHost {
         self.font_entities.resolve(handle, service)
     }
 
+    /// GNU `Ffont_family_list` for a frame on this host's display.  On Linux
+    /// the frame's drivers depend on its display (`linux_family_list`); the
+    /// other platforms' backends already list their whole frame.
+    fn frame_font_families(&mut self) -> Vec<neomacs_layout_engine::font_backend::FontFamilyName> {
+        #[cfg(target_os = "linux")]
+        {
+            use neomacs_layout_engine::font_backend::linux_family_list::{
+                LinuxFamilyEnumeration, LinuxFrameDisplay, compose_frame_family_list,
+            };
+            let x_display = self
+                .display_identity
+                .as_ref()
+                .and_then(|identity| identity.x_display().map(str::to_owned));
+            let display = match x_display {
+                Some(_) => LinuxFrameDisplay::X11,
+                None => LinuxFrameDisplay::Wayland,
+            };
+            let fontconfig = self.synchronized_font_metrics().list_font_families();
+            compose_frame_family_list(display.driver_order(), |enumeration| match enumeration {
+                LinuxFamilyEnumeration::Fontconfig => fontconfig.clone(),
+                LinuxFamilyEnumeration::XCore => x_display
+                    .as_deref()
+                    .map(neomacs_display_runtime::x11_core_fonts::x11_core_font_families)
+                    .unwrap_or_default(),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.synchronized_font_metrics().list_font_families()
+        }
+    }
+
     fn synchronized_font_metrics(&mut self) -> &mut FontMetricsService {
         let binding = &self.display_identity;
         let dpi = self.font_sizing.layout_dpi();
@@ -2505,8 +2537,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         _frame_id: FrameId,
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         Ok(self
-            .synchronized_font_metrics()
-            .list_font_families()
+            .frame_font_families()
             .into_iter()
             .filter_map(|family| AvailableFontFamilyName::from_utf8(family.as_str()))
             .collect())

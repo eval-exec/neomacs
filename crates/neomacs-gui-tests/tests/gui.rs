@@ -131,6 +131,8 @@ mod tall_point_row_scroll_gui_oracle;
 
 #[path = "dead_frame_primitives_gui_oracle.rs"]
 mod dead_frame_primitives_gui_oracle;
+#[path = "font_family_list_composition_gui_oracle.rs"]
+mod font_family_list_composition_gui_oracle;
 #[path = "font_parameter_origin_gui_oracle.rs"]
 mod font_parameter_origin_gui_oracle;
 #[path = "gui_synchronous_bar_resize_oracle.rs"]
