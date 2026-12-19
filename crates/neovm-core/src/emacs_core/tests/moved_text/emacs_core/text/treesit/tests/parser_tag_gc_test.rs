@@ -66,7 +66,7 @@ fn native_parser_tag_survives(first: FirstCollection) {
     ));
     let payload = heap.alloc_cons(Value::fixnum(173), Value::NIL);
     neovm_value::tagged::mutate::with_hash_table_mut(witness, |table| {
-        table.insert(tag.to_hash_key(&HashTableTest::Eq), tag, payload);
+        table.insert_value_unchecked(tag, payload);
     });
     let roots: Vec<Value> = manager.roots().into_iter().chain([witness]).collect();
     match first {

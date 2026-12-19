@@ -1,6 +1,6 @@
 //! Runtime-owned hash backing remains in GNU's census even for dump objects.
 use super::*;
-use crate::value::{HashKey, HashTableTest, LispHashTable};
+use crate::value::{HashTableTest, LispHashTable};
 
 fn table(entries: i64) -> LispHashTable {
     let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 0, None, 1.5, 0.8125);
@@ -11,7 +11,7 @@ fn table(entries: i64) -> LispHashTable {
 fn insert(table: &mut LispHashTable, start: i64, end: i64) {
     for key in start..end {
         let value = TaggedValue::fixnum(key);
-        table.insert(HashKey::Int(key), value, value);
+        table.insert_value_unchecked(value, value);
     }
 }
 
@@ -185,7 +185,7 @@ fn image_hash_pacing_lazy_hydration_is_charged_once() {
             (0..256)
                 .map(|key| {
                     let value = TaggedValue::fixnum(key);
-                    (HashKey::Int(key), value, Some(value))
+                    (value, value)
                 })
                 .collect(),
         );
@@ -228,10 +228,10 @@ fn image_hash_pacing_lazy_hydration_is_charged_once() {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
-    // A size-3 table owns three 40-byte index entries and three 24-byte
+    // A size-3 table owns three 16-byte index entries and three 24-byte
     // Option<HashTableEntry> slots on the supported 64-bit layout. This
     // expected extent is independent of the pacing calculation under test.
-    const REPLACEMENT_BYTES: usize = 3 * (40 + 24);
+    const REPLACEMENT_BYTES: usize = 3 * (16 + 24);
     for inactive_entry in [false, true] {
         for unwind in [false, true] {
             let mut heap = TestHeap::new();
@@ -240,7 +240,7 @@ fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
                 (0..1024)
                     .map(|key| {
                         let value = TaggedValue::fixnum(key);
-                        (HashKey::Int(key), value, Some(value))
+                        (value, value)
                     })
                     .collect(),
             );
@@ -294,7 +294,7 @@ fn image_hash_pacing_minor_first_excludes_stamped_header_and_pending() {
                 (0..256)
                     .map(|key| {
                         let value = TaggedValue::fixnum(key);
-                        (HashKey::Int(key), value, Some(value))
+                        (value, value)
                     })
                     .collect(),
             );

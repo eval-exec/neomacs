@@ -56,15 +56,13 @@ fn indent_disassembly(text: &str) -> String {
 /// The `%s` of a hash-table key in GNU's jump-table line. GNU switch tables
 /// key on symbols; the remaining Lisp scalar cases are spelled the way
 /// `princ` would. Structural/pointer keys cannot arise from `byte-switch`.
-fn hash_key_text(key: &neovm_value::value::HashKey) -> String {
-    use neovm_value::value::HashKey;
-    match key {
-        HashKey::Nil => "nil".to_string(),
-        HashKey::True => "t".to_string(),
-        HashKey::Int(value) => value.to_string(),
-        HashKey::Char(value) => value.to_string(),
-        HashKey::Symbol(id) => neovm_value::intern::resolve_sym(*id).to_string(),
-        HashKey::Keyword(id) => format!(":{}", neovm_value::intern::resolve_sym(*id)),
+fn hash_key_text(key: &neovm_value::value::Value) -> String {
+    use neovm_value::value::ValueKind;
+    match key.kind() {
+        ValueKind::Nil => "nil".to_string(),
+        ValueKind::T => "t".to_string(),
+        ValueKind::Fixnum(value) => value.to_string(),
+        ValueKind::Symbol(id) => neovm_value::intern::resolve_sym(id).to_string(),
         _ => "<key>".to_string(),
     }
 }

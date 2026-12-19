@@ -481,18 +481,32 @@ fn exact_memos(stopped: &AllStopped<'_>, table: usize, expected: usize) {
     let lease = KeeperTableMut::enter(stopped, unsafe { TaggedValue::from_bits(table) }).unwrap();
     lease.inspect(|table| {
         assert_eq!(table.data.len(), expected);
-        let live = table.data.live_hash_keys_in_slot_order();
-        let memo = table.data.remembered_user_hash_keys();
+        let live: Vec<_> = table
+            .data
+            .slotted_entries_in_slot_order()
+            .map(|(slot, _)| slot)
+            .collect();
+        let memo = table.data.remembered_user_hash_slots();
         assert_eq!(memo.len(), live.len(), "weak sweep left a stale user memo");
-        assert!(memo.iter().all(|key| table.data.contains_key(key)));
-        assert!(live.iter().all(|key| table.data.user_hash(key) == Some(7)));
+        assert!(
+            memo.iter()
+                .all(|&slot| table.data.slot_entry(slot).is_some())
+        );
+        assert!(
+            live.iter()
+                .all(|&slot| table.data.user_hash(slot) == Some(7))
+        );
         let candidates = table.data.user_candidates(7);
         assert_eq!(
             candidates.len(),
             live.len(),
             "weak sweep left a stale bucket"
         );
-        assert!(candidates.iter().all(|key| table.data.contains_key(key)));
+        assert!(
+            candidates
+                .iter()
+                .all(|&slot| table.data.slot_entry(slot).is_some())
+        );
         assert!(!table.data.user_hash_incomplete());
         assert!(table.user_cmp_function.is_some());
         assert!(table.user_hash_function.is_some());

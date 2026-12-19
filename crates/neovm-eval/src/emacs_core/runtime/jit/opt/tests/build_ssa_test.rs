@@ -571,8 +571,7 @@ fn jump_table() -> LispValue {
     let _ = table.with_hash_table_mut(|ht| {
         for (sym, offset) in [("opt-ssa-switch-a", 8), ("opt-ssa-switch-b", 12)] {
             let value = LispValue::from_sym_id(intern(sym));
-            let key = value.to_hash_key(&ht.test);
-            ht.insert(key, value, LispValue::fixnum(offset));
+            ht.insert_value_unchecked(value, LispValue::fixnum(offset));
         }
     });
     table

@@ -2061,11 +2061,9 @@ fn user_candidates(
         let lease = TableRef::enter(run, table_tv)?;
         let before = lease.read(|s| s.switch_epoch);
         let candidates = lease.read(|s| {
-            s.entries_in_slot_order()
-                .filter(|entry| {
-                    s.user_hash(&entry.key.to_hash_key(&HashTableTest::Eq)) == Some(wanted)
-                })
-                .map(|entry| (entry.key.bits(), entry.value.bits()))
+            s.slotted_entries_in_slot_order()
+                .filter(|&(slot, _)| s.user_hash(slot) == Some(wanted))
+                .map(|(_, entry)| (entry.key.bits(), entry.value.bits()))
                 .collect()
         });
         Ok((before, candidates))
@@ -2243,8 +2241,7 @@ fn plain_put(
                 }
                 HashProbe::Absent(hash) => {
                     ht.maybe_resize_for_insert(true);
-                    let key = key_tv.to_hash_key_for_insert(test, false);
-                    ht.data.insert_absent(hash, key, key_tv, value_tv);
+                    ht.data.insert_absent(hash, key_tv, value_tv);
                 }
             }
             Ok::<(usize, usize), ExecError>((before, ht.data.known_storage_bytes()))
@@ -2365,22 +2362,24 @@ fn user_put<'era>(
             return Err(ExecError::UserTestMutation);
         }
         lease.edit(|ht| {
-            let storage_key = match matched {
-                Some(bits) => {
+            let slot = if let Some(bits) = matched
+                && let Some(existing_slot) = ht.data.slot_by_value(
                     // SAFETY: `bits` is a key word `user_scan` just read from
-                    // this table's candidate list. Rehydrating it only builds
-                    // the hash key for this edit; it is not published as a root.
-                    unsafe { TaggedValue::from_bits(bits) }.to_hash_key(&HashTableTest::Eq)
-                }
-                None => key_tv.to_hash_key(&HashTableTest::Eq),
-            };
-            if let Some(stored) = ht.data.get_mut(&storage_key) {
-                *stored = value_tv;
+                    // this table's candidate list. Rehydrating it only locates
+                    // the slot for this edit; it is not published as a root.
+                    unsafe { TaggedValue::from_bits(bits) },
+                    HashTableTest::Eq,
+                    false,
+                )
+                && let Some(entry) = ht.data.slot_entry_mut(existing_slot)
+            {
+                entry.value = value_tv;
+                existing_slot
             } else {
                 ht.maybe_resize_for_insert(true);
-                ht.insert(storage_key.clone(), key_tv, value_tv);
-            }
-            ht.data.set_user_hash(storage_key, wanted);
+                ht.data.insert_user_entry(key_tv, value_tv)
+            };
+            ht.data.set_user_hash(slot, wanted);
         });
         Ok(())
     })
@@ -2406,11 +2405,14 @@ fn user_rem<'era>(
             return Err(ExecError::UserTestMutation);
         }
         Ok(lease.edit(|ht| match matched {
-            Some(bits) => {
-                let storage_key =
-                    unsafe { TaggedValue::from_bits(bits) }.to_hash_key(&HashTableTest::Eq);
-                ht.data.remove(&storage_key)
-            }
+            Some(bits) => ht.data.remove_by_value(
+                // SAFETY: `bits` is a key word `user_scan` just read from this
+                // table's candidate list. Rehydrating it only locates the entry
+                // to remove under WRITER; it is not published as a root.
+                unsafe { TaggedValue::from_bits(bits) },
+                HashTableTest::Eq,
+                false,
+            ),
             None => None,
         }))
     })?;
@@ -4489,8 +4491,7 @@ fn a6_ht_lease_mints_from_a_live_run_access<H: HostParts>(host: &mut H) {
                             panic!("fresh table has no matching entry");
                         };
                         ht.maybe_resize_for_insert(true);
-                        let hash_key = key.to_hash_key_swp(&HashTableTest::Eq, false);
-                        ht.data.insert_absent(hash, hash_key, key, value);
+                        ht.data.insert_absent(hash, key, value);
                     });
                     drop(writer);
                     let reader = TableRef::enter(run, table)?;

@@ -48,7 +48,7 @@ pub fn builtin_print_preprocess(
     let roots = eval.save_specpdl_roots();
     eval.push_specpdl_root(object);
     eval.push_specpdl_root(table_value);
-    super::preprocess_print_number_table(
+    let result = super::preprocess_print_number_table(
         eval,
         &object,
         table_value,
@@ -56,6 +56,7 @@ pub fn builtin_print_preprocess(
         print_continuous_numbering,
     );
     eval.restore_specpdl_roots(roots);
+    result?;
 
     Ok(Value::NIL)
 }

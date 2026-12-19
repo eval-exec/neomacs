@@ -31,7 +31,7 @@ fn weak_table(heap: &mut TaggedHeap, weakness: HashTableWeakness) -> TaggedValue
 
 fn insert(table: TaggedValue, key: TaggedValue, value: TaggedValue) {
     crate::tagged::mutate::with_hash_table_mut(table, |table| {
-        table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+        table.insert_value_unchecked(key, value);
     })
     .expect("insert into a weak table");
 }

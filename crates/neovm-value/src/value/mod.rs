@@ -15,12 +15,11 @@ use malachite::integer::Integer;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use rustc_hash::FxHasher;
 use strum::{EnumString, IntoStaticStr};
 
 use self::buffer_vocab::BufferId;
@@ -962,7 +961,7 @@ impl HashTableStorageCapacities {
                 self.slots
                     .saturating_mul(size_of::<Option<HashTableEntry>>()),
             )
-            .saturating_add(self.free_slots.saturating_mul(size_of::<usize>()))
+            .saturating_add(self.free_slots.saturating_mul(size_of::<HashSlot>()))
     }
 }
 
@@ -980,44 +979,23 @@ impl HashTableStorageCapacities {
 pub struct HashTableStorage {
     index: HashIndex,
     slots: Vec<Option<HashTableEntry>>,
-    free_slots: Vec<usize>,
+    free_slots: Vec<HashSlot>,
     /// What the table's user-defined hash function last answered for each
-    /// stored key.
+    /// stored slot.
     ///
-    /// A table made by `define-hash-table-test` is keyed by identity here, so
-    /// a lookup has to ask which stored key the wanted one matches. Asking the
-    /// user's HASH function per candidate meant one Lisp call per entry --
-    /// GNU stores each key's hash and compares integers, which is why its
-    /// lookup is flat where ours grew with the table. Stale entries (for keys
-    /// since removed) are harmless: only keys still in the index are consulted.
-    user_hashes: rustc_hash::FxHashMap<HashKey, i64>,
-    /// The reverse of `user_hashes`: which stored keys carry a given hash.
+    /// A table made by `define-hash-table-test` files entries in `index` by
+    /// identity (`eq_value_hash`) and resolves lookups through `user_buckets`
+    /// plus the user's equality predicate. Keying both memo maps by
+    /// [`HashSlot`] avoids cloning or hashing any materialized `HashKey`.
+    user_hashes: rustc_hash::FxHashMap<HashSlot, i64>,
+    /// The reverse of `user_hashes`: which live slots carry a given user hash.
     ///
-    /// This is GNU's bucket vector plus next-chain (`hash_find_with_hash`,
-    /// fns.c:5086-5100) in map form, and it is what makes a user-test lookup
-    /// flat in the table size instead of linear: without it, finding the keys
-    /// that hash alike means walking every live key.
-    ///
-    /// INVARIANT: a key appears here under `h` exactly when `user_hashes` maps
-    /// it to `h`, and neither map holds a key absent from `index`. The second
-    /// half matters more than it looks. `user_hash_incomplete` derives "some
-    /// live key has no remembered hash" from a length comparison, and a STALE
-    /// entry (a removed key still remembered) would cancel against a live
-    /// unhashed key and make that comparison read "complete" when it is not --
-    /// a lookup would then answer the default for a key that is present. So
-    /// every removal path drops the memo: `remove`, `remove_by_value`,
-    /// `clear`, `retain` and `retain_entries` (the weak-table sweep, which
-    /// frees slots itself and is the one that would otherwise be missed).
-    user_buckets: rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashKey; 1]>>,
+    /// INVARIANT: a slot appears here under `h` exactly when `user_hashes` maps
+    /// it to `h`, and neither map holds a vacant slot. Every removal path drops
+    /// the memo before returning the slot to `free_slots`.
+    user_buckets: rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashSlot; 1]>>,
     /// Dump entries not yet hydrated into `index`/`slots` (GNU pdumper's
-    /// hash_rehash_needed, lazily: most loaded tables are never touched at
-    /// startup, so the loader parks decoded entries here and the FIRST
-    /// access through `Value::as_hash_table` / `with_hash_table_mut`
-    /// hydrates - those two raw-pointer choke points are the ONLY ways the
-    /// engine reaches a table, so no interior mutability is needed. The GC
-    /// enumerations that bypass them branch on [`Self::pending_entries`].
-    /// Weak tables are hydrated eagerly at load so the weak sweep never
-    /// sees a pending table.
+    /// hash_rehash_needed, lazily). Each entry is `(key, value)`.
     pending: Option<Box<PendingHashEntries>>,
     /// The compiled plan `switch` dispatches through when this table is a
     /// jump table (`switch_plan.rs`). Built on the table's second dispatch;
@@ -1049,17 +1027,17 @@ impl Clone for HashTableStorage {
     }
 }
 
-/// Dump entries parked in `HashTableStorage::pending`: each tuple is
-/// (hash key, value, key snapshot when the key object differs).
-type PendingHashEntries = Vec<(HashKey, Value, Option<Value>)>;
+/// Dump entries parked in `HashTableStorage::pending`: each pair is
+/// `(key, value)`.
+type PendingHashEntries = Vec<(Value, Value)>;
 
 /// Where `puthash` puts a key: the slot of the entry it already has, or --
 /// when it has none -- the hash a new entry for it is filed under, so the
 /// insertion does not hash the key a second time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashProbe {
-    Found(usize),
-    Absent(u64),
+    Found(HashSlot),
+    Absent(IndexHash),
 }
 
 pub struct HashTableIter<'a> {
@@ -1068,12 +1046,12 @@ pub struct HashTableIter<'a> {
 }
 
 impl<'a> Iterator for HashTableIter<'a> {
-    type Item = (&'a HashKey, &'a Value);
+    type Item = (&'a Value, &'a Value);
 
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.index.by_ref() {
-            if let Some(slot) = self.slots.get(entry.slot).and_then(Option::as_ref) {
-                return Some((&entry.key, &slot.value));
+            if let Some(slot) = self.slots.get(entry.slot.index()).and_then(Option::as_ref) {
+                return Some((&slot.key, &slot.value));
             }
         }
         None
@@ -1081,19 +1059,11 @@ impl<'a> Iterator for HashTableIter<'a> {
 }
 
 impl<'a> IntoIterator for &'a HashTableStorage {
-    type Item = (&'a HashKey, &'a Value);
+    type Item = (&'a Value, &'a Value);
     type IntoIter = HashTableIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
-    }
-}
-
-impl std::ops::Index<&HashKey> for HashTableStorage {
-    type Output = Value;
-
-    fn index(&self, key: &HashKey) -> &Self::Output {
-        self.get(key).expect("no entry found for key")
     }
 }
 
@@ -1149,10 +1119,10 @@ impl HashTableStorage {
     }
 
     /// Parked dump entries awaiting hydration, for the GC enumerations that
-    /// reach storage without passing an accessor choke point. Each tuple is
-    /// (hash key, value, key snapshot when the key object differs).
+    /// reach storage without passing an accessor choke point. Each pair is
+    /// `(key, value)`.
     #[inline]
-    pub fn pending_entries(&self) -> Option<&[(HashKey, Value, Option<Value>)]> {
+    pub fn pending_entries(&self) -> Option<&[(Value, Value)]> {
         self.pending.as_deref().map(|v| v.as_slice())
     }
 
@@ -1164,32 +1134,31 @@ impl HashTableStorage {
         self.index.capacity()
     }
 
-    /// Whether an entry's materialized key is `key`. A structural `equal`
-    /// key is found by a scan here; look those up by value instead.
-    pub fn contains_key(&self, key: &HashKey) -> bool {
-        self.index.find_key(key).is_some()
-    }
-
-    pub fn get(&self, key: &HashKey) -> Option<&Value> {
-        let slot = self.index.find_key(key)?.slot;
-        self.slot_value(slot)
-    }
-
     #[inline(always)]
-    fn slot_value(&self, slot: usize) -> Option<&Value> {
+    fn slot_value(&self, slot: HashSlot) -> Option<&Value> {
         self.slots
-            .get(slot)
+            .get(slot.index())
             .and_then(Option::as_ref)
             .map(|entry| &entry.value)
     }
 
     /// The value of the entry in `slot`, for a [`HashProbe::Found`] answer.
     #[inline]
-    pub fn slot_value_mut(&mut self, slot: usize) -> Option<&mut Value> {
+    pub fn slot_value_mut(&mut self, slot: HashSlot) -> Option<&mut Value> {
         self.slots
-            .get_mut(slot)
+            .get_mut(slot.index())
             .and_then(Option::as_mut)
             .map(|entry| &mut entry.value)
+    }
+
+    #[inline]
+    pub fn slot_entry(&self, slot: HashSlot) -> Option<&HashTableEntry> {
+        self.slots.get(slot.index()).and_then(Option::as_ref)
+    }
+
+    #[inline]
+    pub fn slot_entry_mut(&mut self, slot: HashSlot) -> Option<&mut HashTableEntry> {
+        self.slots.get_mut(slot.index()).and_then(Option::as_mut)
     }
 
     /// `get` for a Lisp key: GNU `hash_lookup`, probing by the key object's
@@ -1205,6 +1174,16 @@ impl HashTableStorage {
         self.slot_value(slot)
     }
 
+    pub fn contains_value(
+        &self,
+        value: Value,
+        test: HashTableTest,
+        symbols_with_pos_enabled: bool,
+    ) -> bool {
+        self.slot_by_value(value, test, symbols_with_pos_enabled)
+            .is_some()
+    }
+
     /// The slot `value`'s entry occupies.
     ///
     /// Kept out of line: the hashed lookup is the cold fallback for a table
@@ -1214,12 +1193,12 @@ impl HashTableStorage {
     /// then carried a callee-saved frame for a branch it never takes
     /// (elb-pcase VM +1.4%, b288A had kept this out of line).
     #[inline(never)]
-    fn slot_by_value(
+    pub(crate) fn slot_by_value(
         &self,
         value: Value,
         test: HashTableTest,
         symbols_with_pos_enabled: bool,
-    ) -> Option<usize> {
+    ) -> Option<HashSlot> {
         match test {
             HashTableTest::Equal => self
                 .equal_entry_by_value(value, equal_value_hash(value), symbols_with_pos_enabled)
@@ -1227,29 +1206,34 @@ impl HashTableStorage {
                 .flatten()
                 .map(|(_, slot)| slot),
             HashTableTest::Eq | HashTableTest::Eql => self
-                .identity_entry_by_value(value, test, symbols_with_pos_enabled)
+                .identity_entry_by_value(
+                    value,
+                    value_hash_for_test(value, test),
+                    test,
+                    symbols_with_pos_enabled,
+                )
                 .map(|(_, slot)| slot),
         }
     }
 
-    /// `(hash, slot)` of `value`'s entry in an `eq`/`eql` table: probed in
-    /// place by the value's own hash when [`probe_hasher`] admits it,
-    /// otherwise by the materialized [`HashKey`].
+    /// `(hash, slot)` of `value`'s entry in an `eq`/`eql` table, probed in
+    /// place against the live key object stored in `slots[entry.slot]`.
     #[inline]
-    fn identity_entry_by_value(
+    pub(super) fn identity_entry_by_value(
         &self,
         value: Value,
+        hash: IndexHash,
         test: HashTableTest,
         symbols_with_pos_enabled: bool,
-    ) -> Option<(u64, usize)> {
-        let entry = match probe_hasher(value, test, symbols_with_pos_enabled) {
-            Some(hasher) => self.index.find(hasher.finish(), |entry| {
-                value_matches(value, test, &entry.key)
-            }),
-            None => self
-                .index
-                .find_key(&value.to_hash_key_swp(&test, symbols_with_pos_enabled)),
-        }?;
+    ) -> Option<(IndexHash, HashSlot)> {
+        let slots = &self.slots;
+        let entry = self.index.find(hash, |entry| {
+            let Some(stored) = slots.get(entry.slot.index()).and_then(Option::as_ref) else {
+                return false;
+            };
+            entry.hash == hash
+                && identity_value_matches(value, stored.key, test, symbols_with_pos_enabled)
+        })?;
         Some((entry.hash, entry.slot))
     }
 
@@ -1261,13 +1245,13 @@ impl HashTableStorage {
     fn equal_entry_by_value(
         &self,
         value: Value,
-        hash: u64,
+        hash: IndexHash,
         symbols_with_pos_enabled: bool,
-    ) -> Result<Option<(u64, usize)>, Flow> {
+    ) -> Result<Option<(IndexHash, HashSlot)>, Flow> {
         let slots = &self.slots;
         let mut failure = None;
         let found = self.index.find(hash, |entry| {
-            let Some(stored) = slots.get(entry.slot).and_then(Option::as_ref) else {
+            let Some(stored) = slots.get(entry.slot.index()).and_then(Option::as_ref) else {
                 return false;
             };
             if stored.key.bits() == value.bits() {
@@ -1290,7 +1274,9 @@ impl HashTableStorage {
                 Ok(equal) => equal,
                 Err(flow) => {
                     failure = Some(flow);
-                    false
+                    // Short-circuit hashbrown's probe loop immediately once
+                    // `equal` signals (matching GNU's non-local signal exit).
+                    true
                 }
             }
         });
@@ -1307,14 +1293,17 @@ impl HashTableStorage {
         value: Value,
         test: HashTableTest,
         symbols_with_pos_enabled: bool,
-    ) -> Result<Option<(u64, usize)>, Flow> {
+    ) -> Result<Option<(IndexHash, HashSlot)>, Flow> {
         match test {
             HashTableTest::Equal => {
                 self.equal_entry_by_value(value, equal_value_hash(value), symbols_with_pos_enabled)
             }
-            HashTableTest::Eq | HashTableTest::Eql => {
-                Ok(self.identity_entry_by_value(value, test, symbols_with_pos_enabled))
-            }
+            HashTableTest::Eq | HashTableTest::Eql => Ok(self.identity_entry_by_value(
+                value,
+                value_hash_for_test(value, test),
+                test,
+                symbols_with_pos_enabled,
+            )),
         }
     }
 
@@ -1419,40 +1408,24 @@ impl HashTableStorage {
                 )
             }
             HashTableTest::Eq | HashTableTest::Eql => {
-                Ok(match probe_hasher(value, test, symbols_with_pos_enabled) {
-                    Some(hasher) => {
-                        let hash = hasher.finish();
-                        match self
-                            .index
-                            .find(hash, |entry| value_matches(value, test, &entry.key))
-                        {
-                            Some(entry) => HashProbe::Found(entry.slot),
-                            None => HashProbe::Absent(hash),
-                        }
-                    }
-                    None => {
-                        let key = value.to_hash_key_swp(&test, symbols_with_pos_enabled);
-                        match self.index.find_key(&key) {
-                            Some(entry) => HashProbe::Found(entry.slot),
-                            None => HashProbe::Absent(fx_hash_key(&key)),
-                        }
-                    }
-                })
+                let hash = value_hash_for_test(value, test);
+                Ok(
+                    match self.identity_entry_by_value(value, hash, test, symbols_with_pos_enabled)
+                    {
+                        Some((_, slot)) => HashProbe::Found(slot),
+                        None => HashProbe::Absent(hash),
+                    },
+                )
             }
         }
     }
 
     /// File a new entry for a key [`Self::try_probe_for_insert`] found
-    /// absent under `hash`. `hash_key` is the key materialized under the
-    /// table's test and `key` the key object.
-    pub fn insert_absent(&mut self, hash: u64, hash_key: HashKey, key: Value, value: Value) {
-        debug_assert_eq!(
-            hash,
-            stored_hash(&hash_key, key),
-            "a probe hashed {key:?} differently from the entry it files"
-        );
+    /// absent under `hash`. Zero structural key materialization.
+    pub fn insert_absent(&mut self, hash: IndexHash, key: Value, value: Value) -> HashSlot {
         let slot = self.alloc_slot(key, value);
-        self.index.insert_new(hash, hash_key, slot);
+        self.index.insert_new(hash, slot);
+        slot
     }
 
     /// `remove` counterpart of [`Self::get_by_value`].
@@ -1485,19 +1458,6 @@ impl HashTableStorage {
         Ok(self.remove_found(hash, slot))
     }
 
-    pub fn get_mut(&mut self, key: &HashKey) -> Option<&mut Value> {
-        let slot = self.index.find_key(key)?.slot;
-        self.slot_value_mut(slot)
-    }
-
-    pub fn key_snapshot(&self, key: &HashKey) -> Option<&Value> {
-        let slot = self.index.find_key(key)?.slot;
-        self.slots
-            .get(slot)
-            .and_then(Option::as_ref)
-            .map(|entry| &entry.key)
-    }
-
     /// The key object of `value`'s entry, found as [`Self::get_by_value`]
     /// finds it.
     pub fn key_by_value(
@@ -1508,75 +1468,121 @@ impl HashTableStorage {
     ) -> Option<&Value> {
         let slot = self.slot_by_value(value, test, symbols_with_pos_enabled)?;
         self.slots
-            .get(slot)
+            .get(slot.index())
             .and_then(Option::as_ref)
             .map(|entry| &entry.key)
     }
 
-    pub fn replace_key_snapshot(&mut self, key: &HashKey, key_value: Value) {
-        let Some(slot) = self.index.find_key(key).map(|entry| entry.slot) else {
+    pub fn replace_key_by_value(
+        &mut self,
+        key_value: Value,
+        test: HashTableTest,
+        symbols_with_pos_enabled: bool,
+    ) {
+        let Some(slot) = self.slot_by_value(key_value, test, symbols_with_pos_enabled) else {
             return;
         };
-        self.slots[slot]
+        self.slots[slot.index()]
             .as_mut()
             .expect("hash index points to an empty entry slot")
             .key = key_value;
     }
 
-    /// The slot of the entry whose materialized key is `hash_key`, the key
-    /// object being `key`: found under the hash an entry for `key` would be
-    /// filed under.
-    fn slot_of_new_key(&self, hash: u64, hash_key: &HashKey) -> Option<usize> {
-        self.index
-            .find(hash, |entry| entry.key == *hash_key)
-            .map(|entry| entry.slot)
-    }
-
-    fn alloc_slot(&mut self, key: Value, value: Value) -> usize {
+    fn alloc_slot(&mut self, key: Value, value: Value) -> HashSlot {
         self.alloc_slot_with_growth(key, value, &mut |_| {})
     }
 
-    pub fn insert(&mut self, hash_key: HashKey, key: Value, value: Value) -> Option<Value> {
-        let hash = stored_hash(&hash_key, key);
-        if let Some(slot) = self.slot_of_new_key(hash, &hash_key) {
-            let entry = self.slots[slot]
-                .as_mut()
-                .expect("hash index points to an empty entry slot");
-            return Some(std::mem::replace(&mut entry.value, value));
-        }
-        let slot = self.alloc_slot(key, value);
-        self.index.insert_new(hash, hash_key, slot);
-        None
-    }
-
-    pub(crate) fn insert_replacing_key(
+    /// Insert or update `(key, value)` using the table's built-in `test`.
+    pub fn insert_by_value(
         &mut self,
-        hash_key: HashKey,
         key: Value,
         value: Value,
-    ) -> Option<Value> {
-        let hash = stored_hash(&hash_key, key);
-        if let Some(slot) = self.slot_of_new_key(hash, &hash_key) {
-            let entry = self.slots[slot]
-                .as_mut()
-                .expect("hash index points to an empty entry slot");
-            entry.key = key;
-            return Some(std::mem::replace(&mut entry.value, value));
+        test: HashTableTest,
+        symbols_with_pos_enabled: bool,
+    ) -> Result<Option<Value>, Flow> {
+        match self.try_probe_for_insert(key, test, symbols_with_pos_enabled)? {
+            HashProbe::Found(slot) => {
+                let entry = self.slots[slot.index()]
+                    .as_mut()
+                    .expect("hash index points to an empty entry slot");
+                Ok(Some(std::mem::replace(&mut entry.value, value)))
+            }
+            HashProbe::Absent(hash) => {
+                self.insert_absent(hash, key, value);
+                Ok(None)
+            }
         }
-        let slot = self.alloc_slot(key, value);
-        self.index.insert_new(hash, hash_key, slot);
-        None
     }
 
-    pub fn remove(&mut self, key: &HashKey) -> Option<Value> {
-        let removed = self.index.remove_key(key)?;
-        self.forget_user_hash(key);
-        self.remove_slot(removed.slot)
+    /// Insert or update `(key, value)`, also replacing the stored key object on
+    /// overwrite (used by internal symbol caches such as frame face tables).
+    pub(crate) fn insert_replacing_key_by_value(
+        &mut self,
+        key: Value,
+        value: Value,
+        test: HashTableTest,
+        symbols_with_pos_enabled: bool,
+    ) -> Result<Option<Value>, Flow> {
+        match self.try_probe_for_insert(key, test, symbols_with_pos_enabled)? {
+            HashProbe::Found(slot) => {
+                let entry = self.slots[slot.index()]
+                    .as_mut()
+                    .expect("hash index points to an empty entry slot");
+                entry.key = key;
+                Ok(Some(std::mem::replace(&mut entry.value, value)))
+            }
+            HashProbe::Absent(hash) => {
+                self.insert_absent(hash, key, value);
+                Ok(None)
+            }
+        }
     }
+
+    /// Insert a new entry in a user-defined hash table (`define-hash-table-test`),
+    /// filing it in `index` by identity (`eq_value_hash`) and returning its
+    /// [`HashSlot`]. If an identical (`eq`) key object already occupies a slot,
+    /// updates its value in place and returns that slot.
+    pub fn insert_user_entry(&mut self, key: Value, value: Value) -> HashSlot {
+        let hash = eq_value_hash(key);
+        if let Some((_, slot)) = self.identity_entry_by_value(key, hash, HashTableTest::Eq, false) {
+            let entry = self.slots[slot.index()]
+                .as_mut()
+                .expect("hash index points to an empty entry slot");
+            entry.value = value;
+            return slot;
+        }
+        self.insert_absent(hash, key, value)
+    }
+
+    /// Remove a user-defined hash-table entry at `slot` if it still holds
+    /// `expected_key` (by identity). Falls back to identity lookup if the slot
+    /// was relocated by a callback.
+    pub fn remove_user_slot(&mut self, slot: HashSlot, expected_key: Value) -> Option<Value> {
+        let hash = eq_value_hash(expected_key);
+        if self
+            .slot_entry(slot)
+            .is_some_and(|entry| entry.key.bits() == expected_key.bits())
+        {
+            if self
+                .index
+                .remove_matching(hash, |entry| entry.slot == slot)
+                .is_some()
+                || self.index.remove_slot_linear(slot)
+            {
+                self.forget_user_hash(slot);
+                return self.remove_slot(slot);
+            }
+            return None;
+        }
+        let (found_hash, found_slot) =
+            self.identity_entry_by_value(expected_key, hash, HashTableTest::Eq, false)?;
+        self.remove_found(found_hash, found_slot)
+    }
+
     /// Free the entry at `slot` (already unlinked from the index) and hand
     /// its value back; the slot joins the free list for reuse.
-    fn remove_slot(&mut self, slot: usize) -> Option<Value> {
-        let entry = self.slots[slot]
+    fn remove_slot(&mut self, slot: HashSlot) -> Option<Value> {
+        let entry = self.slots[slot.index()]
             .take()
             .expect("hash index points to an empty entry slot");
         self.free_slots.push(slot);
@@ -1597,49 +1603,47 @@ impl HashTableStorage {
     }
 
     /// Custom-test memo maps are disjoint from the paced backing. Keep their
-    /// recursive key drops out of the ordinary clear's fixed-capacity wrapper.
+    /// clear out of line from the ordinary clear's fixed-capacity wrapper.
     #[cold]
     #[inline(never)]
     fn clear_user_hash_maps(
-        hashes: &mut rustc_hash::FxHashMap<HashKey, i64>,
-        buckets: &mut rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashKey; 1]>>,
+        hashes: &mut rustc_hash::FxHashMap<HashSlot, i64>,
+        buckets: &mut rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashSlot; 1]>>,
     ) {
         hashes.clear();
         buckets.clear();
     }
 
-    /// What the user-defined hash function answered for `key`, if it has been
-    /// asked since the key was stored.
-    pub fn user_hash(&self, key: &HashKey) -> Option<i64> {
-        self.user_hashes.get(key).copied()
+    /// What the user-defined hash function answered for `slot`, if it has been
+    /// asked since the entry was stored.
+    pub fn user_hash(&self, slot: HashSlot) -> Option<i64> {
+        self.user_hashes.get(&slot).copied()
     }
 
-    /// Remember what the user-defined hash function answered for `key`.
-    pub fn set_user_hash(&mut self, key: HashKey, hash: i64) {
-        if let Some(previous) = self.user_hashes.insert(key.clone(), hash) {
+    /// Remember what the user-defined hash function answered for `slot`.
+    pub fn set_user_hash(&mut self, slot: HashSlot, hash: i64) {
+        if let Some(previous) = self.user_hashes.insert(slot, hash) {
             if previous == hash {
                 return;
             }
             // The user's hash function answered differently for a key it has
-            // already been asked about. GNU would never see this (it hashes
-            // once, at insertion), but a Lisp hash function is free to be
-            // inconsistent, and leaving the key in its old bucket would strand
-            // it there. Move it.
-            self.drop_from_user_bucket(previous, &key);
+            // already been asked about. Move it to the new bucket so it is not
+            // stranded in the old one.
+            self.drop_from_user_bucket(previous, slot);
         }
-        self.user_buckets.entry(hash).or_default().push(key);
+        self.user_buckets.entry(hash).or_default().push(slot);
     }
 
-    /// The stored keys whose remembered user hash is `hash`.
+    /// The live slots whose remembered user hash is `hash`.
     ///
     /// These are candidates, not answers: the caller still runs the user's
     /// equality function over them, exactly as GNU compares `hash ==
     /// HASH_HASH (h, i)` before calling `cmpfn` (fns.c:5095-5099).
-    pub fn user_candidates(&self, hash: i64) -> &[HashKey] {
-        self.user_buckets.get(&hash).map_or(&[][..], |keys| keys)
+    pub fn user_candidates(&self, hash: i64) -> &[HashSlot] {
+        self.user_buckets.get(&hash).map_or(&[][..], |slots| slots)
     }
 
-    /// Whether any live key's user hash is NOT remembered, in which case a
+    /// Whether any live entry's user hash is NOT remembered, in which case a
     /// bucket probe can miss and the caller must fall back to the full walk.
     ///
     /// Exact only because no removal path leaves a memo behind -- see the
@@ -1648,24 +1652,24 @@ impl HashTableStorage {
         self.index.len() != self.user_hashes.len()
     }
 
-    /// Forget `key`'s remembered hash, keeping both maps in step.
-    fn forget_user_hash(&mut self, key: &HashKey) {
-        forget_user_hash_in(&mut self.user_hashes, &mut self.user_buckets, key);
+    /// Forget `slot`'s remembered hash, keeping both maps in step.
+    pub(super) fn forget_user_hash(&mut self, slot: HashSlot) {
+        forget_user_hash_in(&mut self.user_hashes, &mut self.user_buckets, slot);
     }
 
-    fn drop_from_user_bucket(&mut self, hash: i64, key: &HashKey) {
+    fn drop_from_user_bucket(&mut self, hash: i64, slot: HashSlot) {
         if let Some(bucket) = self.user_buckets.get_mut(&hash) {
-            bucket.retain(|stored| stored != key);
+            bucket.retain(|stored| *stored != slot);
             if bucket.is_empty() {
                 self.user_buckets.remove(&hash);
             }
         }
     }
 
-    /// Every key with a remembered hash, for the consistency test.
+    /// Every slot with a remembered user hash, for consistency tests.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn remembered_user_hash_keys(&self) -> Vec<HashKey> {
-        self.user_hashes.keys().cloned().collect()
+    pub fn remembered_user_hash_slots(&self) -> Vec<HashSlot> {
+        self.user_hashes.keys().copied().collect()
     }
 
     pub(crate) fn reserve(&mut self, additional: usize) {
@@ -1701,8 +1705,30 @@ impl HashTableStorage {
             .map(|entry| &entry.key)
     }
 
-    pub fn entries_in_slot_order(&self) -> impl Iterator<Item = &HashTableEntry> {
+    pub fn entries_in_slot_order(&self) -> impl DoubleEndedIterator<Item = &HashTableEntry> {
         self.slots.iter().filter_map(Option::as_ref)
+    }
+
+    pub fn slotted_entries_in_slot_order(
+        &self,
+    ) -> impl Iterator<Item = (HashSlot, &HashTableEntry)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, entry)| entry.as_ref().map(|e| (HashSlot(idx), e)))
+    }
+
+    /// Iterate every live entry alongside its slot and the insertion-time
+    /// [`IndexHash`] stored in the index (for `internal--hash-table-buckets`).
+    pub(crate) fn slotted_entries_with_hashes(
+        &self,
+    ) -> impl Iterator<Item = (HashSlot, IndexHash, &HashTableEntry)> {
+        self.index.iter().filter_map(|entry| {
+            self.slots
+                .get(entry.slot.index())
+                .and_then(Option::as_ref)
+                .map(|stored| (entry.slot, entry.hash, stored))
+        })
     }
 
     pub fn entry_at(&self, slot: usize) -> Option<&HashTableEntry> {
@@ -1737,29 +1763,9 @@ impl HashTableStorage {
         std::mem::replace(&mut self.slots, replacement)
     }
 
-    pub fn live_hash_keys_in_slot_order(&self) -> Vec<&HashKey> {
-        self.keyed_entries_in_slot_order()
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect()
-    }
-
-    /// Every live entry with its materialized key, in slot (insertion)
-    /// order: what a walk of [`Self::live_hash_keys_in_slot_order`] followed
-    /// by a [`Self::get`] per key reads, without looking any key up.
-    pub fn keyed_entries_in_slot_order(&self) -> Vec<(&HashKey, &HashTableEntry)> {
-        let mut keyed = vec![None; self.slots.len()];
-        for entry in self.index.iter() {
-            if let Some(stored) = self.slots.get(entry.slot).and_then(Option::as_ref) {
-                keyed[entry.slot] = Some((&entry.key, stored));
-            }
-        }
-        keyed.into_iter().flatten().collect()
-    }
-
     /// Remove every entry `keep(key, value)` rejects, in index order (the
-    /// order [`Self::remove`] over [`Self::iter`] would free the slots in),
-    /// without re-hashing or cloning a key.
+    /// order [`Self::remove_by_value`] over [`Self::iter`] would free the slots
+    /// in), without re-hashing or cloning a key.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn retain_entries(&mut self, mut keep: impl FnMut(Value, Value) -> bool) {
         // Never a store for the weak tables the GC sweeps: they are never
@@ -1767,22 +1773,18 @@ impl HashTableStorage {
         self.switch_plan.invalidate();
         let slots = &mut self.slots;
         let free_slots = &mut self.free_slots;
-        // The weak-table sweep frees slots here rather than going through
-        // `remove`, so it is the one removal path that would leave the user
-        // hash memos behind. A stale memo is not merely wasted memory: it
-        // skews `user_hash_incomplete` and can make a present key look absent.
         let user_hashes = &mut self.user_hashes;
         let user_buckets = &mut self.user_buckets;
         self.index.retain(|entry| {
             let slot = entry.slot;
-            let stored = slots[slot]
+            let stored = slots[slot.index()]
                 .as_ref()
                 .expect("hash index points to an empty entry slot");
             if keep(stored.key, stored.value) {
                 return true;
             }
-            forget_user_hash_in(user_hashes, user_buckets, &entry.key);
-            slots[slot] = None;
+            forget_user_hash_in(user_hashes, user_buckets, slot);
+            slots[slot.index()] = None;
             free_slots.push(slot);
             false
         });
@@ -1790,7 +1792,7 @@ impl HashTableStorage {
 
     /// Remove every entry `keep(key, value)` rejects, in index order, as
     /// [`Self::retain_entries`] does.
-    pub fn retain(&mut self, mut keep: impl FnMut(&HashKey, &mut Value) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(Value, &mut Value) -> bool) {
         self.switch_plan.invalidate();
         let slots = &mut self.slots;
         let free_slots = &mut self.free_slots;
@@ -1798,14 +1800,14 @@ impl HashTableStorage {
         let user_buckets = &mut self.user_buckets;
         self.index.retain(|entry| {
             let slot = entry.slot;
-            let stored = slots[slot]
+            let stored = slots[slot.index()]
                 .as_mut()
                 .expect("hash index points to an empty entry slot");
-            if keep(&entry.key, &mut stored.value) {
+            if keep(stored.key, &mut stored.value) {
                 return true;
             }
-            forget_user_hash_in(user_hashes, user_buckets, &entry.key);
-            slots[slot] = None;
+            forget_user_hash_in(user_hashes, user_buckets, slot);
+            slots[slot.index()] = None;
             free_slots.push(slot);
             false
         });
@@ -1834,71 +1836,42 @@ impl HashTableStorage {
     }
 
     /// What a proof-2 sealed edit charges its owner for growth (§4 Rev R3):
-    /// [`Self::known_storage_bytes`] plus every growth source that escapes
-    /// the Vec-capacity accounting there — the user-hash memo maps (a
+    /// [`Self::known_storage_bytes`] plus the user-hash memo maps (a
     /// `define-hash-table-test` table's hash and bucket maps, plus their
-    /// `SmallVec` spill past one element per bucket) and the boxed
-    /// `HashKey` materialization behind `Bignum`/structural/text keys in
-    /// the index, the pending entries and the memo maps themselves.
+    /// `SmallVec` spill past one element per bucket).
     ///
-    /// Called by the sealed lease wrapper around each edit body; the serial
-    /// path never measures this. The measurement is O(table size): the
-    /// wrapper runs it twice per edit, which is the accepted cost while
-    /// sealed leases target bounded tables — B6/B7 (make/copy) revisit
-    /// amortizing the key walk to capacity-growth events.
+    /// Because [`hash_index::IndexEntry`], [`PendingHashEntries`], and both
+    /// memo maps hold only `Copy` words with zero heap-allocated `HashKey`
+    /// trees, this measurement is exact and `O(1)`.
     pub(crate) fn sealed_storage_bytes(&self) -> usize {
-        // Memo map slots: hashbrown allocates capacity * (K + V) plus one
-        // control byte per bucket (~capacity of them). The +1-per-entry
-        // control term is within the load-factor margin.
         let memo_slot = self
             .user_hashes
             .capacity()
-            .saturating_mul(size_of::<HashKey>() + size_of::<i64>() + 1)
+            .saturating_mul(size_of::<HashSlot>() + size_of::<i64>() + 1)
             .saturating_add(self.user_buckets.capacity().saturating_mul(
-                size_of::<i64>() + size_of::<smallvec::SmallVec<[HashKey; 1]>>() + 1,
+                size_of::<i64>() + size_of::<smallvec::SmallVec<[HashSlot; 1]>>() + 1,
             ));
-        // Bucket spill past each SmallVec's inline element. The maps'
-        // invariant (a key is in a bucket exactly when `user_hashes` holds
-        // it) makes the spilled-element count the difference of the two
-        // lengths, so no per-bucket walk is needed.
         let spill = self
             .user_hashes
             .len()
             .saturating_sub(self.user_buckets.len())
-            .saturating_mul(size_of::<HashKey>());
-        let key_bytes = self
-            .index
-            .iter()
-            .map(|entry| entry.key.heap_bytes())
-            .sum::<usize>()
-            .saturating_add(
-                self.pending
-                    .as_deref()
-                    .map_or(0, |p| p.iter().map(|(key, _, _)| key.heap_bytes()).sum()),
-            )
-            .saturating_add(
-                self.user_hashes
-                    .keys()
-                    .map(HashKey::heap_bytes)
-                    .sum::<usize>(),
-            );
+            .saturating_mul(size_of::<HashSlot>());
         self.known_storage_bytes()
             .saturating_add(memo_slot)
             .saturating_add(spill)
-            .saturating_add(key_bytes)
     }
 }
 
-/// Forget `key`'s remembered user hash in both memo maps.
+/// Forget `slot`'s remembered user hash in both memo maps.
 fn forget_user_hash_in(
-    user_hashes: &mut rustc_hash::FxHashMap<HashKey, i64>,
-    user_buckets: &mut rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashKey; 1]>>,
-    key: &HashKey,
+    user_hashes: &mut rustc_hash::FxHashMap<HashSlot, i64>,
+    user_buckets: &mut rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashSlot; 1]>>,
+    slot: HashSlot,
 ) {
-    if let Some(hash) = user_hashes.remove(key)
+    if let Some(hash) = user_hashes.remove(&slot)
         && let Some(bucket) = user_buckets.get_mut(&hash)
     {
-        bucket.retain(|stored| stored != key);
+        bucket.retain(|stored| *stored != slot);
         if bucket.is_empty() {
             user_buckets.remove(&hash);
         }
@@ -2118,149 +2091,6 @@ pub enum HashKey {
     StringContent(Box<(Box<[u8]>, usize)>),
 }
 
-/// Hash a [`Value`] in place for an `eq` or `eql` table, the way GNU
-/// `hash_lookup` runs `hashfn` over the object (fns.c) -- instead of first
-/// materializing a [`HashKey`].
-///
-/// `Some(hasher)` has been fed exactly the writes `HashKey::hash` feeds for
-/// `to_hash_key_swp(value, test, swp)`, so its `finish()` is the hash the
-/// index filed that key under ([`hash_index::stored_hash`]). The caller
-/// probes with it and compares candidates with [`value_matches`].
-///
-/// `None` for a bignum under `eql` and a positioned symbol while
-/// `symbols-with-pos-enabled`: their keys only the materializing path
-/// reproduces. An `equal` table hashes with [`equal_value_hash`] instead.
-#[inline]
-fn probe_hasher(value: Value, test: HashTableTest, swp: bool) -> Option<FxHasher> {
-    debug_assert!(
-        test != HashTableTest::Equal,
-        "an equal table hashes with equal_value_hash"
-    );
-    probe_leaf(value, test, swp, FxHasher::default())
-}
-
-/// The value's `HashKey::hash` writes for a leaf key, or `None` when only
-/// the materialized key reproduces them. Mirrors the leaf arms of
-/// `to_eq_key` / `to_eql_key` / `to_equal_key_depth_swp`; the `equal` hash
-/// walker ([`equal_value_hash`]) writes every leaf through it.
-#[inline(always)]
-fn probe_leaf(
-    value: Value,
-    test: HashTableTest,
-    swp: bool,
-    mut hasher: FxHasher,
-) -> Option<FxHasher> {
-    let identity = |mut hasher: FxHasher| {
-        10u8.hash(&mut hasher);
-        value.bits().hash(&mut hasher);
-        Some(hasher)
-    };
-    match value.kind() {
-        ValueKind::Nil => 0u8.hash(&mut hasher),
-        ValueKind::T => 1u8.hash(&mut hasher),
-        ValueKind::Fixnum(n) => {
-            2u8.hash(&mut hasher);
-            n.hash(&mut hasher);
-        }
-        ValueKind::Symbol(id) => {
-            5u8.hash(&mut hasher);
-            id.hash(&mut hasher);
-        }
-        // `to_eq_key` keys a float by identity; the value tests key its bits.
-        ValueKind::Float => match test {
-            HashTableTest::Eq => return identity(hasher),
-            HashTableTest::Eql | HashTableTest::Equal => {
-                3u8.hash(&mut hasher);
-                value.xfloat().to_bits().hash(&mut hasher);
-            }
-        },
-        // Any string: the `equal` key is its bytes plus SCHARS, so there is
-        // nothing to validate.
-        ValueKind::String => match test {
-            HashTableTest::Equal => {
-                let Some(string) = value.as_lisp_string() else {
-                    return identity(hasher);
-                };
-                23u8.hash(&mut hasher);
-                hash_char_array(string.as_bytes(), &mut hasher);
-                string.schars().hash(&mut hasher);
-            }
-            HashTableTest::Eq | HashTableTest::Eql => return identity(hasher),
-        },
-        ValueKind::Cons => {
-            debug_assert!(
-                test != HashTableTest::Equal,
-                "an equal cons is walked by probe_equal_cons"
-            );
-            return identity(hasher);
-        }
-        ValueKind::Subr(_) | ValueKind::Unbound | ValueKind::Unknown => return identity(hasher),
-        // With `symbols-with-pos-enabled` a positioned symbol keys as its
-        // bare symbol; leave that to the materializing path.
-        ValueKind::Veclike(VecLikeType::SymbolWithPos) if swp => return None,
-        ValueKind::Veclike(kind) => match test {
-            // `to_eq_key`: every pseudovector keys by identity.
-            HashTableTest::Eq => return identity(hasher),
-            // `to_eql_key`: bignums key by value.
-            HashTableTest::Eql if !matches!(kind, VecLikeType::Bignum) => {
-                return identity(hasher);
-            }
-            // `to_equal_key`: structural keys for vectors, markers, overlays,
-            // closures, bignums, symbols-with-position.
-            HashTableTest::Eql | HashTableTest::Equal => return None,
-        },
-    }
-    Some(hasher)
-}
-
-/// `to_hash_key_swp(value, test, swp) == *key` for a value [`probe_hasher`]
-/// admitted, decided without building the left-hand side. Follows a list's
-/// cdr iteratively.
-fn value_matches(mut value: Value, test: HashTableTest, mut key: &HashKey) -> bool {
-    loop {
-        let kind = value.kind();
-        if let (ValueKind::Cons, HashKey::EqualCons(car, cdr), HashTableTest::Equal) =
-            (kind, key, test)
-        {
-            if !value_matches(value.cons_car(), test, car) {
-                return false;
-            }
-            value = value.cons_cdr();
-            key = cdr;
-            continue;
-        }
-        return match (kind, key) {
-            (ValueKind::Nil, HashKey::Nil) | (ValueKind::T, HashKey::True) => true,
-            (ValueKind::Fixnum(n), HashKey::Int(m)) => n == *m,
-            (ValueKind::Symbol(id), HashKey::Symbol(k)) => id == *k,
-            (ValueKind::Float, HashKey::Float(bits)) => {
-                !matches!(test, HashTableTest::Eq) && value.xfloat().to_bits() == *bits
-            }
-            (ValueKind::String, HashKey::StringContent(content)) => {
-                matches!(test, HashTableTest::Equal)
-                    && value.as_lisp_string().is_some_and(|string| {
-                        string.schars() == content.1 && string.as_bytes() == &*content.0
-                    })
-            }
-            (kind, HashKey::Ptr(ptr)) => {
-                let keyed_by_identity = match kind {
-                    ValueKind::Float => matches!(test, HashTableTest::Eq),
-                    ValueKind::String | ValueKind::Cons => !matches!(test, HashTableTest::Equal),
-                    ValueKind::Subr(_)
-                    | ValueKind::Veclike(_)
-                    | ValueKind::Unbound
-                    | ValueKind::Unknown => true,
-                    ValueKind::Nil | ValueKind::T | ValueKind::Fixnum(_) | ValueKind::Symbol(_) => {
-                        false
-                    }
-                };
-                keyed_by_identity && value.bits() == *ptr
-            }
-            _ => false,
-        };
-    }
-}
-
 /// Feed `text` to `state` the way GNU `hash_char_array` (src/fns.c) does.
 ///
 /// GNU deliberately does NOT hash every byte. It seeds with the LENGTH,
@@ -2273,9 +2103,7 @@ fn value_matches(mut value: Value, test: HashTableTest, mut key: &HashKey) -> bo
 /// Sampling can only produce COLLISIONS, never wrong answers -- `equal` still
 /// compares the strings in full, so a collision costs one comparison.
 ///
-/// The stored key (`HashKey::Text`) and the in-place probe (`probe_hasher`)
-/// must feed the hasher IDENTICALLY or a lookup can never find its own entry,
-/// so both go through this one function.
+/// Feeds string/text keys through GNU's strided sampling for [`HashKey::hash`].
 fn hash_char_array<H: std::hash::Hasher>(bytes: &[u8], state: &mut H) {
     const WORD: usize = size_of::<u64>();
     state.write_usize(bytes.len());
@@ -2634,50 +2462,6 @@ impl HashKey {
     pub fn string_content(bytes: &[u8], schars: usize) -> Self {
         HashKey::StringContent(Box::new((bytes.into(), schars)))
     }
-
-    /// Heap bytes this key's boxed variants own, beyond the enum's inline
-    /// footprint that `size_of::<HashKey>` already covers. Structural keys
-    /// recurse; `eq`-test keys (Nil/True/Int/Symbol/Keyword/Char/Float/Ptr)
-    /// answer 0 without boxing. Measured by the proof-2 sealed lease
-    /// wrapper only (§4 Rev R3); the serial path never calls this.
-    pub(crate) fn heap_bytes(&self) -> usize {
-        match self {
-            HashKey::Bignum(limbs) => limbs.len() * size_of::<u64>(),
-            HashKey::EqualCons(car, cdr) => {
-                let mut total = car.heap_bytes();
-                let mut node = cdr.as_ref();
-                while let HashKey::EqualCons(next_car, next_cdr) = node {
-                    total += next_car.heap_bytes();
-                    node = next_cdr.as_ref();
-                }
-                total + node.heap_bytes()
-            }
-            HashKey::EqualVec(parts) => parts.iter().map(Self::heap_bytes).sum(),
-            HashKey::ByteCode(parts) => parts.iter().map(ByteCodeKeyPart::heap_bytes).sum(),
-            HashKey::Marker(_body) => 0,
-            HashKey::Overlay(body) => body.3.heap_bytes(),
-            HashKey::BoolVector(body) => body.1.len() * size_of::<u64>(),
-            HashKey::SymbolWithPos(sym, pos) => sym.heap_bytes() + pos.heap_bytes(),
-            HashKey::Text(text) => text.len(),
-            HashKey::StringContent(body) => body.0.len(),
-            _ => 0,
-        }
-    }
-}
-
-impl ByteCodeKeyPart {
-    /// Heap bytes beyond the part's inline footprint (see
-    /// [`HashKey::heap_bytes`]).
-    pub(crate) fn heap_bytes(&self) -> usize {
-        match self {
-            ByteCodeKeyPart::Bytes(bytes) => bytes.len(),
-            ByteCodeKeyPart::Ops(ops) => ops.len() * size_of::<u64>(),
-            ByteCodeKeyPart::Values(parts) => parts.iter().map(HashKey::heap_bytes).sum(),
-            ByteCodeKeyPart::Text { bytes, .. } => bytes.len(),
-            ByteCodeKeyPart::Value(key) => key.heap_bytes(),
-            _ => 0,
-        }
-    }
 }
 
 impl LispHashTable {
@@ -2773,30 +2557,68 @@ impl LispHashTable {
         }
     }
 
-    pub fn insert(&mut self, hash_key: HashKey, key: Value, value: Value) -> Option<Value> {
-        self.data.insert(hash_key, key, value)
+    pub fn get_value(&self, key: Value) -> Option<&Value> {
+        self.data.lookup(key, self.test, false)
     }
 
-    /// Insert or update an entry while replacing its original-key snapshot.
-    /// Used by internal caches whose key value is already canonical.
-    pub fn upsert_iterable(&mut self, hash_key: HashKey, key_value: Value, value: Value) {
-        self.data.insert_replacing_key(hash_key, key_value, value);
+    /// Fallible counterpart of [`Self::get_value`], propagating `equal`
+    /// comparison errors (e.g. `"Stack overflow in equal"`).
+    pub fn try_get_value(&self, key: Value) -> Result<Option<&Value>, Flow> {
+        self.data.try_lookup(key, self.test, false)
     }
 
-    pub fn key_snapshot(&self, key: &HashKey) -> Option<&Value> {
-        self.data.key_snapshot(key)
+    /// Look up an existing `BoolVector` key in an `equal` table by its raw
+    /// `(nbits, words)` without allocating a temporary `BoolVectorObj`.
+    pub fn key_by_bool_vector_words(&self, nbits: usize, words: &[u64]) -> Option<&Value> {
+        debug_assert_eq!(self.test, HashTableTest::Equal);
+        let hash = hash_index::equal_bool_vector_hash(nbits, words);
+        let entry = self.data.index.find(hash, |candidate| {
+            self.data
+                .slot_entry(candidate.slot)
+                .and_then(|stored| stored.key.as_bool_vector_obj())
+                .is_some_and(|bv| bv.nbits == nbits && bv.words() == words)
+        })?;
+        self.data.slot_entry(entry.slot).map(|stored| &stored.key)
     }
 
-    pub fn replace_key_snapshot(&mut self, key: &HashKey, key_value: Value) {
-        self.data.replace_key_snapshot(key, key_value);
+    pub fn insert_value(&mut self, key: Value, value: Value) -> Result<Option<Value>, Flow> {
+        self.data.insert_by_value(key, value, self.test, false)
+    }
+
+    /// Insert or update `(key, value)` for callers whose keys cannot signal in
+    /// `equal` (e.g. `eq`/`eql` tables, string-keyed JSON objects, pdump
+    /// hydration).
+    pub fn insert_value_unchecked(&mut self, key: Value, value: Value) -> Option<Value> {
+        self.data
+            .insert_by_value(key, value, self.test, false)
+            .ok()
+            .flatten()
+    }
+
+    /// Insert or update an entry while replacing its stored key object.
+    /// Used by internal symbol caches such as frame face tables.
+    pub fn upsert_value_replacing_key(&mut self, key: Value, value: Value) {
+        let _ = self
+            .data
+            .insert_replacing_key_by_value(key, value, self.test, false);
+    }
+
+    pub fn replace_key_by_value(&mut self, key: Value) {
+        self.data.replace_key_by_value(key, self.test, false);
     }
 
     pub fn key_snapshots(&self) -> impl Iterator<Item = &Value> {
         self.data.key_snapshots()
     }
 
-    pub fn entries_in_slot_order(&self) -> impl Iterator<Item = &HashTableEntry> {
+    pub fn entries_in_slot_order(&self) -> impl DoubleEndedIterator<Item = &HashTableEntry> {
         self.data.entries_in_slot_order()
+    }
+
+    pub fn slotted_entries_in_slot_order(
+        &self,
+    ) -> impl Iterator<Item = (HashSlot, &HashTableEntry)> {
+        self.data.slotted_entries_in_slot_order()
     }
 
     pub fn entry_at(&self, slot: usize) -> Option<&HashTableEntry> {
@@ -2807,27 +2629,28 @@ impl LispHashTable {
         self.data.slot_count()
     }
 
-    /// Rebuild from insertion-ordered `(hash_key, value, key_snapshot)`
-    /// triples: one insert (one hash) per entry, no temporary maps. The
-    /// pdump loader's path — its dump format stores entries pre-sorted.
-    pub fn rebuild_from_ordered_entries(&mut self, entries: Vec<(HashKey, Value, Option<Value>)>) {
+    /// Rebuild from insertion-ordered `(key, value)` pairs: one bounded hash
+    /// per entry, zero structural key allocations and no `equal` comparisons
+    /// (matching GNU pdumper `hash_rehash_needed`, so deep colliding `equal`
+    /// entries are never dropped during hydration).
+    pub fn rebuild_from_ordered_entries(&mut self, entries: Vec<(Value, Value)>) {
         self.data.clear();
         self.data.reserve(entries.len());
-        for (hash_key, value, snapshot) in entries {
-            // An `equal` table files a structural key under the hash of its
-            // key OBJECT, so one must stand in for a missing snapshot.
-            let key = match snapshot {
-                Some(snapshot) => snapshot,
-                None if hash_key.is_structural() => crate::hashtab::hash_key_to_value(&hash_key),
-                None => value,
+        let is_user_defined = self.user_cmp_function.is_some();
+        let test = self.test;
+        for (key, value) in entries {
+            let hash = if is_user_defined {
+                eq_value_hash(key)
+            } else {
+                value_hash_for_test(key, test)
             };
-            self.insert(hash_key, key, value);
+            self.data.insert_absent(hash, key, value);
         }
     }
 
     /// Park decoded dump entries for lazy hydration (see
     /// `HashTableStorage::pending`). The table must be otherwise empty.
-    pub fn set_pending_dump_entries(&mut self, entries: Vec<(HashKey, Value, Option<Value>)>) {
+    pub fn set_pending_dump_entries(&mut self, entries: Vec<(Value, Value)>) {
         debug_assert!(self.data.is_empty() && self.data.pending_entries().is_none());
         self.data.set_pending(entries);
     }
@@ -2846,16 +2669,24 @@ impl LispHashTable {
             self.rebuild_from_ordered_entries(entries);
         }
     }
+}
 
-    pub fn live_hash_keys_in_slot_order(&self) -> Vec<&HashKey> {
-        self.data.live_hash_keys_in_slot_order()
-    }
+/// Custom equality and hash function pair from `define-hash-table-test`.
+///
+/// Bundling both hooks makes half-configured user-defined tables
+/// unrepresentable at the literal-builder boundary.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct UserHashTableTest {
+    pub cmp_function: Value,
+    pub hash_function: Value,
 }
 
 #[doc(hidden)]
 pub fn build_hash_table_literal_value(
     test: HashTableTest,
     test_name: Option<SymId>,
+    user_test: Option<UserHashTableTest>,
     size: i64,
     weakness: Option<HashTableWeakness>,
     rehash_size: f64,
@@ -2866,28 +2697,37 @@ pub fn build_hash_table_literal_value(
         Value::hash_table_with_options(test, size, weakness, rehash_size, rehash_threshold);
     let _ = table_value.with_hash_table_mut(|table| {
         table.test_name = test_name;
-        table.user_cmp_function = None;
-        table.user_hash_function = None;
-        for (key_value, val_value) in entries {
-            // Membership is decided by the live key object (as `puthash`
-            // does), not by the stored key: a budgeted stored key can share a
-            // truncated prefix with an unequal key.
-            match table
-                .data
-                .try_probe_for_insert(key_value, table.test, false)
-            {
-                Ok(HashProbe::Found(slot)) => {
-                    if let Some(stored) = table.data.slot_value_mut(slot) {
-                        *stored = val_value;
+        if let Some(user_test) = user_test {
+            table.user_cmp_function = Some(user_test.cmp_function);
+            table.user_hash_function = Some(user_test.hash_function);
+            for (key_value, val_value) in entries {
+                table.data.insert_user_entry(key_value, val_value);
+            }
+        } else {
+            table.user_cmp_function = None;
+            table.user_hash_function = None;
+            for (key_value, val_value) in entries {
+                match table
+                    .data
+                    .try_probe_for_insert(key_value, table.test, false)
+                {
+                    Ok(HashProbe::Found(slot)) => {
+                        if let Some(stored) = table.data.slot_value_mut(slot) {
+                            *stored = val_value;
+                        }
+                    }
+                    Ok(HashProbe::Absent(hash)) => {
+                        table.data.insert_absent(hash, key_value, val_value);
+                    }
+                    // Built-in literal tables have no user comparison function;
+                    // if a deep key collides and exceeds `equal`'s depth limit,
+                    // preserve the entry directly under its bounded hash rather
+                    // than dropping it.
+                    Err(_) => {
+                        let hash = value_hash_for_test(key_value, table.test);
+                        table.data.insert_absent(hash, key_value, val_value);
                     }
                 }
-                Ok(HashProbe::Absent(hash)) => {
-                    let key = key_value.to_hash_key_for_insert(table.test, false);
-                    table.data.insert_absent(hash, key, key_value, val_value);
-                }
-                // Literal tables have no user hash/comparison function, so
-                // the probe has nothing to signal.
-                Err(_) => {}
             }
         }
     });
@@ -6993,8 +6833,11 @@ mod hash_index;
 #[doc(hidden)]
 pub mod switch_plan;
 
-pub(crate) use hash_index::equal_value_hash;
-use hash_index::{HashIndex, fx_hash_key, stored_hash};
+use hash_index::HashIndex;
+pub use hash_index::{HashSlot, IndexHash};
+pub(crate) use hash_index::{
+    eq_value_hash, equal_value_hash, identity_value_matches, value_hash_for_test,
+};
 
 // ---------------------------------------------------------------------------
 // Tests

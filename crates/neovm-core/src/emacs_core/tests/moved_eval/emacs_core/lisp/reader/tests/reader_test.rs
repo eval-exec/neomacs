@@ -15,7 +15,7 @@ use neovm_value::error::{EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _
 use neovm_value::intern::{intern, resolve_sym};
 use neovm_value::system_vocab::input::{ReadKeySequenceOptions, TtyInputDecoding};
 use neovm_value::value::{
-    HashKey, HashTableTest, Value, ValueKind, VecLikeType, eq_value,
+    HashTableTest, Value, ValueKind, VecLikeType, eq_value,
     get_string_text_properties_table_for_value, list_to_vec,
 };
 use std::collections::VecDeque;
@@ -5957,11 +5957,11 @@ fn read_from_string_hash_table_literal_returns_hash_table() {
     assert_eq!(table.data.len(), 2);
     assert_eq!(table.key_snapshots().count(), 2);
     assert_eq!(
-        table.data.get(&HashKey::from_str("a")).copied(),
+        table.get_value(Value::string("a")).copied(),
         Some(Value::fixnum(1))
     );
     assert_eq!(
-        table.data.get(&HashKey::from_str("b")).copied(),
+        table.get_value(Value::string("b")).copied(),
         Some(Value::fixnum(2))
     );
 }
@@ -6030,11 +6030,11 @@ fn read_buffer_hash_table_literal_returns_hash_table() {
     assert_eq!(table.size, 2);
     assert_eq!(table.data.len(), 2);
     assert_eq!(
-        table.data.get(&HashKey::from_str("a")).copied(),
+        table.get_value(Value::string("a")).copied(),
         Some(Value::fixnum(1))
     );
     assert_eq!(
-        table.data.get(&HashKey::from_str("b")).copied(),
+        table.get_value(Value::string("b")).copied(),
         Some(Value::fixnum(2))
     );
 }

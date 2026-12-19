@@ -7,11 +7,10 @@
 use super::DumpError;
 #[doc(hidden)]
 pub(crate) use super::types::{
-    DumpBufferId, DumpByteCodeFunction, DumpByteCodeInstructions, DumpByteCodeKeyPart,
-    DumpByteData, DumpFunctionParams, DumpFunctionParamsKind, DumpHashKey, DumpHashTableTest,
-    DumpHashTableWeakness, DumpHeapObject, DumpHeapRef, DumpLambdaParams, DumpLispHashTable,
-    DumpLispString, DumpMarker, DumpNameId, DumpOverlay, DumpStringTextPropertyRun, DumpSymId,
-    DumpValue,
+    DumpBufferId, DumpByteCodeFunction, DumpByteCodeInstructions, DumpByteData, DumpFunctionParams,
+    DumpFunctionParamsKind, DumpHashTableTest, DumpHashTableWeakness, DumpHeapObject, DumpHeapRef,
+    DumpLambdaParams, DumpLispHashTable, DumpLispString, DumpMarker, DumpNameId, DumpOverlay,
+    DumpStringTextPropertyRun, DumpSymId, DumpValue,
 };
 
 use crate::emacs_core::bytecode::opcode::Op;
@@ -314,224 +313,14 @@ fn write_opt_hash_table_weakness(out: &mut Vec<u8>, weakness: Option<&DumpHashTa
     }
 }
 
-const HASH_KEY_NIL: u8 = 0;
-const HASH_KEY_TRUE: u8 = 1;
-const HASH_KEY_INT: u8 = 2;
-const HASH_KEY_FLOAT: u8 = 3;
-const HASH_KEY_FLOAT_EQ: u8 = 4;
-const HASH_KEY_SYMBOL: u8 = 5;
-const HASH_KEY_KEYWORD: u8 = 6;
-const HASH_KEY_STR: u8 = 7;
-const HASH_KEY_CHAR: u8 = 8;
-const HASH_KEY_WINDOW: u8 = 9;
-const HASH_KEY_FRAME: u8 = 10;
-const HASH_KEY_PTR: u8 = 11;
-const HASH_KEY_HEAP_REF: u8 = 12;
-const HASH_KEY_EQUAL_CONS: u8 = 13;
-const HASH_KEY_EQUAL_VEC: u8 = 14;
-const HASH_KEY_SYMBOL_WITH_POS: u8 = 15;
-const HASH_KEY_CYCLE: u8 = 16;
-const HASH_KEY_TEXT: u8 = 17;
-const HASH_KEY_MARKER: u8 = 18;
-const HASH_KEY_OVERLAY: u8 = 19;
-// 20 was the legacy tagged bool-vector key (`BoolVec`, removed with the
-// tagged encoding in P3.2 L0.8); not reused.
-const HASH_KEY_BIGNUM: u8 = 21;
-const HASH_KEY_BYTE_CODE: u8 = 22;
-const HASH_KEY_STRING_CONTENT: u8 = 23;
-const HASH_KEY_BOOL_VECTOR: u8 = 24;
-
-const BYTE_CODE_KEY_OBSERVABLE_SLOT_COUNT: u8 = 0;
-const BYTE_CODE_KEY_VALUE: u8 = 1;
-const BYTE_CODE_KEY_BYTES: u8 = 2;
-const BYTE_CODE_KEY_OPS: u8 = 3;
-const BYTE_CODE_KEY_VALUES: u8 = 4;
-const BYTE_CODE_KEY_TEXT: u8 = 5;
-const BYTE_CODE_KEY_ABSENT: u8 = 6;
-
-pub(crate) fn write_hash_key(out: &mut Vec<u8>, key: &DumpHashKey) -> Result<(), DumpError> {
-    match key {
-        DumpHashKey::Nil => write_u8(out, HASH_KEY_NIL),
-        DumpHashKey::True => write_u8(out, HASH_KEY_TRUE),
-        DumpHashKey::Int(value) => {
-            write_u8(out, HASH_KEY_INT);
-            write_i64(out, *value);
-        }
-        DumpHashKey::Bignum(limbs) => {
-            write_u8(out, HASH_KEY_BIGNUM);
-            write_len(out, limbs.len(), "bignum hash key limb count")?;
-            for limb in limbs {
-                write_u64(out, *limb);
-            }
-        }
-        DumpHashKey::Float(value) => {
-            write_u8(out, HASH_KEY_FLOAT);
-            write_u64(out, *value);
-        }
-        DumpHashKey::FloatEq(value, eq_hash) => {
-            write_u8(out, HASH_KEY_FLOAT_EQ);
-            write_u64(out, *value);
-            write_u32(out, *eq_hash);
-        }
-        DumpHashKey::Symbol(id) => {
-            write_u8(out, HASH_KEY_SYMBOL);
-            write_u32(out, id.0);
-        }
-        DumpHashKey::Keyword(id) => {
-            write_u8(out, HASH_KEY_KEYWORD);
-            write_u32(out, id.0);
-        }
-        DumpHashKey::Str(id) => {
-            write_u8(out, HASH_KEY_STR);
-            write_u32(out, id.index);
-        }
-        DumpHashKey::Char(ch) => {
-            write_u8(out, HASH_KEY_CHAR);
-            write_u32(out, *ch as u32);
-        }
-        DumpHashKey::Window(id) => {
-            write_u8(out, HASH_KEY_WINDOW);
-            write_u64(out, *id);
-        }
-        DumpHashKey::Frame(id) => {
-            write_u8(out, HASH_KEY_FRAME);
-            write_u64(out, *id);
-        }
-        DumpHashKey::Ptr(id) => {
-            write_u8(out, HASH_KEY_PTR);
-            write_u64(out, *id);
-        }
-        DumpHashKey::HeapRef(index) => {
-            write_u8(out, HASH_KEY_HEAP_REF);
-            write_u32(out, *index);
-        }
-        DumpHashKey::EqualCons(_, _) => {
-            // Tag stream stays `13, car, 13, car, …, tail`. Cars still recurse;
-            // only the cdr spine is a loop.
-            let mut node = key;
-            while let DumpHashKey::EqualCons(car, cdr) = node {
-                write_u8(out, HASH_KEY_EQUAL_CONS);
-                write_hash_key(out, car)?;
-                node = cdr.as_ref();
-            }
-            write_hash_key(out, node)?;
-        }
-        DumpHashKey::EqualVec(keys) => {
-            write_u8(out, HASH_KEY_EQUAL_VEC);
-            write_hash_keys(out, keys)?;
-        }
-        DumpHashKey::ByteCode(parts) => {
-            write_u8(out, HASH_KEY_BYTE_CODE);
-            write_len(out, parts.len(), "byte-code hash key part count")?;
-            for part in parts {
-                write_byte_code_key_part(out, part)?;
-            }
-        }
-        DumpHashKey::Marker(buffer, bytepos) => {
-            write_u8(out, HASH_KEY_MARKER);
-            write_opt_u64(out, *buffer);
-            write_usize(out, *bytepos)?;
-        }
-        DumpHashKey::Overlay {
-            buffer,
-            start,
-            end,
-            plist,
-        } => {
-            write_u8(out, HASH_KEY_OVERLAY);
-            write_opt_u64(out, *buffer);
-            write_usize(out, *start)?;
-            write_usize(out, *end)?;
-            write_hash_key(out, plist)?;
-        }
-        DumpHashKey::BoolVector { nbits, words } => {
-            write_u8(out, HASH_KEY_BOOL_VECTOR);
-            write_u64(out, *nbits);
-            write_len(out, words.len(), "bool-vector hash key words")?;
-            for &word in words {
-                write_u64(out, word);
-            }
-        }
-        DumpHashKey::SymbolWithPos(symbol, pos) => {
-            write_u8(out, HASH_KEY_SYMBOL_WITH_POS);
-            write_hash_key(out, symbol)?;
-            write_hash_key(out, pos)?;
-        }
-        DumpHashKey::Cycle(index) => {
-            write_u8(out, HASH_KEY_CYCLE);
-            write_u32(out, *index);
-        }
-        DumpHashKey::Text(text) => {
-            write_u8(out, HASH_KEY_TEXT);
-            write_string(out, text)?;
-        }
-        DumpHashKey::StringContent(bytes, schars) => {
-            write_u8(out, HASH_KEY_STRING_CONTENT);
-            write_bytes(out, bytes)?;
-            write_u64(out, *schars);
-        }
-    }
-    Ok(())
-}
-
-fn write_byte_code_key_part(
-    out: &mut Vec<u8>,
-    part: &DumpByteCodeKeyPart,
-) -> Result<(), DumpError> {
-    match part {
-        DumpByteCodeKeyPart::ObservableSlotCount(count) => {
-            write_u8(out, BYTE_CODE_KEY_OBSERVABLE_SLOT_COUNT);
-            write_usize(out, *count)?;
-        }
-        DumpByteCodeKeyPart::Value(value) => {
-            write_u8(out, BYTE_CODE_KEY_VALUE);
-            write_hash_key(out, value)?;
-        }
-        DumpByteCodeKeyPart::Bytes(bytes) => {
-            write_u8(out, BYTE_CODE_KEY_BYTES);
-            write_bytes(out, bytes)?;
-        }
-        DumpByteCodeKeyPart::Ops(ops) => {
-            write_u8(out, BYTE_CODE_KEY_OPS);
-            write_key_op_words(out, ops);
-        }
-        DumpByteCodeKeyPart::Values(values) => {
-            write_u8(out, BYTE_CODE_KEY_VALUES);
-            write_hash_keys(out, values)?;
-        }
-        DumpByteCodeKeyPart::Text { char_count, bytes } => {
-            write_u8(out, BYTE_CODE_KEY_TEXT);
-            write_usize(out, *char_count)?;
-            write_bytes(out, bytes)?;
-        }
-        DumpByteCodeKeyPart::Absent => write_u8(out, BYTE_CODE_KEY_ABSENT),
-    }
-    Ok(())
-}
-
-fn write_hash_keys(out: &mut Vec<u8>, keys: &[DumpHashKey]) -> Result<(), DumpError> {
-    write_len(out, keys.len(), "hash key count")?;
-    for key in keys {
-        write_hash_key(out, key)?;
-    }
-    Ok(())
-}
-
 fn write_ordered_hash_entries(
     out: &mut Vec<u8>,
-    entries: &[(DumpHashKey, DumpValue, Option<DumpValue>)],
+    entries: &[(DumpValue, DumpValue)],
 ) -> Result<(), DumpError> {
     write_len(out, entries.len(), "hash entry count")?;
-    for (key, value, snapshot) in entries {
-        write_hash_key(out, key)?;
+    for (key, value) in entries {
+        write_value(out, key)?;
         write_value(out, value)?;
-        match snapshot {
-            Some(snap) => {
-                write_bool(out, true);
-                write_value(out, snap)?;
-            }
-            None => write_bool(out, false),
-        }
     }
     Ok(())
 }
@@ -806,19 +595,6 @@ fn write_ops(out: &mut Vec<u8>, ops: &[Op]) {
                 *argc,
             ),
         }
-    }
-}
-
-/// Key-part op words use the in-memory packed form as their record layout:
-/// tag in the first byte, first operand in the next four, second operand in
-/// the sixth. The byte-code module owns the tag numbering; this codec only
-/// stores and restores the word.
-fn write_key_op_words(out: &mut Vec<u8>, words: &[u64]) {
-    write_u64(out, words.len() as u64);
-    for word in words {
-        out.push(*word as u8);
-        out.extend_from_slice(&((*word >> 8) as u32).to_le_bytes());
-        out.push((*word >> 40) as u8);
     }
 }
 
@@ -1186,160 +962,13 @@ impl<'a> Cursor<'a> {
     }
 
     #[doc(hidden)]
-    pub fn read_hash_key(&mut self) -> Result<DumpHashKey, DumpError> {
-        let tag = self.read_u8("hash key tag")?;
-        self.read_hash_key_from_tag(tag)
-    }
-
-    /// Dispatch a hash-key tag that the caller already consumed.
-    ///
-    /// An equal-cons spine is `13, car, 13, car, …, tail`. The reader has to
-    /// hand the tail's tag to this function, because reading it again would
-    /// skip a byte.
-    fn read_hash_key_from_tag(&mut self, tag: u8) -> Result<DumpHashKey, DumpError> {
-        match tag {
-            HASH_KEY_NIL => Ok(DumpHashKey::Nil),
-            HASH_KEY_TRUE => Ok(DumpHashKey::True),
-            HASH_KEY_INT => Ok(DumpHashKey::Int(self.read_i64("hash int key")?)),
-            HASH_KEY_BIGNUM => {
-                let len = self.read_len("bignum hash key limb count")?;
-                let mut limbs = Vec::with_capacity(len);
-                for _ in 0..len {
-                    limbs.push(self.read_u64("bignum hash key limb")?);
-                }
-                Ok(DumpHashKey::Bignum(limbs))
-            }
-            HASH_KEY_FLOAT => Ok(DumpHashKey::Float(self.read_u64("hash float key")?)),
-            HASH_KEY_FLOAT_EQ => Ok(DumpHashKey::FloatEq(
-                self.read_u64("hash float eq key")?,
-                self.read_u32("hash float eq hash")?,
-            )),
-            HASH_KEY_SYMBOL => Ok(DumpHashKey::Symbol(DumpSymId(
-                self.read_u32("hash symbol key")?,
-            ))),
-            HASH_KEY_KEYWORD => Ok(DumpHashKey::Keyword(DumpSymId(
-                self.read_u32("hash keyword key")?,
-            ))),
-            HASH_KEY_STR => Ok(DumpHashKey::Str(DumpHeapRef {
-                index: self.read_u32("hash string key")?,
-            })),
-            HASH_KEY_CHAR => {
-                let raw = self.read_u32("hash char key")?;
-                let ch = char::from_u32(raw).ok_or_else(|| {
-                    DumpError::ImageFormatError(format!("invalid hash char scalar {raw}"))
-                })?;
-                Ok(DumpHashKey::Char(ch))
-            }
-            HASH_KEY_WINDOW => Ok(DumpHashKey::Window(self.read_u64("hash window key")?)),
-            HASH_KEY_FRAME => Ok(DumpHashKey::Frame(self.read_u64("hash frame key")?)),
-            HASH_KEY_PTR => Ok(DumpHashKey::Ptr(self.read_u64("hash ptr key")?)),
-            HASH_KEY_HEAP_REF => Ok(DumpHashKey::HeapRef(self.read_u32("hash heap ref key")?)),
-            HASH_KEY_EQUAL_CONS => {
-                let mut cars = vec![self.read_hash_key()?];
-                let tail = loop {
-                    let next = self.read_u8("hash key tag")?;
-                    if next != HASH_KEY_EQUAL_CONS {
-                        break self.read_hash_key_from_tag(next)?;
-                    }
-                    cars.push(self.read_hash_key()?);
-                };
-                let mut loaded = tail;
-                while let Some(car) = cars.pop() {
-                    loaded = DumpHashKey::EqualCons(Box::new(car), Box::new(loaded));
-                }
-                Ok(loaded)
-            }
-            HASH_KEY_EQUAL_VEC => Ok(DumpHashKey::EqualVec(self.read_hash_keys()?)),
-            HASH_KEY_BYTE_CODE => {
-                let len = self.read_len("byte-code hash key part count")?;
-                let mut parts = Vec::with_capacity(len);
-                for _ in 0..len {
-                    parts.push(self.read_byte_code_key_part()?);
-                }
-                Ok(DumpHashKey::ByteCode(parts))
-            }
-            HASH_KEY_MARKER => Ok(DumpHashKey::Marker(
-                self.read_opt_u64()?,
-                self.read_usize("hash marker byte position")?,
-            )),
-            HASH_KEY_OVERLAY => Ok(DumpHashKey::Overlay {
-                buffer: self.read_opt_u64()?,
-                start: self.read_usize("hash overlay start")?,
-                end: self.read_usize("hash overlay end")?,
-                plist: Box::new(self.read_hash_key()?),
-            }),
-            HASH_KEY_BOOL_VECTOR => {
-                let nbits = self.read_u64("bool-vector hash key bit count")?;
-                let len = self.read_len("bool-vector hash key words")?;
-                let mut words = Vec::with_capacity(len);
-                for _ in 0..len {
-                    words.push(self.read_u64("bool-vector hash key word")?);
-                }
-                Ok(DumpHashKey::BoolVector { nbits, words })
-            }
-            HASH_KEY_SYMBOL_WITH_POS => Ok(DumpHashKey::SymbolWithPos(
-                Box::new(self.read_hash_key()?),
-                Box::new(self.read_hash_key()?),
-            )),
-            HASH_KEY_CYCLE => Ok(DumpHashKey::Cycle(self.read_u32("hash cycle key")?)),
-            HASH_KEY_TEXT => Ok(DumpHashKey::Text(self.read_string()?)),
-            HASH_KEY_STRING_CONTENT => {
-                let bytes = self.read_bytes()?;
-                let schars = self.read_u64("hash key string content schars")?;
-                Ok(DumpHashKey::StringContent(bytes, schars))
-            }
-            other => Err(DumpError::ImageFormatError(format!(
-                "unknown hash key tag {other}"
-            ))),
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn read_hash_keys(&mut self) -> Result<Vec<DumpHashKey>, DumpError> {
-        let len = self.read_len("hash key count")?;
-        let mut keys = Vec::with_capacity(len);
-        for _ in 0..len {
-            keys.push(self.read_hash_key()?);
-        }
-        Ok(keys)
-    }
-
-    #[doc(hidden)]
-    pub fn read_byte_code_key_part(&mut self) -> Result<DumpByteCodeKeyPart, DumpError> {
-        match self.read_u8("byte-code hash key part tag")? {
-            BYTE_CODE_KEY_OBSERVABLE_SLOT_COUNT => Ok(DumpByteCodeKeyPart::ObservableSlotCount(
-                self.read_usize("byte-code observable slot count")?,
-            )),
-            BYTE_CODE_KEY_VALUE => Ok(DumpByteCodeKeyPart::Value(self.read_hash_key()?)),
-            BYTE_CODE_KEY_BYTES => Ok(DumpByteCodeKeyPart::Bytes(self.read_bytes()?)),
-            BYTE_CODE_KEY_OPS => Ok(DumpByteCodeKeyPart::Ops(self.read_key_op_words()?)),
-            BYTE_CODE_KEY_VALUES => Ok(DumpByteCodeKeyPart::Values(self.read_hash_keys()?)),
-            BYTE_CODE_KEY_TEXT => Ok(DumpByteCodeKeyPart::Text {
-                char_count: self.read_usize("byte-code hash key character count")?,
-                bytes: self.read_bytes()?,
-            }),
-            BYTE_CODE_KEY_ABSENT => Ok(DumpByteCodeKeyPart::Absent),
-            other => Err(DumpError::ImageFormatError(format!(
-                "unknown byte-code hash key part tag {other}"
-            ))),
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn read_ordered_hash_entries(
-        &mut self,
-    ) -> Result<Vec<(DumpHashKey, DumpValue, Option<DumpValue>)>, DumpError> {
+    pub fn read_ordered_hash_entries(&mut self) -> Result<Vec<(DumpValue, DumpValue)>, DumpError> {
         let len = self.read_len("hash entry count")?;
         let mut entries = Vec::with_capacity(len);
         for _ in 0..len {
-            let key = self.read_hash_key()?;
+            let key = self.read_value()?;
             let value = self.read_value()?;
-            let snapshot = if self.read_bool("hash key snapshot present")? {
-                Some(self.read_value()?)
-            } else {
-                None
-            };
-            entries.push((key, value, snapshot));
+            entries.push((key, value));
         }
         Ok(entries)
     }
@@ -1532,21 +1161,6 @@ impl<'a> Cursor<'a> {
             ops.push(op);
         }
         Ok(ops)
-    }
-
-    #[doc(hidden)]
-    pub fn read_key_op_words(&mut self) -> Result<Vec<u64>, DumpError> {
-        let len = self.read_len("byte-code key op count")?;
-        let mut words = Vec::with_capacity(len);
-        for _ in 0..len {
-            let start = self.read_fixed_start(6, "byte-code key op record")?;
-            let rec = &self.section[start..start + 6];
-            let tag = rec[0] as u64;
-            let arg = u32::from_le_bytes([rec[1], rec[2], rec[3], rec[4]]) as u64;
-            let extra = rec[5] as u64;
-            words.push(tag | (arg << 8) | (extra << 40));
-        }
-        Ok(words)
     }
 
     #[doc(hidden)]

@@ -620,7 +620,6 @@ fn classic_fuser_no_call_switch_still_hydrates_parked_table() {
         let table = Value::hash_table(HashTableTest::Eq);
         ev.bc_buf.push(table);
         let key = Value::make_int(7);
-        let hash_key = key.to_hash_key(&HashTableTest::Eq);
         // Both Switch shapes are visited by CFG's whole-op leader pass before
         // it propagates reachable depths. Match the fixture domain exhaustively.
         let (byte_target, ops) = match reachability {
@@ -653,7 +652,7 @@ fn classic_fuser_no_call_switch_still_hydrates_parked_table() {
         let target = Value::try_from(byte_target).expect("fixture byte offset fits a Lisp integer");
         table
             .with_hash_table_mut(|table| {
-                table.set_pending_dump_entries(vec![(hash_key, target, None)]);
+                table.set_pending_dump_entries(vec![(key, target)]);
                 assert!(table.needs_hydration());
             })
             .expect("rooted hash-table fixture");
@@ -671,14 +670,8 @@ fn classic_fuser_no_call_switch_still_hydrates_parked_table() {
         // A normal table accessor would hydrate and invalidate this assertion.
         let still_parked = unsafe { (*ptr).table.needs_hydration() };
         assert!(!still_parked, "reachability={reachability:?}");
-        let lookup_key = key.to_hash_key(&HashTableTest::Eq);
         assert_eq!(
-            table
-                .as_hash_table()
-                .unwrap()
-                .data
-                .get(&lookup_key)
-                .copied(),
+            table.as_hash_table().unwrap().get_value(key).copied(),
             Some(target),
         );
     }

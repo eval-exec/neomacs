@@ -30,7 +30,7 @@ fn image_hash_pacing_typed_insert_bills_growth_hydration_and_unwind_once() {
     heap.reset_bytes_since_gc();
     let mut detached = LispHashTable::new(HashTableTest::Eq);
     for key in 0..128 {
-        detached.insert(HashKey::Int(key), Value::fixnum(key), Value::fixnum(key));
+        detached.insert_value_unchecked(Value::fixnum(key), Value::fixnum(key));
     }
     assert_eq!(
         heap.bytes_since_gc_exact(),
@@ -85,7 +85,7 @@ fn image_hash_pacing_typed_insert_bills_growth_hydration_and_unwind_once() {
         (0..256)
             .map(|key| {
                 let key = Value::fixnum(key);
-                (HashKey::Int(key.as_fixnum().unwrap()), key, Some(key))
+                (key, key)
             })
             .collect(),
     );
@@ -128,16 +128,15 @@ fn clustered_table() -> (LispHashTable, Vec<i64>) {
     let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 112, None, 1.5, 0.8125);
     assert_eq!(table.data.index.capacity(), 112);
     let keys: Vec<_> = (0..100_000)
-        .filter(|&key| stored_hash(&HashKey::Int(key), Value::fixnum(key)) & 127 == 0)
+        .filter(|&key| {
+            hash_index::value_hash_for_test(Value::fixnum(key), HashTableTest::Eq).raw_u64() & 127
+                == 0
+        })
         .take(64)
         .collect();
     assert_eq!(keys.len(), 64, "enough keys share the initial hash bucket");
     for &key in &keys {
-        table.insert(
-            HashKey::Int(key),
-            Value::fixnum(key),
-            Value::fixnum(key + 1),
-        );
+        table.insert_value_unchecked(Value::fixnum(key), Value::fixnum(key + 1));
     }
     (table, keys)
 }
@@ -179,11 +178,7 @@ fn image_hash_pacing_typed_equal_remove_signals_without_mutation_or_backing_char
     assert_eq!(equal_value_hash(stored), equal_value_hash(probe));
 
     let mut detached = LispHashTable::new(HashTableTest::Equal);
-    detached.insert(
-        stored.to_hash_key_for_insert(HashTableTest::Equal, false),
-        stored,
-        Value::fixnum(42),
-    );
+    detached.insert_value_unchecked(stored, Value::fixnum(42));
     let table = heap.alloc_hash_table(detached);
     let before = removal_shape(table);
 
@@ -338,10 +333,7 @@ fn image_hash_pacing_typed_remove_preserves_net_growth_hydration_and_unwind() {
     let mut pending = LispHashTable::new(HashTableTest::Eq);
     pending.set_pending_dump_entries(
         keys.iter()
-            .map(|&key| {
-                let key_value = Value::fixnum(key);
-                (HashKey::Int(key), Value::NIL, Some(key_value))
-            })
+            .map(|&key| (Value::fixnum(key), Value::NIL))
             .collect(),
     );
     let image = heap.alloc_hash_table(pending);

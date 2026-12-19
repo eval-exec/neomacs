@@ -298,3 +298,163 @@ fn oracle_hash_table_tests_follow_eq_eql_equal_keys() {
         expect_test::expect![[r#""OK (missing eql-float eql-float equal-string eq eql equal)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r##"
+(progn
+  (let ((calls 0)
+        (sym-calls 0))
+    (define-hash-table-test
+     'neovm-oracle-lit-590
+     (lambda (a b) (equal a b))
+     (lambda (_x) (setq calls (1+ calls)) 77))
+    (define-hash-table-test
+     'neovm-oracle-sym-lit-590
+     (lambda (a b) (eq a b))
+     (lambda (_x) (setq sym-calls (1+ sym-calls)) 55))
+    (let* ((lit (read "#s(hash-table test neovm-oracle-lit-590 data (\"a\" 1 \"b\" 2 \"a\" 3))"))
+           (read-calls calls)
+           (sym-lit (read "#s(hash-table test neovm-oracle-sym-lit-590 data (a 1 b 2 a 3))"))
+           (sym-read-calls sym-calls)
+           (lit-buckets-before
+            (mapcar (lambda (b)
+                      (sort (copy-sequence b) (lambda (x y) (string< (car x) (car y)))))
+                    (internal--hash-table-buckets lit)))
+           (before (list (gethash "a" lit) (gethash "b" lit) (hash-table-count lit)))
+           (_ (remhash "a" lit))
+           (after (list (gethash "a" lit 'gone) (gethash "b" lit) (hash-table-count lit)))
+           (he (make-hash-table :test 'equal))
+           (k (copy-sequence "a")))
+      (puthash k 1 he)
+      (let ((b1 (internal--hash-table-buckets he)))
+        (aset k 0 ?b)
+        (let ((b2 (internal--hash-table-buckets he)))
+          (list read-calls sym-read-calls (gethash 'a sym-lit) lit-buckets-before before after b1 b2))))))
+"##;
+
+    let expect = expect_test::expect![[
+        r#""OK (3 3 3 (((\"a\" . 77) (\"b\" . 77))) (3 2 2) (gone 2 1) (((\"b\" . 113))) (((\"b\" . 113))))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_hash_table_overlay_endpoints_diagnostic_buckets_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(with-temp-buffer
+  (insert "abcdef")
+  (let ((o1 (make-overlay 1 3))
+        (o2 (make-overlay 1 5))
+        (h (make-hash-table :test 'equal)))
+    (puthash o1 1 h)
+    (puthash o2 2 h)
+    (let* ((find-hash (lambda (ov)
+                        (catch 'found
+                          (dolist (bucket (internal--hash-table-buckets h))
+                            (dolist (pair bucket)
+                              (when (eq (car pair) ov)
+                                (throw 'found (cdr pair))))))))
+           (h1-before (funcall find-hash o1))
+           (h2-before (funcall find-hash o2)))
+      (move-overlay o1 2 6)
+      (let ((h1-after (funcall find-hash o1))
+            (h2-after (funcall find-hash o2)))
+        (list (not (= h1-before h2-before))
+              (= h1-before h1-after)
+              (= h2-before h2-after)
+              (overlay-start o1)
+              (overlay-end o1))))))
+"#;
+
+    let expect = expect_test::expect![[r#""OK (t t t 2 6)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r##"
+(let ((cb-calls 0)
+      (cb-interned nil)
+      (src "[#(\"x\" 0 1 (p #s(hash-table test neovm-cb-590 data (neovm-fresh-cb-sym-590 1 \"a\" 2 \"a\" 3))) 0 1 nil) nil]")
+      (idx 0)
+      (nested nil)
+      (weak-calls 0))
+  (define-hash-table-test
+   'neovm-cb-590
+   (lambda (a b) (equal a b))
+   (lambda (k)
+     (setq cb-calls (1+ cb-calls))
+     (when (symbolp k)
+       (setq cb-interned (eq k (intern-soft (symbol-name k)))))
+     55))
+  (define-hash-table-test
+   'neovm-weak-gc-590
+   (lambda (a b) (equal a b))
+   (lambda (k)
+     (setq weak-calls (1+ weak-calls))
+     (when (eq k 'trigger-gc)
+       (garbage-collect))
+     88))
+  (let ((cb-val (read (lambda (&optional ch)
+                        (if ch
+                            (setq idx (1- idx))
+                          (when (= idx (- (length src) 4))
+                            (garbage-collect))
+                          (when (< idx (length src))
+                            (prog1 (aref src idx)
+                              (setq idx (1+ idx))))))))
+        (pair (read "(#s(hash-table test neovm-weak-gc-590 data (trigger-gc 1)) #s(hash-table test neovm-weak-gc-590 weakness key data ((1 . 2) 99)))")))
+    (let ((weak-count (hash-table-count (cadr pair)))
+          (f (make-temp-file "neovm-590-" nil ".el")))
+      (unwind-protect
+          (progn
+            (with-temp-file f
+              (insert ";; -*- lexical-binding: t -*-\n#s(hash-table test neovm-load-590 data (\"a\" 1))\n42\n"))
+            (define-hash-table-test
+             'neovm-load-590
+             (lambda (a b) (equal a b))
+             (lambda (_x) (setq nested (read)) 99))
+            (load f nil t t)
+            (list cb-calls cb-interned cb-val weak-calls weak-count nested))
+        (ignore-errors (delete-file f))))))
+"##;
+
+    let expect = expect_test::expect![[r#""OK (3 t [\"x\" nil] 2 1 42)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_print_number_table_equal_overflow_signals_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((deep 0)
+       (i 0))
+  (while (< i 210)
+    (setq deep (vector 0 deep))
+    (setq i (1+ i)))
+  (let ((cyc (vector 0 nil))
+        (h (make-hash-table :test 'equal)))
+    (aset cyc 1 cyc)
+    (puthash deep 1 h)
+    (let ((print-circle t)
+          (print-continuous-numbering t)
+          (print-number-table h))
+      (list
+       (condition-case err (prin1-to-string cyc) (error err))
+       (condition-case err (print--preprocess cyc) (error err))
+       (hash-table-count h)))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((error \"Stack overflow in equal\") (error \"Stack overflow in equal\") 1)""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

@@ -111,7 +111,7 @@ fn osr_raw_switch_backedges_root_heap_payloads_and_preserve_quit_cadence() {
     let _ = table.with_hash_table_mut(|ht| {
         for (key, target) in [(0, 2), (1, 4)] {
             let value = Value::make_int(key);
-            ht.insert(value.to_hash_key(&ht.test), value, Value::make_int(target));
+            ht.insert_value_unchecked(value, Value::make_int(target));
         }
     });
     ctx.bc_buf.push(table);

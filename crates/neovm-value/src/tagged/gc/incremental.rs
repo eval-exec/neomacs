@@ -1069,14 +1069,11 @@ impl TaggedHeap {
                             }
                         } else if let Some(pending) = ht.data.pending_entries() {
                             // Un-hydrated dump table: its entries live in the parked
-                            // vec; trace exactly the set the hydrated arms below
-                            // would (values + key snapshots - HashKeys are not
-                            // walked in either form).
-                            for (_, value, snapshot) in pending {
+                            // vec; trace exactly the keys and values the hydrated
+                            // slots will hold.
+                            for (key, value) in pending {
                                 self.mark_or_push_child(*value, "hash-table-pending-value");
-                                if let Some(snapshot) = snapshot {
-                                    self.mark_or_push_child(*snapshot, "hash-table-pending-key");
-                                }
+                                self.mark_or_push_child(*key, "hash-table-pending-key");
                             }
                         } else {
                             // Owner-side tracing reads current entries while

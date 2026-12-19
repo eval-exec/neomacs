@@ -107,6 +107,14 @@ impl CallableSource<'_> {
             .and_then(|(_, value)| value)
     }
 
+    #[inline]
+    pub(super) fn publish_global_symbol_id(&self, id: neovm_value::intern::SymId) {
+        self.ctx
+            .borrow_mut()
+            .obarray_mut()
+            .ensure_interned_global_id(id);
+    }
+
     #[doc(hidden)]
     pub fn code_and_next(&self, position: EmacsBytePos) -> Option<(u32, EmacsBytePos)> {
         let pos = position.get();
@@ -201,9 +209,32 @@ impl CallableSource<'_> {
         Ok(())
     }
 
+    pub(super) fn finalize_user_hash_table_literal(
+        &self,
+        table: Value,
+        entries: Vec<(Value, Value)>,
+    ) -> Result<(), super::ReadError> {
+        let mut guard = self.ctx.borrow_mut();
+        if let Err(flow) =
+            super::finalize_user_hash_table_literals(&mut guard, &[table], vec![(table, entries)])
+        {
+            *self.state.borrow_mut() = InputState::Failed(flow);
+            return Err(super::ReadError {
+                position: 0,
+                message: "user hash table callback signalled".to_string(),
+                kind: super::ReadErrorKind::Error,
+                signal_symbol: None,
+                signal_data: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
     #[doc(hidden)]
     pub fn finish(&self, pos: EmacsBytePos) -> Result<(), Flow> {
-        let _ = self.unread(pos);
+        if !matches!(*self.state.borrow(), InputState::Failed(_)) {
+            let _ = self.unread(pos);
+        }
         match self.state.replace(InputState::End) {
             InputState::Failed(flow) => Err(flow),
             InputState::Reading | InputState::End => Ok(()),
@@ -263,7 +294,7 @@ pub(crate) fn read_from_callable(
         symbol_position_mode,
         // Callable readers query the live policy at each semantic boundary.
         symbol_mode: neovm_value::tagged::SymbolMode::Bare,
-        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(0),
+        readchar_offset_origin: super::ReadcharOffsetOrigin::relative(0),
         environment: ReaderEnvironment::Callable(&source),
         obarray: super::ReaderObarrayBinding::LiveCallable(&source),
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
@@ -272,6 +303,7 @@ pub(crate) fn read_from_callable(
         shorthands: ReaderShorthands::LiveCallable(&source),
         step_cache: Cell::new(None),
         dot_syntax: Cell::new(None),
+        open_delimiters: 0,
     };
     let parsed = if reader.skip_ws_and_comments() {
         reader.read_form().map_err(|error| {

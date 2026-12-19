@@ -454,8 +454,8 @@ fn opt_reference_switch_resolves_gnu_offsets_and_equal_keys_like_tier0() {
     let list = Value::list(vec![symbol, Value::fixnum(7)]);
     table
         .with_hash_table_mut(|ht| {
-            ht.insert(symbol.to_hash_key(&ht.test), symbol, Value::fixnum(50));
-            ht.insert(list.to_hash_key(&ht.test), list, Value::fixnum(70));
+            ht.insert_value_unchecked(symbol, Value::fixnum(50));
+            ht.insert_value_unchecked(list, Value::fixnum(70));
         })
         .unwrap();
     let mut function = function(

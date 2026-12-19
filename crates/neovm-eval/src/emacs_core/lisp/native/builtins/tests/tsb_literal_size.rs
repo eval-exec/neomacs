@@ -73,8 +73,8 @@ fn summary(value: Value) -> String {
     let table = value.as_hash_table().unwrap();
     assert!(matches!(table.test, HashTableTest::Eq));
     let get = |name| {
-        let key = Value::from_sym_id(intern(name)).to_hash_key(&table.test);
-        table.data.get(&key).copied().unwrap_or(Value::NIL)
+        let key = Value::from_sym_id(intern(name));
+        table.get_value(key).copied().unwrap_or(Value::NIL)
     };
     crate::emacs_core::print::print_value(&Value::list(vec![
         Value::T,

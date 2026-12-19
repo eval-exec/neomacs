@@ -132,18 +132,13 @@ fn buffer_read_view_roots_shared_plist_after_string_sweep() {
     witnesses
         .with_hash_table_mut(|table| {
             for (slot, value) in slots.into_iter().zip(values) {
-                table.insert(slot.to_hash_key(&HashTableTest::Eq), slot, value);
+                table.insert_value_unchecked(slot, value);
             }
         })
         .unwrap();
     let surviving = || {
         let table = witnesses.as_hash_table().unwrap();
-        slots.map(|slot| {
-            table
-                .data
-                .get(&slot.to_hash_key(&HashTableTest::Eq))
-                .map(|value| value.bits())
-        })
+        slots.map(|slot| table.get_value(slot).map(|value| value.bits()))
     };
     let all_live = values.map(|value| Some(value.bits()));
     eval.gc_collect_exact();

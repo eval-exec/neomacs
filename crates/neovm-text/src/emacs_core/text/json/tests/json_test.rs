@@ -284,11 +284,7 @@ fn serialize_hash_table() {
     crate::test_utils::init_test_tracing();
     let ht = Value::hash_table(HashTableTest::Equal);
     let _ = ht.with_hash_table_mut(|table| {
-        table.insert(
-            HashKey::from_str("name"),
-            Value::string("name"),
-            Value::string("Alice"),
-        );
+        table.insert_value_unchecked(Value::string("name"), Value::string("Alice"));
     });
     let result = builtin_json_serialize(vec![ht]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{\"name\":\"Alice\"}"));
@@ -679,24 +675,22 @@ fn parse_object_hash_table() {
             assert_eq!(table.key_snapshots().count(), 2);
             assert_eq!(
                 table
-                    .data
-                    .get(&HashKey::from_str("a"))
+                    .get_value(Value::string("a"))
                     .map(|v: &Value| v.as_fixnum()),
                 Some(Some(1))
             );
             assert_eq!(
                 table
-                    .data
-                    .get(&HashKey::from_str("b"))
+                    .get_value(Value::string("b"))
                     .map(|v: &Value| v.as_fixnum()),
                 Some(Some(2))
             );
             assert!(matches!(
-                table.key_snapshot(&HashKey::from_str("a")),
+                table.data.key_by_value(Value::string("a"), table.test, false),
                 Some(key) if (*key).as_utf8_str() == Some("a")
             ));
             assert!(matches!(
-                table.key_snapshot(&HashKey::from_str("b")),
+                table.data.key_by_value(Value::string("b"), table.test, false),
                 Some(key) if (*key).as_utf8_str() == Some("b")
             ));
         }
@@ -764,7 +758,7 @@ fn parse_nested_hash_tables_during_concurrent_gen1_mark() {
     let white_null = Value::string("json-null-before-major");
     let holder = Value::hash_table(HashTableTest::Eq);
     holder.with_hash_table_mut(|table| {
-        table.insert(HashKey::Int(1), Value::fixnum(1), Value::NIL);
+        table.insert_value_unchecked(Value::fixnum(1), Value::NIL);
     });
     heap.concurrent_begin();
     heap.seed_root(holder);
@@ -795,8 +789,7 @@ fn parse_nested_hash_tables_during_concurrent_gen1_mark() {
         table
             .as_hash_table()
             .unwrap()
-            .data
-            .get(&HashKey::from_str(key))
+            .get_value(Value::string(key))
             .copied()
             .unwrap()
     };
@@ -827,7 +820,7 @@ fn parse_nested_hash_tables_during_concurrent_gen1_mark() {
     }
     assert!(gc::concurrent_hash_mutation_active());
     holder.with_hash_table_mut(|table| {
-        table.insert(HashKey::Int(1), Value::fixnum(1), parsed);
+        table.insert_value_unchecked(Value::fixnum(1), parsed);
     });
     heap.join_concurrent_mark();
     heap.reseed_runtime_and_remembered_roots();
@@ -858,8 +851,7 @@ fn parse_nested_hash_tables_during_concurrent_gen1_mark() {
         holder
             .as_hash_table()
             .unwrap()
-            .data
-            .get(&HashKey::Int(1))
+            .get_value(Value::fixnum(1))
             .copied(),
         Some(parsed),
     );
@@ -1034,11 +1026,7 @@ fn round_trip_object() {
     crate::test_utils::init_test_tracing();
     let ht = Value::hash_table(HashTableTest::Equal);
     let _ = ht.with_hash_table_mut(|table| {
-        table.insert(
-            HashKey::from_str("key"),
-            Value::string("key"),
-            Value::fixnum(99),
-        );
+        table.insert_value_unchecked(Value::string("key"), Value::fixnum(99));
     });
     let serialized = builtin_json_serialize(vec![ht]).unwrap();
     let parsed = builtin_json_parse_string(vec![serialized]).unwrap();
@@ -1047,8 +1035,7 @@ fn round_trip_object() {
             let table = parsed.as_hash_table().unwrap();
             assert_eq!(
                 table
-                    .data
-                    .get(&HashKey::from_str("key"))
+                    .get_value(Value::string("key"))
                     .map(|v: &Value| v.as_fixnum()),
                 Some(Some(99))
             );

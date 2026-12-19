@@ -40,7 +40,7 @@ impl Drop for SwitchSettings {
 fn put(table: Value, key: Value, target: usize) {
     table
         .with_hash_table_mut(|ht| {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(target as i64));
+            ht.insert_value_unchecked(key, Value::fixnum(target as i64));
         })
         .unwrap();
 }

@@ -211,10 +211,10 @@ pub(in crate::emacs_core::value) fn random_table(
         } else {
             Value::fixnum(3 * i as i64 + 1)
         };
-        table.insert(key.to_hash_key_swp(&test, false), key, target);
+        table.insert_value_unchecked(key, target);
         if rng.below(6) == 0 {
             let gone = keys[rng.below(keys.len())];
-            table.data.remove(&gone.to_hash_key_swp(&test, false));
+            table.data.remove_by_value(gone, test, false);
         }
     }
     table
@@ -236,10 +236,18 @@ fn jump_table_lookup_matches_the_materialized_key() {
             let table = random_table(&mut rng, &keys, test, size, true);
             for &probe in &probes {
                 for swp in [false, true] {
-                    let by_key = bits(table.data.get(&probe.to_hash_key_swp(&test, swp)));
+                    let expected = table
+                        .data
+                        .entries_in_slot_order()
+                        .find(|entry| match test {
+                            HashTableTest::Eq => eq_value_swp(&entry.key, &probe, swp),
+                            HashTableTest::Eql => eql_value_swp(&entry.key, &probe, swp),
+                            HashTableTest::Equal => equal_value_swp(&entry.key, &probe, 0, swp),
+                        })
+                        .map(|entry| entry.value.bits());
                     assert_eq!(
                         bits(table.data.lookup(probe, test, swp)),
-                        by_key,
+                        expected,
                         "{probe:?} under {test:?} (swp {swp}) in a {size}-insertion table"
                     );
                     checked += 1;
@@ -261,11 +269,7 @@ fn a_key_mutated_after_insertion_answers_like_gnu() {
     let (a, b, z) = (sym("a"), sym("b"), sym("z"));
     let key = list(&[a, b]);
     let mut table = LispHashTable::new(HashTableTest::Equal);
-    table.insert(
-        key.to_hash_key_swp(&HashTableTest::Equal, false),
-        key,
-        Value::fixnum(8),
-    );
+    table.insert_value_unchecked(key, Value::fixnum(8));
     key.set_car(z);
     let answer = |probe: Value| bits(table.data.lookup(probe, HashTableTest::Equal, false));
     assert_eq!(

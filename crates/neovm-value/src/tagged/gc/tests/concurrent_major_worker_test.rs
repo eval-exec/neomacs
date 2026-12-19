@@ -650,7 +650,7 @@ fn concurrent_worker_channel_dispatch_preserves_legacy_and_enabled_symbol_polici
                 let position = heap.alloc_symbol_with_pos(positioned, TaggedValue::fixnum(17));
                 let mut table = LispHashTable::new(HashTableTest::Eq);
                 let key = TaggedValue::fixnum(1);
-                table.insert(key.to_hash_key(&HashTableTest::Eq), key, nested_cons);
+                table.insert_value_unchecked(key, nested_cons);
                 let owner = heap.alloc_hash_table(table);
                 heap.close_alloc_regions();
                 for block in &mut heap.cons_blocks {

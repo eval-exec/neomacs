@@ -153,11 +153,7 @@ fn store_young_child(owner: TaggedValue, class: OwnerClass, child: TaggedValue) 
         }
         OwnerClass::BoxHashTable => {
             crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-                table.insert(
-                    TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-                    TaggedValue::T,
-                    child,
-                );
+                table.insert_value_unchecked(TaggedValue::T, child);
             })
             .expect("hash table owner");
         }

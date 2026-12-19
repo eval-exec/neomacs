@@ -164,7 +164,7 @@ fn weak_key_table(heap: &mut TaggedHeap) -> TaggedValue {
 
 fn insert(owner: TaggedValue, key: TaggedValue, value: TaggedValue) {
     crate::tagged::mutate::with_hash_table_mut(owner, |table| {
-        table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+        table.insert_value_unchecked(key, value);
     });
 }
 
@@ -907,11 +907,7 @@ fn claimed_old_cons_symbol_insertion_case(fresh: bool, table_old: bool, car: boo
     heap.finish_incremental_sweep_now_for_test();
     assert_eq!(table.as_hash_table().unwrap().data.len(), 1);
     assert_eq!(
-        table
-            .as_hash_table()
-            .unwrap()
-            .data
-            .get(&symbol.to_hash_key(&HashTableTest::Eq)),
+        table.as_hash_table().unwrap().get_value(symbol),
         Some(&TaggedValue::fixnum(179))
     );
 }
@@ -1151,11 +1147,7 @@ fn claimed_old_cons_heap_insertion_case(
         inserted,
     );
     assert_eq!(
-        table
-            .as_hash_table()
-            .unwrap()
-            .data
-            .get(&inserted.to_hash_key(&HashTableTest::Eq)),
+        table.as_hash_table().unwrap().get_value(inserted),
         Some(&TaggedValue::fixnum(199)),
     );
 }

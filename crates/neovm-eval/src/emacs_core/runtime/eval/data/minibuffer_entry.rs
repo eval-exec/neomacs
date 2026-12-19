@@ -1681,9 +1681,9 @@ fn direct_hash_completion_candidate(
 }
 
 fn completion_candidates_from_hash_table(collection: Value) -> Vec<CompletionCandidate> {
-    let table = collection.as_hash_table().unwrap().clone();
+    let table = collection.as_hash_table().unwrap();
     let mut candidates = Vec::new();
-    for (_, entry) in table.data.keyed_entries_in_slot_order() {
+    for entry in table.data.entries_in_slot_order() {
         let value = entry.value;
         let visible_key = entry.key;
         if let Some(completion) = completion_text_from_value(&visible_key) {
