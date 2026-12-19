@@ -178,3 +178,31 @@ fn clear_cons_observed_dead_rejects_cells_above_block_size() {
         "clear_cons_observed_dead must reject cells > CONS_BLOCK_SIZE"
     );
 }
+
+#[test]
+fn sweep_and_block_drop_clear_dead_exposed_plist_marks_and_preserve_live() {
+    crate::test_utils::init_test_tracing();
+    let mut block = make_block(65);
+    let cells = [0, 1, 31, 32, 63, 64].map(|index| {
+        let bits = cell_bits(&block, index);
+        let value = unsafe { TaggedValue::from_bits(bits) };
+        (index, value)
+    });
+    for &(_, cell) in &cells {
+        let _ = mark_cons_exposed_plist_cell(cell.bits() & !TAG_MASK);
+        assert!(cons_is_exposed_plist(cell));
+    }
+    let live = [1, 32, 64];
+    for index in live {
+        block.mark_cell_offset(index * std::mem::size_of::<ConsCell>());
+    }
+    let mut free_list = std::ptr::null_mut();
+    assert_eq!(block.sweep(&mut free_list), live.len());
+    for &(index, cell) in &cells {
+        assert_eq!(cons_is_exposed_plist(cell), live.contains(&index));
+    }
+    drop(block);
+    for &(_, cell) in &cells {
+        assert!(!cons_is_exposed_plist(cell));
+    }
+}

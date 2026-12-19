@@ -1681,5 +1681,92 @@ fn inline_jit_setcar_and_setcdr_invalidate_flat_ascii_syntax_caches() {
     );
 }
 
+/// Exposed text-property interval plists (`text-properties-at`) must keep
+/// `text_props_plist_facts_are_current()` true until an external cons write
+/// actually mutates an exposed plist cell, and JIT-compiled `setcar`/`setcdr`
+/// on an exposed plist cell must NEVER bypass the exposed-plist barrier.
+#[test]
+fn inline_jit_setcar_on_exposed_text_property_plist_invalidates_plist_facts() {
+    let mut eval = legacy_context();
+    let ctx_ptr = &mut eval as *mut Context as *mut u8;
+    let setcar = compile_bytecode_function(&store_fn(Op::Setcar)).expect("setcar compiles");
+
+    eval.eval_str(
+        "(progn
+           (erase-buffer)
+           (insert \"hello world\")
+           (put-text-property 1 6 'face 'bold))",
+    )
+    .expect("setup buffer");
+    let cells = keep(
+        &mut eval,
+        &[
+            "(cons 'unrelated 'before)",
+            "(text-properties-at 1)",
+            "(cdr (text-properties-at 1))",
+        ],
+    );
+    let unrelated = cells[0];
+    let live_head = cells[1];
+    let live_val = cells[2];
+    assert!(live_head.is_cons());
+    assert!(live_val.is_cons());
+
+    // Read-only exposure keeps buffer plist facts current (#1130).
+    assert!(
+        eval.edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+
+    // JIT setcar on an unrelated cons cell must NOT invalidate buffer plist facts.
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcar,
+            &[unrelated, Value::symbol("still-unrelated")],
+            "jit setcar on unrelated cons"
+        ),
+        "still-unrelated"
+    );
+    assert!(
+        eval.edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+
+    // JIT setcar on the exposed plist's value cell MUST invalidate plist facts
+    // and be immediately visible via `get-text-property`.
+    assert_eq!(
+        native(
+            ctx_ptr,
+            &setcar,
+            &[live_val, Value::symbol("italic")],
+            "jit setcar on exposed plist value cell"
+        ),
+        "italic"
+    );
+    assert!(
+        !eval
+            .edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .text_props_plist_facts_are_current()
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(get-text-property 1 'face)")
+                .expect("get-text-property")
+        ),
+        "italic"
+    );
+}
+
 #[path = "inline_heap_store_state_consistency_test.rs"]
 mod store_state_consistency_tests;

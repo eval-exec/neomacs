@@ -160,6 +160,10 @@ fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
     buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(2, 4), face, Value::T);
     buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(7, 9), syntax, Value::T);
     let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(3));
+    // A syntax-neutral value write advances the exposed-plist mutation epoch
+    // so `direct_syntax_scan` exercises the `NeutralExposures` memo path
+    // while keeping the value `t` for the later key-rename assertion.
+    live.cons_cdr().set_car(Value::T);
     let range = CharRange::from_usize(1, 7);
     let memo_cursor = || {
         buffer
@@ -206,7 +210,12 @@ fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
     live.set_car(face);
     let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
     assert_eq!(scan.resolve_at(3), (1, 7, None));
-    assert_eq!(memo_cursor(), 2);
+    // External mutations advance `exposed_mutation_tick` in `syntax_prop_tick()`,
+    // so the post-mutation neutral scan refreshes once and subsequent scans reuse it.
+    assert_eq!(memo_cursor(), 3);
+    let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
+    assert_eq!(scan.resolve_at(1), (1, 7, None));
+    assert_eq!(memo_cursor(), 3);
 
     let left_fence = buffer
         .direct_syntax_scan(&resolver, CharRange::from_usize(0, 1))
@@ -239,10 +248,15 @@ fn private_syntax_scan_admission_proves_its_coalescing_lookahead() {
         "a plain buffer admits a private scan"
     );
     buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(20, 24), syntax, Value::T);
-    let _live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(21));
+    let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(21));
+    assert!(
+        buffer.direct_syntax_scan(&resolver, range).is_some(),
+        "an unmutated exposed spine keeps the private scan admission"
+    );
+    live.cons_cdr().set_car(Value::NIL);
     assert!(
         buffer.direct_syntax_scan(&resolver, range).is_none(),
-        "an exposed syntax spine in the coalescing lookahead withdraws the admission"
+        "a mutated exposed syntax spine in the coalescing lookahead withdraws the admission"
     );
 }
 

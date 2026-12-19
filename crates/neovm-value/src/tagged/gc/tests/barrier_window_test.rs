@@ -166,3 +166,40 @@ fn c4_tls_barrier_window_queries_do_not_invalidate_disjoint_heap_field_mut_borro
     }
     drop(heap);
 }
+
+#[test]
+fn barrier_window_union_with_linear_covers_both_wrapping_and_non_wrapping_windows() {
+    // Empty and linear-linear cases.
+    let a = BarrierWindow::span(0x1000, 0x2000);
+    let b = BarrierWindow::span(0x4000, 0x5000);
+    assert_eq!(BarrierWindow::NONE.union_with_linear(a), a);
+    assert_eq!(a.union_with_linear(BarrierWindow::NONE), a);
+    let u = a.union_with_linear(b);
+    assert!(u.contains_window(a));
+    assert!(u.contains_window(b));
+    assert_eq!(u, BarrierWindow::span(0x1000, 0x5000));
+
+    // Wrapping window: covers everything EXCEPT linear gap `[0x2000, 0x8000)`.
+    let wrapping = BarrierWindow::from_lo_len(0x8000, 0x2000usize.wrapping_sub(0x8000));
+    assert!(!wrapping.covers(0x2000));
+    assert!(!wrapping.covers(0x7ff8));
+    assert!(wrapping.covers(0x1ff8));
+    assert!(wrapping.covers(0x8000));
+
+    // Linear span inside the excluded gap `[0x3000, 0x4000)`:
+    // right sub-gap `[0x4000, 0x8000)` (size 0x4000) is larger than left
+    // `[0x2000, 0x3000)` (size 0x1000), so `[0x4000, 0x8000)` stays excluded
+    // while both `wrapping` and `[0x3000, 0x4000)` are covered.
+    let inside = BarrierWindow::span(0x3000, 0x4000);
+    let merged = wrapping.union_with_linear(inside);
+    assert!(merged.contains_window(wrapping));
+    assert!(merged.contains_window(inside));
+    assert!(merged.covers(0x3000));
+    assert!(merged.covers(0x3ff8));
+    assert!(!merged.covers(0x4000));
+    assert!(!merged.covers(0x7ff8));
+
+    // Linear span covering the entire excluded gap yields `BarrierWindow::ALL`.
+    let full_gap = BarrierWindow::span(0x2000, 0x8000);
+    assert_eq!(wrapping.union_with_linear(full_gap), BarrierWindow::ALL);
+}

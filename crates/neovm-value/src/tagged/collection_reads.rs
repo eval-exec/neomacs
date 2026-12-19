@@ -6,7 +6,7 @@
 //! Pointer reads first check this mutator's existing private scope membership;
 //! an inactive mutator skips the shared gate. Active reads retain the process
 //! policy gate and cold recorder, while traversal selection keeps its own gate.
-use super::{mutate::LispCollectionRevision, value::TaggedValue};
+use super::{gc::ExposedPlistMutationEpoch, mutate::LispCollectionRevision, value::TaggedValue};
 use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
 use std::sync::{
@@ -481,6 +481,7 @@ struct Capture {
     reads: capture_storage::CaptureReads,
     started: LispCollectionRevision,
     category_watched_tick: Option<u64>,
+    exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
     overflow: CaptureOverflowReason,
     // Each entry has a completed Observed-mode projection or a validated
     // current-epoch local publication during transitive replay. Unknown replay,
@@ -647,8 +648,11 @@ impl CollectionReads {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.reads
-            .validate(self.owner.store(), self.owner.category_watched_tick())
+        self.reads.validate(
+            self.owner.store(),
+            self.owner.category_watched_tick(),
+            super::gc::current_exposed_plist_mutation_epoch(),
+        )
     }
 
     /// Actual full mutation-journal validations performed by this lease.
@@ -678,6 +682,9 @@ impl CollectionReads {
         if ACTIVE.with(Cell::get) != ActiveFlag::Inactive {
             if self.reads.has_category_watched_dependency() {
                 record_category_watched_dependency();
+            }
+            if let Some(epoch) = self.reads.exposed_plist_epoch_dependency() {
+                record_exposed_plist_epoch_dependency(epoch);
             }
             for &bits in self.reads.iter() {
                 // The original observation already published its sticky mark
@@ -771,6 +778,7 @@ impl CollectionReadScope {
                 reads,
                 started: LispCollectionRevision::current(),
                 category_watched_tick: None,
+                exposed_plist_epoch: None,
                 overflow: CaptureOverflowReason::None,
                 publication_epoch: recent_publication_epoch(),
             });
@@ -860,6 +868,9 @@ impl CollectionReadScope {
             || capture
                 .category_watched_tick
                 .is_some_and(|tick| tick != self.owner.category_watched_tick())
+            || capture
+                .exposed_plist_epoch
+                .is_some_and(|epoch| epoch != super::gc::current_exposed_plist_mutation_epoch())
         {
             CAPTURE_COHERENCE_REJECTIONS.fetch_add(1, Ordering::Relaxed);
             tracing::trace!(target: "neovm_core::collection_reads", reads = capture.reads.len(), writes = count, "capture changed during observation");
@@ -870,6 +881,7 @@ impl CollectionReadScope {
                 &capture.reads,
                 now,
                 capture.category_watched_tick,
+                capture.exposed_plist_epoch,
                 holder,
             )
         });
@@ -962,6 +974,26 @@ fn record_category_watched_dependency_active() {
 #[inline]
 pub(crate) fn bump_category_watched_write_tick() {
     store_state::bump_current_category_watched_tick();
+}
+
+/// Record that the active capture(s) relied on exposed text-property interval
+/// plists remaining unmutated at `epoch`. Any subsequent external Lisp
+/// `setcar`/`setcdr` on an exposed plist advances the epoch and invalidates
+/// the resulting `CollectionReads` certificate in O(1) without per-cell reads.
+#[inline]
+pub(crate) fn record_exposed_plist_epoch_dependency(epoch: ExposedPlistMutationEpoch) {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    store_state::with_state(|state| {
+        for capture in &mut state.borrow_mut().captures {
+            capture.exposed_plist_epoch.get_or_insert(epoch);
+        }
+    });
 }
 
 #[inline]
@@ -1769,7 +1801,10 @@ impl LivePlistJournal {
 pub(crate) fn capture_live_plist<T>(read: impl FnOnce() -> T) -> (T, Option<LivePlistJournal>) {
     let (value, certificate) = capture(read);
     let stamp = certificate.and_then(|certificate| {
-        if !certificate.owner.is_current() || certificate.reads.has_category_watched_dependency() {
+        if !certificate.owner.is_current()
+            || certificate.reads.has_category_watched_dependency()
+            || certificate.reads.exposed_plist_epoch_dependency().is_some()
+        {
             return None;
         }
         let sequence = certificate.owner.store().sequence();
@@ -1831,6 +1866,10 @@ fn capture_normalized_with_holder<S, T>(
             capture.reads.rebase(now);
             if capture.category_watched_tick.is_some() {
                 capture.category_watched_tick = Some(scope.owner.category_watched_tick());
+            }
+            if capture.exposed_plist_epoch.is_some() {
+                capture.exposed_plist_epoch =
+                    Some(super::gc::current_exposed_plist_mutation_epoch());
             }
         });
     }
