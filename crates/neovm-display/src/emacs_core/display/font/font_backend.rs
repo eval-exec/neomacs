@@ -192,7 +192,7 @@ fn driver_of(value: Value) -> Option<FontDriverKind> {
     let kind = value
         .as_bare_symbol_name()
         .and_then(FontDriverKind::from_symbol_name)?;
-    (driver_symbol(kind) == value).then_some(kind)
+    neovm_value::value::eq_value(&driver_symbol(kind), &value).then_some(kind)
 }
 
 /// nil asks for the defaults (GNU passes `t`); a list names drivers, of
