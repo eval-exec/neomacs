@@ -40,12 +40,27 @@ current buffer's point, which `make-frame' must not move.")
             "alist" (assq 'font-backend (frame-parameters frame)))
            (font-backend-parameter--record
             "families" (font-backend-parameter--families frame))
-           (dolist (value '((x) "ftcr, x" "\v x,,\f\tftcr ," (no-such-driver)
-                            nil (ftcrhb x) 42))
+           (dolist (value (list '(x) "ftcr, x" "\v x,,\f\tftcr ," '(no-such-driver)
+                                nil '(ftcrhb x) 42
+                                ;; `Fmemq' over a dotted list signals at the
+                                ;; first driver missing before the tail.
+                                '(ftcrhb . t)
+                                ;; Drivers match by `eq': an uninterned x is
+                                ;; no driver.
+                                (list (make-symbol "x"))))
              (font-backend-parameter--record
               (format "set %S" value) (font-backend-parameter--set frame value))
              (font-backend-parameter--record
               "families" (font-backend-parameter--families frame)))
+           ;; A creation parameter that signals leaves no frame behind
+           ;; (`do_unwind_create_frame').
+           (let ((before (length (frame-list))))
+             (font-backend-parameter--record
+              "bad-creation"
+              (list (condition-case err
+                        (make-frame '((visibility . nil) (font-backend . 42)))
+                      (error err))
+                    (- (length (frame-list)) before))))
            (let ((plain (make-frame '((visibility . nil))))
                  (x-only (make-frame '((visibility . nil) (font-backend x)))))
              (font-backend-parameter--record
