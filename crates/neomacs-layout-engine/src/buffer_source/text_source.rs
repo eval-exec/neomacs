@@ -20,7 +20,7 @@ use crate::display_source::{
 use crate::neovm_bridge::{
     LayoutBufferView, LayoutCharPropertyLookup, OverlayDisplayString, RustTextPropAccess,
 };
-use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
+use crate::unicode::{EmacsTextSlice, EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::Value;
@@ -104,17 +104,15 @@ impl BufferOverlayStringsItem {
         let mut last = None;
         for entry in &self.strings {
             let string = entry.string.as_lisp_string()?;
-            let bytes = string.as_bytes();
-            let mut offset = 0;
-            while offset < bytes.len() {
-                let (ch, len) = decode_utf8(&bytes[offset..]);
-                if len == 0 {
-                    break;
-                }
-                first.get_or_insert(ch);
-                last = Some(ch);
-                offset = offset.saturating_add(len);
-            }
+            let Some((string_first, string_last)) =
+                EmacsTextSlice::from_lisp_string(string).first_and_last_char()
+            else {
+                continue;
+            };
+            // Raw eight-bit bytes render as octal escapes (`\NNN`), never as
+            // Unicode whitespace/hyphen break points.
+            first.get_or_insert(string_first.as_rust_char().unwrap_or('\\'));
+            last = Some(string_last.as_rust_char().unwrap_or('0'));
         }
         Some(BufferOverlayStringWordWrapBoundary {
             first: first?,

@@ -162,8 +162,7 @@ pub(super) struct RoutedLineScan {
 /// becomes the cluster's last char, a tab's stretch glyph clears it.
 pub(super) fn routed_line_scan(
     tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
-    storage: EmacsTextStorage,
-    text: &[u8],
+    text: EmacsTextSlice<'_>,
     byte_idx: usize,
     fit: RowRouteFit<'_>,
     replacements: &[RoutedRowReplacement],
@@ -222,28 +221,25 @@ pub(super) fn routed_line_scan(
             tail = None;
             merge_target = RoutedScanMergeTarget::None;
             while char_len < replacement.end() {
-                if idx >= text.len() || text[idx] == b'\n' {
+                if idx >= text.len() || text.get_byte(idx) == Some(b'\n') {
                     return Err(RouteRefusal::Replacement);
                 }
-                match storage {
-                    EmacsTextStorage::Unibyte => {
-                        char_len += 1;
-                        idx += 1;
+                let consumed = match text {
+                    EmacsTextSlice::Unibyte(_) => 1,
+                    EmacsTextSlice::Multibyte(_) => {
+                        let (_, consumed) = text
+                            .decode_routable_char_at(idx)
+                            .ok_or(RouteRefusal::ScanChar)?;
+                        consumed
                     }
-                    EmacsTextStorage::Multibyte => {
-                        let (ch, consumed) = decode_utf8(&text[idx..]);
-                        if consumed == 0 || ch.len_utf8() != consumed {
-                            return Err(RouteRefusal::ScanChar);
-                        }
-                        char_len += 1;
-                        idx += consumed;
-                    }
-                }
+                };
+                char_len += 1;
+                idx += consumed;
             }
             next_replacement.next();
             continue;
         }
-        if text[idx] == b'\n' {
+        if text.get_byte(idx) == Some(b'\n') {
             // A bare-newline empty line routes with ZERO covered chars
             // (phase 2h rung 1): the production is RowBreak-only, driving
             // the shared line-end plan. A non-empty line exactly filling the
@@ -284,19 +280,12 @@ pub(super) fn routed_line_scan(
             next_anchor.next();
             continue;
         }
-        if storage == EmacsTextStorage::Unibyte && text[idx] >= 0x80 {
-            // In unibyte storage every byte 0x80..=0xFF is an eight-bit raw
-            // byte rendered as a 4-column octal escape (`\NNN`) by the
-            // canonical buffer pipeline, even when adjacent bytes happen to
-            // form valid UTF-8.
-            return Err(RouteRefusal::ScanChar);
-        }
-        let (ch, consumed) = decode_utf8(&text[idx..]);
-        // Reject malformed UTF-8 (decode yields U+FFFD over fewer bytes than
-        // the char re-encodes to): raw bytes have their own display path.
-        if consumed == 0 || ch.len_utf8() != consumed {
-            return Err(RouteRefusal::ScanChar);
-        }
+        // Reject raw unibyte bytes >= 0x80 and malformed/non-Unicode multibyte
+        // sequences: the canonical buffer pipeline owns their octal/glyphless
+        // rendering.
+        let (ch, consumed) = text
+            .decode_routable_char_at(idx)
+            .ok_or(RouteRefusal::ScanChar)?;
         // A glyphless-char-display entry changes both the emitted text and
         // its width.  Leave this row to the typed buffer pipeline, which has
         // the Lisp table and GNU's TTY-branch semantics.

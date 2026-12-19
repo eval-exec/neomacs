@@ -1759,7 +1759,11 @@ fn captured_cursor_info_resolves_explicit_slot_width_before_style_width() {
     let mut params = test_window_params();
     params.x_stretch_cursor = true;
 
-    let width = cursor.resolved_slot_width(CursorStyle::FilledBox, b"\t", &params);
+    let width = cursor.resolved_slot_width(
+        CursorStyle::FilledBox,
+        crate::unicode::EmacsTextSlice::multibyte(b"\t"),
+        &params,
+    );
 
     assert_eq!(width, 18.0);
 }
@@ -1788,7 +1792,11 @@ fn captured_cursor_info_resolves_missing_slot_width_from_style_width() {
     let mut params = test_window_params();
     params.x_stretch_cursor = true;
 
-    let width = cursor.resolved_slot_width(CursorStyle::FilledBox, b"\t", &params);
+    let width = cursor.resolved_slot_width(
+        CursorStyle::FilledBox,
+        crate::unicode::EmacsTextSlice::multibyte(b"\t"),
+        &params,
+    );
 
     assert_eq!(width, 56.0);
 }
@@ -1867,7 +1875,17 @@ fn captured_text_window_cursor_publish_context_publishes_captured_cursor() {
     params.cursor_color = 0x00ffffff;
 
     let outcome = CapturedTextWindowCursorPublishContext::new(
-        &params, b"abc", 0, 10.0, 20.0, 20.0, 64.0, 8.0, 16.0, 4, false,
+        &params,
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
+        0,
+        10.0,
+        20.0,
+        20.0,
+        64.0,
+        8.0,
+        16.0,
+        4,
+        false,
     )
     .publish_captured_cursor(
         cursor,
@@ -34424,7 +34442,7 @@ fn test_cursor_width_for_style_hbar_uses_glyph_columns() {
 fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
     let mut params = test_window_params();
     params.char_width = 6.0;
-    let text = b"\t";
+    let text = crate::unicode::EmacsTextSlice::multibyte(b"\t");
 
     assert_eq!(
         CursorSlotWidthRequest::from_window_params(CursorStyle::Bar(2.5), text, 0, 1, &params)
@@ -34448,7 +34466,7 @@ fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
     assert_eq!(
         CursorSlotWidthRequest::from_window_params(
             CursorStyle::Hbar(2.0),
-            "你".as_bytes(),
+            crate::unicode::EmacsTextSlice::multibyte("你".as_bytes()),
             0,
             0,
             &params,
@@ -34456,13 +34474,26 @@ fn cursor_slot_width_policy_names_style_and_buffer_width_sources() {
         .width_policy(),
         CursorSlotWidthPolicy::GlyphColumns(2)
     );
+    // The exact same UTF-8 CJK bytes in a unibyte buffer are raw eight-bit
+    // bytes rendered as octal `\NNN`; the cursor sits on the 1-column `\` cell.
+    assert_eq!(
+        CursorSlotWidthRequest::from_window_params(
+            CursorStyle::Hbar(2.0),
+            crate::unicode::EmacsTextSlice::unibyte("你".as_bytes()),
+            0,
+            0,
+            &params,
+        )
+        .width_policy(),
+        CursorSlotWidthPolicy::GlyphColumns(1)
+    );
 }
 
 #[test]
 fn cursor_slot_width_policy_tab_clamp_uses_frame_char_width() {
     let mut params = test_window_params();
     params.char_width = 6.0;
-    let text = b"\t";
+    let text = crate::unicode::EmacsTextSlice::multibyte(b"\t");
 
     let policy =
         CursorSlotWidthRequest::from_window_params(CursorStyle::FilledBox, text, 0, 1, &params)

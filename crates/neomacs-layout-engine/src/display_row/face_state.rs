@@ -12,7 +12,7 @@ use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{FontMetrics, FontMetricsService};
 use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::ResolvedFace;
-use crate::unicode::{EmacsTextStorage, decode_emacs_char};
+use crate::unicode::EmacsTextSlice;
 use neomacs_display_protocol::DeviceScale;
 use neomacs_display_protocol::TerminalColor;
 use neomacs_display_protocol::face::{
@@ -1790,15 +1790,11 @@ impl DisplayRowActiveFaceState {
         replacement: &neovm_core::heap_types::LispString,
     ) -> f32 {
         let face_metrics = self.metrics();
-        let storage = if replacement.is_multibyte() {
-            EmacsTextStorage::Multibyte
-        } else {
-            EmacsTextStorage::Unibyte
-        };
         // Only the first displayed character sizes this cursor slot. The source
         // renders raw-byte and other non-Unicode characters as octal escapes,
         // whose first glyph is '\\'.
-        decode_emacs_char(replacement.as_bytes(), storage)
+        EmacsTextSlice::from_lisp_string(replacement)
+            .decode_first()
             .map(|(character, _)| character.as_rust_char().unwrap_or('\\'))
             .map(|ch| self.advance_for_char(font_metrics, ch, face_metrics.char_width()))
             .unwrap_or_else(|| face_metrics.char_width().max(1.0))
@@ -1816,7 +1812,7 @@ impl DisplayRowActiveFaceState {
         &self,
         font_metrics: FrameFonts<'_>,
         resolver: &mut ComplexTextRunAdvanceResolver,
-        text: &[u8],
+        text: EmacsTextSlice<'_>,
         byte_idx: usize,
         ch: char,
         is_cluster_continuation: bool,

@@ -1055,14 +1055,12 @@ fn display_item_segment_source_skip_to_next_row_break_stops_mid_vector_or_exhaus
 
 #[test]
 fn display_source_text_position_tracks_and_resets_dpvec_index() {
-    let text = b"A\nB";
+    let text = EmacsTextSlice::multibyte(b"A\nB");
     let mut pos = DisplaySourceTextPosition::new(1, 1);
     pos.set_dpvec_index(2);
     assert_eq!(pos.dpvec_index(), 2);
 
-    let peek = pos
-        .peek_step_char(text, EmacsTextStorage::Multibyte)
-        .expect("peek newline");
+    let peek = pos.peek_step_char(text).expect("peek newline");
     assert_eq!(peek.ch(), '\n');
     assert_eq!(pos.dpvec_index(), 2);
     assert_eq!(pos.charpos(), 1);
@@ -1072,9 +1070,7 @@ fn display_source_text_position_tracks_and_resets_dpvec_index() {
     let moved_char = pos.with_charpos(2);
     assert_eq!(moved_char.dpvec_index(), 0);
 
-    let consumed = pos
-        .consume_step_char(text, EmacsTextStorage::Multibyte)
-        .expect("consume newline");
+    let consumed = pos.consume_step_char(text).expect("consume newline");
     assert_eq!(consumed.ch(), '\n');
     assert_eq!(pos.charpos(), 2);
     assert_eq!(pos.dpvec_index(), 0);
@@ -1083,33 +1079,29 @@ fn display_source_text_position_tracks_and_resets_dpvec_index() {
 #[test]
 fn display_source_text_position_unibyte_steps_raw_bytes_not_utf8() {
     // Valid 3-byte UTF-8 sequence for U+4E2D ('中') plus ASCII '\n' and 'Z'.
-    let text = b"A\xe4\xb8\xad\nZ";
+    let text = EmacsTextSlice::unibyte(b"A\xe4\xb8\xad\nZ");
     let mut pos = DisplaySourceTextPosition::new(1, 1);
 
-    let peek = pos
-        .peek_step_char(text, EmacsTextStorage::Unibyte)
-        .expect("peek raw byte");
+    let peek = pos.peek_step_char(text).expect("peek raw byte");
     assert_eq!(peek.character(), EmacsChar::from_unibyte_byte(0xE4));
     assert!(peek.character().is_byte8());
 
-    let step = pos
-        .consume_step_char(text, EmacsTextStorage::Unibyte)
-        .expect("consume raw byte 0xE4");
+    let step = pos.consume_step_char(text).expect("consume raw byte 0xE4");
     assert_eq!(step.character(), EmacsChar::from_unibyte_byte(0xE4));
     assert_eq!(pos.byte_idx(), 2);
     assert_eq!(pos.charpos(), 2);
 
-    pos.skip_chars_until(text, EmacsTextStorage::Unibyte, 4);
+    pos.skip_chars_until(text, 4);
     assert_eq!(pos.byte_idx(), 4);
     assert_eq!(pos.charpos(), 4);
 
     let mut line_pos = DisplaySourceTextPosition::new(0, 0);
-    assert!(line_pos.consume_until_line_break(text, EmacsTextStorage::Unibyte));
+    assert!(line_pos.consume_until_line_break(text));
     assert_eq!(line_pos.byte_idx(), 5);
     assert_eq!(line_pos.charpos(), 5);
 
     let mut one_and_line = DisplaySourceTextPosition::new(1, 1);
-    assert!(one_and_line.consume_one_then_until_line_break(text, EmacsTextStorage::Unibyte));
+    assert!(one_and_line.consume_one_then_until_line_break(text));
     assert_eq!(one_and_line.byte_idx(), 5);
     assert_eq!(one_and_line.charpos(), 5);
 }
@@ -4392,11 +4384,10 @@ fn after_overlay_resume_without_an_insertion_preserves_fresh_box_start() {
 fn consume_until_line_break_matches_the_per_char_walk() {
     fn per_char(
         mut position: DisplaySourceTextPosition,
-        text: &[u8],
-        storage: EmacsTextStorage,
+        text: EmacsTextSlice<'_>,
     ) -> (bool, usize, i64) {
         while position.byte_idx() < text.len() {
-            let Some(source_char) = position.consume_step_char(text, storage) else {
+            let Some(source_char) = position.consume_step_char(text) else {
                 break;
             };
             if source_char.ch() == '\n' {
@@ -4426,7 +4417,8 @@ fn consume_until_line_break_matches_the_per_char_walk() {
         &long_mixed,
     ];
     for storage in [EmacsTextStorage::Multibyte, EmacsTextStorage::Unibyte] {
-        for text in texts {
+        for raw in texts {
+            let text = EmacsTextSlice::new(raw, storage);
             let starts: Vec<usize> = if text.len() > 100 {
                 // The long runs cross the bulk-scan threshold; the interesting
                 // starts are the edges and the first byte past the threshold.
@@ -4449,10 +4441,10 @@ fn consume_until_line_break_matches_the_per_char_walk() {
             for byte_idx in starts {
                 let start = DisplaySourceTextPosition::new(byte_idx, 40);
                 let mut position = start;
-                let found = position.consume_until_line_break(text, storage);
+                let found = position.consume_until_line_break(text);
                 assert_eq!(
                     (found, position.byte_idx(), position.charpos()),
-                    per_char(start, text, storage),
+                    per_char(start, text),
                     "storage {storage:?} text from byte {byte_idx}"
                 );
             }

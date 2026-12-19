@@ -33,7 +33,7 @@ use crate::string_property_snapshot::{
     RetiredStringSourceRoots, StringPropertySnapshot, StringSourceRootScope,
 };
 use crate::types::{NobreakDisplayMode, WindowParams};
-use crate::unicode::{EmacsTextStorage, decode_emacs_char};
+use crate::unicode::{EmacsTextSlice, EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, CharRange, EmacsBytePos};
@@ -869,13 +869,8 @@ impl DisplaySourceTextPosition {
         self.byte_idx == byte_idx && self.charpos == charpos
     }
 
-    pub(crate) fn peek_step_char(
-        self,
-        text: &[u8],
-        storage: EmacsTextStorage,
-    ) -> Option<DisplaySourceStepChar> {
-        let rest = text.get(self.byte_idx..)?;
-        let (character, ch_len) = decode_emacs_char(rest, storage)?;
+    pub(crate) fn peek_step_char(self, text: EmacsTextSlice<'_>) -> Option<DisplaySourceStepChar> {
+        let (character, ch_len) = text.decode_at(self.byte_idx)?;
         if ch_len == 0 {
             return None;
         }
@@ -888,13 +883,11 @@ impl DisplaySourceTextPosition {
 
     pub(crate) fn consume_step_char(
         &mut self,
-        text: &[u8],
-        storage: EmacsTextStorage,
+        text: EmacsTextSlice<'_>,
     ) -> Option<DisplaySourceStepChar> {
-        let rest = text.get(self.byte_idx..)?;
         let start_byte_idx = self.byte_idx;
         let start_charpos = self.charpos;
-        let (character, ch_len) = decode_emacs_char(rest, storage)?;
+        let (character, ch_len) = text.decode_at(start_byte_idx)?;
         if ch_len == 0 {
             return None;
         }
@@ -906,16 +899,11 @@ impl DisplaySourceTextPosition {
         ))
     }
 
-    pub(crate) fn skip_chars_until(
-        &mut self,
-        text: &[u8],
-        storage: EmacsTextStorage,
-        charpos: i64,
-    ) {
-        match storage {
-            EmacsTextStorage::Unibyte => {
-                if self.charpos < charpos && self.byte_idx < text.len() {
-                    let remaining = text.len() - self.byte_idx;
+    pub(crate) fn skip_chars_until(&mut self, text: EmacsTextSlice<'_>, charpos: i64) {
+        match text {
+            EmacsTextSlice::Unibyte(bytes) => {
+                if self.charpos < charpos && self.byte_idx < bytes.len() {
+                    let remaining = bytes.len() - self.byte_idx;
                     let wanted =
                         usize::try_from(charpos.abs_diff(self.charpos)).unwrap_or(usize::MAX);
                     let advance = wanted.min(remaining);
@@ -924,9 +912,9 @@ impl DisplaySourceTextPosition {
                     self.dpvec_index = 0;
                 }
             }
-            EmacsTextStorage::Multibyte => {
-                while self.charpos < charpos && self.byte_idx < text.len() {
-                    if self.consume_step_char(text, storage).is_none() {
+            EmacsTextSlice::Multibyte(bytes) => {
+                while self.charpos < charpos && self.byte_idx < bytes.len() {
+                    if self.consume_step_char(text).is_none() {
                         break;
                     }
                 }
@@ -934,79 +922,75 @@ impl DisplaySourceTextPosition {
         }
     }
 
-    pub(crate) fn consume_until_line_break(
-        &mut self,
-        text: &[u8],
-        storage: EmacsTextStorage,
-    ) -> bool {
+    pub(crate) fn consume_until_line_break(&mut self, text: EmacsTextSlice<'_>) -> bool {
         // GNU skips to the next line with `find_newline` (src/search.c).
-        let rest = text.get(self.byte_idx..).unwrap_or_default();
-        if storage == EmacsTextStorage::Unibyte {
-            // In unibyte storage every byte 0x00..=0xFF is one character, so
-            // `byte_idx` and `charpos` advance identically up to and including
-            // the next raw '\n' (or end of slice).
-            let (advance, found_newline) = match memchr::memchr(b'\n', rest) {
-                Some(newline) => (newline + 1, true),
-                None => (rest.len(), false),
-            };
-            self.byte_idx += advance;
-            self.charpos = self.charpos.saturating_add(advance as i64);
-            self.dpvec_index = 0;
-            return found_newline;
-        }
-
-        // In multibyte storage, up to the first newline or non-ASCII byte each
-        // byte is one character, so the walk below would stop where this run
-        // ends: advance over it in one step.
-        //
-        // A short run is usually one line, where the plain scan below is
-        // cheaper than `memchr` (measured for
-        // `BufferText::next_newline_emacs_byte`). A long truncated-line
-        // remainder is the opposite case: `memchr` finds the newline and
-        // `is_ascii` proves the prefix at bulk speed before the same one-step
-        // advance applies.
-        const BULK_SCAN_MIN: usize = 4096;
-        let run = if rest.len() >= BULK_SCAN_MIN {
-            match memchr::memchr(b'\n', rest) {
-                Some(newline) if rest[..newline].is_ascii() => newline,
-                _ => rest
-                    .iter()
-                    .position(|&byte| byte == b'\n' || !byte.is_ascii())
-                    .unwrap_or(rest.len()),
+        match text {
+            EmacsTextSlice::Unibyte(bytes) => {
+                // In unibyte storage every byte 0x00..=0xFF is one character, so
+                // `byte_idx` and `charpos` advance identically up to and including
+                // the next raw '\n' (or end of slice).
+                let rest = bytes.get(self.byte_idx..).unwrap_or_default();
+                let (advance, found_newline) = match memchr::memchr(b'\n', rest) {
+                    Some(newline) => (newline + 1, true),
+                    None => (rest.len(), false),
+                };
+                self.byte_idx += advance;
+                self.charpos = self.charpos.saturating_add(advance as i64);
+                self.dpvec_index = 0;
+                found_newline
             }
-        } else {
-            rest.iter()
-                .position(|&byte| byte == b'\n' || !byte.is_ascii())
-                .unwrap_or(rest.len())
-        };
-        let found_newline = rest.get(run) == Some(&b'\n');
-        let advance = run + usize::from(found_newline);
-        self.byte_idx += advance;
-        self.charpos = self.charpos.saturating_add(advance as i64);
-        self.dpvec_index = 0;
-        if found_newline || run == rest.len() {
-            return found_newline;
-        }
-        while self.byte_idx < text.len() {
-            let Some(source_char) = self.consume_step_char(text, storage) else {
-                break;
-            };
-            if source_char.ch() == '\n' {
-                return true;
+            EmacsTextSlice::Multibyte(bytes) => {
+                // In multibyte storage, up to the first newline or non-ASCII byte
+                // each byte is one character, so the walk below would stop where
+                // this run ends: advance over it in one step.
+                //
+                // A short run is usually one line, where the plain scan below is
+                // cheaper than `memchr` (measured for
+                // `BufferText::next_newline_emacs_byte`). A long truncated-line
+                // remainder is the opposite case: `memchr` finds the newline and
+                // `is_ascii` proves the prefix at bulk speed before the same
+                // one-step advance applies.
+                let rest = bytes.get(self.byte_idx..).unwrap_or_default();
+                const BULK_SCAN_MIN: usize = 4096;
+                let run = if rest.len() >= BULK_SCAN_MIN {
+                    match memchr::memchr(b'\n', rest) {
+                        Some(newline) if rest[..newline].is_ascii() => newline,
+                        _ => rest
+                            .iter()
+                            .position(|&byte| byte == b'\n' || !byte.is_ascii())
+                            .unwrap_or(rest.len()),
+                    }
+                } else {
+                    rest.iter()
+                        .position(|&byte| byte == b'\n' || !byte.is_ascii())
+                        .unwrap_or(rest.len())
+                };
+                let found_newline = rest.get(run) == Some(&b'\n');
+                let advance = run + usize::from(found_newline);
+                self.byte_idx += advance;
+                self.charpos = self.charpos.saturating_add(advance as i64);
+                self.dpvec_index = 0;
+                if found_newline || run == rest.len() {
+                    return found_newline;
+                }
+                while self.byte_idx < bytes.len() {
+                    let Some(source_char) = self.consume_step_char(text) else {
+                        break;
+                    };
+                    if source_char.ch() == '\n' {
+                        return true;
+                    }
+                }
+                false
             }
         }
-        false
     }
 
-    pub(crate) fn consume_one_then_until_line_break(
-        &mut self,
-        text: &[u8],
-        storage: EmacsTextStorage,
-    ) -> bool {
-        let Some(source_char) = self.consume_step_char(text, storage) else {
+    pub(crate) fn consume_one_then_until_line_break(&mut self, text: EmacsTextSlice<'_>) -> bool {
+        let Some(source_char) = self.consume_step_char(text) else {
             return false;
         };
-        source_char.ch() == '\n' || self.consume_until_line_break(text, storage)
+        source_char.ch() == '\n' || self.consume_until_line_break(text)
     }
 }
 
@@ -1901,7 +1885,7 @@ impl DisplaySourceTextChar {
 
     pub(crate) fn advance_request<'text>(
         &self,
-        text: &'text [u8],
+        text: EmacsTextSlice<'text>,
         byte_idx: usize,
         tail: Option<(char, bool)>,
     ) -> DisplaySourceRenderPlanRequest<'text> {
@@ -2127,7 +2111,7 @@ impl DisplaySourceClusterState {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DisplaySourceRenderPlanRequest<'text> {
-    text: &'text [u8],
+    text: EmacsTextSlice<'text>,
     byte_idx: usize,
     range: DisplaySourceTextRange,
     cluster: DisplaySourceClusterState,
@@ -2135,7 +2119,7 @@ pub(crate) struct DisplaySourceRenderPlanRequest<'text> {
 
 impl<'text> DisplaySourceRenderPlanRequest<'text> {
     pub(crate) fn new(
-        text: &'text [u8],
+        text: EmacsTextSlice<'text>,
         byte_idx: usize,
         range: DisplaySourceTextRange,
         cluster: DisplaySourceClusterState,
@@ -2148,7 +2132,7 @@ impl<'text> DisplaySourceRenderPlanRequest<'text> {
         }
     }
 
-    pub(crate) fn text(self) -> &'text [u8] {
+    pub(crate) fn text(self) -> EmacsTextSlice<'text> {
         self.text
     }
 

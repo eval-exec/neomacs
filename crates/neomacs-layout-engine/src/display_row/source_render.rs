@@ -2163,7 +2163,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
     pub(crate) fn resolve_display_property_replacement_row_request(
         &mut self,
         descriptor: &DisplayPropertyReplacementDescriptor,
-        source_text: &[u8],
+        source_text: crate::unicode::EmacsTextSlice<'_>,
         active_face_state: &DisplayRowActiveFaceState,
         current_x: f32,
         content_x: f32,

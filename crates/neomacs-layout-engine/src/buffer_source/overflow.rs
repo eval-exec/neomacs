@@ -463,11 +463,10 @@ pub(crate) struct BufferSourceTruncationSkipAction {
 
 impl BufferSourceTruncationSkipAction {
     pub(crate) fn consume_source_step_char_and_rest_of_line(
-        text: &[u8],
-        storage: crate::unicode::EmacsTextStorage,
+        text: crate::unicode::EmacsTextSlice<'_>,
         position: &mut DisplaySourceTextPosition,
     ) -> Self {
-        let reached_line_break = position.consume_one_then_until_line_break(text, storage);
+        let reached_line_break = position.consume_one_then_until_line_break(text);
         Self {
             charpos: position.charpos(),
             reached_line_break,
@@ -500,9 +499,9 @@ impl BufferSourceTruncationSkipAction {
         point_char: Option<neovm_core::buffer::CharPos0>,
         position: &mut DisplaySourceTextPosition,
     ) -> Self {
-        let storage = buffer.layout_text_storage();
+        let typed_text = crate::unicode::EmacsTextSlice::new(text, buffer.layout_text_storage());
         if !crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
-            return Self::consume_source_step_char_and_rest_of_line(text, storage, position);
+            return Self::consume_source_step_char_and_rest_of_line(typed_text, position);
         }
 
         const MAX_NEWLINE_DISTANCE: usize = 500;
@@ -512,9 +511,9 @@ impl BufferSourceTruncationSkipAction {
         let auto_spans = buffer.layout_automatic_composition_spans();
 
         let advance_to_byte = |pos: &mut DisplaySourceTextPosition, target_byte_rel: usize| {
-            let limit = target_byte_rel.min(text.len());
+            let limit = target_byte_rel.min(typed_text.len());
             while pos.byte_idx() < limit {
-                if pos.consume_step_char(text, storage).is_none() {
+                if pos.consume_step_char(typed_text).is_none() {
                     break;
                 }
             }
@@ -522,7 +521,7 @@ impl BufferSourceTruncationSkipAction {
 
         let advance_chars = |pos: &mut DisplaySourceTextPosition, count: usize| {
             for _ in 0..count {
-                if pos.consume_step_char(text, storage).is_none() {
+                if pos.consume_step_char(typed_text).is_none() {
                     break;
                 }
             }
@@ -591,7 +590,7 @@ impl BufferSourceTruncationSkipAction {
             // 5. Ordinary character / display-table mapping (GNU
             // `DISP_CHAR_VECTOR` + `next_element_from_display_vector`).
             if has_display_table {
-                let peek = pos.peek_step_char(text, storage)?;
+                let peek = pos.peek_step_char(typed_text)?;
                 let ch = peek.ch();
                 if let Some(glyphs) =
                     crate::neovm_bridge::buffer_display_table_glyphs(buffer, peek.character())
@@ -610,16 +609,16 @@ impl BufferSourceTruncationSkipAction {
                                 pos.set_dpvec_index(next_idx);
                                 return Some((true, false, elems));
                             }
-                            let _ = pos.consume_step_char(text, storage);
+                            let _ = pos.consume_step_char(typed_text);
                             return Some((true, ch == '\n', elems));
                         }
                     }
-                    let _ = pos.consume_step_char(text, storage);
+                    let _ = pos.consume_step_char(typed_text);
                     return Some((false, ch == '\n', elems));
                 }
             }
 
-            let step = pos.consume_step_char(text, storage)?;
+            let step = pos.consume_step_char(typed_text)?;
             let ch = step.ch();
             if ch == '\n' {
                 return Some((true, true, 1));
@@ -692,7 +691,7 @@ impl BufferSourceTruncationSkipAction {
                     .is_some_and(|p| p < next_raw_nl);
             let has_overlays = !buffer.layout_overlays().is_empty();
             if !has_display_in_span && !has_overlays {
-                reached = position.consume_until_line_break(text, storage);
+                reached = position.consume_until_line_break(typed_text);
                 crossed_any_buffer_newline |= reached;
             } else {
                 // Slow path (`src/xdisp.c:7784-7794`): keep stepping elements.

@@ -887,7 +887,7 @@ impl DisplayPropertyReplacementAppendRequest {
     #[allow(clippy::too_many_arguments)]
     fn from_typed_replacement_descriptor(
         descriptor: &DisplayPropertyReplacementDescriptor,
-        source_text: &[u8],
+        source_text: crate::unicode::EmacsTextSlice<'_>,
         active_face_state: &DisplayRowActiveFaceState,
         font_metrics: FrameFonts<'_>,
         current_x: f32,
@@ -979,7 +979,7 @@ impl DisplayPropertyReplacementRowRenderRequest {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_typed_replacement_descriptor(
         descriptor: &DisplayPropertyReplacementDescriptor,
-        source_text: &[u8],
+        source_text: crate::unicode::EmacsTextSlice<'_>,
         active_face_state: &DisplayRowActiveFaceState,
         font_metrics: FrameFonts<'_>,
         current_x: f32,

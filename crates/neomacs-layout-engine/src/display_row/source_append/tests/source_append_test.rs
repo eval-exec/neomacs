@@ -2110,8 +2110,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
 fn buffer_selective_display_context_skips_carriage_return_tail_to_newline() {
     let text = b"a\rb\nc";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         1,
         8,
     );
@@ -2132,8 +2131,7 @@ fn buffer_selective_display_context_skips_carriage_return_tail_to_newline() {
 #[test]
 fn buffer_selective_display_context_reports_carriage_return_tail_marker() {
     let context = BufferSourceSelectiveDisplayContext::new(
-        b"a\rb",
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(b"a\rb"),
         1,
         8,
     );
@@ -2163,8 +2161,7 @@ fn buffer_selective_display_line_tail_marker_builds_active_ellipsis_request() {
 fn buffer_selective_display_context_reports_exhausted_carriage_return_tail() {
     let text = b"a\rhidden";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         1,
         8,
     );
@@ -2188,8 +2185,7 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
     // indents 2 and 4 are hidden while indent 1 remains visible.
     let text = b"  hidden\n\talso\n visible\n";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         2,
         4,
     );
@@ -2215,8 +2211,7 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
 fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_break() {
     let text = b"  hidden\n\talso\n visible\n";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         2,
         4,
     );
@@ -2241,8 +2236,7 @@ fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_bre
 fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disabled() {
     let text = b"  visible\n";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         0,
         4,
     );
@@ -2261,8 +2255,7 @@ fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disab
 fn buffer_selective_display_context_keeps_visible_indented_line() {
     let text = b" visible\n";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         2,
         4,
     );
@@ -2280,8 +2273,7 @@ fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines(
     // is hidden, and blank lines inherit the preceding non-empty line's indentation.
     let text = b"hdr\n  eq\n\n one\n";
     let context = BufferSourceSelectiveDisplayContext::new(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         2,
         4,
     );
@@ -2299,8 +2291,7 @@ fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines(
     // and therefore stays visible.
     let visible_blank = b"hdr\n\n  eq\n one\n";
     let vis_context = BufferSourceSelectiveDisplayContext::new(
-        visible_blank,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(visible_blank),
         2,
         4,
     );
@@ -2787,10 +2778,7 @@ fn buffer_text_source_step_char_consumes_multibyte_text_cursor() {
     let mut position = DisplaySourceTextPosition::new("a".len(), 4);
 
     let source_char = position
-        .consume_step_char(
-            "a界b".as_bytes(),
-            crate::unicode::EmacsTextStorage::Multibyte,
-        )
+        .consume_step_char(crate::unicode::EmacsTextSlice::multibyte("a界b".as_bytes()))
         .expect("source char");
 
     assert_eq!(source_char.ch(), '界');
@@ -3416,8 +3404,7 @@ fn buffer_text_truncation_skip_action_consumes_source_step_char_and_reaches_newl
     let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3436,8 +3423,7 @@ fn buffer_text_truncation_skip_action_consumes_to_text_end_without_newline() {
     let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3456,8 +3442,7 @@ fn buffer_text_truncation_skip_action_counts_multibyte_chars() {
     let mut position = DisplaySourceTextPosition::new("a".len(), 1);
 
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
 
@@ -3476,8 +3461,7 @@ fn buffer_text_truncation_skip_action_applies_transition_state() {
     let text = b"abc\nnext";
     let mut position = DisplaySourceTextPosition::new(1, 0);
     let action = BufferSourceTruncationSkipAction::consume_source_step_char_and_rest_of_line(
-        text,
-        crate::unicode::EmacsTextStorage::Multibyte,
+        crate::unicode::EmacsTextSlice::multibyte(text),
         &mut position,
     );
     let mut line_numbers = LineNumberRenderState::new(true, 5, 8);
@@ -4767,7 +4751,7 @@ fn buffer_text_source_append_context_resolves_natural_measurement_for_ascii() {
             &face_resolver,
         ),
         DisplaySourceRenderPlanRequest::new(
-            b"x",
+            crate::unicode::EmacsTextSlice::multibyte(b"x"),
             0,
             DisplaySourceTextRange::new(CharPos0::new(0), CharPos0::new(1)),
             DisplaySourceClusterState::for_char('x', None),
@@ -4826,7 +4810,7 @@ fn buffer_text_source_append_context_resolves_complex_text_measurement() {
             &face_resolver,
         ),
         DisplaySourceRenderPlanRequest::new(
-            "\u{0633}".as_bytes(),
+            crate::unicode::EmacsTextSlice::multibyte("\u{0633}".as_bytes()),
             0,
             DisplaySourceTextRange::new(CharPos0::new(0), CharPos0::new(1)),
             DisplaySourceClusterState::for_char('\u{0633}', None),
@@ -7124,7 +7108,7 @@ fn buffer_text_source_append_context_appends_source_char() {
                 &face_resolver,
             ),
             &source_char,
-            b"a",
+            crate::unicode::EmacsTextSlice::multibyte(b"a"),
             0,
             DisplayRowPosition::new(0.0, 0),
             &source_item,
@@ -8002,7 +7986,7 @@ fn buffer_text_source_append_context_prepares_current_text_row_source_char() {
             &mut append_state,
             &mut source_render,
             &source_char,
-            b"a",
+            crate::unicode::EmacsTextSlice::multibyte(b"a"),
             0,
             DisplayRowPosition::new(0.0, 0),
             &source_item,
@@ -8268,7 +8252,7 @@ fn buffer_text_window_tail_finalize_request_publishes_cursor_and_finishes_row() 
 
     let outcome = TextWindowTailFinalizeRequest::new(TextWindowTailFinalizeContext::new(
         &params,
-        b"abc",
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
         0,
         0.0,
         0.0,
@@ -8330,7 +8314,7 @@ fn buffer_text_window_tail_finalize_reports_missing_cursor_capture() {
 
     let outcome = TextWindowTailFinalizeRequest::new(TextWindowTailFinalizeContext::new(
         &params,
-        b"abc",
+        crate::unicode::EmacsTextSlice::multibyte(b"abc"),
         0,
         0.0,
         0.0,
@@ -9313,7 +9297,7 @@ fn measure_buffer_text_source_range_append_uses_shared_renderer_without_mutating
                 &face_resolver,
             ),
             DisplaySourceRenderPlanRequest::new(
-                b"b",
+                crate::unicode::EmacsTextSlice::multibyte(b"b"),
                 0,
                 source_range,
                 DisplaySourceClusterState::for_char('b', None),
@@ -10991,7 +10975,7 @@ fn test_display_property_replacement_resolve_context<'a>(
     DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         active_face,
         FrameFonts::of_optional(font_metrics),
         0.0,
@@ -11202,7 +11186,7 @@ fn display_property_media_replacement_carries_the_frame_foreground() {
     let _item = DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         &classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
         FrameFonts::of_optional(&mut font_metrics),
         0.0,
@@ -11261,7 +11245,7 @@ fn margin_media_replacement_carries_the_frame_foreground() {
     let _item = DisplayPropertyReplacementSourceResolveRequest::from_typed_replacement(
         &classification,
         CharPos0::new(4),
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
         FrameFonts::of_optional(&mut font_metrics),
         0.0,
@@ -11495,7 +11479,7 @@ fn display_property_replacement_row_render_request_builds_append_plan() {
     );
     let request = DisplayPropertyReplacementRowRenderRequest::from_typed_replacement_descriptor(
         &descriptor,
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
         FrameFonts::of_optional(&mut font_metrics),
         24.0,
@@ -11745,7 +11729,7 @@ fn display_property_replacement_resolve_request_appends_and_reports_outcome() {
     );
     let request = DisplayPropertyReplacementRowRenderRequest::from_typed_replacement_descriptor(
         &descriptor,
-        b"x",
+        crate::unicode::EmacsTextSlice::multibyte(b"x"),
         &active_face,
         FrameFonts::of_optional(&mut font_metrics),
         24.0,
