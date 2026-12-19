@@ -11,16 +11,20 @@ fn frame_family_list_is_uniscribe_then_gdi_then_harfbuzz() {
     // GNU's frame driver list is harfbuzz, gdi, then superseded uniscribe;
     // `Ffont_family_list` conses every driver's names onto one list, so the
     // last driver comes first and nothing is deduplicated across drivers.
-    let listed =
-        compose_frame_family_list(
-            &W32FontDriver::FRAME_ORDER,
-            |enumeration| match enumeration {
-                GdiFamilyEnumeration::OpenTypeUnicode => names(&["Arial", "Consolas"]),
-                GdiFamilyEnumeration::AllFaces => {
-                    names(&["System", "Arial", "Consolas", "Webdings"])
-                }
-            },
-        );
+    use super::super::super::family_list::{FamilyEnumeration, compose_frame_family_list};
+    use neovm_value::font_driver::{
+        FontDriverKind, FontDriverPort, FontDriverRequest, FrameFontDrivers,
+    };
+    let mut drivers = FrameFontDrivers::registered(FontDriverPort::W32);
+    drivers.update(
+        &FontDriverRequest::Defaults,
+        FontDriverKind::builtin_superseded_by,
+    );
+    let listed = compose_frame_family_list(drivers.list_order(), |enumeration| match enumeration {
+        FamilyEnumeration::GdiOpenTypeUnicode => names(&["Arial", "Consolas"]),
+        FamilyEnumeration::GdiAllFaces => names(&["System", "Arial", "Consolas", "Webdings"]),
+        other => panic!("not a w32 driver enumeration: {other:?}"),
+    });
 
     assert_eq!(
         listed,

@@ -1050,6 +1050,7 @@ pub trait DisplayHost {
     fn list_font_families(
         &mut self,
         _frame_id: FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         Ok(Vec::new())
     }

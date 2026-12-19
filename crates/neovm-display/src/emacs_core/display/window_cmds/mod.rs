@@ -9139,6 +9139,27 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
+        // GNU registers the port's font drivers, then applies the
+        // `font-backend` parameter (`src/xfns.c:5130-5150`).
+        let port =
+            eval.frame_manager()
+                .get(frame_id)
+                .and_then(|frame| match frame.display_identity() {
+                    crate::window::FrameDisplayIdentity::Graphical(identity) => {
+                        super::font::font_driver_port(identity.backend())
+                    }
+                    crate::window::FrameDisplayIdentity::None => None,
+                });
+        if let Some(port) = port {
+            let font_backend_key = intern("font-backend");
+            let requested = explicit
+                .all
+                .get(&font_backend_key)
+                .or_else(|| defaults.all.get(&font_backend_key))
+                .copied()
+                .unwrap_or(Value::NIL);
+            super::font::install_frame_font_drivers(eval, frame_id, port, requested)?;
+        }
         if has_explicit_icon_type {
             super::frame::apply_initial_icon_type(eval, frame_id)?;
         }

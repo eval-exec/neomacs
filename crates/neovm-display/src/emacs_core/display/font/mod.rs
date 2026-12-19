@@ -9,10 +9,13 @@
 //! The xfaces.c builtin surface (internal-*-lisp-face*, colors, face-id,
 //! face-font) lives in `super::xfaces`.
 
+mod font_backend;
 mod subrs;
 mod system_fonts;
 #[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
+pub(crate) use font_backend::set_frame_font_backend;
+pub use font_backend::{font_driver_port, install_frame_font_drivers};
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) use subrs::SUBRS;
@@ -3869,11 +3872,19 @@ pub(crate) fn font_family_list(
         return Ok(Value::NIL);
     };
     let frame_id = frame.id();
+    // GNU walks the frame's `font_driver_list` in list order, which follows
+    // its `font-backend` parameter.
+    let drivers = eval
+        .frame_manager()
+        .get(frame_id)
+        .map(|frame| frame.font_drivers.list_order().collect())
+        .unwrap_or_default();
     // Where the display host is: main directly, a hosted worker over the
     // host-service hop (S3b.1 class 1a).
     let families = match eval.font_host(
         neovm_eval::emacs_core::eval::font_host::FontHostRequest::ListFontFamilies {
             frame: frame_id.0,
+            drivers,
         },
     )? {
         neovm_eval::emacs_core::eval::font_host::FontHostOutcome::Ran(

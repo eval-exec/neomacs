@@ -391,6 +391,7 @@ impl DisplayHost for ParallelHostSuite {
     fn list_font_families(
         &mut self,
         _frame_id: FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         self.0.note("list_font_families");
         Ok(["Neo Mono", "Neo Sans"]

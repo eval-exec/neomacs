@@ -14,6 +14,7 @@ pub mod display_vocab;
 pub mod emacs_char;
 pub mod error;
 pub mod errors;
+pub mod font_driver;
 pub mod forward;
 pub mod gc_trace;
 pub mod hashtab;

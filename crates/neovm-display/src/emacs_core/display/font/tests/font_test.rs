@@ -649,6 +649,7 @@ impl DisplayHost for FontFamilyListDisplayHost {
     fn list_font_families(
         &mut self,
         frame_id: FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         *self.requested_frame.borrow_mut() = Some(frame_id);
         Ok(self.families.clone())

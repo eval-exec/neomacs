@@ -34,30 +34,6 @@ use winapi::um::wingdi::{
     NTM_PS_OPENTYPE, NTM_TT_OPENTYPE, OUT_OUTLINE_PRECIS, TEXTMETRICW, TRUETYPE_FONTTYPE,
 };
 
-/// A font driver GNU registers on a w32 frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum W32FontDriver {
-    Harfbuzz,
-    Uniscribe,
-    Gdi,
-}
-
-impl W32FontDriver {
-    /// `f->font_driver_list` after `font_update_drivers`: the drivers that are
-    /// on (harfbuzz, gdi) in registration order, then superseded Uniscribe.
-    pub(super) const FRAME_ORDER: [Self; 3] = [Self::Harfbuzz, Self::Gdi, Self::Uniscribe];
-
-    /// The `list_family` enumeration this driver runs.  HarfBuzz's driver is
-    /// a copy of Uniscribe's (`src/w32uniscribe.c:1613`) and keeps its
-    /// `list_family`.
-    pub(super) fn family_enumeration(self) -> GdiFamilyEnumeration {
-        match self {
-            Self::Harfbuzz | Self::Uniscribe => GdiFamilyEnumeration::OpenTypeUnicode,
-            Self::Gdi => GdiFamilyEnumeration::AllFaces,
-        }
-    }
-}
-
 /// One of the two GDI face enumerations behind a w32 `list_family`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GdiFamilyEnumeration {
@@ -164,35 +140,39 @@ unsafe extern "system" fn enumerate_face(
     1
 }
 
-/// GNU `Ffont_family_list` over the drivers in `order`, given each kind of
-/// enumeration's names in enumeration order.
-///
-/// Each driver's `list_family` conses its names, so it returns them in
-/// reverse; `Ffont_family_list` conses those onto its result in turn.  The
-/// result is therefore the drivers' lists in enumeration order, last driver
-/// first, with no duplicate removed across drivers.
-pub(super) fn compose_frame_family_list(
-    order: &[W32FontDriver],
-    mut enumerated: impl FnMut(GdiFamilyEnumeration) -> Vec<FontFamilyName>,
+/// `(font-family-list)` on a w32 frame whose driver list is ORDER.
+pub fn frame_family_list_for(
+    order: impl DoubleEndedIterator<Item = neovm_value::font_driver::FontDriverKind>,
 ) -> Vec<FontFamilyName> {
-    order
-        .iter()
-        .rev()
-        .flat_map(|driver| enumerated(driver.family_enumeration()))
-        .collect()
-}
-
-/// `(font-family-list)` on a w32 frame.
-pub(super) fn frame_family_list() -> Vec<FontFamilyName> {
+    use super::super::family_list::{FamilyEnumeration, compose_frame_family_list};
     let mut all_faces = None;
     let mut opentype_unicode = None;
-    compose_frame_family_list(&W32FontDriver::FRAME_ORDER, |enumeration| {
-        let slot = match enumeration {
-            GdiFamilyEnumeration::AllFaces => &mut all_faces,
-            GdiFamilyEnumeration::OpenTypeUnicode => &mut opentype_unicode,
+    compose_frame_family_list(order, |enumeration| {
+        let (slot, gdi) = match enumeration {
+            FamilyEnumeration::GdiAllFaces => (&mut all_faces, GdiFamilyEnumeration::AllFaces),
+            FamilyEnumeration::GdiOpenTypeUnicode => {
+                (&mut opentype_unicode, GdiFamilyEnumeration::OpenTypeUnicode)
+            }
+            // No other driver is registered on a w32 frame.
+            FamilyEnumeration::Fontconfig
+            | FamilyEnumeration::XCore
+            | FamilyEnumeration::CoreText => return Vec::new(),
         };
-        slot.get_or_insert_with(|| enumeration.enumerate()).clone()
+        slot.get_or_insert_with(|| gdi.enumerate()).clone()
     })
+}
+
+/// `(font-family-list)` on a w32 frame with the default `font-backend`.
+pub(super) fn frame_family_list() -> Vec<FontFamilyName> {
+    use neovm_value::font_driver::{
+        FontDriverKind, FontDriverPort, FontDriverRequest, FrameFontDrivers,
+    };
+    let mut drivers = FrameFontDrivers::registered(FontDriverPort::W32);
+    drivers.update(
+        &FontDriverRequest::Defaults,
+        FontDriverKind::builtin_superseded_by,
+    );
+    frame_family_list_for(drivers.list_order())
 }
 
 #[cfg(test)]
