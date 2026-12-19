@@ -9,7 +9,8 @@ use crate::display_face_ref::render_face_ref_id;
 use crate::display_item::{DisplayItem, RenderFaceRef};
 use crate::display_origin::DisplayOrigin;
 use crate::display_row::face_state::{
-    DisplayRowActiveFaceState, DisplayRowMeasurementPolicy, stable_face_id_for_resolved,
+    DisplayRowActiveFaceState, DisplayRowMeasurementPolicy, DisplayRowResolvedMeasuredFace,
+    stable_face_id_for_resolved,
 };
 use crate::display_row::geometry::{DisplayRowExtendState, DisplayRowGeometryState};
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
@@ -27,6 +28,51 @@ use crate::types::NobreakDisplayMode;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::emacs_core::eval::DisplayHost;
 use neovm_core::emacs_core::image_catalog::ImageScaleEnvironment;
+
+pub(crate) type WalkMeasuredFaceCache =
+    crate::neovm_bridge::WalkFaceResolutionCache<std::rc::Rc<DisplayRowResolvedMeasuredFace>>;
+
+/// Walk-scoped overlay and measured-face caches reused across candidate rows
+/// and checkpoints during one visible buffer walk.
+pub(crate) struct BufferWalkCaches {
+    pub(crate) overlays: crate::buffer_source::row_route::ViewportOverlayCache,
+    pub(crate) faces: WalkMeasuredFaceCache,
+}
+
+impl BufferWalkCaches {
+    pub(crate) fn capture<B: LayoutBufferView>(
+        buffer: &B,
+        face_resolver: &FaceResolver,
+        viewport: neovm_core::buffer::EmacsByteRange,
+    ) -> Self {
+        Self {
+            overlays: crate::buffer_source::row_route::ViewportOverlayCache::capture(
+                buffer, viewport,
+            ),
+            faces: WalkMeasuredFaceCache::capture(buffer, face_resolver),
+        }
+    }
+}
+
+/// Outcome of probing a routed segment's checkpoint face through
+/// [`WalkMeasuredFaceCache`].
+pub(crate) enum RoutedWalkFaceProbe {
+    /// Face could not be realized from cache without entering Lisp.
+    Unrealized,
+    /// Reused a previously committed measured face from the walk cache.
+    Cached {
+        measured: std::rc::Rc<DisplayRowResolvedMeasuredFace>,
+        next_check: usize,
+    },
+    /// Freshly resolved, cache-realized, bound, and measured face; `ticket` is
+    /// `Some` when caching is active and should be committed only if the routed
+    /// row commits.
+    Fresh {
+        ticket: Option<crate::neovm_bridge::WalkFaceCacheTicket>,
+        measured: std::rc::Rc<DisplayRowResolvedMeasuredFace>,
+        next_check: usize,
+    },
+}
 
 pub(crate) struct BufferSourceFaceResolutionContext<'a, B: LayoutBufferView> {
     buffer: &'a B,
@@ -118,24 +164,63 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         self.buffer
     }
 
-    pub(crate) fn resolve_routed_position_face_with_line_overlays(
+    pub(crate) fn face_resolver(&self) -> &'a FaceResolver {
+        self.face_resolver
+    }
+
+    /// Resolve, realize (cache-only), bind, and measure a routed segment face
+    /// through the walk-scoped [`WalkMeasuredFaceCache`].
+    pub(crate) fn probe_routed_position_face_with_walk_cache<
+        FS: crate::neovm_bridge::FaceServices,
+    >(
         &self,
+        source_render: &mut TextRowSourceRenderState<'_, FS>,
         face_ids: &mut FrameFaceAttempt,
         pos: neovm_core::buffer::CharPos0,
         line_overlays: crate::neovm_bridge::LineOverlayWindow<'_>,
-    ) -> (FaceId, ResolvedFace, usize) {
-        crate::buffer_source::row_route::resolve_routed_position_face_with_line_overlays(
-            self.buffer,
+        walk_faces: &mut WalkMeasuredFaceCache,
+    ) -> RoutedWalkFaceProbe {
+        let cache_epoch = source_render.walk_face_cache_epoch();
+        let resolution = walk_faces.resolve_at_pos(
             self.face_resolver,
-            face_ids,
+            self.buffer,
             pos,
-            line_overlays,
-        )
+            crate::neovm_bridge::FaceOverlaySource::PreFetched(line_overlays),
+            cache_epoch,
+        );
+        let next_check = resolution.next_check;
+        match resolution.lookup {
+            crate::neovm_bridge::WalkFaceResolutionLookup::Cached(measured) => {
+                RoutedWalkFaceProbe::Cached {
+                    measured: std::rc::Rc::clone(measured),
+                    next_check,
+                }
+            }
+            crate::neovm_bridge::WalkFaceResolutionLookup::Fresh {
+                ticket,
+                mut resolved,
+            } => {
+                if !source_render.realize_cached_face_for_display(&mut resolved) {
+                    return RoutedWalkFaceProbe::Unrealized;
+                }
+                let face_id = stable_face_id_for_resolved(face_ids, &resolved);
+                let measured = std::rc::Rc::new(self.probe_measured_active_face(
+                    source_render,
+                    face_id,
+                    resolved,
+                ));
+                RoutedWalkFaceProbe::Fresh {
+                    ticket,
+                    measured,
+                    next_check,
+                }
+            }
+        }
     }
 
-    /// Install an already-probed active face at a routed segment checkpoint,
+    /// Install an already-probed measured face at a routed segment checkpoint,
     /// performing the exact same state transitions as [`Self::resolve_at_checkpoint`]
-    /// without re-querying text properties or overlays.
+    /// without re-querying text properties, overlays, face binding, or font metrics.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn install_probed_active_face_at_checkpoint<
         FS: crate::neovm_bridge::FaceServices,
@@ -148,26 +233,52 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         row_extend: &mut DisplayRowExtendState,
         box_face: &mut BoxFaceRowState,
         x: f32,
-        probed: DisplayRowActiveFaceState,
+        probed: &DisplayRowResolvedMeasuredFace,
         next_check: usize,
     ) {
         let resolved_box_type = probed.resolved_face().box_type;
-        let bound = source_render.bind_resolved_face(probed.face_id(), probed.resolved_face());
-        let installed = source_render.resolve_and_install_measured_face(
-            self.measurement_policy,
-            bound,
-            self.window_metrics.char_width(),
-            self.window_metrics,
-        );
+        let installed = source_render.install_probed_measured_face_ref(probed);
         *face_scan.next_check_mut() = next_check;
+        Self::apply_installed_active_face_to_row(
+            active_face_state,
+            row_geometry,
+            row_extend,
+            box_face,
+            x,
+            installed,
+            resolved_box_type,
+        );
+    }
+
+    fn apply_installed_active_face_to_row(
+        active_face_state: &mut DisplayRowActiveFaceState,
+        row_geometry: &mut DisplayRowGeometryState,
+        row_extend: &mut DisplayRowExtendState,
+        box_face: &mut BoxFaceRowState,
+        x: f32,
+        installed: DisplayRowActiveFaceState,
+        resolved_box_type: u8,
+    ) {
         *active_face_state = installed;
         let face_metrics = active_face_state.metrics();
         row_geometry.include_row_extents(face_metrics.row_height(), face_metrics.ascent());
+
+        // The `:extend` line-fill face must track the face resolved AT this
+        // position, exactly like GNU `extend_face_to_end_of_line`'s
+        // `face_at_pos(it, LFACE_EXTEND_INDEX)` — activate when the resolved
+        // face extends, clear otherwise. Clearing here (rather than only when a
+        // later non-extend source item renders) is what fixes a blank line that
+        // immediately follows an `:extend` line (e.g. hl-line / region): the
+        // blank line resolves to the non-extending default face at its own bol,
+        // so it must NOT inherit the previous line's fill (issue #185). A face
+        // that covers the newline (hl-line's `[bol, next-bol)` overlay) stays
+        // extending across the checkpoint and still fills its own row.
         if let Some(fill) = active_face_state.row_extend_fill() {
             row_extend.activate(row_geometry.current_row_marker(), fill);
         } else {
             row_extend.clear();
         }
+
         if box_face.is_active() && resolved_box_type == 0 {
             box_face.clear();
         }
@@ -227,87 +338,128 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         )
     }
 
-    /// Measured-face PROBE for the routed row acquisition: the active-face
-    /// state `resolve_at_checkpoint` would install for `face_id`/`resolved`,
-    /// WITHOUT installing it or touching row geometry — the route decision
-    /// must measure candidate segments before mutating any loop state.
+    /// Measured-face PROBE for the routed row acquisition: returns the bound
+    /// and measured face that `resolve_at_checkpoint` would install for
+    /// `face_id`/`resolved`, WITHOUT installing it or touching row geometry.
     pub(crate) fn probe_measured_active_face<FS: crate::neovm_bridge::FaceServices>(
         &self,
         source_render: &mut TextRowSourceRenderState<'_, FS>,
         face_id: FaceId,
         resolved: ResolvedFace,
-    ) -> DisplayRowActiveFaceState {
-        {
-            let bound = source_render.bind_resolved_face(face_id, &resolved);
-            source_render.resolve_measured_face_without_install(
-                self.measurement_policy,
-                bound,
-                self.window_metrics.char_width(),
-                self.window_metrics,
-            )
-        }
+    ) -> DisplayRowResolvedMeasuredFace {
+        let bound = source_render.bind_resolved_face(face_id, &resolved);
+        source_render.resolve_measured_face_without_install(
+            self.measurement_policy,
+            bound,
+            self.window_metrics.char_width(),
+            self.window_metrics,
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve_at_checkpoint<FS: crate::neovm_bridge::FaceServices>(
         &self,
         state: &mut BufferSourceFaceResolutionState<'_, '_, FS>,
         charpos: i64,
     ) -> bool {
+        self.resolve_at_checkpoint_with_overlays(state, charpos, None, None)
+    }
+
+    pub(crate) fn resolve_at_checkpoint_with_overlays<FS: crate::neovm_bridge::FaceServices>(
+        &self,
+        state: &mut BufferSourceFaceResolutionState<'_, '_, FS>,
+        charpos: i64,
+        pre_fetched_overlays: Option<crate::neovm_bridge::LineOverlayWindow<'_>>,
+        walk_faces: Option<&mut WalkMeasuredFaceCache>,
+    ) -> bool {
         if !state.face_scan.should_resolve_at(charpos as usize) {
             return false;
         }
 
-        let origin = DisplayOrigin::BufferText {
-            charpos: neovm_core::buffer::CharPos0::new(charpos as usize),
-        };
-        let mut resolved = self.face_resolver.default_base_face_for_origin(
-            Some(self.buffer),
-            &origin,
-            state.face_scan.next_check_mut(),
-        );
-        state.source_render.realize_face_for_display(&mut resolved);
-        let face_id = stable_face_id_for_resolved(state.face_ids, &resolved);
-        let resolved_box_type = resolved.box_type;
-        *state.active_face_state = {
+        let charpos_0 = neovm_core::buffer::CharPos0::new(charpos as usize);
+        let (resolved_box_type, installed) = if let Some(walk_faces) = walk_faces {
+            let overlay_source = match pre_fetched_overlays {
+                Some(window) => crate::neovm_bridge::FaceOverlaySource::PreFetched(window),
+                None => crate::neovm_bridge::FaceOverlaySource::BufferTree,
+            };
+            let cache_epoch = state.source_render.walk_face_cache_epoch();
+            let resolution = walk_faces.resolve_at_pos(
+                self.face_resolver,
+                self.buffer,
+                charpos_0,
+                overlay_source,
+                cache_epoch,
+            );
+            *state.face_scan.next_check_mut() = resolution.next_check;
+            match resolution.lookup {
+                crate::neovm_bridge::WalkFaceResolutionLookup::Cached(measured) => {
+                    let measured = std::rc::Rc::clone(measured);
+                    let box_type = measured.resolved_face().box_type;
+                    let installed = state
+                        .source_render
+                        .install_probed_measured_face_ref(&measured);
+                    (box_type, installed)
+                }
+                crate::neovm_bridge::WalkFaceResolutionLookup::Fresh {
+                    ticket,
+                    mut resolved,
+                } => {
+                    state.source_render.realize_face_for_display(&mut resolved);
+                    let post_epoch = state.source_render.walk_face_cache_epoch();
+                    let face_id = stable_face_id_for_resolved(state.face_ids, &resolved);
+                    let box_type = resolved.box_type;
+                    let measured = std::rc::Rc::new(self.probe_measured_active_face(
+                        state.source_render,
+                        face_id,
+                        resolved,
+                    ));
+                    let installed = state
+                        .source_render
+                        .install_probed_measured_face_ref(&measured);
+                    if let Some(ticket) = ticket {
+                        walk_faces.record_committed(ticket, measured, post_epoch);
+                    }
+                    (box_type, installed)
+                }
+            }
+        } else {
+            let mut resolved = match pre_fetched_overlays {
+                Some(window) => self.face_resolver.face_at_pos_with_line_overlays(
+                    self.buffer,
+                    charpos_0.get(),
+                    state.face_scan.next_check_mut(),
+                    window,
+                ),
+                None => {
+                    let origin = DisplayOrigin::BufferText { charpos: charpos_0 };
+                    self.face_resolver.default_base_face_for_origin(
+                        Some(self.buffer),
+                        &origin,
+                        state.face_scan.next_check_mut(),
+                    )
+                }
+            };
+            state.source_render.realize_face_for_display(&mut resolved);
+            let face_id = stable_face_id_for_resolved(state.face_ids, &resolved);
+            let box_type = resolved.box_type;
             let bound = state.source_render.bind_resolved_face(face_id, &resolved);
-            state.source_render.resolve_and_install_measured_face(
+            let installed = state.source_render.resolve_and_install_measured_face(
                 self.measurement_policy,
                 bound,
                 self.window_metrics.char_width(),
                 self.window_metrics,
-            )
+            );
+            (box_type, installed)
         };
-        let face_metrics = state.active_face_state.metrics();
-        state
-            .row_geometry
-            .include_row_extents(face_metrics.row_height(), face_metrics.ascent());
-
-        // The `:extend` line-fill face must track the face resolved AT this
-        // position, exactly like GNU `extend_face_to_end_of_line`'s
-        // `face_at_pos(it, LFACE_EXTEND_INDEX)` — activate when the resolved
-        // face extends, clear otherwise. Clearing here (rather than only when a
-        // later non-extend source item renders) is what fixes a blank line that
-        // immediately follows an `:extend` line (e.g. hl-line / region): the
-        // blank line resolves to the non-extending default face at its own bol,
-        // so it must NOT inherit the previous line's fill (issue #185). A face
-        // that covers the newline (hl-line's `[bol, next-bol)` overlay) stays
-        // extending across the checkpoint and still fills its own row.
-        if let Some(fill) = state.active_face_state.row_extend_fill() {
-            state
-                .row_extend
-                .activate(state.row_geometry.current_row_marker(), fill);
-        } else {
-            state.row_extend.clear();
-        }
-
-        if state.box_face.is_active() && resolved_box_type == 0 {
-            state.box_face.clear();
-        }
-        if resolved_box_type > 0 {
-            state
-                .box_face
-                .activate(state.row_geometry.current_row_marker(), state.x);
-        }
+        Self::apply_installed_active_face_to_row(
+            state.active_face_state,
+            state.row_geometry,
+            state.row_extend,
+            state.box_face,
+            state.x,
+            installed,
+            resolved_box_type,
+        );
         true
     }
 
@@ -381,7 +533,9 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resolve_at_checkpoint_with_source_state<FS: crate::neovm_bridge::FaceServices>(
+    pub(crate) fn resolve_at_checkpoint_with_source_state_and_overlays<
+        FS: crate::neovm_bridge::FaceServices,
+    >(
         &self,
         source_render: &mut TextRowSourceRenderState<'_, FS>,
         face_scan: &mut FaceScanCheckpoint,
@@ -392,8 +546,10 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         box_face: &mut BoxFaceRowState,
         x: f32,
         charpos: i64,
+        pre_fetched_overlays: Option<crate::neovm_bridge::LineOverlayWindow<'_>>,
+        walk_faces: Option<&mut WalkMeasuredFaceCache>,
     ) -> bool {
-        self.resolve_at_checkpoint(
+        self.resolve_at_checkpoint_with_overlays(
             &mut BufferSourceFaceResolutionState::new(
                 source_render,
                 face_scan,
@@ -405,6 +561,8 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
                 x,
             ),
             charpos,
+            pre_fetched_overlays,
+            walk_faces,
         )
     }
 }

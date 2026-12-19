@@ -3217,3 +3217,242 @@ fn full_presentation_printable_ascii_per_char_fast_path_matches_mixed_measuremen
         "emitted GlyphRow text glyphs must match bit-for-bit across mixed ASCII/composed/VS/complex runs"
     );
 }
+
+#[test]
+fn printable_ascii_bulk_fast_path_matches_per_char_path_bit_for_bit() {
+    use crate::display_row::face_state::{
+        DisplayRowFace, DisplayRowGlyphMeasurer, DisplayRowMeasurementMode,
+    };
+    use crate::font::metrics::FontMetricsService;
+    use crate::glyph_advance::GlyphAdvanceQuantization;
+
+    struct ToggleBulkMeasurer<'a> {
+        inner: DisplayRowGlyphMeasurer<'a>,
+        enable_bulk: bool,
+        bulk_calls: usize,
+    }
+
+    impl DisplayGlyphMeasurer for ToggleBulkMeasurer<'_> {
+        fn glyph_advance_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+            columns: u8,
+            fallback_advance_px: f32,
+        ) -> Option<f32> {
+            self.inner
+                .glyph_advance_px(ch, face_id, columns, fallback_advance_px)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            self.inner.glyph_vertical_metrics_px(ch, face_id)
+        }
+
+        fn printable_ascii_uses_per_char_advances(&self) -> bool {
+            true
+        }
+
+        fn printable_ascii_face_metrics(
+            &mut self,
+            face_id: FaceId,
+            fallback_char_width_px: f32,
+        ) -> Option<PrintableAsciiFaceMetrics> {
+            if self.enable_bulk {
+                self.bulk_calls += 1;
+                self.inner
+                    .printable_ascii_face_metrics(face_id, fallback_char_width_px)
+            } else {
+                None
+            }
+        }
+    }
+
+    let faces = vec![DisplayRowFace::from_resolved(
+        FaceId::new(2),
+        &crate::neovm_bridge::ResolvedFace::default(),
+    )];
+    let cases: [(&str, f32, GlyphRowRole); 3] = [
+        (
+            "let old_val_001 = compute_item(ctx, 0, alpha_001, beta_001);",
+            800.0,
+            GlyphRowRole::Text,
+        ),
+        (
+            "clipped_ascii_line_exceeding_edge_0123456789",
+            120.0,
+            GlyphRowRole::Text,
+        ),
+        (
+            "partially_clipped_mode_line_0123456789",
+            124.0,
+            GlyphRowRole::ModeLine,
+        ),
+    ];
+
+    for (sample, max_x, role) in cases {
+        let run = |enable_bulk: bool| {
+            let mut font_metrics = FontMetricsService::new();
+            let mut measurer = ToggleBulkMeasurer {
+                inner: DisplayRowGlyphMeasurer::with_mode(
+                    &faces,
+                    Some(&mut font_metrics),
+                    8.0,
+                    GlyphAdvanceQuantization::PreserveLogicalPixels,
+                    DisplayRowMeasurementMode::ConcreteFont,
+                    crate::types::OverlineMargin::GNU_DEFAULT,
+                ),
+                enable_bulk,
+                bulk_calls: 0,
+            };
+            let mut row = GlyphRow::new(role);
+            let row_layout = layout();
+            let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+                &row_layout,
+                &mut row,
+                &mut measurer,
+                DisplayRowPosition::new(0.0, 0),
+                max_x,
+            );
+            let progress = writer.push_item(text_item(sample));
+            let bulk_calls = measurer.bulk_calls;
+            (row, progress, bulk_calls)
+        };
+
+        let (slow_row, slow_progress, slow_calls) = run(false);
+        crate::display_row::face_state::GLYPH_MEASURE_CALLS.with(|calls| calls.set(0));
+        let (fast_row, fast_progress, fast_calls) = run(true);
+        let fast_measure_calls =
+            crate::display_row::face_state::GLYPH_MEASURE_CALLS.with(|c| c.get());
+        assert_eq!(slow_calls, 0);
+        assert_eq!(fast_calls, 1, "bulk fast path must engage for {sample:?}");
+        assert_eq!(
+            fast_measure_calls, 1,
+            "bulk fast path must keep GLYPH_MEASURE_CALLS accounting active"
+        );
+        assert_eq!(
+            fast_progress, slow_progress,
+            "DisplayRowAppendProgress must match bit-for-bit for {sample:?}"
+        );
+        assert_eq!(
+            fast_row, slow_row,
+            "GlyphRow must match bit-for-bit for {sample:?}"
+        );
+    }
+}
+
+#[test]
+fn printable_ascii_bulk_fast_path_clamps_ascent_and_sanitizes_advances() {
+    struct EdgeCaseAsciiMeasurer {
+        advances: PrintableAsciiAdvances,
+        vertical: Option<DisplayRowVerticalMetrics>,
+        enable_bulk: bool,
+    }
+
+    impl DisplayGlyphMeasurer for EdgeCaseAsciiMeasurer {
+        fn glyph_advance_px(
+            &mut self,
+            ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            let raw = match self.advances {
+                PrintableAsciiAdvances::Uniform(w) => w,
+                PrintableAsciiAdvances::PerByte(table) => {
+                    table[(ch as u8 - PRINTABLE_ASCII_START) as usize]
+                }
+            };
+            (raw.is_finite() && raw >= 0.0).then_some(raw)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            self.vertical
+        }
+
+        fn printable_ascii_uses_per_char_advances(&self) -> bool {
+            true
+        }
+
+        fn printable_ascii_face_metrics(
+            &mut self,
+            _face_id: FaceId,
+            _fallback_char_width_px: f32,
+        ) -> Option<PrintableAsciiFaceMetrics> {
+            self.enable_bulk.then_some(PrintableAsciiFaceMetrics {
+                advances: self.advances,
+                vertical: self.vertical,
+            })
+        }
+    }
+
+    let mut proportional = [9.0f32; PRINTABLE_ASCII_COUNT];
+    proportional[(b'i' - PRINTABLE_ASCII_START) as usize] = 4.5;
+    proportional[(b'W' - PRINTABLE_ASCII_START) as usize] = 13.5;
+    proportional[(b'!' - PRINTABLE_ASCII_START) as usize] = -2.0; // invalid -> fallback char_w
+    proportional[(b'?' - PRINTABLE_ASCII_START) as usize] = f32::NAN; // invalid -> fallback char_w
+
+    let cases: [(
+        &str,
+        PrintableAsciiAdvances,
+        Option<DisplayRowVerticalMetrics>,
+        f32,
+    ); 3] = [
+        // ascent_px > height_px: must match slow path's with_vertical_offset(0.0) clamping.
+        (
+            "ascent_clamp_check",
+            PrintableAsciiAdvances::Uniform(8.0),
+            Some(DisplayRowVerticalMetrics::new(14.0, 20.0)),
+            400.0,
+        ),
+        // Proportional advances + invalid/NaN entries + clipping mid-glyph.
+        (
+            "Wi!?_proportional_clipped_0123456789",
+            PrintableAsciiAdvances::PerByte(proportional),
+            Some(DisplayRowVerticalMetrics::new(16.0, 12.0)),
+            95.0,
+        ),
+        // Uniform zero advance (pixel_width sanitized to 0.0, written_px uses char_w).
+        (
+            "zero_adv",
+            PrintableAsciiAdvances::Uniform(0.0),
+            None,
+            200.0,
+        ),
+    ];
+
+    for (sample, advances, vertical, max_x) in cases {
+        let run = |enable_bulk: bool| {
+            let mut measurer = EdgeCaseAsciiMeasurer {
+                advances,
+                vertical,
+                enable_bulk,
+            };
+            let mut row = GlyphRow::new(GlyphRowRole::Text);
+            let row_layout = layout();
+            let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+                &row_layout,
+                &mut row,
+                &mut measurer,
+                DisplayRowPosition::new(0.0, 0),
+                max_x,
+            );
+            let progress = writer.push_item(text_item(sample));
+            (row, progress)
+        };
+        let (slow_row, slow_progress) = run(false);
+        let (fast_row, fast_progress) = run(true);
+        assert_eq!(
+            fast_progress, slow_progress,
+            "DisplayRowAppendProgress mismatch for {sample:?}"
+        );
+        assert_eq!(fast_row, slow_row, "GlyphRow mismatch for {sample:?}");
+    }
+}

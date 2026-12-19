@@ -855,6 +855,12 @@ fn realized_selection<'face>(
         .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CachedPrintableAsciiAdvances {
+    fallback_width_bits: u32,
+    advances: crate::display_row::builder::PrintableAsciiAdvances,
+}
+
 struct CachedFaceRunMetrics {
     face_id: FaceId,
     face_char_width: f32,
@@ -863,6 +869,9 @@ struct CachedFaceRunMetrics {
     /// Undecorated ASCII vertical metrics for `\t`, which GNU
     /// (`src/xdisp.c:33852-33947`) measures without `:box` or `overline-margin`.
     tab_vertical: Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>>,
+    /// Memoized resolved printable-ASCII (`0x20..=0x7E`) advances keyed by
+    /// `fallback_char_width_px.to_bits()`.
+    printable_ascii_advances: Option<CachedPrintableAsciiAdvances>,
 }
 
 pub(crate) struct DisplayRowGlyphMeasurer<'a> {
@@ -963,6 +972,10 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     }
 
     fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<&CachedFaceRunMetrics> {
+        self.face_run_metrics_mut(face).map(|cached| &*cached)
+    }
+
+    fn face_run_metrics_mut(&mut self, face: &DisplayRowFace) -> Option<&mut CachedFaceRunMetrics> {
         let hit = self
             .cached_face_run
             .as_ref()
@@ -989,9 +1002,10 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
                 ascii_widths: resolved.ascii_widths,
                 ascii_vertical,
                 tab_vertical,
+                printable_ascii_advances: None,
             });
         }
-        self.cached_face_run.as_ref()
+        self.cached_face_run.as_mut()
     }
 
     fn glyph_advance_for_face(
@@ -1313,6 +1327,64 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         true
     }
 
+    fn printable_ascii_face_metrics(
+        &mut self,
+        face_id: FaceId,
+        fallback_char_width_px: f32,
+    ) -> Option<crate::display_row::builder::PrintableAsciiFaceMetrics> {
+        use crate::display_row::builder::{
+            PRINTABLE_ASCII_COUNT, PRINTABLE_ASCII_START, PrintableAsciiAdvances,
+            PrintableAsciiFaceMetrics,
+        };
+        #[cfg(test)]
+        GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+        let fallback_w = fallback_char_width_px.max(1.0);
+        if self.font_metrics.is_none() {
+            let face = self.face(face_id)?;
+            let column_advance = face.char_width_px(self.fallback_char_width);
+            let minimum = self.mode.minimum_glyph_advance_px(None, column_advance);
+            let adv = self
+                .quantization
+                .resolve(None, fallback_w.max(column_advance), minimum);
+            return Some(PrintableAsciiFaceMetrics {
+                advances: PrintableAsciiAdvances::Uniform(adv),
+                vertical: None,
+            });
+        }
+        let face = self.face(face_id)?;
+        let mode = self.mode;
+        let quantization = self.quantization;
+        let cached = self.face_run_metrics_mut(face)?;
+        let vertical = cached.ascii_vertical?;
+        let key = fallback_w.to_bits();
+        let advances = match cached.printable_ascii_advances {
+            Some(entry) if entry.fallback_width_bits == key => entry.advances,
+            _ => {
+                let mut table = [0.0f32; PRINTABLE_ASCII_COUNT];
+                let column_advance = cached.face_char_width;
+                let fallback = fallback_w.max(column_advance);
+                for (i, slot) in table.iter_mut().enumerate() {
+                    let measured =
+                        Some(cached.ascii_widths[usize::from(PRINTABLE_ASCII_START) + i]);
+                    let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
+                    *slot = quantization.resolve(measured, fallback, minimum);
+                }
+                let first = table[0];
+                let advances = if table[1..].iter().all(|&w| w.to_bits() == first.to_bits()) {
+                    PrintableAsciiAdvances::Uniform(first)
+                } else {
+                    PrintableAsciiAdvances::PerByte(table)
+                };
+                cached.printable_ascii_advances = Some(CachedPrintableAsciiAdvances {
+                    fallback_width_bits: key,
+                    advances,
+                });
+                advances
+            }
+        };
+        Some(PrintableAsciiFaceMetrics { advances, vertical })
+    }
+
     fn text_run_advances_px(
         &mut self,
         text: &str,
@@ -1609,13 +1681,23 @@ impl DisplayRowResolvedMeasuredFace {
         &self.face
     }
 
-    #[cfg(test)]
     pub(crate) fn face_id(&self) -> FaceId {
         self.measured_face.face_id()
     }
 
+    pub(crate) fn resolved_face(&self) -> &ResolvedFace {
+        self.face.resolved()
+    }
+
     pub(crate) fn into_active_face_state(self) -> DisplayRowActiveFaceState {
         DisplayRowActiveFaceState::new(self.face.into_resolved(), self.measured_face)
+    }
+
+    /// Build an active-face state without cloning the arena's
+    /// `RealizedFrameFace` handle (used when reusing a shared
+    /// `Rc<DisplayRowResolvedMeasuredFace>` from the walk cache).
+    pub(crate) fn to_active_face_state(&self) -> DisplayRowActiveFaceState {
+        DisplayRowActiveFaceState::new(self.face.resolved().clone(), self.measured_face.clone())
     }
 
     pub(crate) fn font_metrics(&self) -> Option<FontMetrics> {

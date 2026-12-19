@@ -1503,21 +1503,53 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
     /// [`Self::resolve_and_install_measured_face`] WITHOUT the install: a
     /// probe for the routed row acquisition, which must measure candidate
     /// segments against their measured faces before deciding whether to
-    /// commit (and only then installs, through the checkpoint seam).
+    /// commit (and only then installs via [`Self::install_probed_measured_face`]
+    /// without re-binding or re-querying font metrics).
     pub(crate) fn resolve_measured_face_without_install(
         &mut self,
         measurement_policy: DisplayRowMeasurementPolicy,
         face: crate::frame_face_arena::ResolvedFrameFace,
         fallback_char_width: f32,
         fallback_metrics: DisplayRowFallbackMetrics,
-    ) -> DisplayRowActiveFaceState {
+    ) -> DisplayRowResolvedMeasuredFace {
         self.resolved_measured_face(
             measurement_policy,
             face,
             fallback_char_width,
             fallback_metrics,
         )
-        .into_active_face_state()
+    }
+
+    /// Install an already-bound and measured face returned by
+    /// [`Self::resolve_measured_face_without_install`] by reference, avoiding
+    /// both a duplicate bind/font-metrics lookup and cloning `RealizedFrameFace`.
+    pub(crate) fn install_probed_measured_face_ref(
+        &mut self,
+        measured: &DisplayRowResolvedMeasuredFace,
+    ) -> DisplayRowActiveFaceState {
+        self.output_render.install_resolved_measured_face(measured);
+        measured.to_active_face_state()
+    }
+
+    /// Monotonic validity epoch for walk-scoped realized face caching.
+    ///
+    /// Returns `None` when a TTY redisplay hook flow is pending or the frame's
+    /// TTY face source is no longer current (so walk-cached faces are neither
+    /// read nor seeded); otherwise returns `Some(face_change_count)` so any
+    /// mid-walk face mutation automatically invalidates the walk cache.
+    #[inline]
+    pub(crate) fn walk_face_cache_epoch(&self) -> Option<u64> {
+        let evaluator = &*self.output_render.evaluator;
+        if evaluator.redisplay_hook_flow_pending()
+            || !self
+                .faces
+                .pipeline_services()
+                .resolver()
+                .tty_face_source_is_current(evaluator)
+        {
+            return None;
+        }
+        Some(evaluator.face_change_count())
     }
 
     pub(crate) fn resolve_and_install_measured_face(
