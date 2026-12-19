@@ -125,7 +125,7 @@ use crate::neovm_bridge::{
 
 use crate::types::LineWrapMode;
 
-use crate::unicode::{decode_utf8, is_regional_indicator};
+use crate::unicode::{EmacsTextStorage, decode_utf8, is_regional_indicator};
 
 use neomacs_display_protocol::types::FaceId;
 

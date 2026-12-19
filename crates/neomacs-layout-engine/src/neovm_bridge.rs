@@ -428,6 +428,9 @@ pub(crate) trait LayoutBufferView {
         crate::display_when::DisplayWhenConditions::structural()
     }
     fn layout_is_multibyte(&self) -> bool;
+    fn layout_text_storage(&self) -> crate::unicode::EmacsTextStorage {
+        crate::unicode::EmacsTextStorage::from_multibyte(self.layout_is_multibyte())
+    }
     fn layout_buffer_local_value(&self, var: LayoutVar) -> Option<Value>;
     fn layout_point_min_emacs_byte_pos(&self) -> EmacsBytePos;
     fn layout_point_max_emacs_byte_pos(&self) -> EmacsBytePos;

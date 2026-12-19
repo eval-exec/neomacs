@@ -61,7 +61,7 @@ impl BufferSourceConsumptionState {
     fn align_display_item(
         &self,
         position: DisplaySourceTextPosition,
-        source_char: Option<char>,
+        source_char: Option<neovm_core::emacs_core::emacs_char::EmacsChar>,
         item: DisplayItem,
     ) -> Option<DisplaySourceItem> {
         let DisplaySourcePosition::Buffer { byte_pos, .. } = item.span.start else {
@@ -117,15 +117,16 @@ impl BufferSourceConsumptionState {
         context: &mut DisplaySourceContext<'_>,
         position: DisplaySourceTextPosition,
         replacement_mode: BufferTextDisplayReplacementMode,
-    ) -> Option<(BufferTextCursorItem, Option<char>)> {
+    ) -> Option<(
+        BufferTextCursorItem,
+        Option<neovm_core::emacs_core::emacs_char::EmacsChar>,
+    )> {
         let expected_source_pos = Self::expected_source_pos(position);
         if source.current_char_pos() != expected_source_pos {
             source.reset_to(expected_source_pos);
         }
 
-        let source_char = source
-            .char_at(expected_source_pos)
-            .and_then(|character| character.as_rust_char());
+        let source_char = source.char_at(expected_source_pos);
         let item = source.next_cursor_item_at_dpvec_index(
             context,
             replacement_mode,

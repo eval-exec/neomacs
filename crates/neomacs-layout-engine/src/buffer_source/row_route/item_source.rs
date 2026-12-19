@@ -117,6 +117,10 @@ impl BufferPlainItemSource {
                 EmacsByteRange::new(byte_at(segment.start), byte_at(segment.end)),
                 &mut bytes,
             );
+            debug_assert!(
+                buffer.layout_is_multibyte() || bytes.is_ascii(),
+                "BufferPlainItemSource requires ASCII-only visible runs in unibyte buffers"
+            );
             let mut text = String::with_capacity(bytes.len());
             let mut offset = 0usize;
             while offset < bytes.len() {
