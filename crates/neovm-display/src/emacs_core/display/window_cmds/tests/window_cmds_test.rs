@@ -3111,8 +3111,14 @@ fn x_create_frame_with_parent_frame_creates_gui_child_overlay_without_host_windo
     assert_eq!(child.top_pos, 40);
     // 20 text columns x 10 px plus default fringes (8+8) and the 16 px toolkit scroll-bar
     // area (src/xfns.c:2393-2407; FRAME_TEXT_TO_PIXEL_WIDTH, src/frame.h:1790-1794).
-    assert_eq!(child.width, 232);
-    assert_eq!(child.height, 100);
+    assert_eq!(
+        child.width,
+        232 + 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH
+    );
+    assert_eq!(
+        child.height,
+        100 + 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH
+    );
     assert_eq!(child.char_width, 10.0);
     assert_eq!(child.char_height, 20.0);
     assert_eq!(child.parameter("display"), Some(Value::string("wayland-7")));
@@ -4607,13 +4613,15 @@ fn x_create_frame_reserves_tab_bar_space_above_root_window() {
     let frame = ev.frame_manager().get(created_id).expect("created frame");
 
     assert_eq!(frame.tab_bar_height, 16);
+    // The root window starts inside the platform's internal border.
+    let border = crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
     assert_eq!(
         *frame.root_window().bounds(),
-        crate::window::Rect::new(0.0, 16.0, 640.0, 368.0)
+        crate::window::Rect::new(border, 16.0 + border, 640.0, 368.0)
     );
     assert_eq!(
         *frame.minibuffer_leaf.as_ref().expect("minibuffer").bounds(),
-        crate::window::Rect::new(0.0, 384.0, 640.0, 16.0)
+        crate::window::Rect::new(border, 384.0 + border, 640.0, 16.0)
     );
 }
 
@@ -4665,14 +4673,16 @@ fn x_create_frame_realizes_the_gui_frame_make_frame_delegates_to() {
         .get(created_id)
         .expect("created opening frame");
     assert_eq!(frame.effective_window_system(), Some(Value::symbol("neo")));
-    assert_eq!(frame.width, 800);
+    let frame_width = 800 + 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH;
+    assert_eq!(frame.width, frame_width);
     // Linux adds the menu bar outside the 500px text box and leaves the
     // still-empty tool bar out (gtkutil.c:1181-1182). Other ports keep the
     // text box as the realized window.
+    let borders = 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH;
     let expected_height = if cfg!(target_os = "linux") {
-        500 + frame.menu_bar_height
+        500 + frame.menu_bar_height + borders
     } else {
-        500
+        500 + borders
     };
     assert_eq!(frame.height, expected_height);
     #[cfg(target_os = "linux")]
@@ -4688,7 +4698,7 @@ fn x_create_frame_realizes_the_gui_frame_make_frame_delegates_to() {
     let requests = requests.borrow();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].frame_id, created_id);
-    assert_eq!(requests[0].width, 800);
+    assert_eq!(requests[0].width, frame_width);
     assert_eq!(requests[0].height, expected_height);
 }
 
@@ -5523,16 +5533,14 @@ fn neomacs_frame_edges_return_numeric_gui_edges_like_gnu_toolkits() {
                (neomacs-frame-edges nil 'inner-edges))",
     );
     assert_eq!(results[0], "OK nil");
-    // GNU GTK preserves the 800x600 text allocation when the uninhibited
-    // internal border grows from 0 to 4 (xfns.c:1998-2015, frame.c:889-925).
-    // The attested 31.1 GUI row gives native/outer 808x608 and inner 800x600.
-    // Chrome implied-resize policy is currently consumed only on Linux.
-    let expected = if cfg!(target_os = "linux") {
+    // GNU preserves the 800x600 text allocation when the uninhibited
+    // internal border grows to 4 (GTK xfns.c:1998-2015, NS nsfns.m:826-836,
+    // both through adjust_frame_size, frame.c:889-925). The attested 31.1 GUI
+    // row gives native/outer 808x608 and inner 800x600.
+    assert_eq!(
+        results[1],
         "OK ((0 0 808 608) (0 0 808 608) (0 0 808 608) (4 4 804 604))"
-    } else {
-        "OK ((0 0 800 600) (0 0 800 600) (0 0 800 600) (4 4 796 596))"
-    };
-    assert_eq!(results[1], expected);
+    );
 }
 
 #[test]

@@ -2019,7 +2019,10 @@ fn sync_tool_bar_height_uses_scaled_gnu_pixel_height_for_gui_frames() {
     frame.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(2));
     frame.sync_tool_bar_height_from_parameters();
 
-    assert_eq!(frame.tool_bar_height, 136);
+    // GNU NS draws its tool bar as the native, external NSToolbar, so no
+    // tool-bar rows come out of the frame's text area there.
+    let expected = if cfg!(target_os = "macos") { 0 } else { 136 };
+    assert_eq!(frame.tool_bar_height, expected);
 }
 
 #[test]

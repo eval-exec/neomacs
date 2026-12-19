@@ -88,10 +88,14 @@ fn gui_icon_type_file_nil_and_repeat_reach_the_host() {
         ),
         "OK nil"
     );
+    // X's `x_set_icon_type` returns early for an equal string
+    // (`xfns.c:1619-1621`); NS's `ns_set_icon_type` has no such test and sets the
+    // icon again (`nsfns.m:929-960`).
+    let expected_requests = if cfg!(target_os = "macos") { 2 } else { 1 };
     assert_eq!(
         icons.borrow().len(),
-        1,
-        "the same string does not ask the window manager again"
+        expected_requests,
+        "a repeated icon-type string follows the port's set_icon_type"
     );
 
     assert_eq!(
