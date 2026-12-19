@@ -4026,6 +4026,11 @@ impl LayoutCharPropertyLookup {
         self.default
     }
 
+    #[inline]
+    pub(crate) fn has_aliases(&self) -> bool {
+        !self.lookup_order.canonical_and_aliases().1.is_empty()
+    }
+
     /// True when the buffer's text properties captured at construction can
     /// possibly supply a value for this lookup (directly, through `category`,
     /// or via configured aliases).

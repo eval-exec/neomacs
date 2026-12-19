@@ -5,11 +5,12 @@
 
 use super::frame_compositor::{ReflowImprintsByWindow, ScrollAnchorsByWindow};
 use crossbeam_channel::{Receiver, Sender, bounded, select};
-use neomacs_display_protocol::{FrameGlyphBuffer, SealedFramePresentation};
+use neomacs_display_protocol::{FrameGlyphBuffer, FrameMediaInventory, SealedFramePresentation};
 
 pub(super) struct PreparedFrame {
     pub state: SealedFramePresentation,
     pub frame: FrameGlyphBuffer,
+    pub media: FrameMediaInventory,
     pub damage: neomacs_renderer_wgpu::FrameRowDamage,
     pub scroll: ScrollAnchorsByWindow,
     pub reflow: ReflowImprintsByWindow,
@@ -41,10 +42,11 @@ impl PreparedFrame {
         let scroll = super::frame_compositor::continuity::scroll::anchors_by_window(&state);
         let reflow = super::frame_compositor::continuity::reflow::imprints_by_window(&state);
         let damage = neomacs_renderer_wgpu::FrameRowDamage::from_display_state(&state);
-        let frame = state.materialize();
+        let (frame, media) = state.materialize_with_media();
         Self {
             state,
             frame,
+            media,
             damage,
             scroll,
             reflow,

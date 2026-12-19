@@ -53,6 +53,10 @@ pub(in crate::render_thread) enum CursorDirty {
 /// Glyph composition and rendering state for a frame window.
 pub(crate) struct FrameCompositor {
     pub current_frame: Option<FrameGlyphBuffer>,
+    /// Image and video identities referenced by `current_frame`, captured at
+    /// materialization/install so residency and video-visibility updates never
+    /// rescan pure-text frames.
+    pub(in crate::render_thread) current_frame_media: neomacs_display_protocol::FrameMediaInventory,
     pub(in crate::render_thread) input_scroll: input_scroll::InputScroll,
     /// Certified scroll coverage kept alive across publishes that carry no
     /// fresh surface; see [`coverage_retention`]. Refreshed on every install,
@@ -213,6 +217,7 @@ impl FrameCompositor {
     pub(super) fn new(glyph_atlas: Option<WgpuGlyphAtlas>) -> Self {
         Self {
             current_frame: None,
+            current_frame_media: neomacs_display_protocol::FrameMediaInventory::default(),
             input_scroll: input_scroll::InputScroll::default(),
             coverage_retention: coverage_retention::CoverageRetention::default(),
             #[cfg(feature = "video")]

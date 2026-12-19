@@ -1619,3 +1619,153 @@ fn presented_pointer_glyph_spans_reject_non_text_frame_primitives() {
         Err(PresentedPointerMapError::PrimitiveKindMismatch)
     );
 }
+
+#[test]
+fn presented_pointer_source_map_role_filter_resolves_chrome_and_mixed_roles() {
+    let face_id = FaceId::new(2);
+    let mut frame = crate::FrameGlyphBuffer::with_size(200.0, 60.0);
+    frame.faces.insert(face_id, crate::Face::new(face_id));
+
+    let text_slot = crate::DisplaySlotId {
+        window_id: crate::DisplayWindowId::new(1),
+        row: 0,
+        col: 0,
+    };
+    let mode_line_slot = crate::DisplaySlotId {
+        window_id: crate::DisplayWindowId::new(1),
+        row: 1,
+        col: 0,
+    };
+    let image_slot = crate::DisplaySlotId {
+        window_id: crate::DisplayWindowId::new(1),
+        row: 0,
+        col: 1,
+    };
+
+    for col in 0..10u16 {
+        frame.glyphs.push(crate::FrameGlyph::Char {
+            window_id: crate::DisplayWindowId::new(1),
+            row_role: crate::GlyphRowRole::Text,
+            clip_rect: None,
+            slot_id: crate::DisplaySlotId {
+                window_id: crate::DisplayWindowId::new(1),
+                row: 0,
+                col,
+            },
+            glyph_role: Default::default(),
+            bidi_level: 0,
+            char: 'x',
+            composed: None,
+            x: col as f32 * 8.0,
+            y: 0.0,
+            baseline: 8.0,
+            width: 8.0,
+            height: 10.0,
+            ascent: 8.0,
+            face_id,
+            box_vertical_edges: Default::default(),
+        });
+    }
+    let image_index = frame.glyphs.len() as u32;
+    frame.glyphs.push(crate::FrameGlyph::Image {
+        window_id: crate::DisplayWindowId::new(1),
+        row_role: crate::GlyphRowRole::Text,
+        clip_rect: None,
+        slot_id: Some(image_slot),
+        image_id: crate::ImageId::new(3),
+        x: 8.0,
+        y: 0.0,
+        width: 16.0,
+        height: 10.0,
+        slot_rect: crate::Rect::new(8.0, 0.0, 16.0, 10.0),
+        box_rect: crate::Rect::new(8.0, 0.0, 16.0, 10.0),
+        source_rect: crate::ImageSourceRect::FULL,
+        presentation: crate::ImageGlyphPresentation::Texture,
+        face_id,
+        box_vertical_edges: Default::default(),
+    });
+    let mode_line_index = frame.glyphs.len() as u32;
+    frame.glyphs.push(crate::FrameGlyph::Stretch {
+        window_id: crate::DisplayWindowId::new(1),
+        row_role: crate::GlyphRowRole::ModeLine,
+        clip_rect: None,
+        slot_id: mode_line_slot,
+        glyph_role: Default::default(),
+        bidi_level: 0,
+        x: 0.0,
+        y: 20.0,
+        width: 80.0,
+        height: 10.0,
+        bg: crate::Color::BLACK,
+        face_id,
+        box_vertical_edges: Default::default(),
+    });
+
+    // Mode-line-only map: skips all Text glyphs via role mask and finds index `mode_line_index`.
+    let mode_line_only = PresentedPointerSourceMap::new(
+        vec![PresentedPointerRegion::new(
+            rect(0.0, 20.0, 80.0, 10.0),
+            Some(InteractionId::new(10)),
+            Some(PointerAppearanceId::try_from(0usize).unwrap()),
+        )],
+        vec![PresentedPointerSourceAppearance::new(
+            vec![PresentedSourcePaintSpan::new(
+                PresentedPrimitiveKind::Glyph,
+                crate::GlyphRowRole::ModeLine,
+                mode_line_slot,
+                rect(0.0, 20.0, 80.0, 10.0),
+            )],
+            PointerDrawMode::Face(face_id),
+            PointerDrawMode::Face(face_id),
+        )],
+    );
+    frame
+        .install_presented_pointer_source_map(&mode_line_only)
+        .expect("mode-line-only source map resolves");
+    assert_eq!(
+        frame.presented_pointer().appearances()[0].paint_spans()[0].first(),
+        mode_line_index
+    );
+
+    // Mixed Text glyph + Text image + ModeLine glyph map resolves every span accurately.
+    let mixed = PresentedPointerSourceMap::new(
+        vec![PresentedPointerRegion::new(
+            rect(0.0, 0.0, 80.0, 30.0),
+            Some(InteractionId::new(11)),
+            Some(PointerAppearanceId::try_from(0usize).unwrap()),
+        )],
+        vec![PresentedPointerSourceAppearance::new(
+            vec![
+                PresentedSourcePaintSpan::new(
+                    PresentedPrimitiveKind::Glyph,
+                    crate::GlyphRowRole::Text,
+                    text_slot,
+                    rect(0.0, 0.0, 8.0, 10.0),
+                ),
+                PresentedSourcePaintSpan::new(
+                    PresentedPrimitiveKind::Image,
+                    crate::GlyphRowRole::Text,
+                    image_slot,
+                    rect(8.0, 0.0, 16.0, 10.0),
+                ),
+                PresentedSourcePaintSpan::new(
+                    PresentedPrimitiveKind::Glyph,
+                    crate::GlyphRowRole::ModeLine,
+                    mode_line_slot,
+                    rect(0.0, 20.0, 80.0, 10.0),
+                ),
+            ],
+            PointerDrawMode::Face(face_id),
+            PointerDrawMode::Face(face_id),
+        )],
+    );
+    frame
+        .install_presented_pointer_source_map(&mixed)
+        .expect("mixed source map resolves");
+    let firsts: Vec<u32> = frame.presented_pointer().appearances()[0]
+        .paint_spans()
+        .iter()
+        .map(PresentedPaintSpan::first)
+        .collect();
+    assert_eq!(firsts, vec![0, image_index, mode_line_index]);
+}
