@@ -59,8 +59,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // window the walk has passed can never cover a later position.
         let mut route_refusals = crate::buffer_source::row_route::RouteRefusalWindow::default();
         let tty_glyphless = crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
-        let mut viewport_overlays = crate::buffer_source::row_route::ViewportOverlayCache::capture(
+        let mut walk_caches = BufferWalkCaches::capture(
             buffer,
+            face_resolution_context.face_resolver(),
             neovm_core::buffer::EmacsByteRange::new(
                 neovm_core::buffer::EmacsBytePos::new(loop_context.text_start_byte()),
                 neovm_core::buffer::EmacsBytePos::new(
@@ -68,8 +69,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 ),
             ),
         );
-        let mut walk_faces =
-            WalkMeasuredFaceCache::capture(buffer, face_resolution_context.face_resolver());
         while self.progress.byte_idx() < text.len()
             && self
                 .row_build
@@ -190,8 +189,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 face_resolution_context,
                 active_face_state,
                 loop_context.text_start_byte(),
-                &mut viewport_overlays,
-                &mut walk_faces,
+                &mut walk_caches,
             );
 
             // The two cooperating render paths, tried in order. The route is
@@ -218,8 +216,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     source_walk,
                     active_face_state,
                     &mut route_refusals,
-                    &mut viewport_overlays,
-                    &mut walk_faces,
+                    &mut walk_caches,
                 ) {
                     PlainRowRouteOutcome::Rendered => continue,
                     PlainRowRouteOutcome::NotRouted => {}
@@ -637,8 +634,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         face_resolution_context: BufferSourceFaceResolutionContext<'_, B>,
         active_face_state: &mut DisplayRowActiveFaceState,
         text_start_byte: usize,
-        viewport_overlays: &mut crate::buffer_source::row_route::ViewportOverlayCache,
-        walk_faces: &mut WalkMeasuredFaceCache,
+        walk_caches: &mut BufferWalkCaches,
     ) {
         let charpos = self.progress.charpos();
         if !self.face_scan.should_resolve_at(charpos as usize) {
@@ -647,7 +643,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         let bytepos = neovm_core::buffer::EmacsBytePos::new(
             text_start_byte.saturating_add(self.progress.byte_idx()),
         );
-        let pre_fetched = viewport_overlays.checkpoint_window_at(bytepos);
+        let pre_fetched = walk_caches.overlays.checkpoint_window_at(bytepos);
         face_resolution_context.resolve_at_checkpoint_with_source_state_and_overlays(
             &mut self.source_render.reborrow(),
             self.face_scan,
@@ -659,7 +655,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             self.progress.row_progress().x(),
             charpos,
             pre_fetched,
-            Some(walk_faces),
+            Some(&mut walk_caches.faces),
         );
     }
 }

@@ -215,8 +215,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         source_walk: &mut crate::buffer_source::walk::BufferSourceWalk<'_, B>,
         active_face_state: &mut crate::display_row::face_state::DisplayRowActiveFaceState,
         route_refusals: &mut RouteRefusalWindow,
-        viewport_overlays: &mut ViewportOverlayCache,
-        walk_faces: &mut crate::buffer_source::face_resolution::WalkMeasuredFaceCache,
+        walk_caches: &mut crate::buffer_source::face_resolution::BufferWalkCaches,
     ) -> PlainRowRouteOutcome {
         use crate::buffer_source::item_append::BufferSourceRowAppendContext;
         use crate::display_row::append_context::DisplayRowAppendKind;
@@ -301,7 +300,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             fit,
             policy,
             tty_glyphless,
-            Some(viewport_overlays),
+            Some(&mut walk_caches.overlays),
         ) {
             Ok(plan) => plan,
             Err(reason) => {
@@ -417,7 +416,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             /// Segment `index > 0`: freshly probed bound+measured face together
             /// with its `next_check` boundary for one-shot checkpoint install.
             Resolved {
-                measured: crate::display_row::face_state::DisplayRowResolvedMeasuredFace,
+                measured:
+                    std::rc::Rc<crate::display_row::face_state::DisplayRowResolvedMeasuredFace>,
                 next_check: usize,
             },
         }
@@ -439,8 +439,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         let part_count = parts.len();
         let mut probed: Vec<ProbedSegment> = Vec::with_capacity(part_count);
         let mut fresh_walk_faces: Vec<(
-            crate::neovm_bridge::WalkFaceSourceKey,
-            crate::display_row::face_state::DisplayRowResolvedMeasuredFace,
+            crate::neovm_bridge::WalkFaceCacheTicket,
+            std::rc::Rc<crate::display_row::face_state::DisplayRowResolvedMeasuredFace>,
         )> = Vec::new();
         let line_overlay_window = plan.line_overlay_window();
         for (index, part) in parts.into_iter().enumerate() {
@@ -486,19 +486,30 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 // the loop checkpoint (and already proven box-free above).
                 ProbedSegmentFace::Inherited(active_face_state.face_id())
             } else {
-                let Some((fresh_key, measured, next_check)) = face_resolution_context
+                use crate::buffer_source::face_resolution::RoutedWalkFaceProbe;
+                let (fresh_ticket, measured, next_check) = match face_resolution_context
                     .probe_routed_position_face_with_walk_cache(
                         &mut self.source_render.reborrow(),
                         self.face_ids,
                         *seg_start,
                         line_overlay_window,
-                        walk_faces,
-                    )
-                else {
-                    note_route_refusal(RouteRefusal::UnrealizedFace);
-                    self.source_render
-                        .rewind_face_cache_speculation(face_cache_mark);
-                    return PlainRowRouteOutcome::NotRouted;
+                        &mut walk_caches.faces,
+                    ) {
+                    RoutedWalkFaceProbe::Unrealized => {
+                        note_route_refusal(RouteRefusal::UnrealizedFace);
+                        self.source_render
+                            .rewind_face_cache_speculation(face_cache_mark);
+                        return PlainRowRouteOutcome::NotRouted;
+                    }
+                    RoutedWalkFaceProbe::Cached {
+                        measured,
+                        next_check,
+                    } => (None, measured, next_check),
+                    RoutedWalkFaceProbe::Fresh {
+                        ticket,
+                        measured,
+                        next_check,
+                    } => (ticket, measured, next_check),
                 };
                 // Keep every fast-route segment box-free.  A later segment
                 // can acquire a boxed face even when the row-start face was
@@ -510,8 +521,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         .rewind_face_cache_speculation(face_cache_mark);
                     return PlainRowRouteOutcome::NotRouted;
                 }
-                if let Some(key) = fresh_key {
-                    fresh_walk_faces.push((key, measured.clone()));
+                if let Some(ticket) = fresh_ticket {
+                    fresh_walk_faces.push((ticket, std::rc::Rc::clone(&measured)));
                 }
                 ProbedSegmentFace::Resolved {
                     measured,
@@ -662,7 +673,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         self.row_build.row_extend,
                         self.row_build.box_face,
                         render_position.x_px(),
-                        measured,
+                        &measured,
                         next_check,
                     );
                 }
@@ -1043,8 +1054,11 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         }
         // The row routed: its cache entries were earned and stay.
         checkpoint.accept(self);
-        for (key, measured) in fresh_walk_faces {
-            walk_faces.record_committed(key, measured);
+        let commit_epoch = self.source_render.walk_face_cache_epoch();
+        for (ticket, measured) in fresh_walk_faces {
+            walk_caches
+                .faces
+                .record_committed(ticket, measured, commit_epoch);
         }
 
         self.progress.max_charpos(line_end.get() as i64);

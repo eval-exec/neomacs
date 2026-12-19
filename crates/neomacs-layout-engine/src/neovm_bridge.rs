@@ -3739,21 +3739,35 @@ pub(crate) enum FaceOverlaySource<'a> {
     PreFetched(LineOverlayWindow<'a>),
 }
 
-/// Compact inline key for ascending overlay face `Value::bits()` without heap
-/// allocation for the common 0/1/2 overlay-face cases.
+struct PositionFaceInputs {
+    face_prop: Option<Value>,
+    overlays: OverlayFacesAtPosition,
+    preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    next_check: usize,
+}
+
+/// Compact inline key for overlay presence and ascending overlay face
+/// `Value::bits()` without heap allocation for the common 0/1/2 cases.
+///
+/// Combines `OverlayPresence` and overlay faces into one enum so the impossible
+/// state "no overlay present, yet overlay faces exist" is unrepresentable.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum OverlayFaceBits {
-    None,
+enum WalkOverlayFaceKey {
+    Absent,
+    PresentNoFaces,
     One(usize),
     Two(usize, usize),
     Many(Box<[usize]>),
 }
 
-impl OverlayFaceBits {
+impl WalkOverlayFaceKey {
     #[inline]
-    fn from_values(faces: &[Value]) -> Self {
-        match faces {
-            [] => Self::None,
+    fn from_overlays(overlays: &OverlayFacesAtPosition) -> Self {
+        match overlays.faces.as_slice() {
+            [] => match overlays.presence {
+                OverlayPresence::Absent => Self::Absent,
+                OverlayPresence::Present => Self::PresentNoFaces,
+            },
             [a] => Self::One(a.bits()),
             [a, b] => Self::Two(a.bits(), b.bits()),
             many => Self::Many(many.iter().map(|v| v.bits()).collect()),
@@ -3768,8 +3782,7 @@ impl OverlayFaceBits {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WalkFaceSourceKey {
     text_face_bits: Option<usize>,
-    overlay_face_bits: OverlayFaceBits,
-    overlay_presence: OverlayPresence,
+    overlays: WalkOverlayFaceKey,
     preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
 }
 
@@ -3782,23 +3795,39 @@ impl WalkFaceSourceKey {
     ) -> Self {
         Self {
             text_face_bits: text_face.filter(|v| !v.is_nil()).map(|v| v.bits()),
-            overlay_face_bits: OverlayFaceBits::from_values(&overlays.faces),
-            overlay_presence: overlays.presence,
+            overlays: WalkOverlayFaceKey::from_overlays(overlays),
             preferred_charset,
         }
     }
 }
 
+/// Token binding a [`WalkFaceSourceKey`] to the face-change epoch under which
+/// it was resolved, so [`WalkFaceResolutionCache::record_committed`] refuses
+/// to seed entries across an epoch bump or pending TTY hook flow.
+#[derive(Clone, Debug)]
+pub(crate) struct WalkFaceCacheTicket {
+    epoch: u64,
+    key: WalkFaceSourceKey,
+}
+
 /// Outcome of querying [`WalkFaceResolutionCache::resolve_at_pos`].
 pub(crate) enum WalkFaceResolutionLookup<'a, M> {
-    /// Exact `(text_face, overlay_faces, overlay_presence, preferred_charset)`
-    /// already resolved, realized, bound, and measured earlier in this walk.
+    /// Exact `(text_face, overlay_faces, preferred_charset)` already resolved,
+    /// realized, bound, and measured earlier in this walk under the same epoch.
     Cached(&'a M),
-    /// First time this combination is encountered in this walk.
+    /// First time this combination is encountered in this walk (or caching is
+    /// disabled because no valid epoch is active).
     Fresh {
-        key: WalkFaceSourceKey,
+        ticket: Option<WalkFaceCacheTicket>,
         resolved: ResolvedFace,
     },
+}
+
+/// Position-level face resolution outcome together with the next character
+/// position where text properties or overlays may change the face.
+pub(crate) struct WalkFacePosResolution<'a, M> {
+    pub(crate) lookup: WalkFaceResolutionLookup<'a, M>,
+    pub(crate) next_check: usize,
 }
 
 /// Walk-scoped face-resolution cache capturing per-buffer invariants once
@@ -3809,6 +3838,7 @@ pub(crate) struct WalkFaceResolutionCache<M> {
     base_default: ResolvedFace,
     face_lookup: LayoutCharPropertyLookup,
     charset_lookup: LayoutCharPropertyLookup,
+    cached_epoch: Option<u64>,
     measured_cache: rustc_hash::FxHashMap<WalkFaceSourceKey, M>,
 }
 
@@ -3824,87 +3854,80 @@ impl<M> WalkFaceResolutionCache<M> {
             base_default,
             face_lookup,
             charset_lookup,
+            cached_epoch: None,
             measured_cache: rustc_hash::FxHashMap::default(),
         }
     }
 
+    #[inline]
+    fn sync_epoch(&mut self, cache_epoch: Option<u64>) {
+        if self.cached_epoch != cache_epoch {
+            self.measured_cache.clear();
+            self.cached_epoch = cache_epoch;
+        }
+    }
+
     pub(crate) fn resolve_at_pos<B: LayoutBufferView>(
-        &self,
+        &mut self,
         face_resolver: &FaceResolver,
         buffer: &B,
-        charpos: usize,
-        next_check: &mut usize,
+        charpos: CharPos0,
         overlay_source: FaceOverlaySource<'_>,
-    ) -> WalkFaceResolutionLookup<'_, M> {
-        let bytepos = buffer_charpos_to_emacs_byte_pos(buffer, CharPos0::new(charpos));
-        let mut min_next = buffer.layout_point_max_char_pos().get();
-        let face_prop = self.face_lookup.text_value_at(buffer, bytepos);
-
-        if let Some(nc) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos) {
-            min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nc));
-        }
-
-        let overlays = match overlay_source {
-            FaceOverlaySource::PreFetched(window) => {
-                self.face_lookup.overlay_faces_at_from_line_overlays(
-                    buffer,
-                    bytepos,
-                    face_resolver.current_window_id.get(),
-                    window.overlays(),
-                )
-            }
-            FaceOverlaySource::BufferTree => self.face_lookup.overlay_faces_at(
-                buffer,
-                bytepos,
-                face_resolver.current_window_id.get(),
-            ),
-        };
-
-        let preferred_charset = if self.charset_lookup.may_exist_at(buffer, bytepos) {
-            self.charset_lookup
-                .overlay_or_text_value_at(buffer, bytepos, None)
-                .and_then(|prop| {
-                    face_resolver.resolve_preferred_charset_prop(
-                        buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
-                        prop,
-                    )
-                })
+        cache_epoch: Option<u64>,
+    ) -> WalkFacePosResolution<'_, M> {
+        self.sync_epoch(cache_epoch);
+        let inputs = face_resolver.resolve_face_inputs_at_pos(
+            buffer,
+            charpos,
+            &self.face_lookup,
+            &self.charset_lookup,
+            overlay_source,
+        );
+        let next_check = inputs.next_check;
+        let key = if cache_epoch.is_some() {
+            Some(WalkFaceSourceKey::from_parts(
+                inputs.face_prop,
+                &inputs.overlays,
+                inputs.preferred_charset,
+            ))
         } else {
             None
         };
-
-        let next_overlay_byte = match overlay_source {
-            FaceOverlaySource::PreFetched(window) => {
-                window.next_boundary_after(bytepos).or_else(|| {
-                    buffer
-                        .layout_overlays()
-                        .next_boundary_after_emacs_byte_pos(bytepos)
-                })
-            }
-            FaceOverlaySource::BufferTree => buffer
-                .layout_overlays()
-                .next_boundary_after_emacs_byte_pos(bytepos),
-        };
-        if let Some(nb) = next_overlay_byte {
-            min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nb));
-        }
-        *next_check = min_next;
-
-        let key = WalkFaceSourceKey::from_parts(face_prop, &overlays, preferred_charset);
-        if let Some(cached) = self.measured_cache.get(&key) {
-            return WalkFaceResolutionLookup::Cached(cached);
+        if let Some(ref key) = key
+            && let Some(cached) = self.measured_cache.get(key)
+        {
+            return WalkFacePosResolution {
+                lookup: WalkFaceResolutionLookup::Cached(cached),
+                next_check,
+            };
         }
 
-        let sources = overlays.into_sources(face_prop);
+        let sources = inputs.overlays.into_sources(inputs.face_prop);
         let mut resolved = face_resolver
             .resolve_remapped_face_sources_over(self.remapping, &self.base_default, &sources)
             .unwrap_or_else(|| self.base_default.clone());
-        resolved.preferred_charset = preferred_charset;
-        WalkFaceResolutionLookup::Fresh { key, resolved }
+        resolved.preferred_charset = inputs.preferred_charset;
+        let ticket = cache_epoch
+            .zip(key)
+            .map(|(epoch, key)| WalkFaceCacheTicket { epoch, key });
+        WalkFacePosResolution {
+            lookup: WalkFaceResolutionLookup::Fresh { ticket, resolved },
+            next_check,
+        }
     }
 
-    pub(crate) fn record_committed(&mut self, key: WalkFaceSourceKey, measured: M) {
-        self.measured_cache.insert(key, measured);
+    pub(crate) fn record_committed(
+        &mut self,
+        ticket: WalkFaceCacheTicket,
+        measured: M,
+        current_epoch: Option<u64>,
+    ) {
+        if current_epoch == Some(ticket.epoch) {
+            self.sync_epoch(current_epoch);
+            self.measured_cache.insert(ticket.key, measured);
+        } else {
+            self.sync_epoch(current_epoch);
+        }
     }
 }
 
@@ -7158,6 +7181,16 @@ impl FaceResolver {
         self.tty_face_source.is_some()
     }
 
+    /// True when the resolver is either non-TTY or its bound TTY face source
+    /// still matches the evaluator's live face definitions.
+    #[inline]
+    pub(crate) fn tty_face_source_is_current(&self, evaluator: &Context) -> bool {
+        match self.tty_face_source {
+            Some(source) => source.is_current(evaluator, &self.face_table),
+            None => true,
+        }
+    }
+
     /// The realized terminal faces and their binding stamp, for the engine to
     /// carry into the next redisplay's resolver (see [`TtyRealizationPin`]).
     pub(crate) fn tty_realization_pin(&self) -> Option<TtyRealizationPin> {
@@ -8838,22 +8871,20 @@ impl FaceResolver {
         )
     }
 
-    fn face_at_pos_impl<B: LayoutBufferView>(
+    fn resolve_face_inputs_at_pos<B: LayoutBufferView>(
         &self,
         buffer: &B,
-        charpos: usize,
-        next_check: &mut usize,
+        charpos: CharPos0,
+        face_lookup: &LayoutCharPropertyLookup,
+        charset_lookup: &LayoutCharPropertyLookup,
         overlay_source: FaceOverlaySource<'_>,
-    ) -> ResolvedFace {
-        let bytepos = buffer_charpos_to_emacs_byte_pos(buffer, CharPos0::new(charpos));
+    ) -> PositionFaceInputs {
+        let bytepos = buffer_charpos_to_emacs_byte_pos(buffer, charpos);
         let mut min_next = buffer.layout_point_max_char_pos().get();
-        let base = self.resolve_buffer_default_face(buffer);
 
         // GNU redisplay asks `Fget_text_property' for the effective `face':
         // direct value, category fallback, configured aliases such as
         // `font-lock-face', then `default-text-properties'.
-        let face_lookup =
-            LayoutCharPropertyLookup::new(buffer, Value::symbol(OVERLAY_FACE_PROPERTY));
         let face_prop = face_lookup.text_value_at(buffer, bytepos);
 
         // Update next_check from the next raw text-property interval boundary
@@ -8877,29 +8908,22 @@ impl FaceResolver {
                 face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get())
             }
         };
-        let sources = overlays.into_sources(face_prop);
-        let mut resolved = self
-            .resolve_buffer_face_sources_over(buffer, &base, &sources)
-            .unwrap_or(base);
+
         // GNU `face_for_char` (`src/fontset.c:991-1003`, `src/xdisp.c:8733`):
         // read `Fget_char_property (pos, Qcharset, Qnil)` (buffer overlays
         // without window filtering, then text properties + category + aliases
         // + default-text-properties) and remap via `font-encoding-charset-alist`.
-        resolved.preferred_charset = {
-            let charset_lookup =
-                LayoutCharPropertyLookup::new(buffer, Value::symbol(CHARSET_PROPERTY));
-            if charset_lookup.may_exist_at(buffer, bytepos) {
-                charset_lookup
-                    .overlay_or_text_value_at(buffer, bytepos, None)
-                    .and_then(|prop| {
-                        self.resolve_preferred_charset_prop(
-                            buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
-                            prop,
-                        )
-                    })
-            } else {
-                None
-            }
+        let preferred_charset = if charset_lookup.may_exist_at(buffer, bytepos) {
+            charset_lookup
+                .overlay_or_text_value_at(buffer, bytepos, None)
+                .and_then(|prop| {
+                    self.resolve_preferred_charset_prop(
+                        buffer.layout_buffer_local_value(LayoutVar::FontEncodingCharsetAlist),
+                        prop,
+                    )
+                })
+        } else {
+            None
         };
 
         // Also consider overlay boundaries so next_check doesn't skip past
@@ -8923,7 +8947,38 @@ impl FaceResolver {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nb));
         }
 
-        *next_check = min_next;
+        PositionFaceInputs {
+            face_prop,
+            overlays,
+            preferred_charset,
+            next_check: min_next,
+        }
+    }
+
+    fn face_at_pos_impl<B: LayoutBufferView>(
+        &self,
+        buffer: &B,
+        charpos: usize,
+        next_check: &mut usize,
+        overlay_source: FaceOverlaySource<'_>,
+    ) -> ResolvedFace {
+        let base = self.resolve_buffer_default_face(buffer);
+        let face_lookup =
+            LayoutCharPropertyLookup::new(buffer, Value::symbol(OVERLAY_FACE_PROPERTY));
+        let charset_lookup = LayoutCharPropertyLookup::new(buffer, Value::symbol(CHARSET_PROPERTY));
+        let inputs = self.resolve_face_inputs_at_pos(
+            buffer,
+            CharPos0::new(charpos),
+            &face_lookup,
+            &charset_lookup,
+            overlay_source,
+        );
+        let sources = inputs.overlays.into_sources(inputs.face_prop);
+        let mut resolved = self
+            .resolve_buffer_face_sources_over(buffer, &base, &sources)
+            .unwrap_or(base);
+        resolved.preferred_charset = inputs.preferred_charset;
+        *next_check = inputs.next_check;
         resolved
     }
 

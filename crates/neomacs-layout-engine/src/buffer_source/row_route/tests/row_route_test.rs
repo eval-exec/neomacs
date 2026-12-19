@@ -3811,9 +3811,47 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
         );
     }
 
-    // Verify checkpoint_window_at matches exact next overlay boundary and
-    // returns None outside the cached viewport.
+    // Verify checkpoint_window_at matches exact next overlay boundary, copies
+    // only covering overlays plus at most one earliest future overlay even
+    // right after a wider scan_line populated `active`, and returns None
+    // outside the cached viewport.
     let full_overlays = view.layout_overlays();
+    let _ = cache
+        .scan_line(&view, None, 0, 0, text.len() - 1)
+        .expect("full-viewport scan populates active set");
+    {
+        let pos0 = EmacsBytePos::new(0);
+        let window0 = cache
+            .checkpoint_window_at(pos0)
+            .expect("pos 0 must produce a window");
+        assert_eq!(
+            window0.overlays().len(),
+            2,
+            "pos 0 has 1 covering overlay (hunk) + 1 earliest future overlay (ov0), not all 5"
+        );
+        assert_eq!(
+            window0.next_boundary_after(pos0),
+            Some(EmacsBytePos::new(6))
+        );
+    }
+    let _ = cache
+        .scan_line(&view, None, 16, 16, text.len() - 1)
+        .expect("tail scan populates active set");
+    {
+        let pos16 = EmacsBytePos::new(16);
+        let window16 = cache
+            .checkpoint_window_at(pos16)
+            .expect("pos 16 must produce a window");
+        assert_eq!(
+            window16.overlays().len(),
+            3,
+            "pos 16 has 2 covering overlays (hunk, ovz) + 1 earliest future overlay (ov12)"
+        );
+        assert_eq!(
+            window16.next_boundary_after(pos16),
+            Some(EmacsBytePos::new(22))
+        );
+    }
     for pos in [0usize, 6, 10, 16, 22, 37, 48, 54, 59] {
         let bytepos = EmacsBytePos::new(pos);
         let window = cache
@@ -3834,4 +3872,148 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
             .is_none(),
         "out-of-viewport byte position must return None"
     );
+}
+
+#[test]
+fn walk_face_resolution_cache_invalidates_on_epoch_change_and_pending_hook_flow() {
+    use crate::neovm_bridge::{
+        FaceOverlaySource, FaceResolver, WalkFaceResolutionCache, WalkFaceResolutionLookup,
+    };
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let text = "hello world\n";
+    let buf_id = buffer_with_text(&mut eval, text);
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str("(put-text-property 1 6 'face 'bold)")
+        .expect("apply face property");
+
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    let resolver = FaceResolver::new(eval.face_table(), 0x00FF_FFFF, 0x0000_0000, 14.0, None);
+    let mut cache: WalkFaceResolutionCache<u32> =
+        WalkFaceResolutionCache::capture(&view, &resolver);
+
+    // 1. Cold lookup at epoch 1 produces a ticket and commits cleanly.
+    let ticket1 = match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            Some(1),
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Fresh { ticket, .. } => {
+            ticket.expect("epoch Some(1) must mint a cache ticket")
+        }
+        WalkFaceResolutionLookup::Cached(_) => panic!("cold cache must not hit"),
+    };
+    cache.record_committed(ticket1, 100, Some(1));
+
+    // 2. Same epoch hits the committed value.
+    match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            Some(1),
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Cached(&value) => assert_eq!(value, 100),
+        WalkFaceResolutionLookup::Fresh { .. } => panic!("same epoch must hit cache"),
+    }
+
+    // 3. Epoch None (pending TTY hook flow or stale TTY source) bypasses and
+    //    clears the cache without minting a ticket.
+    match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            None,
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Fresh { ticket, .. } => {
+            assert!(ticket.is_none(), "epoch None must not mint a cache ticket");
+        }
+        WalkFaceResolutionLookup::Cached(_) => panic!("epoch None must bypass cache"),
+    }
+
+    // 4. Ticket minted at epoch 1 must not commit if post-realization epoch
+    //    bumped to 2 (or became None).
+    let ticket2 = match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            Some(1),
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Fresh { ticket, .. } => {
+            ticket.expect("cleared cache must mint a fresh ticket")
+        }
+        WalkFaceResolutionLookup::Cached(_) => panic!("cache should have been cleared by None"),
+    };
+    cache.record_committed(ticket2, 200, Some(2));
+    let ticket3 = match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            Some(2),
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Fresh { ticket, .. } => {
+            ticket.expect("mismatched-epoch commit must have been dropped")
+        }
+        WalkFaceResolutionLookup::Cached(_) => {
+            panic!("entry committed across an epoch bump must not be cached")
+        }
+    };
+    cache.record_committed(ticket3, 300, Some(2));
+    match cache
+        .resolve_at_pos(
+            &resolver,
+            &view,
+            CharPos0::new(0),
+            FaceOverlaySource::BufferTree,
+            Some(2),
+        )
+        .lookup
+    {
+        WalkFaceResolutionLookup::Cached(&value) => assert_eq!(value, 300),
+        WalkFaceResolutionLookup::Fresh { .. } => panic!("matching epoch 2 must hit cache"),
+    }
+
+    // 5. Advancing to epoch 3 invalidates epoch 2 entries.
+    assert!(matches!(
+        cache
+            .resolve_at_pos(
+                &resolver,
+                &view,
+                CharPos0::new(0),
+                FaceOverlaySource::BufferTree,
+                Some(3),
+            )
+            .lookup,
+        WalkFaceResolutionLookup::Fresh {
+            ticket: Some(_),
+            ..
+        }
+    ));
 }

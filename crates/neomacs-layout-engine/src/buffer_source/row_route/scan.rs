@@ -781,25 +781,54 @@ impl RoutedLineOverlayScan {
     }
 }
 
+/// Presence of `before-string`/`after-string` properties in an overlay's plist.
+///
+/// Separates boundary-only nil properties from non-nil overlay strings so the
+/// impossible state "has non-nil string without string property" is
+/// unrepresentable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayStringAnchorState {
+    None,
+    NilOnly,
+    NonNil,
+}
+
+impl OverlayStringAnchorState {
+    #[inline]
+    fn note_property(&mut self, value: Value) {
+        if !value.is_nil() {
+            *self = Self::NonNil;
+        } else if *self == Self::None {
+            *self = Self::NilOnly;
+        }
+    }
+
+    #[inline]
+    fn has_boundary(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[inline]
+    fn has_non_nil_string(self) -> bool {
+        matches!(self, Self::NonNil)
+    }
+}
+
 /// Classification of one overlay's plist under `row_route`'s display-property
 /// policy, computed once per overlay per viewport walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ViewportOverlayPlistClass {
-    /// Not yet inspected; classified lazily on the first candidate row that
-    /// touches this overlay.
-    Unclassified,
+enum OverlayPlistClass {
     /// Admitted by `row_route`'s property policy.
     Allowed {
         affects_face: bool,
-        has_string_anchor: bool,
-        has_non_nil_string: bool,
+        strings: OverlayStringAnchorState,
     },
     /// Refused (disallowed display property, malformed plist, or uncaptured
     /// category).
     Refused,
 }
 
-impl ViewportOverlayPlistClass {
+impl OverlayPlistClass {
     fn into_routed_entry(
         self,
         line_overlay: crate::neovm_bridge::LineOverlay,
@@ -807,15 +836,14 @@ impl ViewportOverlayPlistClass {
         match self {
             Self::Allowed {
                 affects_face,
-                has_string_anchor,
-                ..
+                strings,
             } => RoutedLineOverlayEntry {
                 line_overlay,
                 affects_face,
-                has_string_anchor,
+                has_string_anchor: strings.has_boundary(),
                 refused: false,
             },
-            Self::Unclassified | Self::Refused => RoutedLineOverlayEntry {
+            Self::Refused => RoutedLineOverlayEntry {
                 line_overlay,
                 affects_face: false,
                 has_string_anchor: false,
@@ -826,13 +854,7 @@ impl ViewportOverlayPlistClass {
 
     #[inline]
     fn has_non_nil_string(self) -> bool {
-        matches!(
-            self,
-            Self::Allowed {
-                has_non_nil_string: true,
-                ..
-            }
-        )
+        matches!(self, Self::Allowed { strings, .. } if strings.has_non_nil_string())
     }
 }
 
@@ -841,62 +863,59 @@ fn classify_overlay_plist<B: LayoutBufferView + ?Sized>(
     overlays: crate::neovm_bridge::LayoutOverlays<'_>,
     overlay: Value,
     aliases: &OverlayAliasPolicy,
-) -> ViewportOverlayPlistClass {
+) -> OverlayPlistClass {
     let Some(plist) = overlays.overlay_plist(overlay) else {
-        return ViewportOverlayPlistClass::Refused;
+        return OverlayPlistClass::Refused;
     };
     let mut tail = plist;
     let mut pairs = 0usize;
     let mut affects_face = false;
-    let mut has_string_anchor = false;
-    let mut has_non_nil_string = false;
+    let mut strings = OverlayStringAnchorState::None;
     while !tail.is_nil() {
         if pairs >= MAX_OVERLAY_PLIST_PAIRS || !tail.is_cons() {
-            return ViewportOverlayPlistClass::Refused;
+            return OverlayPlistClass::Refused;
         }
         pairs += 1;
         let prop = tail.cons_car();
         let rest = tail.cons_cdr();
         if !rest.is_cons() {
-            return ViewportOverlayPlistClass::Refused;
+            return OverlayPlistClass::Refused;
         }
         let val = rest.cons_car();
         match aliases.classify(prop) {
             Some(OverlayPropEffect::Face) => affects_face = true,
-            Some(OverlayPropEffect::OverlayString) => {
-                has_string_anchor = true;
-                if !val.is_nil() {
-                    has_non_nil_string = true;
-                }
-            }
+            Some(OverlayPropEffect::OverlayString) => strings.note_property(val),
             Some(OverlayPropEffect::Category) => {
                 match inspect_category_symbol_plist(buffer, val, aliases) {
                     Some(cat_face) => affects_face |= cat_face,
-                    None => return ViewportOverlayPlistClass::Refused,
+                    None => return OverlayPlistClass::Refused,
                 }
             }
             Some(OverlayPropEffect::Metadata) => {}
-            Some(OverlayPropEffect::Refuse) | None => return ViewportOverlayPlistClass::Refused,
+            Some(OverlayPropEffect::Refuse) | None => return OverlayPlistClass::Refused,
         }
         tail = rest.cons_cdr();
     }
-    ViewportOverlayPlistClass::Allowed {
+    OverlayPlistClass::Allowed {
         affects_face,
-        has_string_anchor,
-        has_non_nil_string,
+        strings,
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LineOverlayScanQuery {
+    window_id: Option<u64>,
+    row_charpos: i64,
+    range: EmacsByteRange,
 }
 
 fn collect_overlay_string_anchors<B: LayoutBufferView>(
     buffer: &B,
-    window_id: Option<u64>,
-    row_charpos: i64,
-    start_byte: usize,
-    line_end_byte: usize,
-    anchor_bytes: &mut Vec<usize>,
+    query: LineOverlayScanQuery,
+    anchor_bytes: &mut Vec<EmacsBytePos>,
 ) -> Result<RoutedRowOverlayStringScan, RouteRefusal> {
     let mut strings = RoutedRowOverlayStringScan::default();
-    let Some(window_id) = window_id else {
+    let Some(window_id) = query.window_id else {
         return Ok(strings);
     };
     if anchor_bytes.is_empty() {
@@ -906,21 +925,19 @@ fn collect_overlay_string_anchors<B: LayoutBufferView>(
     anchor_bytes.dedup();
     let props = crate::neovm_bridge::RustTextPropAccess::new_for_window(buffer, window_id);
     for &anchor_byte in anchor_bytes.iter() {
-        if anchor_byte < start_byte || anchor_byte > line_end_byte {
+        if anchor_byte < query.range.start() || anchor_byte > query.range.end() {
             continue;
         }
-        let anchor_charpos = buffer
-            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(anchor_byte))
-            .get();
+        let anchor_charpos = buffer.layout_emacs_byte_pos_to_char_pos(anchor_byte).get();
         let collected = props.overlay_strings_at(anchor_charpos as i64);
         if collected.is_empty() {
             continue;
         }
-        if anchor_byte == start_byte {
+        if anchor_byte == query.range.start() {
             return Err(RouteRefusal::Overlay);
         }
         let at = anchor_charpos
-            .checked_sub(row_charpos.max(0) as usize)
+            .checked_sub(query.row_charpos.max(0) as usize)
             .ok_or(RouteRefusal::Boundary)?;
         let mut advance_cols = 0usize;
         let routable =
@@ -948,170 +965,224 @@ fn collect_overlay_string_anchors<B: LayoutBufferView>(
 
 struct ViewportOverlayEntry {
     line_overlay: crate::neovm_bridge::LineOverlay,
-    plist_class: ViewportOverlayPlistClass,
+    /// Cached plist classification, populated lazily on the first candidate row
+    /// that intersects this overlay.
+    plist_class: Option<OverlayPlistClass>,
 }
 
 impl ViewportOverlayEntry {
-    #[allow(clippy::too_many_arguments)]
     fn collect_if_intersecting<B: LayoutBufferView + ?Sized>(
         &mut self,
         buffer: &B,
         overlays: crate::neovm_bridge::LayoutOverlays<'_>,
         aliases: &OverlayAliasPolicy,
-        window_id: Option<u64>,
-        start_byte: usize,
-        line_end_byte: usize,
+        query: LineOverlayScanQuery,
         line_entries: &mut Vec<RoutedLineOverlayEntry>,
-        anchor_bytes: &mut Vec<usize>,
+        anchor_bytes: &mut Vec<EmacsBytePos>,
     ) {
         let range = self.line_overlay.range();
-        let (ov_start, ov_end) = (range.start().get(), range.end().get());
-        if ov_start > line_end_byte || ov_end < start_byte {
+        if range.start() > query.range.end() || range.end() < query.range.start() {
             return;
         }
-        if self.plist_class == ViewportOverlayPlistClass::Unclassified {
-            self.plist_class =
-                classify_overlay_plist(buffer, overlays, self.line_overlay.overlay(), aliases);
+        let class = *self.plist_class.get_or_insert_with(|| {
+            classify_overlay_plist(buffer, overlays, self.line_overlay.overlay(), aliases)
+        });
+        if class.has_non_nil_string() && query.window_id.is_some() {
+            anchor_bytes.push(range.start());
+            anchor_bytes.push(range.end());
         }
-        if self.plist_class.has_non_nil_string() && window_id.is_some() {
-            anchor_bytes.push(ov_start);
-            anchor_bytes.push(ov_end);
-        }
-        line_entries.push(self.plist_class.into_routed_entry(self.line_overlay));
+        line_entries.push(class.into_routed_entry(self.line_overlay));
     }
 }
 
-/// Walk-scoped cache of all overlays intersecting the visible text slice
-/// `[viewport_start, viewport_end]`.
-///
-/// Replaces per-row `OrderedShiftTree` range queries, per-row `RwLock` locks,
-/// repeated hunk-overlay plist walks, and per-row-start `overlay_faces_at`
-/// tree descents with a single viewport range query + monotonic active-window
-/// sweep.
-pub(crate) struct ViewportOverlayCache {
-    viewport_start: EmacsBytePos,
-    viewport_end: EmacsBytePos,
-    aliases: Option<OverlayAliasPolicy>,
+struct SortedViewportOverlays {
+    aliases: OverlayAliasPolicy,
     entries: Vec<ViewportOverlayEntry>,
-    raw_overlays: Vec<crate::neovm_bridge::LineOverlay>,
-    is_start_sorted: bool,
     active: Vec<usize>,
     next_idx: usize,
-    cursor_start: usize,
+    cursor_start: EmacsBytePos,
     checkpoint_scratch: Vec<crate::neovm_bridge::LineOverlay>,
 }
 
-impl ViewportOverlayCache {
-    pub(crate) fn capture<B: LayoutBufferView>(buffer: &B, viewport_range: EmacsByteRange) -> Self {
-        let overlays = buffer.layout_overlays();
-        let viewport_start = viewport_range.start();
-        let viewport_end = viewport_range.end();
-        if overlays.is_empty() {
-            return Self {
-                viewport_start,
-                viewport_end,
-                aliases: None,
-                entries: Vec::new(),
-                raw_overlays: Vec::new(),
-                is_start_sorted: true,
-                active: Vec::new(),
-                next_idx: 0,
-                cursor_start: 0,
-                checkpoint_scratch: Vec::new(),
-            };
-        }
-        let raw_overlays =
-            overlays_possibly_intersecting(overlays, viewport_start.get(), viewport_end.get());
-        let is_start_sorted = raw_overlays
-            .windows(2)
-            .all(|w| w[0].range().start() <= w[1].range().start());
-        let aliases = (!raw_overlays.is_empty()).then(|| OverlayAliasPolicy::from_buffer(buffer));
-        let entries = raw_overlays
-            .iter()
-            .copied()
-            .map(|line_overlay| ViewportOverlayEntry {
-                line_overlay,
-                plist_class: ViewportOverlayPlistClass::Unclassified,
-            })
-            .collect();
-        Self {
-            viewport_start,
-            viewport_end,
-            aliases,
-            entries,
-            raw_overlays,
-            is_start_sorted,
-            active: Vec::new(),
-            next_idx: 0,
-            cursor_start: 0,
-            checkpoint_scratch: Vec::new(),
-        }
-    }
-
+impl SortedViewportOverlays {
     /// Advance the monotonic active set so it contains every entry with
-    /// `start <= query_end && end >= query_start` in exact ascending order.
-    fn advance_active_window(&mut self, query_start: usize, query_end: usize) {
+    /// `start <= query.end() && end >= query.start()` in ascending index order.
+    fn advance_active_window(&mut self, query: EmacsByteRange) {
+        let query_start = query.start();
+        let query_end = query.end();
         if query_start < self.cursor_start {
             self.active.clear();
             self.next_idx = 0;
-            self.cursor_start = 0;
+            self.cursor_start = EmacsBytePos::new(0);
         }
         if query_start > self.cursor_start {
             let entries = &self.entries;
             self.active
-                .retain(|&idx| entries[idx].line_overlay.range().end().get() >= query_start);
+                .retain(|&idx| entries[idx].line_overlay.range().end() >= query_start);
             self.cursor_start = query_start;
         }
         while self.next_idx < self.entries.len() {
             let range = self.entries[self.next_idx].line_overlay.range();
-            if range.start().get() > query_end {
+            if range.start() > query_end {
                 break;
             }
-            if range.end().get() >= query_start {
+            if range.end() >= query_start {
                 self.active.push(self.next_idx);
             }
             self.next_idx += 1;
         }
     }
 
+    fn checkpoint_window_at(
+        &mut self,
+        bytepos: EmacsBytePos,
+        viewport_end: EmacsBytePos,
+    ) -> crate::neovm_bridge::LineOverlayWindow<'_> {
+        self.advance_active_window(EmacsByteRange::new(bytepos, bytepos));
+        self.checkpoint_scratch.clear();
+        // `self.active` preserves ascending index order and `self.entries` is
+        // sorted by `start` ascending, so every covering overlay (`start <=
+        // bytepos`) precedes any future overlay (`start > bytepos`) left in
+        // `self.active` by an earlier wider `scan_line`. Copy only covering
+        // overlays plus the single earliest future overlay so `next_boundary_after`
+        // finds the exact nearest boundary in O(covering + 1).
+        let mut first_future = None;
+        for &idx in &self.active {
+            let overlay = self.entries[idx].line_overlay;
+            if overlay.range().start() <= bytepos {
+                self.checkpoint_scratch.push(overlay);
+            } else {
+                first_future = Some(overlay);
+                break;
+            }
+        }
+        if let Some(next_overlay) = first_future.or_else(|| {
+            self.entries
+                .get(self.next_idx)
+                .map(|entry| entry.line_overlay)
+        }) {
+            self.checkpoint_scratch.push(next_overlay);
+        }
+        crate::neovm_bridge::LineOverlayWindow::new(&self.checkpoint_scratch, viewport_end)
+    }
+
+    fn scan_line<B: LayoutBufferView>(
+        &mut self,
+        buffer: &B,
+        overlays: crate::neovm_bridge::LayoutOverlays<'_>,
+        query: LineOverlayScanQuery,
+        line_entries: &mut Vec<RoutedLineOverlayEntry>,
+        anchor_bytes: &mut Vec<EmacsBytePos>,
+    ) {
+        self.advance_active_window(query.range);
+        for &idx in &self.active {
+            self.entries[idx].collect_if_intersecting(
+                buffer,
+                overlays,
+                &self.aliases,
+                query,
+                line_entries,
+                anchor_bytes,
+            );
+        }
+    }
+}
+
+struct UnsortedViewportOverlays {
+    aliases: OverlayAliasPolicy,
+    entries: Vec<ViewportOverlayEntry>,
+    raw_overlays: Vec<crate::neovm_bridge::LineOverlay>,
+}
+
+enum ViewportOverlayState {
+    Empty,
+    Sorted(SortedViewportOverlays),
+    Unsorted(UnsortedViewportOverlays),
+}
+
+/// Walk-scoped cache of all overlays intersecting the visible text slice
+/// `[viewport.start(), viewport.end()]`.
+///
+/// Replaces per-row `OrderedShiftTree` range queries, per-row `RwLock` locks,
+/// repeated hunk-overlay plist walks, and per-row-start `overlay_faces_at`
+/// tree descents with a single viewport range query + monotonic active-window
+/// sweep.
+pub(crate) struct ViewportOverlayCache {
+    viewport: EmacsByteRange,
+    state: ViewportOverlayState,
+}
+
+impl ViewportOverlayCache {
+    pub(crate) fn capture<B: LayoutBufferView>(buffer: &B, viewport: EmacsByteRange) -> Self {
+        let overlays = buffer.layout_overlays();
+        if overlays.is_empty() {
+            return Self {
+                viewport,
+                state: ViewportOverlayState::Empty,
+            };
+        }
+        let raw_overlays =
+            overlays_possibly_intersecting(overlays, viewport.start().get(), viewport.end().get());
+        if raw_overlays.is_empty() {
+            return Self {
+                viewport,
+                state: ViewportOverlayState::Empty,
+            };
+        }
+        let is_start_sorted = raw_overlays
+            .windows(2)
+            .all(|w| w[0].range().start() <= w[1].range().start());
+        let aliases = OverlayAliasPolicy::from_buffer(buffer);
+        let entries = raw_overlays
+            .iter()
+            .copied()
+            .map(|line_overlay| ViewportOverlayEntry {
+                line_overlay,
+                plist_class: None,
+            })
+            .collect();
+        let state = if is_start_sorted {
+            ViewportOverlayState::Sorted(SortedViewportOverlays {
+                aliases,
+                entries,
+                active: Vec::new(),
+                next_idx: 0,
+                cursor_start: EmacsBytePos::new(0),
+                checkpoint_scratch: Vec::new(),
+            })
+        } else {
+            ViewportOverlayState::Unsorted(UnsortedViewportOverlays {
+                aliases,
+                entries,
+                raw_overlays,
+            })
+        };
+        Self { viewport, state }
+    }
+
     /// Borrow a [`crate::neovm_bridge::LineOverlayWindow`] covering `bytepos`
-    /// and the exact nearest overlay boundary in `(bytepos, viewport_end]`, or
+    /// and the exact nearest overlay boundary in `(bytepos, viewport.end()]`, or
     /// `None` when `bytepos` lies outside the cached viewport range.
     pub(crate) fn checkpoint_window_at(
         &mut self,
         bytepos: EmacsBytePos,
     ) -> Option<crate::neovm_bridge::LineOverlayWindow<'_>> {
-        if bytepos < self.viewport_start || bytepos > self.viewport_end {
+        if bytepos < self.viewport.start() || bytepos > self.viewport.end() {
             return None;
         }
-        if self.entries.is_empty() {
-            return Some(crate::neovm_bridge::LineOverlayWindow::new(
+        let viewport_end = self.viewport.end();
+        match &mut self.state {
+            ViewportOverlayState::Empty => Some(crate::neovm_bridge::LineOverlayWindow::new(
                 &[],
-                self.viewport_end,
-            ));
+                viewport_end,
+            )),
+            ViewportOverlayState::Sorted(sorted) => {
+                Some(sorted.checkpoint_window_at(bytepos, viewport_end))
+            }
+            ViewportOverlayState::Unsorted(unsorted) => Some(
+                crate::neovm_bridge::LineOverlayWindow::new(&unsorted.raw_overlays, viewport_end),
+            ),
         }
-        if !self.is_start_sorted {
-            return Some(crate::neovm_bridge::LineOverlayWindow::new(
-                &self.raw_overlays,
-                self.viewport_end,
-            ));
-        }
-        let pos = bytepos.get();
-        self.advance_active_window(pos, pos);
-        self.checkpoint_scratch.clear();
-        for &idx in &self.active {
-            self.checkpoint_scratch.push(self.entries[idx].line_overlay);
-        }
-        // Include the very next entry starting strictly after `pos` (if any):
-        // since `entries` is sorted by `start` ascending, its `start` is the
-        // minimum start boundary among all remaining viewport overlays.
-        if let Some(next_entry) = self.entries.get(self.next_idx) {
-            self.checkpoint_scratch.push(next_entry.line_overlay);
-        }
-        Some(crate::neovm_bridge::LineOverlayWindow::new(
-            &self.checkpoint_scratch,
-            self.viewport_end,
-        ))
     }
 
     /// Same semantics as [`routed_row_line_overlay_scan`], reusing the
@@ -1125,7 +1196,15 @@ impl ViewportOverlayCache {
         start_byte: usize,
         line_end_byte: usize,
     ) -> Result<RoutedLineOverlayScan, RouteRefusal> {
-        if start_byte < self.viewport_start.get() || line_end_byte > self.viewport_end.get() {
+        let query = LineOverlayScanQuery {
+            window_id,
+            row_charpos,
+            range: EmacsByteRange::new(
+                EmacsBytePos::new(start_byte),
+                EmacsBytePos::new(line_end_byte),
+            ),
+        };
+        if query.range.start() < self.viewport.start() || query.range.end() > self.viewport.end() {
             return routed_row_line_overlay_scan(
                 buffer,
                 window_id,
@@ -1134,59 +1213,39 @@ impl ViewportOverlayCache {
                 line_end_byte,
             );
         }
-        if self.entries.is_empty() {
-            return Ok(RoutedLineOverlayScan {
-                strings: RoutedRowOverlayStringScan::default(),
-                entries: Vec::new(),
-            });
-        }
         let overlays = buffer.layout_overlays();
         let mut line_entries = Vec::new();
-        let mut anchor_bytes: Vec<usize> = Vec::new();
-        if self.is_start_sorted {
-            self.advance_active_window(start_byte, line_end_byte);
-            let aliases = self
-                .aliases
-                .as_ref()
-                .expect("non-empty viewport overlay cache always captures aliases");
-            for &idx in &self.active {
-                self.entries[idx].collect_if_intersecting(
+        let mut anchor_bytes: Vec<EmacsBytePos> = Vec::new();
+        match &mut self.state {
+            ViewportOverlayState::Empty => {
+                return Ok(RoutedLineOverlayScan {
+                    strings: RoutedRowOverlayStringScan::default(),
+                    entries: Vec::new(),
+                });
+            }
+            ViewportOverlayState::Sorted(sorted) => {
+                sorted.scan_line(
                     buffer,
                     overlays,
-                    aliases,
-                    window_id,
-                    start_byte,
-                    line_end_byte,
+                    query,
                     &mut line_entries,
                     &mut anchor_bytes,
                 );
             }
-        } else {
-            let aliases = self
-                .aliases
-                .as_ref()
-                .expect("non-empty viewport overlay cache always captures aliases");
-            for entry in &mut self.entries {
-                entry.collect_if_intersecting(
-                    buffer,
-                    overlays,
-                    aliases,
-                    window_id,
-                    start_byte,
-                    line_end_byte,
-                    &mut line_entries,
-                    &mut anchor_bytes,
-                );
+            ViewportOverlayState::Unsorted(unsorted) => {
+                for entry in &mut unsorted.entries {
+                    entry.collect_if_intersecting(
+                        buffer,
+                        overlays,
+                        &unsorted.aliases,
+                        query,
+                        &mut line_entries,
+                        &mut anchor_bytes,
+                    );
+                }
             }
         }
-        let strings = collect_overlay_string_anchors(
-            buffer,
-            window_id,
-            row_charpos,
-            start_byte,
-            line_end_byte,
-            &mut anchor_bytes,
-        )?;
+        let strings = collect_overlay_string_anchors(buffer, query, &mut anchor_bytes)?;
         Ok(RoutedLineOverlayScan {
             strings,
             entries: line_entries,
@@ -1213,30 +1272,30 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
             entries: Vec::new(),
         });
     }
+    let query = LineOverlayScanQuery {
+        window_id,
+        row_charpos,
+        range: EmacsByteRange::new(
+            EmacsBytePos::new(start_byte),
+            EmacsBytePos::new(line_end_byte),
+        ),
+    };
     let aliases = OverlayAliasPolicy::from_buffer(buffer);
     let mut entries = Vec::new();
-    let mut anchor_bytes: Vec<usize> = Vec::new();
+    let mut anchor_bytes: Vec<EmacsBytePos> = Vec::new();
     for line_overlay in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
         let range = line_overlay.range();
-        let (ov_start, ov_end) = (range.start().get(), range.end().get());
-        if ov_start > line_end_byte || ov_end < start_byte {
+        if range.start() > query.range.end() || range.end() < query.range.start() {
             continue;
         }
         let class = classify_overlay_plist(buffer, overlays, line_overlay.overlay(), &aliases);
         if class.has_non_nil_string() && window_id.is_some() {
-            anchor_bytes.push(ov_start);
-            anchor_bytes.push(ov_end);
+            anchor_bytes.push(range.start());
+            anchor_bytes.push(range.end());
         }
         entries.push(class.into_routed_entry(line_overlay));
     }
-    let strings = collect_overlay_string_anchors(
-        buffer,
-        window_id,
-        row_charpos,
-        start_byte,
-        line_end_byte,
-        &mut anchor_bytes,
-    )?;
+    let strings = collect_overlay_string_anchors(buffer, query, &mut anchor_bytes)?;
     Ok(RoutedLineOverlayScan { strings, entries })
 }
 
