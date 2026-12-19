@@ -3822,7 +3822,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     {
         let pos0 = EmacsBytePos::new(0);
         let window0 = cache
-            .checkpoint_window_at(pos0)
+            .checkpoint_window_at(&view, pos0)
             .expect("pos 0 must produce a window");
         assert_eq!(
             window0.overlays().len(),
@@ -3830,8 +3830,28 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
             "pos 0 has 1 covering overlay (hunk) + 1 earliest future overlay (ov0), not all 5"
         );
         assert_eq!(
+            window0.overlays()[0].face_hint(),
+            crate::neovm_bridge::LineOverlayFaceHint::NoFace,
+            "metadata-only hunk overlay must be classified as NoFace"
+        );
+        assert_eq!(
             window0.next_boundary_after(pos0),
             Some(EmacsBytePos::new(6))
+        );
+        let face_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &view,
+            neovm_core::emacs_core::Value::symbol("face"),
+        );
+        let from_window =
+            face_lookup.overlay_faces_at_from_line_overlays(&view, pos0, None, window0.overlays());
+        let from_tree = face_lookup.overlay_faces_at(&view, pos0, None);
+        assert_eq!(
+            from_window.faces, from_tree.faces,
+            "NoFace hint must match overlay B+ tree faces at pos 0"
+        );
+        assert!(
+            from_window.has_overlay() && from_tree.has_overlay(),
+            "NoFace hint must preserve GNU OverlayPresence::Present at pos 0"
         );
     }
     let _ = cache
@@ -3840,7 +3860,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     {
         let pos16 = EmacsBytePos::new(16);
         let window16 = cache
-            .checkpoint_window_at(pos16)
+            .checkpoint_window_at(&view, pos16)
             .expect("pos 16 must produce a window");
         assert_eq!(
             window16.overlays().len(),
@@ -3855,7 +3875,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     for pos in [0usize, 6, 10, 16, 22, 37, 48, 54, 59] {
         let bytepos = EmacsBytePos::new(pos);
         let window = cache
-            .checkpoint_window_at(bytepos)
+            .checkpoint_window_at(&view, bytepos)
             .expect("in-viewport position must produce a window");
         let cached_next = window
             .next_boundary_after(bytepos)
@@ -3868,7 +3888,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     }
     assert!(
         cache
-            .checkpoint_window_at(EmacsBytePos::new(text.len() + 5))
+            .checkpoint_window_at(&view, EmacsBytePos::new(text.len() + 5))
             .is_none(),
         "out-of-viewport byte position must return None"
     );
@@ -4016,4 +4036,86 @@ fn walk_face_resolution_cache_invalidates_on_epoch_change_and_pending_hook_flow(
             ..
         }
     ));
+}
+
+#[test]
+fn viewport_overlay_cache_checkpoint_preserves_aliased_string_category_and_unsupported_faces() {
+    let cases = [
+        (
+            "before-string face alias",
+            "(progn
+               (set (make-local-variable 'char-property-alias-alist) '((face before-string)))
+               (let ((ov (make-overlay 1 6)))
+                 (overlay-put ov 'before-string 'bold)))",
+        ),
+        (
+            "after-string face alias",
+            "(progn
+               (set (make-local-variable 'char-property-alias-alist) '((face after-string)))
+               (let ((ov (make-overlay 1 6)))
+                 (overlay-put ov 'after-string 'italic)))",
+        ),
+        (
+            "category face alias",
+            "(progn
+               (set (make-local-variable 'char-property-alias-alist) '((face category)))
+               (let ((ov (make-overlay 1 6)))
+                 (overlay-put ov 'category 'underline)))",
+        ),
+        (
+            "unsupported >32-entry char-property-alias-alist",
+            "(progn
+               (let ((alist '((face priority)))
+                     (i 0))
+                 (while (< i 35)
+                   (setq alist (cons (list (intern (format \"dummy-prop-%d\" i)) 'other) alist))
+                   (setq i (1+ i)))
+                 (set (make-local-variable 'char-property-alias-alist) alist))
+               (let ((ov (make-overlay 1 6)))
+                 (overlay-put ov 'priority 'bold)))",
+        ),
+    ];
+
+    for (label, setup_elisp) in cases {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let text = "hello world\n";
+        let buf_id = buffer_with_text(&mut eval, text);
+        eval.buffer_manager_mut().set_current(buf_id);
+        eval.eval_str(setup_elisp).expect("setup alias case");
+
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        let viewport = EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(text.len()));
+        let mut cache = ViewportOverlayCache::capture(&view, viewport);
+        let pos0 = EmacsBytePos::new(0);
+        let window = cache
+            .checkpoint_window_at(&view, pos0)
+            .expect("pos 0 in viewport");
+        let face_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &view,
+            neovm_core::emacs_core::Value::symbol("face"),
+        );
+        let from_window =
+            face_lookup.overlay_faces_at_from_line_overlays(&view, pos0, None, window.overlays());
+        let from_tree = face_lookup.overlay_faces_at(&view, pos0, None);
+        assert!(
+            !from_tree.faces.is_empty(),
+            "{label}: expected aliased face from overlay B+ tree"
+        );
+        assert_eq!(
+            from_window.faces, from_tree.faces,
+            "{label}: checkpoint_window_at must not drop aliased overlay faces"
+        );
+        assert_eq!(
+            from_window.has_overlay(),
+            from_tree.has_overlay(),
+            "{label}: overlay presence must match"
+        );
+    }
 }

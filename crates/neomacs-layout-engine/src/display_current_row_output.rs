@@ -216,11 +216,6 @@ pub(crate) fn append_rendered_display_row_fragment_to_text_row_and_emit(
     output: TextRowOutput,
 ) -> DisplayRowPosition {
     let end = append_rendered_display_row_fragment_to_current_row(builder, rendered, output.row());
-    output_emitter.emit_text_output_spans(
-        evaluator,
-        output,
-        output.spans_for_source_slots(rendered.source_slots()),
-        end,
-    );
+    output_emitter.emit_source_slot_spans(evaluator, output, rendered.source_slots(), end);
     end
 }

@@ -1519,19 +1519,32 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             exact_integer_pen =
                 exact_integer_pen.and_then(|pen| pen.after_append(row, progress.end()));
             position = progress.end();
-            source_slots.extend(progress.slots().iter().cloned());
-            match progress.status() {
-                DisplayRowAppendStatus::Complete => {}
+            let status = progress.status();
+            let mut append_slots = |mut item_slots: Vec<builder::DisplayRowGlyphSlot>| {
+                if source_slots.is_empty() {
+                    source_slots = item_slots;
+                } else {
+                    source_slots.append(&mut item_slots);
+                }
+            };
+            match status {
+                DisplayRowAppendStatus::Complete => {
+                    append_slots(progress.into_slots());
+                }
                 DisplayRowAppendStatus::Clipped => {
                     match policy.clipped_behavior(render_item.source_item()) {
                         DisplayRowRenderClipBehavior::PreserveRemainderAndStop => {
                             state.remember_pending_item(render_item.clipped_remainder(&progress));
+                            append_slots(progress.into_slots());
                             break DisplayRowRenderStop::Clipped;
                         }
-                        DisplayRowRenderClipBehavior::Continue => {}
+                        DisplayRowRenderClipBehavior::Continue => {
+                            append_slots(progress.into_slots());
+                        }
                     }
                 }
                 DisplayRowAppendStatus::RowBreak => {
+                    append_slots(progress.into_slots());
                     let DisplayItemKind::RowBreak(row_break) = render_item.source_item().kind
                     else {
                         unreachable!("row-break status requires a row-break display item")

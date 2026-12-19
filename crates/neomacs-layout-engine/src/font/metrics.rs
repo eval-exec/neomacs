@@ -1004,11 +1004,45 @@ pub(crate) struct RealizedFaceAsciiMetrics {
     pub(crate) ascii_vertical: Option<Option<FontVerticalMetrics>>,
 }
 
+/// Strongly-typed cache key for pre-resolved printable-ASCII (`0x20..=0x7E`)
+/// advances stored alongside a face's [`CachedFaceMetricsSlot`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PrintableAsciiAdvanceKey {
+    column_advance_bits: u32,
+    fallback_width_bits: u32,
+    mode: crate::display_row::face_state::DisplayRowMeasurementMode,
+    quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+}
+
+impl PrintableAsciiAdvanceKey {
+    #[inline]
+    pub(crate) fn new(
+        column_advance: f32,
+        fallback_width: f32,
+        mode: crate::display_row::face_state::DisplayRowMeasurementMode,
+        quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+    ) -> Self {
+        Self {
+            column_advance_bits: column_advance.to_bits(),
+            fallback_width_bits: fallback_width.to_bits(),
+            mode,
+            quantization,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CachedPrintableAsciiSlot {
+    key: PrintableAsciiAdvanceKey,
+    advances: crate::display_row::builder::PrintableAsciiAdvances,
+}
+
 struct CachedFaceMetricsSlot {
     key: MetricsCacheKey,
     ascii_widths: Option<[f32; 128]>,
     ascii_vertical: Option<Option<FontVerticalMetrics>>,
     observation: Option<FontMetricObservation>,
+    printable_ascii: Option<CachedPrintableAsciiSlot>,
 }
 
 const FACE_METRICS_MRU_CAP: usize = 8;
@@ -4331,6 +4365,7 @@ impl FontMetricsService {
                 ascii_widths: widths,
                 ascii_vertical: Some(vertical),
                 observation,
+                printable_ascii: None,
             });
             return result;
         }
@@ -4797,11 +4832,46 @@ impl FontMetricsService {
             ascii_widths: Some(widths),
             ascii_vertical: vertical,
             observation,
+            printable_ascii: None,
         });
         RealizedFaceAsciiMetrics {
             ascii_widths: widths,
             ascii_vertical: vertical,
         }
+    }
+
+    /// Resolve a face's pre-quantized printable-ASCII (`0x20..=0x7E`) advances
+    /// and raw vertical metrics directly from the per-face MRU cache, avoiding
+    /// copying `[f32; 128]` and re-quantizing 95 widths on every segment.
+    pub(crate) fn resolved_face_printable_ascii_advances(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        advance_key: PrintableAsciiAdvanceKey,
+        compute: impl FnOnce(&[f32; 128]) -> crate::display_row::builder::PrintableAsciiAdvances,
+    ) -> (
+        crate::display_row::builder::PrintableAsciiAdvances,
+        Option<Option<FontVerticalMetrics>>,
+    ) {
+        if let Some(idx) = self.find_face_metrics_mru(selection)
+            && let Some(cached) = self.face_metrics_mru[idx].printable_ascii
+            && cached.key == advance_key
+            && let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical
+        {
+            return (cached.advances, Some(vertical));
+        }
+
+        // Delegate backfill to `resolved_face_ascii_metrics` so `ascii_widths`
+        // is populated before `ascii_vertical` and any MRU shift during font
+        // materialization is reflected before storing the quantized table.
+        let resolved = self.resolved_face_ascii_metrics(selection);
+        let advances = compute(&resolved.ascii_widths);
+        if let Some(idx) = self.find_face_metrics_mru(selection) {
+            self.face_metrics_mru[idx].printable_ascii = Some(CachedPrintableAsciiSlot {
+                key: advance_key,
+                advances,
+            });
+        }
+        (advances, resolved.ascii_vertical)
     }
 
     #[inline(always)]
@@ -4845,6 +4915,7 @@ impl FontMetricsService {
                         ascii_widths: widths,
                         ascii_vertical: Some(vertical),
                         observation,
+                        printable_ascii: None,
                     });
                     return vertical;
                 }
@@ -6186,6 +6257,7 @@ impl FontMetricsService {
                 ascii_widths: widths,
                 ascii_vertical: vertical,
                 observation: Some(observation),
+                printable_ascii: None,
             });
             return observation;
         }
@@ -6281,6 +6353,7 @@ impl FontMetricsService {
             ascii_widths: widths,
             ascii_vertical: vertical,
             observation: Some(observation),
+            printable_ascii: None,
         });
         observation
     }

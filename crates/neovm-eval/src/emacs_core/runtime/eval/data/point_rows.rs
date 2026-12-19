@@ -185,46 +185,145 @@ impl DisplayPointRow {
         buffer_base: i64,
         points: &mut Vec<DisplayPointSnapshot>,
     ) -> Self {
-        assert!(
-            points.iter().all(|point| point.row == row),
-            "point row must match descriptor"
-        );
-        let source_order =
-            PointOrder::for_points(points, |point| (point.buffer_pos, point.col, point.x));
-        let x_order =
-            PointOrder::for_points(points, |point| (point.x, point.col, point.buffer_pos));
-        let source_min = points
-            .iter()
-            .map(|point| point.buffer_pos.as_i64())
-            .min()
-            .unwrap_or(buffer_base);
-        let source_max = points
-            .iter()
-            .map(|point| point.buffer_pos.as_i64())
-            .max()
-            .unwrap_or(buffer_base);
-        let y_min = points.iter().map(|point| point.y).min().unwrap_or(y);
-        let y_max = points.iter().map(|point| point.y).max().unwrap_or(y);
-        let max_height = points
-            .iter()
-            .map(|point| point.height.max(1))
-            .max()
-            .unwrap_or(0);
-        let min_x = points.iter().map(|point| point.x).min();
-        let max_x = points
-            .iter()
-            .map(|point| point.x.saturating_add(point.width.max(1)))
-            .max();
+        #[inline]
+        fn source_sort_key(point: &DisplayPointSnapshot) -> (LispCharPos1, i64, i64) {
+            (point.buffer_pos, point.col, point.x)
+        }
+        #[inline]
+        fn x_sort_key(point: &DisplayPointSnapshot) -> (i64, i64, LispCharPos1) {
+            (point.x, point.col, point.buffer_pos)
+        }
+        enum MonotonicOrder<K> {
+            Ascending(K),
+            Unsorted,
+        }
+        impl<K: Ord> MonotonicOrder<K> {
+            #[inline]
+            fn observe(&mut self, key: K) {
+                match self {
+                    Self::Ascending(prev) if *prev <= key => *prev = key,
+                    Self::Ascending(_) => *self = Self::Unsorted,
+                    Self::Unsorted => {}
+                }
+            }
+            #[inline]
+            fn is_ascending(&self) -> bool {
+                matches!(self, Self::Ascending(_))
+            }
+        }
+        struct PointBounds {
+            source_min: i64,
+            source_max: i64,
+            y_min: i64,
+            y_max: i64,
+            max_height: i64,
+            min_x: i64,
+            max_x: i64,
+        }
+        impl PointBounds {
+            #[inline]
+            fn from_first(point: &DisplayPointSnapshot) -> Self {
+                let bp = point.buffer_pos.as_i64();
+                Self {
+                    source_min: bp,
+                    source_max: bp,
+                    y_min: point.y,
+                    y_max: point.y,
+                    max_height: point.height.max(1),
+                    min_x: point.x,
+                    max_x: point.x.saturating_add(point.width.max(1)),
+                }
+            }
+            #[inline]
+            fn include(&mut self, point: &DisplayPointSnapshot) {
+                let bp = point.buffer_pos.as_i64();
+                self.source_min = self.source_min.min(bp);
+                self.source_max = self.source_max.max(bp);
+                self.y_min = self.y_min.min(point.y);
+                self.y_max = self.y_max.max(point.y);
+                self.max_height = self.max_height.max(point.height.max(1));
+                self.min_x = self.min_x.min(point.x);
+                self.max_x = self.max_x.max(point.x.saturating_add(point.width.max(1)));
+            }
+        }
+
         let verify_points =
             (display_point_rows_mode() == DisplayPointRowsMode::Verify).then(|| {
                 let mut original = points.clone();
                 original.sort_by_key(|point| (point.buffer_pos, point.row, point.col, point.x));
                 original
             });
-        let compact = points
-            .iter()
-            .map(|point| PointCell::encode(point, buffer_base, y))
-            .collect::<Option<Vec<_>>>();
+        // Fuse row validation, source/x monotonicity detection, min/max bounds,
+        // and compact PointCell encoding into one sequential pass over `points`.
+        let (
+            source_order,
+            x_order,
+            source_min,
+            source_max,
+            y_min,
+            y_max,
+            max_height,
+            min_x,
+            max_x,
+            compact,
+        ) = if let Some((first, rest)) = points.split_first() {
+            assert!(first.row == row, "point row must match descriptor");
+            let mut source_monotonic = MonotonicOrder::Ascending(source_sort_key(first));
+            let mut x_monotonic = MonotonicOrder::Ascending(x_sort_key(first));
+            let mut bounds = PointBounds::from_first(first);
+            let mut compact = PointCell::encode(first, buffer_base, y).map(|cell| {
+                let mut cells = Vec::with_capacity(points.len());
+                cells.push(cell);
+                cells
+            });
+            for point in rest {
+                assert!(point.row == row, "point row must match descriptor");
+                source_monotonic.observe(source_sort_key(point));
+                x_monotonic.observe(x_sort_key(point));
+                bounds.include(point);
+                if let Some(ref mut cells) = compact {
+                    match PointCell::encode(point, buffer_base, y) {
+                        Some(cell) => cells.push(cell),
+                        None => compact = None,
+                    }
+                }
+            }
+            let source_order = if source_monotonic.is_ascending() {
+                PointOrder::Identity { len: points.len() }
+            } else {
+                PointOrder::for_points(points, source_sort_key)
+            };
+            let x_order = if x_monotonic.is_ascending() {
+                PointOrder::Identity { len: points.len() }
+            } else {
+                PointOrder::for_points(points, x_sort_key)
+            };
+            (
+                source_order,
+                x_order,
+                bounds.source_min,
+                bounds.source_max,
+                bounds.y_min,
+                bounds.y_max,
+                bounds.max_height,
+                Some(bounds.min_x),
+                Some(bounds.max_x),
+                compact,
+            )
+        } else {
+            (
+                PointOrder::Identity { len: 0 },
+                PointOrder::Identity { len: 0 },
+                buffer_base,
+                buffer_base,
+                y,
+                y,
+                0,
+                None,
+                None,
+                Some(Vec::new()),
+            )
+        };
         let cells = match compact {
             Some(cells) => {
                 points.clear();
