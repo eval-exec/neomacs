@@ -21,6 +21,7 @@ pub(crate) fn plan_plain_row_classified<B: LayoutBufferView>(
         fit,
         policy,
         crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer),
+        None,
     )
 }
 
@@ -30,6 +31,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     fit: RowRouteFit<'_>,
     policy: RowRouteWindowPolicy,
     tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+    viewport_overlays: Option<&mut ViewportOverlayCache>,
 ) -> Result<PlainRowPlan, RouteRefusal> {
     if policy.hscroll_active {
         return Err(RouteRefusal::PolicyHscroll);
@@ -130,17 +132,26 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     let display_scan =
         routed_row_replacement_scan(buffer, row.charpos, start_byte, start_byte + line_byte_len)?;
 
-    // Fused single-pass overlay scan over the line: walks the overlay
-    // interval tree and each overlay's plist ONCE for both overlay-string
-    // anchors and post-fit face/hazard classification.
+    // Fused single-pass overlay scan over the line: reuses the walk-scoped
+    // `ViewportOverlayCache` when available so the overlay interval tree and
+    // each hunk-spanning overlay's plist are walked once per viewport.
     let overlay_scan_end_byte = start_byte + line_byte_len;
-    let line_overlays = routed_row_line_overlay_scan(
-        buffer,
-        policy.overlay_string_window,
-        row.charpos,
-        start_byte,
-        overlay_scan_end_byte,
-    )?;
+    let line_overlays = match viewport_overlays {
+        Some(cache) => cache.scan_line(
+            buffer,
+            policy.overlay_string_window,
+            row.charpos,
+            start_byte,
+            overlay_scan_end_byte,
+        )?,
+        None => routed_row_line_overlay_scan(
+            buffer,
+            policy.overlay_string_window,
+            row.charpos,
+            start_byte,
+            overlay_scan_end_byte,
+        )?,
+    };
     let mut overlay_strings = line_overlays.strings.anchors.clone();
     let overlay_string_hazards = &line_overlays.strings.hazards;
     // A row carries EITHER anchors OR replacements, never both: their pen
@@ -427,28 +438,6 @@ pub(crate) fn resolve_routed_position_face_with_next_check<B: LayoutBufferView>(
         Some(buffer),
         &DisplayOrigin::BufferText { charpos: pos },
         &mut next_check,
-    );
-    let face_id = stable_face_id_for_resolved(face_ids, &resolved);
-    (face_id, resolved, next_check)
-}
-
-/// Same as [`resolve_routed_position_face_with_next_check`], reusing the
-/// pre-fetched [`crate::neovm_bridge::LineOverlayWindow`] from `PlainRowPlan`
-/// so routed segment probing does not re-walk the overlay interval and
-/// endpoint B+ trees.
-pub(crate) fn resolve_routed_position_face_with_line_overlays<B: LayoutBufferView>(
-    buffer: &B,
-    face_resolver: &FaceResolver,
-    face_ids: &mut FrameFaceAttempt,
-    pos: CharPos0,
-    line_overlays: crate::neovm_bridge::LineOverlayWindow<'_>,
-) -> (FaceId, ResolvedFace, usize) {
-    let mut next_check = 0usize;
-    let resolved = face_resolver.face_at_pos_with_line_overlays(
-        buffer,
-        pos.get(),
-        &mut next_check,
-        line_overlays,
     );
     let face_id = stable_face_id_for_resolved(face_ids, &resolved);
     (face_id, resolved, next_check)

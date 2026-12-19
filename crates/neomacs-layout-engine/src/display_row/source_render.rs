@@ -1503,21 +1503,32 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
     /// [`Self::resolve_and_install_measured_face`] WITHOUT the install: a
     /// probe for the routed row acquisition, which must measure candidate
     /// segments against their measured faces before deciding whether to
-    /// commit (and only then installs, through the checkpoint seam).
+    /// commit (and only then installs via [`Self::install_probed_measured_face`]
+    /// without re-binding or re-querying font metrics).
     pub(crate) fn resolve_measured_face_without_install(
         &mut self,
         measurement_policy: DisplayRowMeasurementPolicy,
         face: crate::frame_face_arena::ResolvedFrameFace,
         fallback_char_width: f32,
         fallback_metrics: DisplayRowFallbackMetrics,
-    ) -> DisplayRowActiveFaceState {
+    ) -> DisplayRowResolvedMeasuredFace {
         self.resolved_measured_face(
             measurement_policy,
             face,
             fallback_char_width,
             fallback_metrics,
         )
-        .into_active_face_state()
+    }
+
+    /// Install an already-bound and measured face returned by
+    /// [`Self::resolve_measured_face_without_install`], avoiding a duplicate
+    /// face bind, realization check, and font-metrics lookup.
+    pub(crate) fn install_probed_measured_face(
+        &mut self,
+        measured: DisplayRowResolvedMeasuredFace,
+    ) -> DisplayRowActiveFaceState {
+        self.output_render.install_resolved_measured_face(&measured);
+        measured.into_active_face_state()
     }
 
     pub(crate) fn resolve_and_install_measured_face(

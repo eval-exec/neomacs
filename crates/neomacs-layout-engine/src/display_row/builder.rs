@@ -739,6 +739,17 @@ pub(crate) trait DisplayGlyphMeasurer {
         false
     }
 
+    /// Pre-resolved horizontal advances and vertical metrics for a printable
+    /// ASCII (`0x20..=0x7E`) run in `face_id`, queried once per run instead of
+    /// once per character.
+    fn printable_ascii_face_metrics(
+        &mut self,
+        _face_id: FaceId,
+        _fallback_char_width_px: f32,
+    ) -> Option<PrintableAsciiFaceMetrics> {
+        None
+    }
+
     fn text_run_advances_px(
         &mut self,
         _text: &str,
@@ -747,6 +758,33 @@ pub(crate) trait DisplayGlyphMeasurer {
     ) -> DisplayTextRunMeasurement {
         DisplayTextRunMeasurement::PerChar
     }
+}
+
+/// Pre-resolved horizontal advances for printable ASCII (`0x20..=0x7E`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PrintableAsciiAdvances {
+    /// Monospace or terminal-cell face: every printable ASCII byte shares the
+    /// exact same resolved advance in pixels.
+    Uniform(f32),
+    /// Proportional face: resolved quantized advance for byte `b` at `b - 0x20`.
+    PerByte([f32; 95]),
+}
+
+impl PrintableAsciiAdvances {
+    #[inline]
+    pub(crate) fn advance_for_byte(&self, byte: u8) -> f32 {
+        match self {
+            Self::Uniform(w) => *w,
+            Self::PerByte(table) => table[(byte - 0x20) as usize],
+        }
+    }
+}
+
+/// Per-face pre-resolved printable-ASCII advances and vertical metrics.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PrintableAsciiFaceMetrics {
+    pub(crate) advances: PrintableAsciiAdvances,
+    pub(crate) vertical: Option<DisplayRowVerticalMetrics>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3271,6 +3309,38 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             self.writer.row.glyphs[area_index].reserve(reserve_hint);
             slots.reserve(reserve_hint);
         }
+        // Fast path for plain printable-ASCII runs (`0x20..=0x7E`, no layout
+        // modifiers, no pointer appearance, no ZWJ tail that could absorb an
+        // ASCII char): emits glyphs and slots in one pass with pre-resolved
+        // advances, precomputed cursor dimensions, and a single row vertical
+        // metric update per run instead of per character.
+        if printable_ascii
+            && item_layout.raise.is_none()
+            && item_layout.height.is_none()
+            && item_layout.space_width.is_none()
+            && pointer_appearance.is_none()
+            && matches!(measurement, DisplayTextRunMeasurement::PerChar)
+            && (matches!(clustering, DisplayTextClustering::Independent)
+                || !matches!(
+                    crate::composition::last_text_cluster_tail_in_glyphs(
+                        &self.writer.row.glyphs[self.writer.area_index()],
+                    ),
+                    Some(('\u{200D}', _))
+                ))
+            && let Some(ascii_metrics) = self.writer.glyph_measurer.as_deref_mut().and_then(|m| {
+                m.printable_ascii_face_metrics(face_id, self.writer.layout.char_width_px.max(1.0))
+            })
+        {
+            return self.push_printable_ascii_text_item_fast(
+                span,
+                face_id,
+                text,
+                source_mapping,
+                ascii_metrics,
+                metrics,
+                slots,
+            );
+        }
         let mut pointer_metadata = None;
         let mut resolved_source_mapping = None;
         let mut status = DisplayRowAppendStatus::Complete;
@@ -3427,6 +3497,160 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     });
             }
         }
+        status
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_printable_ascii_text_item_fast(
+        &mut self,
+        span: &SourceSpan,
+        face_id: FaceId,
+        text: &str,
+        source_mapping: DisplayTextSourceMapping<'_>,
+        ascii_metrics: PrintableAsciiFaceMetrics,
+        metrics: &mut DisplayRowWriteMetrics,
+        slots: &mut Vec<DisplayRowGlyphSlot>,
+    ) -> DisplayRowAppendStatus {
+        let area_index = self.writer.area_index();
+        let char_w = self.writer.layout.char_width_px.max(1.0);
+        let overflow_rejects =
+            self.writer.overflow_policy() == DisplayRowOverflowPolicy::RejectOverflowingGlyph;
+        let pixel_height = ascii_metrics.vertical.map_or(0.0, |v| v.height_px);
+        let pixel_ascent = ascii_metrics.vertical.map_or(0.0, |v| v.ascent_px);
+        let height_valid = pixel_height.is_finite() && pixel_height >= 0.0;
+        let uniform_cached = match ascii_metrics.advances {
+            PrintableAsciiAdvances::Uniform(adv) => {
+                let admission = (height_valid && adv.is_finite() && adv >= 0.0).then_some(
+                    DisplayRowCursorAdmission::Emitted(DisplayRowCursorPrimitive {
+                        face_id,
+                        width_px: adv,
+                        height_px: pixel_height,
+                        ascent_px: pixel_ascent,
+                        stretch_like: false,
+                    }),
+                );
+                let dims =
+                    crate::display_cursor::measured_logical_cursor_dimensions(adv, pixel_height);
+                Some((adv, admission, dims))
+            }
+            PrintableAsciiAdvances::PerByte(_) => None,
+        };
+        let display_string_base = match source_mapping {
+            DisplayTextSourceMapping::SourceMapped {
+                glyph_string_start:
+                    Some(DisplaySourcePosition::LispString {
+                        source_id,
+                        char_index,
+                        ..
+                    }),
+            } => u32::try_from(source_id.get())
+                .ok()
+                .map(|id| (id, *char_index)),
+            _ => None,
+        };
+
+        let mut resolved_source_mapping: Option<ResolvedDisplayTextSourceMapping> = None;
+        let mut status = DisplayRowAppendStatus::Complete;
+        let mut cur_x = self.position.x_px();
+        let mut cur_col = self.position.col();
+        let mut total_px = 0.0f32;
+        let mut emitted = 0usize;
+
+        for (char_offset, &byte) in text.as_bytes().iter().enumerate() {
+            let adv = match uniform_cached {
+                Some((u_adv, _, _)) => u_adv,
+                None => ascii_metrics.advances.advance_for_byte(byte),
+            };
+            let overflowing = adv > 0.0 && cur_x + adv > self.max_x_px;
+            if overflowing && (overflow_rejects || cur_x >= self.max_x_px) {
+                status = DisplayRowAppendStatus::Clipped;
+                break;
+            }
+            let mapping = *resolved_source_mapping
+                .get_or_insert_with(|| source_mapping.resolve(span, self.writer.row));
+            let glyph_w = if overflowing {
+                status = DisplayRowAppendStatus::Clipped;
+                (self.max_x_px - cur_x).max(0.0)
+            } else {
+                adv
+            };
+            let written_px = if glyph_w > 0.0 { glyph_w } else { char_w };
+            let (cursor_primitive_admission, selected_primitive_dimensions) = if !overflowing
+                && let Some((_, admission, dims)) = uniform_cached
+            {
+                (admission, dims)
+            } else {
+                let admission = (height_valid && glyph_w.is_finite() && glyph_w >= 0.0).then_some(
+                    DisplayRowCursorAdmission::Emitted(DisplayRowCursorPrimitive {
+                        face_id,
+                        width_px: glyph_w,
+                        height_px: pixel_height,
+                        ascent_px: pixel_ascent,
+                        stretch_like: false,
+                    }),
+                );
+                let dims = crate::display_cursor::measured_logical_cursor_dimensions(
+                    glyph_w,
+                    pixel_height,
+                );
+                (admission, dims)
+            };
+
+            let mut glyph =
+                Glyph::char_with_provenance(byte as char, face_id, mapping.provenance(char_offset));
+            glyph.pixel_width = glyph_w;
+            glyph.pixel_height = pixel_height;
+            glyph.pixel_ascent = pixel_ascent;
+            self.writer.row.glyphs[area_index].push(glyph);
+
+            let display_string_origin = display_string_base.and_then(|(id, base_char)| {
+                u32::try_from(base_char.saturating_add(char_offset))
+                    .ok()
+                    .map(|idx| (id, idx))
+            });
+            slots.push(DisplayRowGlyphSlot {
+                source: source_mapping.slot_source(&span.start, char_offset, char_offset),
+                x_px: cur_x,
+                col: cur_col,
+                width_px: written_px,
+                width_cols: 1,
+                coverage: DisplayRowGlyphCoverage::Primitive {
+                    source_chars: std::num::NonZeroUsize::MIN,
+                },
+                grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
+                default_cell_height: false,
+                tab: false,
+                text_glyph_offset: Some(emitted),
+                selected_primitive_dimensions,
+                cursor_primitive_admission,
+                visibility: DisplayRowSlotVisibility::Visible,
+                display_string_origin,
+            });
+            cur_x += written_px;
+            cur_col += 1;
+            total_px += written_px;
+            emitted += 1;
+            if overflowing {
+                break;
+            }
+        }
+
+        if emitted > 0 {
+            if area_index == GlyphArea::Text.index() {
+                self.writer.row.displays_text = true;
+            }
+            if let Some(vertical) = ascii_metrics.vertical {
+                if text_row_extent_is_frame_seed(self.writer.row) {
+                    vertical.replace_text_row_seed(self.writer.row);
+                } else {
+                    vertical.include_in_row(self.writer.row);
+                }
+            }
+            self.position.x_px = cur_x;
+            self.position.col = cur_col;
+            metrics.add(DisplayRowWriteMetrics::new(total_px, emitted));
+        }
+
         status
     }
 

@@ -3217,3 +3217,122 @@ fn full_presentation_printable_ascii_per_char_fast_path_matches_mixed_measuremen
         "emitted GlyphRow text glyphs must match bit-for-bit across mixed ASCII/composed/VS/complex runs"
     );
 }
+
+#[test]
+fn printable_ascii_bulk_fast_path_matches_per_char_path_bit_for_bit() {
+    use crate::display_row::face_state::{
+        DisplayRowFace, DisplayRowGlyphMeasurer, DisplayRowMeasurementMode,
+    };
+    use crate::font::metrics::FontMetricsService;
+    use crate::glyph_advance::GlyphAdvanceQuantization;
+
+    struct ToggleBulkMeasurer<'a> {
+        inner: DisplayRowGlyphMeasurer<'a>,
+        enable_bulk: bool,
+        bulk_calls: usize,
+    }
+
+    impl DisplayGlyphMeasurer for ToggleBulkMeasurer<'_> {
+        fn glyph_advance_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+            columns: u8,
+            fallback_advance_px: f32,
+        ) -> Option<f32> {
+            self.inner
+                .glyph_advance_px(ch, face_id, columns, fallback_advance_px)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            self.inner.glyph_vertical_metrics_px(ch, face_id)
+        }
+
+        fn printable_ascii_uses_per_char_advances(&self) -> bool {
+            true
+        }
+
+        fn printable_ascii_face_metrics(
+            &mut self,
+            face_id: FaceId,
+            fallback_char_width_px: f32,
+        ) -> Option<PrintableAsciiFaceMetrics> {
+            if self.enable_bulk {
+                self.bulk_calls += 1;
+                self.inner
+                    .printable_ascii_face_metrics(face_id, fallback_char_width_px)
+            } else {
+                None
+            }
+        }
+    }
+
+    let faces = vec![DisplayRowFace::from_resolved(
+        FaceId::new(2),
+        &crate::neovm_bridge::ResolvedFace::default(),
+    )];
+    let cases: [(&str, f32, GlyphRowRole); 3] = [
+        (
+            "let old_val_001 = compute_item(ctx, 0, alpha_001, beta_001);",
+            800.0,
+            GlyphRowRole::Text,
+        ),
+        (
+            "clipped_ascii_line_exceeding_edge_0123456789",
+            120.0,
+            GlyphRowRole::Text,
+        ),
+        (
+            "partially_clipped_mode_line_0123456789",
+            124.0,
+            GlyphRowRole::ModeLine,
+        ),
+    ];
+
+    for (sample, max_x, role) in cases {
+        let run = |enable_bulk: bool| {
+            let mut font_metrics = FontMetricsService::new();
+            let mut measurer = ToggleBulkMeasurer {
+                inner: DisplayRowGlyphMeasurer::with_mode(
+                    &faces,
+                    Some(&mut font_metrics),
+                    8.0,
+                    GlyphAdvanceQuantization::PreserveLogicalPixels,
+                    DisplayRowMeasurementMode::ConcreteFont,
+                    crate::types::OverlineMargin::GNU_DEFAULT,
+                ),
+                enable_bulk,
+                bulk_calls: 0,
+            };
+            let mut row = GlyphRow::new(role);
+            let row_layout = layout();
+            let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+                &row_layout,
+                &mut row,
+                &mut measurer,
+                DisplayRowPosition::new(0.0, 0),
+                max_x,
+            );
+            let progress = writer.push_item(text_item(sample));
+            let bulk_calls = measurer.bulk_calls;
+            (row, progress, bulk_calls)
+        };
+
+        let (slow_row, slow_progress, slow_calls) = run(false);
+        let (fast_row, fast_progress, fast_calls) = run(true);
+        assert_eq!(slow_calls, 0);
+        assert_eq!(fast_calls, 1, "bulk fast path must engage for {sample:?}");
+        assert_eq!(
+            fast_progress, slow_progress,
+            "DisplayRowAppendProgress must match bit-for-bit for {sample:?}"
+        );
+        assert_eq!(
+            fast_row, slow_row,
+            "GlyphRow must match bit-for-bit for {sample:?}"
+        );
+    }
+}
