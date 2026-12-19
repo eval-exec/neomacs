@@ -641,6 +641,7 @@ pub fn read_from_active_load_cursor(
     if pos >= end {
         return Err(end_of_file_error_for_source(eof_source));
     }
+    let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
     let read_result = read_source
         .read_one_range_with_locate_syms_with_symbols(
             pos,
@@ -662,6 +663,7 @@ pub fn read_from_active_load_cursor(
         cursor.pos = next_pos;
     }
     publish_read_symbols(ctx, value);
+    user_ht_scope.finalize(ctx, value)?;
     Ok(value)
 }
 
@@ -887,6 +889,7 @@ pub fn read_from_string_impl_inner(
             reset_obarray_after_reader_error(ctx, &error);
             signal_reader_error_from_string(error)
         })?;
+    let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
     let read_result = read_source.read_one_character_range_with_locate_syms_with_symbols(
         range,
         symbol_position_mode,
@@ -900,6 +903,7 @@ pub fn read_from_string_impl_inner(
             signal_reader_error_from_string(error)
         })?
         .ok_or_else(|| signal(LispCondition::EndOfFile, vec![]))?;
+    user_ht_scope.finalize(ctx, value)?;
     let absolute_end_char = end_position.get();
 
     Ok(Value::cons(value, Value::fixnum(absolute_end_char as i64)))
@@ -918,8 +922,10 @@ pub fn read_from_callable(
     func: Value,
     symbol_position_mode: SymbolPositionMode,
 ) -> EvalResult {
+    let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
     let value = super::value_reader::read_from_callable(ctx, func, symbol_position_mode)?;
     publish_read_symbols(ctx, value);
+    user_ht_scope.finalize(ctx, value)?;
     Ok(value)
 }
 

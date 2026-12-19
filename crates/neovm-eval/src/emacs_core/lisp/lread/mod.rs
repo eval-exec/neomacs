@@ -196,6 +196,7 @@ fn eval_forms_from_lisp_source_streaming(
             // read; a byte-backed source cannot run Lisp mid-form, so one form
             // still reads with a fixed snapshot.
             let shorthands = super::reader::current_read_symbol_shorthands(eval);
+            let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
             let read_result = read_source
                 .read_one_with_shorthands(pos, eval.variables(), shorthands.as_ref())
                 .map_err(|error| {
@@ -214,6 +215,7 @@ fn eval_forms_from_lisp_source_streaming(
             // read form's canonical symbols before evaluating it, exactly as
             // the file-loading streaming loops do.
             super::reader::publish_read_symbols(eval, form);
+            user_ht_scope.finalize(eval, form)?;
 
             let eval_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);

@@ -291,6 +291,7 @@ pub fn builtin_read_impl(
                 return Err(ReadSourceObject::Anonymous.end_of_file_error());
             };
 
+            let user_ht_scope = crate::emacs_core::value_reader::UserHashTableReadScope::enter();
             let (read_result, new_position) = {
                 let buf = ctx
                     .edit
@@ -347,6 +348,7 @@ pub fn builtin_read_impl(
             let value =
                 read_result?.ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
             crate::emacs_core::reader::publish_read_symbols(ctx, value);
+            user_ht_scope.finalize(ctx, value)?;
             Ok(value)
         }
         ResolvedReadStream::Buffer(buf_id) => {
@@ -360,6 +362,7 @@ pub fn builtin_read_impl(
             // over a buffer that is routinely incomplete mid-edit, and makes
             // progress only because the failed read still moved point.
             // Restoring point on error spun that loop forever (issue #375).
+            let user_ht_scope = crate::emacs_core::value_reader::UserHashTableReadScope::enter();
             let outcome = {
                 let buf =
                     ctx.edit.buffers.get(buf_id).ok_or_else(|| {
@@ -413,6 +416,7 @@ pub fn builtin_read_impl(
                 ReadSourceObject::Buffer(Value::make_buffer(buf_id)).end_of_file_error()
             })?;
             crate::emacs_core::reader::publish_read_symbols(ctx, value);
+            user_ht_scope.finalize(ctx, value)?;
             Ok(value)
         }
         ResolvedReadStream::ActiveLoadCursor => {

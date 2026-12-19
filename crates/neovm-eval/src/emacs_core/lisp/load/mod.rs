@@ -2094,6 +2094,7 @@ fn streaming_readevalloop(
             load_specpdl_base,
             "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
         );
+        let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
         let read_result = super::value_reader::read_one_from_encoded_file_bytes(
             content,
             pos,
@@ -2111,6 +2112,7 @@ fn streaming_readevalloop(
             break; // EOF
         };
         super::reader::publish_read_symbols(eval, form);
+        user_ht_scope.finalize(eval, form).map_err(map_flow)?;
 
         // Log a preview of the form source text.
         let form_start = pos;
@@ -2257,6 +2259,7 @@ fn streaming_readevalloop_lisp_source(
             // once per form (lread.c). Probing here keeps that call count: the
             // probe never consumes -- the cursor advances only from the reader
             // chosen below.
+            let probe_user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
             let probe = read_source
                 .read_one_with_shorthands(pos, eval.variables(), shorthands)
                 .map_err(|e| {
@@ -2282,6 +2285,7 @@ fn streaming_readevalloop_lisp_source(
                 .filter(|hook| !hook.is_nil() && !hook.is_symbol_named("read", symbol_mode));
             let (form, next_pos) = match read_hook {
                 Some(hook) => {
+                    drop(probe_user_ht_scope);
                     let hooked = eval
                         .funcall_general(hook, vec![eval.load_read_stream_token.as_lisp_value()])
                         .map_err(map_flow)?;
@@ -2292,7 +2296,12 @@ fn streaming_readevalloop_lisp_source(
                         .unwrap_or(probed_next);
                     (hooked, advanced)
                 }
-                None => (probed_form, probed_next),
+                None => {
+                    probe_user_ht_scope
+                        .finalize(eval, probed_form)
+                        .map_err(map_flow)?;
+                    (probed_form, probed_next)
+                }
             };
             super::reader::publish_read_symbols(eval, form);
 

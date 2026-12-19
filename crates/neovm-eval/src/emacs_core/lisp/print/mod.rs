@@ -1516,6 +1516,24 @@ fn print_preprocess_external(
     print_preprocess_external_with_t_removal(value, table_value, options, true, number_index)
 }
 
+/// RAII guard that removes temporary `t` visitation marks from an external
+/// `print-number-table` when `print_preprocess_external_with_t_removal` exits,
+/// including on `Err(Flow)` (e.g. `"Stack overflow in equal"`), so a failed
+/// print never leaves stale `t` entries behind in a caller's retained table.
+/// Left disabled by `print--preprocess`, which intentionally keeps `t` marks.
+struct TransientPrintMarksGuard {
+    table_value: Value,
+    remove_t_entries: bool,
+}
+
+impl Drop for TransientPrintMarksGuard {
+    fn drop(&mut self) {
+        if self.remove_t_entries {
+            remove_print_number_table_t_entries(self.table_value);
+        }
+    }
+}
+
 /// Core of GNU `print_preprocess`. When `remove_t_entries` is true the
 /// neomacs printer path strips the transient `t` status entries afterwards
 /// (they are cosmetic — the printer only acts on fixnum/string labels). The
@@ -1528,6 +1546,10 @@ fn print_preprocess_external_with_t_removal(
     remove_t_entries: bool,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> Result<(), neovm_value::error::Flow> {
+    let _cleanup = TransientPrintMarksGuard {
+        table_value,
+        remove_t_entries,
+    };
     let mut stack: Vec<Value> = vec![*value];
     while let Some(obj) = stack.pop() {
         if !is_print_circle_candidate(&obj, options.print_gensym) {
@@ -1617,9 +1639,6 @@ fn print_preprocess_external_with_t_removal(
         }
     }
 
-    if remove_t_entries {
-        remove_print_number_table_t_entries(table_value);
-    }
     Ok(())
 }
 

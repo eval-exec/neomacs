@@ -25,7 +25,146 @@ use neovm_edit::buffer::{
 use neovm_value::emacs_char;
 use neovm_value::tagged::SymbolMode;
 use smallvec::SmallVec;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+thread_local! {
+    /// Active evaluator-backed read scope collecting `#s(hash-table ...)`
+    /// literals with a `define-hash-table-test` test so they can be populated
+    /// through `puthash` (running the user's hash and comparison functions,
+    /// matching GNU `lread.c`) right after parsing completes.
+    ///
+    /// `None` outside an active [`UserHashTableReadScope`], so standalone
+    /// evaluator-less readers never accumulate entries.
+    static PENDING_READ_USER_HASH_TABLES: RefCell<Option<Vec<Value>>> =
+        const { RefCell::new(None) };
+}
+
+/// RAII scope that captures user-defined `#s(hash-table ...)` literals read
+/// during one evaluator-backed `read` call and populates them via `puthash`
+/// on [`Self::finalize`].
+///
+/// Nesting-safe (restores any outer scope on finalize or drop) and leak-proof
+/// (dropping without finalizing discards any entries captured by a failed or
+/// aborted read).
+#[must_use = "call finalize(ctx, root) on read success or drop to discard on error"]
+#[doc(hidden)]
+pub struct UserHashTableReadScope {
+    previous: Option<Vec<Value>>,
+    active: bool,
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+static_assertions::assert_not_impl_any!(UserHashTableReadScope: Send, Sync);
+
+impl UserHashTableReadScope {
+    #[inline]
+    pub fn enter() -> Self {
+        let previous =
+            PENDING_READ_USER_HASH_TABLES.with(|slot| slot.borrow_mut().replace(Vec::new()));
+        Self {
+            previous,
+            active: true,
+            _not_send_sync: PhantomData,
+        }
+    }
+
+    #[inline]
+    fn restore_and_take(&mut self) -> Vec<Value> {
+        debug_assert!(self.active);
+        self.active = false;
+        let previous = self.previous.take();
+        PENDING_READ_USER_HASH_TABLES
+            .with(|slot| std::mem::replace(&mut *slot.borrow_mut(), previous))
+            .unwrap_or_default()
+    }
+
+    /// Populate any user-defined `#s(hash-table ...)` literals captured during
+    /// this read by replaying their pairs through `puthash` (matching GNU
+    /// `src/lread.c`), keeping `root` GC-rooted across user callbacks.
+    pub fn finalize(
+        mut self,
+        eval: &mut crate::emacs_core::eval::Context,
+        root: Value,
+    ) -> Result<(), Flow> {
+        let tables = self.restore_and_take();
+        if tables.is_empty() {
+            return Ok(());
+        }
+        finalize_user_hash_table_literals(eval, root, tables)
+    }
+}
+
+impl Drop for UserHashTableReadScope {
+    #[inline]
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.restore_and_take();
+        }
+    }
+}
+
+fn record_pending_read_user_hash_table(table: Value, root_in_scratch: bool) {
+    let recorded = PENDING_READ_USER_HASH_TABLES.with(|slot| {
+        if let Some(tables) = slot.borrow_mut().as_mut() {
+            tables.push(table);
+            true
+        } else {
+            false
+        }
+    });
+    if recorded && root_in_scratch {
+        // Keep the literal rooted while a callable read stream (`RootScope`
+        // active) can run Lisp and trigger GC before the enclosing form ends.
+        crate::emacs_core::eval::push_scratch_gc_root(table);
+    }
+}
+
+fn finalize_user_hash_table_literals(
+    eval: &mut crate::emacs_core::eval::Context,
+    root: Value,
+    tables: Vec<Value>,
+) -> Result<(), Flow> {
+    let roots = eval.save_specpdl_roots();
+    eval.push_specpdl_root(root);
+    for &table in &tables {
+        eval.push_specpdl_root(table);
+    }
+    let result = (|| -> Result<(), Flow> {
+        for table in tables {
+            let entries: Vec<(Value, Value)> = table
+                .with_hash_table_mut(|ht| {
+                    let drained: Vec<(Value, Value)> = ht
+                        .entries_in_slot_order()
+                        .map(|entry| (entry.key, entry.value))
+                        .collect();
+                    ht.data.clear();
+                    drained
+                })
+                .unwrap_or_default();
+            if entries.is_empty() {
+                continue;
+            }
+            let entry_roots = eval.save_specpdl_roots();
+            for &(key, val) in &entries {
+                eval.push_specpdl_root(key);
+                eval.push_specpdl_root(val);
+            }
+            let put_result = (|| -> Result<(), Flow> {
+                for (key, val) in entries {
+                    super::builtins::collections::builtin_puthash_3(eval, key, val, table)?;
+                }
+                Ok(())
+            })();
+            eval.restore_specpdl_roots(entry_roots);
+            put_result?;
+        }
+        Ok(())
+    })();
+    eval.restore_specpdl_roots(roots);
+    result
+}
 
 use super::builtins::collections::parse_hash_table_test_plist_pair;
 use super::builtins::{bytecode_closure_length, bytecode_closure_slot};
@@ -3350,6 +3489,7 @@ impl<'a> Reader<'a> {
                     cmp_function,
                     hash_function,
                 });
+        let has_user_entries = user_test.is_some() && !entries.is_empty();
         let table = build_hash_table_literal_value(
             test,
             test_name,
@@ -3360,6 +3500,12 @@ impl<'a> Reader<'a> {
             0.8125,
             entries,
         );
+        if has_user_entries {
+            record_pending_read_user_hash_table(
+                table,
+                matches!(self.environment, ReaderEnvironment::Callable(_)),
+            );
+        }
         Ok(table)
     }
 

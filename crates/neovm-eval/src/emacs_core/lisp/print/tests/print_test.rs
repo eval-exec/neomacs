@@ -924,6 +924,42 @@ fn print_number_table_equal_overflow_signals_instead_of_looping() {
     );
 }
 
+#[test]
+fn print_number_table_error_cleans_temporary_t_marks() {
+    crate::test_utils::init_test_tracing();
+    // Reproduce: retain an `equal` `print-number-table` holding deep key A;
+    // fail printing a fresh wrapper `[B]` whose child B collides with A and
+    // signals `Stack overflow in equal`. After removing A, a second print of
+    // `[B]` with continuous numbering must NOT see a stale `t` entry for the
+    // wrapper and spuriously emit `#1=`.
+    let form = r##"
+(let* ((make-deep (lambda (leaf)
+                    (let ((n leaf) (i 0))
+                      (while (< i 210)
+                        (setq n (vector 0 n))
+                        (setq i (1+ i)))
+                      n)))
+       (deep-a (funcall make-deep 1))
+       (deep-b (funcall make-deep 2))
+       (wrapper (vector 'ok deep-b))
+       (h (make-hash-table :test 'equal)))
+  (puthash deep-a 1 h)
+  (let ((print-circle t)
+        (print-continuous-numbering t)
+        (print-number-table h))
+    (let ((first (condition-case err (prin1-to-string wrapper) (error err)))
+          (stale-mark (gethash wrapper h 'absent)))
+      (remhash deep-a h)
+      (aset wrapper 1 'ok)
+      (let ((second (prin1-to-string wrapper)))
+        (list first stale-mark second)))))
+"##;
+    assert_eq!(
+        print_eval_one(form),
+        "OK ((error \"Stack overflow in equal\") absent \"[ok ok]\")",
+    );
+}
+
 #[cfg(test)]
 #[path = "princ_text.rs"]
 mod princ_text;
