@@ -1,0 +1,204 @@
+use super::*;
+use neovm_eval::emacs_core::eval::Context;
+use neovm_value::error::{FlowKind, FlowResultExt as _};
+
+/// `x-create-frame` reads the `minibuffer` parameter as GNU's
+/// `src/xfns.c:4980-4992` does: nil and `none` ask for the default minibuffer
+/// frame, `only` for a minibuffer-only frame, a window for that window, and
+/// anything else (including no parameter) for an own minibuffer.
+#[test]
+fn the_minibuffer_parameter_parses_like_x_create_frame() {
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    assert_eq!(MinibufferRequest::parse(None), MinibufferRequest::Own);
+    assert_eq!(
+        MinibufferRequest::parse(Some(Value::NIL)),
+        MinibufferRequest::Default
+    );
+    assert_eq!(
+        MinibufferRequest::parse(Some(Value::symbol("none"))),
+        MinibufferRequest::Default
+    );
+    assert_eq!(
+        MinibufferRequest::parse(Some(Value::symbol("only"))),
+        MinibufferRequest::Only
+    );
+    assert_eq!(
+        MinibufferRequest::parse(Some(Value::T)),
+        MinibufferRequest::Own
+    );
+    assert_eq!(
+        MinibufferRequest::parse(Some(Value::fixnum(42))),
+        MinibufferRequest::Own
+    );
+    let window = Value::make_window(7);
+    assert_eq!(
+        MinibufferRequest::parse(Some(window)),
+        MinibufferRequest::Window(window)
+    );
+}
+
+/// GNU stores `t', `only' or the window as the new frame's `minibuffer`
+/// parameter, never the request (`src/frame.c:1239`, `:1348`, `:1386`).
+#[test]
+fn a_new_frame_stores_gnus_minibuffer_parameter() {
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    assert_eq!(FrameMinibuffer::Own.parameter_value(), Value::T);
+    assert_eq!(
+        FrameMinibuffer::Only.parameter_value(),
+        Value::symbol("only")
+    );
+    assert_eq!(
+        FrameMinibuffer::Surrogate(WindowId(9)).parameter_value(),
+        Value::make_window(9)
+    );
+}
+
+#[test]
+fn only_minibuffer_pool_buffers_count_as_minibuffers() {
+    for name in [" *Minibuf-0*", " *Minibuf-12*"] {
+        assert!(is_minibuffer_pool_name(name), "{name}");
+    }
+    for name in [
+        "*Minibuf-0*",
+        " *Minibuf-*",
+        " *Minibuf-x*",
+        " *Minibuf-0",
+        "*scratch*",
+    ] {
+        assert!(!is_minibuffer_pool_name(name), "{name}");
+    }
+}
+
+fn error_message(result: Result<(), Flow>) -> Option<String> {
+    match result.kinded() {
+        Ok(()) => None,
+        Err(FlowKind::Signal(sig)) => sig.data.first().and_then(|message| {
+            message
+                .as_lisp_string()
+                .and_then(|string| string.as_utf8_str().map(str::to_owned))
+        }),
+        Err(other) => panic!("unexpected flow {other:?}"),
+    }
+}
+
+/// GNU `store_frame_param`'s `minibuffer` branch (`src/frame.c:3876-3920`).
+#[test]
+fn modify_frame_parameters_minibuffer_follows_store_frame_param() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    eval.edit.buffers.set_current(scratch);
+    let f1 = eval
+        .frame_manager_mut()
+        .create_frame("f1", 800, 600, scratch);
+    let f2 = eval
+        .frame_manager_mut()
+        .create_frame("f2", 800, 600, scratch);
+    for frame in [f1, f2] {
+        eval.frame_manager_mut()
+            .get_mut(frame)
+            .unwrap()
+            .set_window_system(Some(Value::symbol("x")));
+    }
+    let f1_mini = eval
+        .frame_manager()
+        .get(f1)
+        .unwrap()
+        .minibuffer_window
+        .unwrap();
+    let f2_mini = eval
+        .frame_manager()
+        .get(f2)
+        .unwrap()
+        .minibuffer_window
+        .unwrap();
+    let f1_root = eval.frame_manager().get(f1).unwrap().root_window().id();
+
+    // A frame with its own minibuffer may only name that window, stored as t.
+    assert_eq!(
+        error_message(store_minibuffer_parameter(
+            &mut eval,
+            f2,
+            Value::make_window(f1_mini.0)
+        ))
+        .as_deref(),
+        Some("Can't change the minibuffer window of a frame with its own minibuffer")
+    );
+    assert_eq!(
+        error_message(store_minibuffer_parameter(
+            &mut eval,
+            f2,
+            Value::make_window(f2_mini.0)
+        )),
+        None
+    );
+    assert_eq!(
+        eval.frame_manager()
+            .get(f2)
+            .unwrap()
+            .parameters
+            .get(&Value::symbol("minibuffer"))
+            .copied(),
+        Some(Value::T)
+    );
+    // A window that is not a minibuffer window is not a valid minibuffer.
+    assert_eq!(
+        error_message(store_minibuffer_parameter(
+            &mut eval,
+            f2,
+            Value::make_window(f1_root.0)
+        ))
+        .as_deref(),
+        Some("The `minibuffer' parameter does not specify a valid minibuffer window")
+    );
+    // A non-window value cannot change an existing parameter.
+    assert_eq!(
+        error_message(store_minibuffer_parameter(&mut eval, f2, Value::fixnum(42))).as_deref(),
+        Some("Can't change the `minibuffer' parameter of this frame")
+    );
+
+    // A minibuffer-less frame can be pointed at another minibuffer window,
+    // and nil keeps the window it has.
+    {
+        let frame = eval.frame_manager_mut().get_mut(f2).unwrap();
+        frame.minibuffer_leaf = None;
+        frame.minibuffer_window = Some(f1_mini);
+        frame.set_parameter(Value::symbol("minibuffer"), Value::make_window(f1_mini.0));
+    }
+    let f3 = eval
+        .frame_manager_mut()
+        .create_frame("f3", 800, 600, scratch);
+    let f3_mini = eval
+        .frame_manager()
+        .get(f3)
+        .unwrap()
+        .minibuffer_window
+        .unwrap();
+    assert_eq!(
+        error_message(store_minibuffer_parameter(
+            &mut eval,
+            f2,
+            Value::make_window(f3_mini.0)
+        )),
+        None
+    );
+    assert_eq!(
+        eval.frame_manager().get(f2).unwrap().minibuffer_window,
+        Some(f3_mini)
+    );
+    assert_eq!(
+        error_message(store_minibuffer_parameter(&mut eval, f2, Value::NIL)),
+        None
+    );
+    assert_eq!(
+        eval.frame_manager()
+            .get(f2)
+            .unwrap()
+            .parameters
+            .get(&Value::symbol("minibuffer"))
+            .copied(),
+        Some(Value::make_window(f3_mini.0))
+    );
+}

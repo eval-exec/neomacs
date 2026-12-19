@@ -278,6 +278,9 @@ fn timer_deferred_make_frame_invisible_removes_gui_child_overlay_from_display_ho
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    neovm_display::test_utils::window_cmds_host::register_startup_minibuffer_frame(
+        &mut ev, parent_id,
+    );
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 

@@ -3080,6 +3080,9 @@ fn modify_frame_parameters_rooted(
                     "top" => {
                         requested_top = FramePositionSpec::from_lisp(pair_cdr);
                     }
+                    "minibuffer" => {
+                        super::window_cmds::store_minibuffer_parameter(eval, fid, pair_cdr)?;
+                    }
                     "buffer-list" => {
                         let ids = live_frame_buffer_parameter_ids(&eval.edit.buffers, pair_cdr);
                         if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {

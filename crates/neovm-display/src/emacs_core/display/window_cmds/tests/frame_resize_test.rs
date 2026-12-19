@@ -82,6 +82,7 @@ fn moving_a_child_frame_marks_it_for_redisplay() {
         .unwrap()
         .set_window_system(Some(Value::symbol("neo")));
     eval.set_display_host(Box::new(RecordingDisplayHost::new()));
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut eval, fid);
     let child = eval
         .eval_str(
             r#"(setq test-child
@@ -128,6 +129,7 @@ fn child_initial_text_columns_include_explicit_fringe_and_border_chrome() {
     let host = RecordingDisplayHost::new();
     let realized = host.realized.clone();
     eval.set_display_host(Box::new(host));
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut eval, fid);
     let result = eval
         .eval_str(
             r#"

@@ -139,6 +139,8 @@ mod font_backend_parameter_gui_oracle;
 mod font_family_list_composition_gui_oracle;
 #[path = "font_parameter_origin_gui_oracle.rs"]
 mod font_parameter_origin_gui_oracle;
+#[path = "frame_minibuffer_parameter_gui_oracle.rs"]
+mod frame_minibuffer_parameter_gui_oracle;
 #[path = "gui_synchronous_bar_resize_oracle.rs"]
 mod gui_synchronous_bar_resize_oracle;
 #[path = "gui_window_resize_remainder_oracle.rs"]

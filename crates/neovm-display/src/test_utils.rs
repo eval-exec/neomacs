@@ -434,6 +434,20 @@ pub mod window_cmds_host {
         }
     }
 
+    /// The state startup leaves for a fixture's first GUI frame:
+    /// `neomacs::main` names it `default-minibuffer-frame`, as GNU's
+    /// `x-create-frame` does for a frame with its own minibuffer
+    /// (`src/xfns.c:5557-5564`).  A fixture that builds that frame with
+    /// `FrameManager::create_frame` skips that path, so a later
+    /// `(minibuffer . nil)` frame would otherwise ask
+    /// `make-initial-minibuffer-frame` (`src/frame.c:1329-1345`) for one.
+    pub fn register_startup_minibuffer_frame(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        frame: crate::window::FrameId,
+    ) {
+        eval.set_variable("default-minibuffer-frame", Value::make_frame(frame.0));
+    }
+
     pub fn resolved_frame_font(
         family: &str,
         postscript_name: &str,

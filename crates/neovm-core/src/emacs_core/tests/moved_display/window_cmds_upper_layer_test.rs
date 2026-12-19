@@ -1185,6 +1185,9 @@ fn live_default_font_change_on_child_frame_skips_top_level_geometry_hints() {
         ),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    neovm_display::test_utils::window_cmds_host::register_startup_minibuffer_frame(
+        &mut ev, parent_id,
+    );
     let child = crate::emacs_core::window_cmds::builtin_x_create_frame(&mut ev, vec![params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(

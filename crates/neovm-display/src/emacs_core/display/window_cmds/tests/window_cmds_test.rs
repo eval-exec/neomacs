@@ -3087,6 +3087,7 @@ fn x_create_frame_with_parent_frame_creates_gui_child_overlay_without_host_windo
         Value::cons(Value::symbol("undecorated"), Value::T),
         Value::cons(Value::symbol("no-accept-focus"), Value::T),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
 
     let child_id = crate::window::FrameId(
@@ -3170,6 +3171,7 @@ fn x_create_frame_inherits_x11_window_system_symbol_from_x11_parent() {
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
@@ -3208,6 +3210,7 @@ fn x_create_frame_root_window_positions_follow_buffer_edits() {
         ),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
@@ -3391,6 +3394,7 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
         ),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
@@ -3453,6 +3457,7 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
         Value::cons(Value::symbol("font"), Value::string("JetBrains Mono-9")),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
@@ -4222,6 +4227,7 @@ fn x_create_frame_accepts_text_pixel_size_on_gui_child_frame() {
         Value::cons(Value::symbol("child-frame-border-width"), Value::fixnum(2)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame"));
 
@@ -4273,6 +4279,7 @@ fn modify_frame_parameters_resizes_gui_child_frame_text_pixels() {
         Value::cons(Value::symbol("right-fringe"), Value::fixnum(0)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame"));
     let text_pixels = |n| Value::cons(Value::symbol("text-pixels"), Value::fixnum(n));
@@ -4394,6 +4401,7 @@ fn delete_frame_removes_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
@@ -4436,6 +4444,7 @@ fn make_frame_invisible_removes_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
@@ -4482,6 +4491,7 @@ fn make_frame_visible_shows_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
@@ -4565,6 +4575,7 @@ fn delete_parent_frame_cascades_to_gui_child_overlays() {
         Value::cons(Value::symbol("height"), Value::fixnum(5)),
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
+    crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
     let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
