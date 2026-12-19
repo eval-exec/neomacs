@@ -460,7 +460,7 @@ fn positive_overline_margin_px(
 }
 
 fn resolve_ascii_vertical_metrics(
-    resolved_vertical: Option<Option<crate::font::metrics::FontVerticalMetrics>>,
+    resolved_vertical: crate::font::metrics::CachedAsciiVerticalMetrics,
     mode: DisplayRowMeasurementMode,
     box_edge: f32,
     overline_margin: f32,
@@ -468,16 +468,19 @@ fn resolve_ascii_vertical_metrics(
     if !mode.uses_concrete_font_geometry() {
         return Some(None);
     }
-    resolved_vertical.map(|opt| {
-        opt.and_then(|metrics| {
-            (metrics.line_height > 0.0).then(|| {
-                crate::display_row::builder::DisplayRowVerticalMetrics::new(
-                    metrics.line_height + 2.0 * box_edge + overline_margin,
-                    metrics.ascent + box_edge + overline_margin,
-                )
-            })
-        })
-    })
+    match resolved_vertical {
+        crate::font::metrics::CachedAsciiVerticalMetrics::Unresolved => None,
+        crate::font::metrics::CachedAsciiVerticalMetrics::Resolved(opt) => {
+            Some(opt.and_then(|metrics| {
+                (metrics.line_height > 0.0).then(|| {
+                    crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                        metrics.line_height + 2.0 * box_edge + overline_margin,
+                        metrics.ascent + box_edge + overline_margin,
+                    )
+                })
+            }))
+        }
+    }
 }
 
 pub(crate) struct DisplayRowFaceRealizer<'a> {
