@@ -661,8 +661,14 @@ fn resolve_leaf_window_start(
 #[cfg(test)]
 #[inline]
 fn cursor_point_columns(text: &[u8], byte_idx: usize, col: i32, params: &WindowParams) -> usize {
-    CursorSlotWidthRequest::from_window_params(CursorStyle::FilledBox, text, byte_idx, col, params)
-        .point_columns()
+    CursorSlotWidthRequest::from_window_params(
+        CursorStyle::FilledBox,
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        byte_idx,
+        col,
+        params,
+    )
+    .point_columns()
 }
 
 #[cfg(test)]
@@ -675,8 +681,14 @@ fn cursor_width_for_style(
     params: &WindowParams,
     face_char_w: f32,
 ) -> f32 {
-    CursorSlotWidthRequest::from_window_params(style, text, byte_idx, col, params)
-        .width_px(face_char_w)
+    CursorSlotWidthRequest::from_window_params(
+        style,
+        crate::unicode::EmacsTextSlice::multibyte(text),
+        byte_idx,
+        col,
+        params,
+    )
+    .width_px(face_char_w)
 }
 
 /// What an inactive mini-window's layout must render.

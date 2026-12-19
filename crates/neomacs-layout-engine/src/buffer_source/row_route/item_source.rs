@@ -117,21 +117,21 @@ impl BufferPlainItemSource {
                 EmacsByteRange::new(byte_at(segment.start), byte_at(segment.end)),
                 &mut bytes,
             );
+            let typed_bytes = EmacsTextSlice::new(&bytes, buffer.layout_text_storage());
             debug_assert!(
                 buffer.layout_is_multibyte() || bytes.is_ascii(),
                 "BufferPlainItemSource requires ASCII-only visible runs in unibyte buffers"
             );
             let mut text = String::with_capacity(bytes.len());
             let mut offset = 0usize;
-            while offset < bytes.len() {
-                let (ch, len) = decode_utf8(&bytes[offset..]);
-                debug_assert!(
-                    len > 0 && ch.len_utf8() == len,
-                    "BufferPlainItemSource requires well-formed UTF-8 row text"
-                );
-                if len == 0 {
+            while offset < typed_bytes.len() {
+                let Some((ch, len)) = typed_bytes.decode_routable_char_at(offset) else {
+                    debug_assert!(
+                        false,
+                        "BufferPlainItemSource requires routable row text at byte {offset}"
+                    );
                     break;
-                }
+                };
                 debug_assert!(
                     classify_routed_row_char(ch).is_some() || routed_composable_extender(ch),
                     "BufferPlainItemSource requires a classified routable row (got {ch:?})"

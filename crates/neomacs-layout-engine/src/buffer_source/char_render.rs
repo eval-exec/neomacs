@@ -127,6 +127,7 @@ pub(crate) fn render_source_char_and_apply<
         );
     }
 
+    let typed_text = crate::unicode::EmacsTextSlice::new(text, buffer.layout_text_storage());
     let buffer_source_char = source_step_char.source_char(params.nobreak_char_display);
     let prepared_append = if display_table_vector {
         DisplaySourcePreparedCharAppend::Text(
@@ -135,7 +136,7 @@ pub(crate) fn render_source_char_and_apply<
                 source_walk.append_state(),
                 &mut state.source_render,
                 &buffer_source_char,
-                text,
+                typed_text,
                 source_step_char.start_byte_idx(),
                 append_position,
                 &source_item,
@@ -147,7 +148,7 @@ pub(crate) fn render_source_char_and_apply<
             source_walk.append_state(),
             &mut state.source_render,
             &buffer_source_char,
-            text,
+            typed_text,
             source_step_char.start_byte_idx(),
             append_position,
             &source_item,

@@ -105,7 +105,7 @@ fn complex_run_advance_cache_records_byte_scoped_advances() {
 
 #[test]
 fn complex_text_run_span_keeps_same_script_text() {
-    let text = "abc\u{0633}\u{0644}\u{0627}def".as_bytes();
+    let text = EmacsTextSlice::multibyte("abc\u{0633}\u{0644}\u{0627}def".as_bytes());
     let start = "abc".len();
 
     let span = ComplexTextRunSpan::from_text_at(text, start, '\u{0633}');
@@ -115,8 +115,18 @@ fn complex_text_run_span_keeps_same_script_text() {
 }
 
 #[test]
+fn complex_text_run_span_stops_at_unibyte_raw_bytes_even_when_valid_utf8() {
+    // Raw UTF-8 Arabic bytes in a unibyte buffer must not be decoded as an
+    // Arabic complex-script run.
+    let text = EmacsTextSlice::unibyte("\u{0633}\u{0644}".as_bytes());
+    let span = ComplexTextRunSpan::from_text_at(text, 0, '\u{0633}');
+    assert!(span.text().is_empty());
+    assert_eq!(span.end_byte_idx(), 0);
+}
+
+#[test]
 fn complex_text_run_span_keeps_following_cluster_extenders() {
-    let text = "\u{0915}\u{093C}x".as_bytes();
+    let text = EmacsTextSlice::multibyte("\u{0915}\u{093C}x".as_bytes());
 
     let span = ComplexTextRunSpan::from_text_at(text, 0, '\u{0915}');
 
@@ -126,7 +136,7 @@ fn complex_text_run_span_keeps_following_cluster_extenders() {
 
 #[test]
 fn complex_text_run_advance_resolver_uses_cached_measured_advances() {
-    let text = "\u{0633}\u{0644}x".as_bytes();
+    let text = EmacsTextSlice::multibyte("\u{0633}\u{0644}x".as_bytes());
     let measurement = DisplayTextRunMeasurement::Measured(vec![
         DisplayTextRunAdvance::new(0, 0, 7.5),
         DisplayTextRunAdvance::new(1, "\u{0633}".len(), 4.0),
@@ -149,7 +159,7 @@ fn complex_text_run_advance_resolver_uses_cached_measured_advances() {
 
 #[test]
 fn complex_text_run_advance_resolver_falls_back_when_run_measurement_is_empty() {
-    let text = "\u{0633}x".as_bytes();
+    let text = EmacsTextSlice::multibyte("\u{0633}x".as_bytes());
     let mut policy = FakeComplexAdvancePolicy::new(DisplayTextRunMeasurement::PerChar, 12.0);
     let mut resolver = ComplexTextRunAdvanceResolver::default();
 
@@ -164,7 +174,7 @@ fn complex_text_run_advance_resolver_falls_back_when_run_measurement_is_empty() 
 
 #[test]
 fn complex_text_run_advance_resolver_zeroes_cluster_continuations() {
-    let text = "\u{0633}".as_bytes();
+    let text = EmacsTextSlice::multibyte("\u{0633}".as_bytes());
     let measurement =
         DisplayTextRunMeasurement::Measured(vec![DisplayTextRunAdvance::new(0, 0, 7.5)]);
     let mut policy = FakeComplexAdvancePolicy::new(measurement, 99.0);

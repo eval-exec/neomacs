@@ -642,7 +642,7 @@ pub(crate) struct BufferDisplayPropertyFallbackItem {
     item: DisplayItem,
     start_byte_idx: usize,
     start_charpos: i64,
-    source_char: Option<char>,
+    source_char: Option<EmacsChar>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -720,24 +720,50 @@ impl BufferDisplayPropertyReplacementItem {
     pub(crate) fn source_text<'a>(
         &self,
         text_start_byte: usize,
-        text: &'a [u8],
-    ) -> Option<&'a [u8]> {
-        text.get(self.start_byte_idx(text_start_byte)?..)
+        text: crate::unicode::EmacsTextSlice<'a>,
+    ) -> Option<crate::unicode::EmacsTextSlice<'a>> {
+        let start = self.start_byte_idx(text_start_byte)?;
+        (start <= text.len()).then(|| text.slice_from(start))
     }
 
     pub(crate) fn fallback_display_item(
         &self,
         text_start_byte: usize,
-        text: &[u8],
+        text: crate::unicode::EmacsTextSlice<'_>,
         face: RenderFaceRef,
     ) -> Option<BufferDisplayPropertyFallbackItem> {
         let start_byte_idx = self.start_byte_idx(text_start_byte)?;
         let end_byte_idx = self.end_byte_pos.get().checked_sub(text_start_byte)?;
-        let source_text = std::str::from_utf8(text.get(start_byte_idx..end_byte_idx)?).ok()?;
-        if source_text.is_empty() {
+        let slice = text.slice_range(start_byte_idx..end_byte_idx)?;
+        if slice.is_empty() {
             return None;
         }
-        let source_char = source_text.chars().next();
+        let (first_char, _) = slice.decode_first()?;
+        let kind = match slice {
+            crate::unicode::EmacsTextSlice::Multibyte(bytes) => {
+                let source_text = std::str::from_utf8(bytes).ok()?;
+                DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned()))
+            }
+            crate::unicode::EmacsTextSlice::Unibyte(bytes) => {
+                if bytes.is_ascii() {
+                    let source_text = std::str::from_utf8(bytes).ok()?;
+                    DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned()))
+                } else {
+                    // Unibyte raw bytes >= 0x80 never decode as UTF-8; render
+                    // ASCII bytes directly and raw high bytes as 4-column octal.
+                    let mut rendered = String::with_capacity(bytes.len());
+                    for &byte in bytes {
+                        if byte < 0x80 {
+                            rendered.push(byte as char);
+                        } else {
+                            use std::fmt::Write;
+                            let _ = write!(rendered, "\\{byte:03o}");
+                        }
+                    }
+                    DisplayItemKind::SourceMappedText(DisplaySourceMappedText::new(rendered))
+                }
+            }
+        };
         let replacement_source = self.descriptor.replacement_source();
         let item = DisplayItem::new(
             SourceSpan::new(
@@ -753,7 +779,7 @@ impl BufferDisplayPropertyReplacementItem {
                 ),
             ),
             face,
-            DisplayItemKind::TextRun(DisplayTextRun::independent(source_text.to_owned())),
+            kind,
         )
         .with_box_vertical_edges(self.descriptor.box_vertical_edges())
         .with_pointer_appearance(self.descriptor.pointer_appearance().cloned());
@@ -761,13 +787,13 @@ impl BufferDisplayPropertyReplacementItem {
             item,
             start_byte_idx,
             start_charpos: self.start_charpos(),
-            source_char,
+            source_char: Some(first_char),
         })
     }
 }
 
 impl BufferDisplayPropertyFallbackItem {
-    pub(crate) fn into_parts(self) -> (DisplayItem, usize, i64, Option<char>) {
+    pub(crate) fn into_parts(self) -> (DisplayItem, usize, i64, Option<EmacsChar>) {
         (
             self.item,
             self.start_byte_idx,

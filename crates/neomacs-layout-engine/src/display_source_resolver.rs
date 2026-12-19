@@ -33,7 +33,7 @@ use crate::neovm_bridge::{
     BufferFaceRemapping, FaceResolver, LayoutBufferView, OrderedFaceSources, ResolvedFace,
 };
 use crate::types::WindowParams;
-use crate::unicode::decode_utf8;
+use crate::unicode::EmacsTextSlice;
 use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::face::BasicFaceId;
 use neomacs_display_protocol::types::FaceId;
@@ -708,7 +708,7 @@ impl DisplayReplacementMediaSourceItem {
 pub(crate) struct DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     display_property: &'a DisplayPropertyClassification,
     anchor_charpos: CharPos0,
-    source_text: &'source [u8],
+    source_text: EmacsTextSlice<'source>,
     active_face_state: &'a DisplayRowActiveFaceState,
     font_metrics: FrameFonts<'a>,
     current_x: f32,
@@ -722,7 +722,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
     pub(crate) fn from_typed_replacement(
         display_property: &'a DisplayPropertyClassification,
         anchor_charpos: CharPos0,
-        source_text: &'source [u8],
+        source_text: EmacsTextSlice<'source>,
         active_face_state: &'a DisplayRowActiveFaceState,
         font_metrics: FrameFonts<'a>,
         current_x: f32,
@@ -760,9 +760,11 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
             let content = match margin.content() {
                 DisplayMarginContent::String(value) => DisplayMarginEmissionContent::String(*value),
                 DisplayMarginContent::Stretch { layout, .. } => {
-                    let (source_char, _) = decode_utf8(source_text);
+                    let source_char = source_text
+                        .decode_first()
+                        .map_or_else(|| EmacsChar::from_char('\0'), |(character, _)| character);
                     DisplayMarginEmissionContent::Item(DisplayItemKind::Stretch(
-                        layout.bind_source(EmacsChar::from_char(source_char)),
+                        layout.bind_source(source_char),
                     ))
                 }
                 DisplayMarginContent::Media {
@@ -815,7 +817,10 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     .with_string_cursor_slot_width_px(cursor_slot_width_px)
             }
             DisplayReplacementProperty::Stretch(_) => {
-                let (display_ch, _) = decode_utf8(source_text);
+                let display_ch = source_text
+                    .decode_first()
+                    .and_then(|(character, _)| character.as_rust_char())
+                    .unwrap_or('\\');
                 let display_char_width = self
                     .active_face_state
                     .display_replacement_stretch_source_char_width(

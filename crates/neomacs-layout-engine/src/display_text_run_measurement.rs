@@ -1,7 +1,7 @@
 use crate::display_row::width::DisplayRowCharWidthPolicy;
 use crate::font::metrics::ShapedGlyph;
 use crate::glyph_advance::GlyphAdvanceQuantization;
-use crate::unicode::{decode_utf8, is_cluster_extender, is_regional_indicator};
+use crate::unicode::{EmacsTextSlice, is_cluster_extender, is_regional_indicator};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayTextRunAdvance {
@@ -73,12 +73,17 @@ struct ComplexTextRunSpan {
 }
 
 impl ComplexTextRunSpan {
-    fn from_text_at(text: &[u8], start_byte_idx: usize, first_char: char) -> Self {
+    fn from_text_at(text: EmacsTextSlice<'_>, start_byte_idx: usize, first_char: char) -> Self {
         let script = crate::composition::complex_script(first_char);
         let mut end_byte_idx = start_byte_idx;
         let mut run_text = String::new();
         while end_byte_idx < text.len() {
-            let (ch, ch_len) = decode_utf8(&text[end_byte_idx..]);
+            let Some((character, ch_len)) = text.decode_at(end_byte_idx) else {
+                break;
+            };
+            let Some(ch) = character.as_rust_char() else {
+                break;
+            };
             if crate::composition::complex_script(ch) == script
                 || (end_byte_idx > start_byte_idx && is_cluster_extender(ch))
             {
@@ -117,7 +122,7 @@ pub(crate) struct ComplexTextRunAdvanceResolver {
 impl ComplexTextRunAdvanceResolver {
     pub(crate) fn advance_for_char(
         &mut self,
-        text: &[u8],
+        text: EmacsTextSlice<'_>,
         byte_idx: usize,
         ch: char,
         is_cluster_continuation: bool,
