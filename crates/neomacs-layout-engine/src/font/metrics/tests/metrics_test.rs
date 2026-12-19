@@ -7562,3 +7562,145 @@ fn with_query_context_restores_device_scale_and_rescale_rules() {
     assert_eq!(svc.device_scale, base_scale);
     assert_eq!(svc.rescale_rules, base_rules);
 }
+
+#[test]
+fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical() {
+    use crate::display_row::builder::PrintableAsciiAdvances;
+    use crate::display_row::face_state::DisplayRowMeasurementMode;
+    use crate::glyph_advance::GlyphAdvanceQuantization;
+
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0);
+    let key = svc
+        .cache_key(
+            selection.family,
+            selection.weight,
+            selection.italic,
+            selection.font_size(),
+        )
+        .with_face_style(selection.foundry, selection.slant, selection.width);
+
+    // Pre-seed `ascii_cache` without populating `resolved_face_font_cache`
+    // (mirrors a rescaled face whose opened size key differs from the
+    // requested-size MRU key, or a face before primary materialization).
+    svc.ascii_cache.insert(key.clone(), [8.0; 128]);
+    svc.resolved_face_font_cache.remove(&key);
+    svc.face_metrics_mru.clear();
+
+    let advance_key = PrintableAsciiAdvanceKey::new(
+        8.0,
+        8.0,
+        DisplayRowMeasurementMode::LogicalCells,
+        GlyphAdvanceQuantization::PreserveLogicalPixels,
+    );
+
+    let mut compute_calls = 0usize;
+    let (_, first_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(compute_calls, 1);
+    assert_eq!(
+        first_vertical,
+        CachedAsciiVerticalMetrics::Unresolved,
+        "initial vertical state must be unresolved when font cache lacks key"
+    );
+
+    // Repeating the same request while vertical metrics remain unresolved
+    // must reuse the cached advances without recomputing all 95 entries,
+    // and must NOT freeze vertical metrics as a resolved miss.
+    let (_, second_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(
+        compute_calls, 1,
+        "cached printable-ASCII advances must be reused while vertical metrics are unresolved"
+    );
+    assert_eq!(
+        second_vertical,
+        CachedAsciiVerticalMetrics::Unresolved,
+        "unresolved vertical state must stay unresolved until font cache is populated"
+    );
+
+    // Once `resolved_face_font_cache` is populated for `key`, the next lookup
+    // must pick up the resolved vertical metrics AND still reuse advances.
+    let handle = svc
+        .materialized_font_for_realized_face_char('a', selection)
+        .expect("Monospace primary font handle");
+    let expected_vertical = FontVerticalMetrics::from_layout_font_handle(&handle);
+    // Simulate a late font-cache population that did not update MRU directly.
+    svc.face_metrics_mru
+        .iter_mut()
+        .find(|slot| slot.key == key)
+        .expect("MRU slot present")
+        .ascii_vertical = CachedAsciiVerticalMetrics::Unresolved;
+    svc.resolved_face_font_cache
+        .insert(key.clone(), Some(handle));
+
+    let (_, third_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, advance_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(
+        compute_calls, 1,
+        "refreshing vertical metrics must not recompute cached printable-ASCII advances"
+    );
+    assert_eq!(
+        third_vertical,
+        CachedAsciiVerticalMetrics::Resolved(Some(expected_vertical))
+    );
+
+    // A confirmed missing-font cache entry (`None` in `resolved_face_font_cache`)
+    // must transition `Unresolved` -> `Resolved(None)` without recomputing advances.
+    let missing_sel =
+        RealizedFaceFontSelection::new("NoSuchFontForAsciiCacheTest", 400, false, 14.0);
+    let missing_key = svc
+        .cache_key(
+            missing_sel.family,
+            missing_sel.weight,
+            missing_sel.italic,
+            missing_sel.font_size(),
+        )
+        .with_face_style(missing_sel.foundry, missing_sel.slant, missing_sel.width);
+    svc.ascii_cache.insert(missing_key.clone(), [8.0; 128]);
+    svc.resolved_face_font_cache.remove(&missing_key);
+    let mut missing_compute_calls = 0usize;
+    let (_, missing_first) =
+        svc.resolved_face_printable_ascii_advances(missing_sel, advance_key, |widths| {
+            missing_compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(missing_compute_calls, 1);
+    assert_eq!(missing_first, CachedAsciiVerticalMetrics::Unresolved);
+
+    svc.resolved_face_font_cache.insert(missing_key, None);
+    let (_, missing_second) =
+        svc.resolved_face_printable_ascii_advances(missing_sel, advance_key, |widths| {
+            missing_compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(missing_compute_calls, 1);
+    assert_eq!(missing_second, CachedAsciiVerticalMetrics::Resolved(None));
+
+    // A different `advance_key` must invalidate and recompute advances.
+    let other_key = PrintableAsciiAdvanceKey::new(
+        9.0,
+        9.0,
+        DisplayRowMeasurementMode::ConcreteFont,
+        GlyphAdvanceQuantization::PreserveLogicalPixels,
+    );
+    let (_, fourth_vertical) =
+        svc.resolved_face_printable_ascii_advances(selection, other_key, |widths| {
+            compute_calls += 1;
+            PrintableAsciiAdvances::Uniform(widths[b'a' as usize])
+        });
+    assert_eq!(compute_calls, 2);
+    assert_eq!(
+        fourth_vertical,
+        CachedAsciiVerticalMetrics::Resolved(Some(expected_vertical))
+    );
+}

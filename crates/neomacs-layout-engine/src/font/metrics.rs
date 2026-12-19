@@ -81,7 +81,7 @@ pub struct FontMetrics {
     pub space_width: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FontVerticalMetrics {
     pub(crate) ascent: f32,
     pub(crate) descent: f32,
@@ -993,16 +993,48 @@ impl MetricsCacheKey {
     }
 }
 
+/// Cached vertical-metrics state for a face's ASCII fast path.
+///
+/// Distinguishes a key not yet present in `resolved_face_font_cache` from a
+/// cached missing font so repeated lookups reuse horizontal advances without
+/// freezing an unresolved vertical state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CachedAsciiVerticalMetrics {
+    /// The face key is not yet in `resolved_face_font_cache`. Subsequent
+    /// lookups must re-check `resolved_face_font_cache` rather than treating
+    /// this as a permanent miss.
+    Unresolved,
+    /// Confirmed entry in `resolved_face_font_cache`: `Some(metrics)` when a
+    /// primary font was materialized, or `None` when none matched.
+    Resolved(Option<FontVerticalMetrics>),
+}
+
+impl CachedAsciiVerticalMetrics {
+    #[inline]
+    fn from_cached_font_handle(cached: Option<&Option<LayoutFontHandle>>) -> Self {
+        match cached {
+            Some(handle) => Self::Resolved(
+                handle
+                    .as_ref()
+                    .map(FontVerticalMetrics::from_layout_font_handle),
+            ),
+            None => Self::Unresolved,
+        }
+    }
+
+    #[inline]
+    fn is_resolved(self) -> bool {
+        matches!(self, Self::Resolved(_))
+    }
+}
+
 /// Pre-resolved ASCII glyph advance and vertical metrics for one realized face.
 /// Resolved once per face run instead of rebuilding and hashing
 /// `MetricsCacheKey` on every character in an offscreen or redisplay walk.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RealizedFaceAsciiMetrics {
     pub(crate) ascii_widths: [f32; 128],
-    /// Cached projection of `resolved_face_font_cache.get(&key)`. `None` means
-    /// the key is not yet in `resolved_face_font_cache`; `Some(v)` is the
-    /// exact cached `Option<FontVerticalMetrics>`.
-    pub(crate) ascii_vertical: Option<Option<FontVerticalMetrics>>,
+    pub(crate) ascii_vertical: CachedAsciiVerticalMetrics,
 }
 
 /// Strongly-typed cache key for pre-resolved printable-ASCII (`0x20..=0x7E`)
@@ -1041,7 +1073,7 @@ struct CachedPrintableAsciiSlot {
 struct CachedFaceMetricsSlot {
     key: MetricsCacheKey,
     ascii_widths: Option<[f32; 128]>,
-    ascii_vertical: Option<Option<FontVerticalMetrics>>,
+    ascii_vertical: CachedAsciiVerticalMetrics,
     observation: Option<FontMetricObservation>,
     printable_ascii: Option<CachedPrintableAsciiSlot>,
 }
@@ -4503,7 +4535,7 @@ impl FontMetricsService {
             self.insert_face_metrics_mru(CachedFaceMetricsSlot {
                 key,
                 ascii_widths: widths,
-                ascii_vertical: Some(vertical),
+                ascii_vertical: CachedAsciiVerticalMetrics::Resolved(vertical),
                 observation,
                 printable_ascii: None,
             });
@@ -4535,7 +4567,7 @@ impl FontMetricsService {
             .iter_mut()
             .find(|slot| slot.key == key)
         {
-            slot.ascii_vertical = Some(vertical);
+            slot.ascii_vertical = CachedAsciiVerticalMetrics::Resolved(vertical);
         }
         materialized
     }
@@ -4881,7 +4913,7 @@ impl FontMetricsService {
             if slot.ascii_widths.is_some() {
                 existing.ascii_widths = slot.ascii_widths;
             }
-            if slot.ascii_vertical.is_some() {
+            if slot.ascii_vertical.is_resolved() {
                 existing.ascii_vertical = slot.ascii_vertical;
             }
             if slot.observation.is_some() {
@@ -4897,6 +4929,31 @@ impl FontMetricsService {
         }
         self.face_metrics_mru.insert(0, slot);
         0
+    }
+
+    #[inline]
+    fn cached_ascii_vertical_for_key(&self, key: &MetricsCacheKey) -> CachedAsciiVerticalMetrics {
+        CachedAsciiVerticalMetrics::from_cached_font_handle(self.resolved_face_font_cache.get(key))
+    }
+
+    /// Return the MRU slot's ASCII vertical metrics, refreshing an
+    /// `Unresolved` slot from `resolved_face_font_cache` if the key has since
+    /// been populated. Never freezes an unresolved lookup as a cached miss.
+    #[inline]
+    fn lookup_or_refresh_mru_ascii_vertical(&mut self, idx: usize) -> CachedAsciiVerticalMetrics {
+        if let CachedAsciiVerticalMetrics::Resolved(vertical) =
+            self.face_metrics_mru[idx].ascii_vertical
+        {
+            return CachedAsciiVerticalMetrics::Resolved(vertical);
+        }
+        let resolved = CachedAsciiVerticalMetrics::from_cached_font_handle(
+            self.resolved_face_font_cache
+                .get(&self.face_metrics_mru[idx].key),
+        );
+        if resolved.is_resolved() {
+            self.face_metrics_mru[idx].ascii_vertical = resolved;
+        }
+        resolved
     }
 
     /// Resolve a `Copy` handle of ASCII advance widths and cached vertical
@@ -4926,20 +4983,7 @@ impl FontMetricsService {
                 self.face_metrics_mru[idx].ascii_widths = Some(widths);
                 widths
             };
-            let vertical = if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
-                Some(vertical)
-            } else if let Some(cached) = self
-                .resolved_face_font_cache
-                .get(&self.face_metrics_mru[idx].key)
-            {
-                let vertical = cached
-                    .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
-                self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
-                Some(vertical)
-            } else {
-                None
-            };
+            let vertical = self.lookup_or_refresh_mru_ascii_vertical(idx);
             return RealizedFaceAsciiMetrics {
                 ascii_widths: widths,
                 ascii_vertical: vertical,
@@ -4961,11 +5005,7 @@ impl FontMetricsService {
             self.ascii_cache.insert(key.clone(), widths);
             widths
         };
-        let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
-            cached
-                .as_ref()
-                .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
-        });
+        let vertical = self.cached_ascii_vertical_for_key(&key);
         let observation = self.metrics_cache.get(&key).copied();
         self.insert_face_metrics_mru(CachedFaceMetricsSlot {
             key,
@@ -4983,6 +5023,11 @@ impl FontMetricsService {
     /// Resolve a face's pre-quantized printable-ASCII (`0x20..=0x7E`) advances
     /// and raw vertical metrics directly from the per-face MRU cache, avoiding
     /// copying `[f32; 128]` and re-quantizing 95 widths on every segment.
+    ///
+    /// Matching advances are reused even when vertical metrics are still
+    /// [`CachedAsciiVerticalMetrics::Unresolved`]; the vertical state is
+    /// refreshed independently from `resolved_face_font_cache` without
+    /// freezing an unresolved entry.
     pub(crate) fn resolved_face_printable_ascii_advances(
         &mut self,
         selection: RealizedFaceFontSelection<'_>,
@@ -4990,14 +5035,14 @@ impl FontMetricsService {
         compute: impl FnOnce(&[f32; 128]) -> crate::display_row::builder::PrintableAsciiAdvances,
     ) -> (
         crate::display_row::builder::PrintableAsciiAdvances,
-        Option<Option<FontVerticalMetrics>>,
+        CachedAsciiVerticalMetrics,
     ) {
         if let Some(idx) = self.find_face_metrics_mru(selection)
             && let Some(cached) = self.face_metrics_mru[idx].printable_ascii
             && cached.key == advance_key
-            && let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical
         {
-            return (cached.advances, Some(vertical));
+            let vertical = self.lookup_or_refresh_mru_ascii_vertical(idx);
+            return (cached.advances, vertical);
         }
 
         // Delegate backfill to `resolved_face_ascii_metrics` so `ascii_widths`
@@ -5022,17 +5067,9 @@ impl FontMetricsService {
     ) -> Option<FontVerticalMetrics> {
         if ch.is_ascii() {
             if let Some(idx) = self.find_face_metrics_mru(selection) {
-                if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
-                    return vertical;
-                }
-                if let Some(cached) = self
-                    .resolved_face_font_cache
-                    .get(&self.face_metrics_mru[idx].key)
+                if let CachedAsciiVerticalMetrics::Resolved(vertical) =
+                    self.lookup_or_refresh_mru_ascii_vertical(idx)
                 {
-                    let vertical = cached
-                        .as_ref()
-                        .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
-                    self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
                     return vertical;
                 }
             } else {
@@ -5044,16 +5081,15 @@ impl FontMetricsService {
                         selection.font_size(),
                     )
                     .with_face_style(selection.foundry, selection.slant, selection.width);
-                if let Some(cached) = self.resolved_face_font_cache.get(&key) {
-                    let vertical = cached
-                        .as_ref()
-                        .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
+                if let CachedAsciiVerticalMetrics::Resolved(vertical) =
+                    self.cached_ascii_vertical_for_key(&key)
+                {
                     let widths = self.ascii_cache.get(&key).copied();
                     let observation = self.metrics_cache.get(&key).copied();
                     self.insert_face_metrics_mru(CachedFaceMetricsSlot {
                         key,
                         ascii_widths: widths,
-                        ascii_vertical: Some(vertical),
+                        ascii_vertical: CachedAsciiVerticalMetrics::Resolved(vertical),
                         observation,
                         printable_ascii: None,
                     });
@@ -6388,11 +6424,7 @@ impl FontMetricsService {
             .with_face_style(selection.foundry, selection.slant, selection.width);
         if let Some(observation) = self.metrics_cache.get(&key).copied() {
             let widths = self.ascii_cache.get(&key).copied();
-            let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
-                cached
-                    .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
-            });
+            let vertical = self.cached_ascii_vertical_for_key(&key);
             self.insert_face_metrics_mru(CachedFaceMetricsSlot {
                 key,
                 ascii_widths: widths,
@@ -6484,11 +6516,7 @@ impl FontMetricsService {
         tracing::trace!(?source, family, font_size, "observed font metrics");
         self.metrics_cache.insert(key.clone(), observation);
         let widths = self.ascii_cache.get(&key).copied();
-        let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
-            cached
-                .as_ref()
-                .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
-        });
+        let vertical = self.cached_ascii_vertical_for_key(&key);
         self.insert_face_metrics_mru(CachedFaceMetricsSlot {
             key,
             ascii_widths: widths,
