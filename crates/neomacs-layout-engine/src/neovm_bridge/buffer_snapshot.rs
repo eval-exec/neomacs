@@ -1918,6 +1918,27 @@ mod category_capture_tests {
         assert!(full.contains_key(&Value::symbol("pkg-btn").as_bare_symbol_id().unwrap()));
         assert!(full.contains_key(&Value::symbol("disp-str-cat").as_bare_symbol_id().unwrap()));
     }
+
+    #[test]
+    fn full_capture_terminates_on_cyclic_interval_plist() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn
+                 (setplist 'cyc-disp-cat '(face bold))
+                 (insert "hello")
+                 (put-text-property 1 3 'display (propertize "X" 'category 'cyc-disp-cat))
+                 (let ((p (text-properties-at 1)))
+                   (setcdr (cdr p) p)))"#,
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let captured = capture_layout_category_symbol_plists(buffer, eval.obarray());
+        assert!(
+            captured.contains_key(&Value::symbol("cyc-disp-cat").as_bare_symbol_id().unwrap()),
+            "full category capture must terminate on cyclic interval plists and still capture display string category"
+        );
+    }
 }
 
 /// Resolve every [`LayoutVar`] with the same precedence the per-query path

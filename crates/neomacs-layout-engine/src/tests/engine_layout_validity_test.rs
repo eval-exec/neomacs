@@ -1950,6 +1950,38 @@ fn live_bounded_category_capture_retries_for_buffer_display_string_category() {
     )
     .unwrap();
 
+    // Verify the initial bounded snapshot genuinely defers scanning buffer
+    // `display` properties and signals `CategoryCaptureMissed` on lookup.
+    let bounded_snapshot = {
+        let buffer = eval.buffer_manager().current_buffer().unwrap();
+        crate::neovm_bridge::LayoutBufferSnapshot::from_buffer_for_window_with_symbols(
+            buffer,
+            eval.variables(),
+            Some((0, 6)),
+            Some((0, 6)),
+            crate::display_property::DisplayPropertyTarget::Terminal,
+            eval.symbol_mode(),
+            &eval.owned_root_retainer(),
+        )
+    };
+    assert!(
+        crate::neovm_bridge::LayoutBufferView::layout_category_symbol_property(
+            &bounded_snapshot,
+            neovm_core::emacs_core::Value::symbol("disp-str-cat"),
+            neovm_core::emacs_core::Value::symbol("face"),
+        )
+        .is_none(),
+        "bounded snapshot should defer buffer display-string category capture"
+    );
+    assert_eq!(
+        crate::neovm_bridge::LayoutBufferView::layout_overlay_view_unusable(
+            &bounded_snapshot,
+            neovm_core::buffer::CharPos0::new(6),
+        ),
+        Some(crate::neovm_bridge::OverlayViewUnusable::CategoryCaptureMissed),
+        "looking up an uncaptured display-string category on a bounded snapshot must signal CategoryCaptureMissed"
+    );
+
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
 
@@ -1966,14 +1998,31 @@ fn live_bounded_category_capture_retries_for_buffer_display_string_category() {
         "{:?}",
         neomacs_display_protocol::Color::from_pixel(0x445566)
     );
-    let has_cat_fg = trace.matrix_rows.iter().any(|row| {
-        row.glyph_areas[1]
-            .iter()
-            .any(|glyph| glyph.face.contains(&expected_fg))
-    });
+    let row0_glyphs = &trace.matrix_rows[0].glyph_areas[1];
+    let rendered_chars: Vec<(char, bool)> = row0_glyphs
+        .iter()
+        .filter_map(|glyph| match glyph.kind {
+            crate::engine::tests::GlyphKindTrace::Char(ch) => {
+                Some((ch, glyph.face.contains(&expected_fg)))
+            }
+            _ => None,
+        })
+        .collect();
+    let rendered_text: String = rendered_chars.iter().map(|(ch, _)| *ch).collect();
     assert!(
-        has_cat_fg,
-        "bounded live category capture must retry on CategoryCaptureMissed and resolve buffer display string category face (expected {expected_fg})"
+        rendered_text.starts_with("REPLACED world"),
+        "expected row 0 to start with 'REPLACED world', got {:?}",
+        rendered_text
+    );
+    assert!(
+        rendered_chars[..8].iter().all(|(_, has_fg)| *has_fg),
+        "every glyph of 'REPLACED' must carry the category foreground {expected_fg}: {:?}",
+        &rendered_chars[..8]
+    );
+    assert!(
+        rendered_chars[8..14].iter().all(|(_, has_fg)| !*has_fg),
+        "ordinary ' world' glyphs must not carry the display-string category foreground: {:?}",
+        &rendered_chars[8..14]
     );
     assert!(
         engine.last_layout_stats().buffer_snapshots_built >= 2,
