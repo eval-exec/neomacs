@@ -3059,6 +3059,9 @@ pub struct LayoutStats {
     /// buffer per window per frame. Both left every row counter identical.
     /// A statistic that cannot move when the cost moves is worse than none.
     pub buffer_snapshots_built: usize,
+    /// Number of bounded-snapshot retries triggered by `CategoryCaptureMissed`
+    /// during this frame.
+    pub category_capture_retries: usize,
     /// Bytes of buffer text handed to the automatic-composition scan this
     /// frame. Proportional to BUFFER size today; it should be proportional to
     /// what is visible. Bytes rather than characters so the instrument stays
