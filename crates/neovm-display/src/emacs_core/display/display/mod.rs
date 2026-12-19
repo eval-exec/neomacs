@@ -358,37 +358,51 @@ fn active_window_system_symbol(eval: &neovm_eval::emacs_core::eval::Context) -> 
     selected_frame_window_system_symbol(eval).or_else(|| global_window_system_symbol(eval))
 }
 
-#[doc(hidden)]
-pub fn x_window_system_active(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
-    active_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+/// Whether the process started on a GUI window system (`initial-window-system`,
+/// or `window-system` when that is unset).
+pub(crate) fn startup_window_system_is_gui(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+    global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
 }
 
-/// GNU `window_system_available (NULL)`, that is `display_available ()`
-/// (`src/frame.h:1495`, `src/frame.c:117`): the process holds an open display
-/// connection, whatever kind of frame is selected.  A daemon serving a GUI
-/// frame and a `-nw` client frame answers true from either frame.
+/// Proof that the process holds a window-system display connection: GNU's
+/// `check_window_system (NULL)` passed (`src/frame.c:134-142`).
 ///
-/// Each of these implies an open connection, as it does in GNU: a live
-/// window-system terminal; a live window-system frame, whose display stays
-/// on `x_display_list` while the frame lives; and the startup window system,
-/// whose initial display GNU opens before Lisp runs.
-pub(crate) fn display_available(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
-    super::terminal::pure::has_graphical_display()
-        || eval.frame_manager().frames().any(|frame| {
-            frame
-                .effective_window_system()
-                .is_some_and(gui_window_system_active_value)
-        })
-        || global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
-}
+/// GNU asks "is a window system usable" in two ways, and this type is only
+/// the process-wide one, `window_system_available (NULL)` =
+/// `display_available ()` (`src/frame.h:1495`, `src/frame.c:117`).  It does
+/// not depend on the selected frame: a daemon serving a GUI frame and a
+/// `-nw` client frame has a connection from either.  The per-frame question
+/// (`check_window_system (f)`, `decode_window_system_frame`) is
+/// `font::WindowSystemFrame`.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayConnection(());
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn x_window_system_active_in_state(
-    vars: VariableView<'_>,
-    dynamic: &[neovm_value::value::OrderedRuntimeBindingMap],
-) -> bool {
-    let host_window_system = global_window_system_symbol_in_state(vars, dynamic);
-    host_window_system.is_some_and(gui_window_system_active_value)
+impl DisplayConnection {
+    /// GNU `check_window_system (NULL)`: the proof, or "Window system is not
+    /// in use or not initialized".
+    pub fn require(eval: &neovm_eval::emacs_core::eval::Context) -> Result<Self, Flow> {
+        if Self::is_open(eval) {
+            Ok(Self(()))
+        } else {
+            Err(window_system_not_initialized_error())
+        }
+    }
+
+    /// GNU `window_system_available (NULL)`.
+    ///
+    /// Each of these implies an open connection, as it does in GNU: a live
+    /// window-system terminal; a live window-system frame, whose display
+    /// stays on `x_display_list` while the frame lives; and the startup window
+    /// system, whose initial display GNU opens before Lisp runs.
+    pub fn is_open(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+        super::terminal::pure::has_graphical_display()
+            || eval.frame_manager().frames().any(|frame| {
+                frame
+                    .effective_window_system()
+                    .is_some_and(gui_window_system_active_value)
+            })
+            || startup_window_system_is_gui(eval)
+    }
 }
 
 #[doc(hidden)]
@@ -3077,18 +3091,18 @@ fn check_x_display_info_eval(
 ) -> Result<(), Flow> {
     match terminal {
         None => {
-            if x_window_system_active(eval)
-                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
-            {
+            // GNU `check_x_display_info (Qnil)`: the selected X frame's
+            // display, else any open one (`src/xfns.c:176-186`).
+            if DisplayConnection::is_open(eval) {
                 Ok(())
             } else {
                 Err(x_windows_not_initialized_error())
             }
         }
         Some(v) if v.is_nil() => {
-            if x_window_system_active(eval)
-                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
-            {
+            // GNU `check_x_display_info (Qnil)`: the selected X frame's
+            // display, else any open one (`src/xfns.c:176-186`).
+            if DisplayConnection::is_open(eval) {
                 Ok(())
             } else {
                 Err(x_windows_not_initialized_error())
@@ -3416,9 +3430,8 @@ pub fn builtin_x_get_resource(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("x-get-resource", &args, 2, 4)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     for (index, value) in args.iter().enumerate() {
         if !value.is_string() && (index < 2 || !value.is_nil()) {
             return Err(signal(
@@ -3471,9 +3484,8 @@ pub fn builtin_x_get_resource(
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("ns-get-resource", &args, 2)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let name = display_string_text(&args[1]).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -3489,9 +3501,8 @@ pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: Vec<Value>) -> E
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("ns-set-resource", &args, 3)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let name = display_string_text(&args[1]).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -3533,9 +3544,8 @@ pub(crate) fn classify_ns_hide_emacs_arg(
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("ns-hide-others", &args, 0)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_hide_application(
         neomacs_display_protocol::NsApplicationHideAction::HideOthers,
     )?;
@@ -3545,9 +3555,8 @@ pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> Ev
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("ns-hide-emacs", &args, 1)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let action = classify_ns_hide_emacs_arg(args[0]);
     eval.platform_ns_hide_application(action)?;
     Ok(Value::NIL)
@@ -3638,9 +3647,8 @@ pub(crate) fn build_ns_file_panel_request(
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("ns-read-file-name", &args, 1, 5)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     let default_dir = eval
         .eval_symbol_by_id(neovm_value::intern::intern("default-directory"))
         .ok()
@@ -3660,9 +3668,8 @@ pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) ->
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_max_args("ns-popup-color-panel", &args, 1)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel)?;
     Ok(Value::NIL)
 }
@@ -3673,9 +3680,8 @@ pub(crate) fn builtin_ns_show_character_palette(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("ns-show-character-palette", &args, 0)?;
-    if !x_window_system_active(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
     eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette)?;
     Ok(Value::NIL)
 }
@@ -3687,9 +3693,7 @@ pub fn builtin_x_list_fonts(
     expect_args_range("x-list-fonts", &args, 1, 5)?;
     // GNU `check_window_system (NULL)`: any open display, not the selected
     // frame's kind (xfaces.c:Fx_list_fonts).
-    if !display_available(eval) {
-        return Err(window_system_not_initialized_error());
-    }
+    DisplayConnection::require(eval)?;
     super::font::x_list_fonts(eval, args)
 }
 
@@ -4150,7 +4154,10 @@ pub fn builtin_x_open_connection(
         return Ok(Value::NIL);
     }
     let requested_display = display_string_text(&args[0]).unwrap_or_default();
-    if x_window_system_active(eval) {
+    // GNU `x-open-connection` has no window-system precondition: it asks
+    // `x_term_init` to connect (`src/xfns.c`).  The host's admission answers
+    // every case, including a process without a display host.
+    {
         // GNU pgtk opens its empty name as the default display
         // (src/gtkutil.c:246-250). The host's None selector names its owned
         // default; an explicit empty X11/daemon name stays a strict request.

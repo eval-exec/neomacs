@@ -4422,16 +4422,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 // i.e. any live window-system display, not just the selected frame)
                 // and `CHECK_STRING (pattern)`, and a nil result signals
                 // `(error "Invalid fontset name" value)`.
-                let has_window_system = super::display::x_window_system_active(eval)
-                    || eval.frame_manager().frame_list().into_iter().any(|id| {
-                        eval.frame_manager()
-                            .get(id)
-                            .and_then(|frame| frame.effective_window_system())
-                            .is_some_and(super::display::gui_window_system_active_value)
-                    });
-                if !has_window_system {
-                    return Err(super::display::window_system_not_initialized_error());
-                }
+                super::display::DisplayConnection::require(eval)?;
                 let Some(ls) = canonical_value.as_lisp_string() else {
                     return Err(signal(
                         LispCondition::WrongTypeArgument,

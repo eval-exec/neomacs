@@ -1614,7 +1614,12 @@ pub fn builtin_terminal_live_p(
         Ok(Value::symbol(kind.name()))
     } else if terminal_has_frame || usable_tty {
         Ok(Value::T)
-    } else if crate::emacs_core::display::x_window_system_active(eval) {
+    } else if crate::emacs_core::display::startup_window_system_is_gui(eval) {
+        // GNU answers from `t->type` alone (`src/terminal.c:458-480`).  A
+        // frameless terminal with no registered kind reaches this arm only
+        // as the startup terminal of a GUI-started process, whose kind
+        // Neomacs does not record yet; a daemon starts without a window
+        // system and answers `t`.
         Ok(Value::symbol(
             crate::emacs_core::display::gui_window_system_symbol(),
         ))
