@@ -8060,6 +8060,41 @@ fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_cust
 }
 
 #[test]
+fn x11_window_setup_does_not_focus_initial_frame_like_gnu() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    install_synthetic_startup_display(&mut eval);
+
+    // GNU Emacs 31.1 does not call `x-focus-frame' during initial frame setup
+    // (`src/xterm.c` leaves an X11 frame unfocused on a WM-less display until a
+    // window manager or Lisp focuses it). Verify `neomacs--window-setup' leaves
+    // focus untouched on X11.
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win" nil t)
+          (let ((focus-calls 0)
+                (neomacs--native-window-system 'x)
+                (window-system 'x))
+            (setq neomacs-initialized nil
+                  window-setup-hook nil)
+            (let ((window-system 'neo))
+              (window-system-initialization))
+            (cl-letf (((symbol-function 'x-focus-frame)
+                       (lambda (&rest _) (setq focus-calls (1+ focus-calls)))))
+              (run-hooks 'window-setup-hook))
+            focus-calls))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "0");
+}
+
+#[test]
 fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

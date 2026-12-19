@@ -29,10 +29,21 @@ gap is **focus**, not frame realization or startup ordering.
 
 ## Fix
 
-`lisp/term/neo-win.el` focuses the initial GUI frame from `window-setup-hook`
-(`neomacs--focus-initial-gui-frame-setup`), retrying briefly until the native
-window id is published.  This mirrors GNU's focus-on-frame-creation and is
-independent of any window manager.
+GNU Emacs 31.1 does **not** call `x_focus_frame` during initial frame creation
+(`src/xterm.c` leaves a newly mapped frame unfocused on a WM-less X server
+until a window manager or Lisp calls `x-focus-frame`, as verified by
+`cursor_focus_gui_oracle`).  Instead, EXWM's own `exwm--init` calls
+`(select-frame-set-input-focus frame)` and `(exwm-workspace-switch 0 t)` →
+`(x-focus-frame frame)`, which moves X input focus via
+`x11_compat::focus_window` (`XSetInputFocus`) once `builtin_x_focus_frame`
+forwards X11 focus requests to the native window id.
+
+An earlier workaround in `lisp/term/neo-win.el`
+(`neomacs--focus-initial-gui-frame-setup`) focused the initial GUI frame
+unconditionally from `window-setup-hook`, which diverged from GNU Emacs 31.1
+and broke unfocused-frame cursor parity (`cursor_focus_gui_oracle`).  With
+`builtin_x_focus_frame` issuing `XSetInputFocus`, EXWM startup focus works
+without any startup focus hook, matching GNU Emacs 31.1.
 
 The test provisions the pinned XELB/EXWM packages from the MELPA source lock and
 needs the X11 tools (`Xvfb`/`Xephyr`, `xauth`, `xdpyinfo`, `xprop`, `xdotool`,
