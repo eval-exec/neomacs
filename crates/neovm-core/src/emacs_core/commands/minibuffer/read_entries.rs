@@ -314,30 +314,28 @@ pub fn builtin_read_impl(
                 crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
                 symbol_position_mode,
                 crate::emacs_core::value_reader::LiveShorthands::Live,
-                crate::emacs_core::value_reader::LiveStreamSync::Marker {
-                    marker: stream,
-                    buffer_id: buf_id,
-                },
+                crate::emacs_core::value_reader::LiveStreamSync::Marker { marker: stream },
             );
             ctx.restore_specpdl_roots(marker_roots);
 
             match live_result {
                 Ok((maybe_value, new_byte_position)) => {
-                    if matches!(
-                        crate::emacs_core::marker::marker_logical_fields(&stream),
-                        Some((Some(current_buf), _, _)) if current_buf == buf_id
-                    ) && let Some(new_position) = ctx
-                        .edit
-                        .buffers
-                        .get(buf_id)
-                        .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position))
+                    // Follow the marker's current attached buffer (which may
+                    // have changed if a hash callback called `set-marker` to a
+                    // different buffer, or been detached).
+                    if let Some((Some(current_buf), _, _)) =
+                        crate::emacs_core::marker::marker_logical_fields(&stream)
+                        && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
+                            let limit = buf.accessible_emacs_byte_region().end();
+                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position.min(limit))
+                        })
                     {
                         crate::emacs_core::marker::builtin_set_marker_in_buffers(
                             &mut ctx.edit.buffers,
                             &[
                                 stream,
                                 Value::fixnum(new_position.as_i64()),
-                                Value::make_buffer(buf_id),
+                                Value::make_buffer(current_buf),
                             ],
                         )?;
                     }
@@ -349,24 +347,23 @@ pub fn builtin_read_impl(
                 Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
                     // GNU's source_marker_get/unget updates the marker as
                     // each character is consumed, including on a reader
-                    // error. Only advance the marker if it is still attached to
-                    // the original buffer (do not reattach a marker that a hash
-                    // callback moved or detached).
-                    if matches!(
-                        crate::emacs_core::marker::marker_logical_fields(&stream),
-                        Some((Some(current_buf), _, _)) if current_buf == buf_id
-                    ) && let Some(new_position) = ctx.edit.buffers.get(buf_id).map(|buf| {
-                        let limit = buf.accessible_emacs_byte_region().end();
-                        let new_byte_position =
-                            crate::buffer::EmacsBytePos::new(error.position).min(limit);
-                        buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position)
-                    }) {
+                    // error. Advance within whichever live buffer the marker is
+                    // currently attached to, leaving detached markers detached.
+                    if let Some((Some(current_buf), _, _)) =
+                        crate::emacs_core::marker::marker_logical_fields(&stream)
+                        && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
+                            let limit = buf.accessible_emacs_byte_region().end();
+                            let new_byte_position =
+                                crate::buffer::EmacsBytePos::new(error.position).min(limit);
+                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position)
+                        })
+                    {
                         let _ = crate::emacs_core::marker::builtin_set_marker_in_buffers(
                             &mut ctx.edit.buffers,
                             &[
                                 stream,
                                 Value::fixnum(new_position.as_i64()),
-                                Value::make_buffer(buf_id),
+                                Value::make_buffer(current_buf),
                             ],
                         );
                     }

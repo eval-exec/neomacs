@@ -652,6 +652,9 @@ pub fn read_from_active_load_cursor(
                 )
                 .map_err(|error| match error {
                     super::value_reader::LiveReadError::Read(error) => {
+                        if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx) {
+                            cursor.pos = error.position.min(end);
+                        }
                         reset_obarray_after_reader_error(ctx, &error);
                         signal_reader_error_from_string(error)
                     }
@@ -690,6 +693,9 @@ pub fn read_from_active_load_cursor(
             }
             let parsed = read_result.map_err(|error| match error {
                 super::value_reader::LiveReadError::Read(error) => {
+                    if let Some(cursor) = ctx.load_read_cursors.get_mut(cursor_idx) {
+                        cursor.pos = error.position.min(bytes.len());
+                    }
                     reset_obarray_after_reader_error(ctx, &error);
                     signal_reader_error_from_string(error)
                 }

@@ -3604,6 +3604,11 @@ impl<'a> Reader<'a> {
                         self.open_delimiters,
                         &mut self.saved_doc_blocks,
                     )? {
+                        if let Some(new_buf_id) = update.buffer_id
+                            && matches!(self.source, ReaderSource::LiveBuffer(_))
+                        {
+                            self.source = ReaderSource::LiveBuffer(new_buf_id);
+                        }
                         if let Some(new_limit) = update.limit {
                             self.limit = new_limit;
                         }

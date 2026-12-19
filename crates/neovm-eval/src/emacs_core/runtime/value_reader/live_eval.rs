@@ -67,9 +67,10 @@ pub enum LiveStreamSync {
     /// Live buffer stream (`(read buf)`): synchronizes buffer point and
     /// accessible limit across callbacks.
     BufferPoint(BufferId),
-    /// Live marker stream (`(read marker)`): synchronizes marker position and
-    /// accessible limit across callbacks.
-    Marker { marker: Value, buffer_id: BufferId },
+    /// Live marker stream (`(read marker)`): synchronizes marker position,
+    /// current attached buffer (supporting cross-buffer `set-marker` hops),
+    /// and accessible limit across callbacks.
+    Marker { marker: Value },
 }
 
 /// Failure from a live evaluator-backed read, keeping Lisp callback signals
@@ -97,6 +98,7 @@ pub enum LiveReadError {
 /// during a user hash-table callback.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LiveCursorUpdate {
+    pub(super) buffer_id: Option<BufferId>,
     pub(super) pos: usize,
     pub(super) limit: Option<usize>,
     pub(super) multibyte: Option<bool>,
@@ -190,54 +192,56 @@ impl<'a> LiveEvalHost<'a> {
         // 1. Sync external stream position and encoded saved doc blocks BEFORE
         //    invoking Lisp callbacks so `(read)` inside a callback observes the
         //    exact parse boundary (matching GNU `lread.c`).
-        let cursor_index =
-            match self.stream_sync {
-                LiveStreamSync::None => None,
-                LiveStreamSync::ActiveLoadCursor => {
-                    let idx = guard.load_read_cursors.len().checked_sub(1);
-                    if let Some(idx) = idx
-                        && let Some(cursor) = guard.load_read_cursors.get_mut(idx)
+        let cursor_index = match self.stream_sync {
+            LiveStreamSync::None => None,
+            LiveStreamSync::ActiveLoadCursor => {
+                let idx = guard.load_read_cursors.len().checked_sub(1);
+                if let Some(idx) = idx
+                    && let Some(cursor) = guard.load_read_cursors.get_mut(idx)
+                {
+                    cursor.pos = current_pos;
+                    if let Some(blocks) = saved_doc_blocks.as_deref_mut()
+                        && let LoadReadCursorSource::EncodedFileBytes {
+                            saved_doc_blocks: cursor_blocks,
+                            ..
+                        } = &mut cursor.source
                     {
-                        cursor.pos = current_pos;
-                        if let Some(blocks) = saved_doc_blocks.as_deref_mut()
-                            && let LoadReadCursorSource::EncodedFileBytes {
-                                saved_doc_blocks: cursor_blocks,
-                                ..
-                            } = &mut cursor.source
-                        {
-                            *cursor_blocks = std::mem::replace(blocks, SavedDocBlocks::new());
-                        }
+                        *cursor_blocks = std::mem::replace(blocks, SavedDocBlocks::new());
                     }
-                    idx
                 }
-                LiveStreamSync::BufferPoint(buf_id) => {
-                    let _ = guard
-                        .edit
-                        .buffers
-                        .goto_buffer_emacs_byte_pos(buf_id, EmacsBytePos::new(current_pos));
-                    None
+                idx
+            }
+            LiveStreamSync::BufferPoint(buf_id) => {
+                let _ = guard
+                    .edit
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(buf_id, EmacsBytePos::new(current_pos));
+                None
+            }
+            LiveStreamSync::Marker { marker } => {
+                if let Some((Some(current_buf_id), _, _)) = marker_logical_fields(&marker)
+                    && let Some(lisp_pos) = guard.edit.buffers.get(current_buf_id).map(|buf| {
+                        let clamped = current_pos.min(buf.total_emacs_byte_len().get());
+                        buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped))
+                    })
+                {
+                    let _ = builtin_set_marker_in_buffers(
+                        &mut guard.edit.buffers,
+                        &[
+                            marker,
+                            Value::fixnum(lisp_pos.as_i64()),
+                            Value::make_buffer(current_buf_id),
+                        ],
+                    );
                 }
-                LiveStreamSync::Marker { marker, buffer_id } => {
-                    if let Some(lisp_pos) = guard.edit.buffers.get(buffer_id).map(|buf| {
-                        buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(current_pos))
-                    }) {
-                        let _ = builtin_set_marker_in_buffers(
-                            &mut guard.edit.buffers,
-                            &[
-                                marker,
-                                Value::fixnum(lisp_pos.as_i64()),
-                                Value::make_buffer(buffer_id),
-                            ],
-                        );
-                    }
-                    None
-                }
-            };
+                None
+            }
+        };
 
         // 2. Replay all original `(key, val)` pairs through `puthash`, rooting
         //    the table, every entry, and any synced marker value across GC.
         let replay_result = match self.stream_sync {
-            LiveStreamSync::Marker { marker, .. } => finalize_user_hash_table_literals(
+            LiveStreamSync::Marker { marker } => finalize_user_hash_table_literals(
                 &mut guard,
                 &[table, marker],
                 vec![(table, entries)],
@@ -276,43 +280,58 @@ impl<'a> LiveEvalHost<'a> {
             });
         }
 
-        // 4. Read back any stream progress or buffer edits made by callbacks.
+        // 4. Read back any stream progress, cross-buffer marker hops, or buffer
+        //    edits made by callbacks.
         let update = match self.stream_sync {
             LiveStreamSync::None => None,
             LiveStreamSync::ActiveLoadCursor => cursor_index
                 .and_then(|idx| guard.load_read_cursors.get(idx))
                 .map(|cursor| LiveCursorUpdate {
+                    buffer_id: None,
                     pos: cursor.pos,
                     limit: None,
                     multibyte: None,
                 }),
             LiveStreamSync::BufferPoint(buf_id) => Some(match guard.edit.buffers.get(buf_id) {
                 Some(buf) => LiveCursorUpdate {
+                    buffer_id: None,
                     pos: buf.point_emacs_byte_pos().get(),
                     limit: Some(buf.accessible_emacs_byte_region().end().get()),
                     multibyte: Some(buf.get_multibyte()),
                 },
                 None => LiveCursorUpdate {
+                    buffer_id: None,
                     pos: current_pos,
                     limit: Some(current_pos),
                     multibyte: None,
                 },
             }),
-            LiveStreamSync::Marker { marker, buffer_id } => {
-                let updated = match (
-                    marker_logical_fields(&marker),
-                    guard.edit.buffers.get(buffer_id),
-                ) {
-                    (Some((Some(b), Some(pos), _)), Some(buf)) if b == buffer_id => {
-                        LiveCursorUpdate {
-                            pos: buf
-                                .char_pos_to_emacs_byte_pos_clamped(pos.to_char_pos())
-                                .get(),
-                            limit: Some(buf.accessible_emacs_byte_region().end().get()),
-                            multibyte: Some(buf.get_multibyte()),
+            LiveStreamSync::Marker { marker } => {
+                // GNU `source_marker_get` reads from `XMARKER(m)->buffer` on
+                // every character, so if a callback moved the marker to another
+                // live buffer, switch the reader's buffer source and continue
+                // from the marker's new position there.
+                let updated = match marker_logical_fields(&marker) {
+                    Some((Some(new_buf_id), Some(pos), _)) => {
+                        match guard.edit.buffers.get(new_buf_id) {
+                            Some(buf) => LiveCursorUpdate {
+                                buffer_id: Some(new_buf_id),
+                                pos: buf
+                                    .char_pos_to_emacs_byte_pos_clamped(pos.to_char_pos())
+                                    .get(),
+                                limit: Some(buf.accessible_emacs_byte_region().end().get()),
+                                multibyte: Some(buf.get_multibyte()),
+                            },
+                            None => LiveCursorUpdate {
+                                buffer_id: None,
+                                pos: current_pos,
+                                limit: Some(current_pos),
+                                multibyte: None,
+                            },
                         }
                     }
                     _ => LiveCursorUpdate {
+                        buffer_id: None,
                         pos: current_pos,
                         limit: Some(current_pos),
                         multibyte: None,
