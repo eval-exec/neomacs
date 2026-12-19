@@ -246,3 +246,89 @@ fn a_minibuffer_window_must_be_on_the_new_frames_terminal() {
         Ok(FrameMinibuffer::Surrogate(gui_mini))
     );
 }
+
+/// `default-minibuffer-frame` is per keyboard in GNU (`DEFVAR_KBOARD`,
+/// `src/frame.c:7556`): a default on another terminal is not this terminal's,
+/// so `minibuffer=nil` does not take that frame's minibuffer window.
+#[test]
+fn a_default_minibuffer_frame_on_another_terminal_is_not_used() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let gui = eval
+        .frame_manager_mut()
+        .create_frame("gui", 800, 600, scratch);
+    let tty = eval
+        .frame_manager_mut()
+        .create_frame_on_terminal("tty", 1, 80, 24, scratch);
+    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id;
+
+    // The evaluator path: with only the other terminal's default live, GNU's
+    // `make-initial-minibuffer-frame' is asked for one (void in a bare unit
+    // runtime, which is how this test observes the request).
+    eval.set_variable("default-minibuffer-frame", Value::make_frame(tty.0));
+    let flow = resolve_gui_frame_minibuffer(&mut eval, Some(Value::NIL), Value::NIL, terminal)
+        .expect_err("the other terminal's default must not be used");
+    let FlowKind::Signal(sig) = Err::<(), _>(flow).kinded().unwrap_err() else {
+        panic!("expected a signal");
+    };
+    assert_eq!(sig.symbol, intern("void-function"));
+    assert_eq!(
+        sig.data.first().copied(),
+        Some(Value::symbol("make-initial-minibuffer-frame"))
+    );
+
+    // Registration fills this terminal's slot although the other is live.
+    register_default_minibuffer_frame(&mut eval, gui);
+    assert_eq!(live_default_minibuffer_frame_on(&eval, terminal), Some(gui));
+
+    // The state-only entry: the selected frame on another terminal gives none.
+    assert!(eval.frame_manager_mut().select_frame(tty));
+    assert_eq!(
+        outcome(resolve_gui_frame_minibuffer_in_state(
+            eval.frame_manager(),
+            Some(Value::NIL),
+            terminal,
+        )),
+        Ok(FrameMinibuffer::Own)
+    );
+}
+
+/// GNU `delete_frame` hands the default-minibuffer role over once the frame
+/// is unlinked (`src/frame.c:3036-3091`).  A native release that fails after
+/// the frame left the model must not leave `default-minibuffer-frame` naming
+/// the deleted frame.
+#[test]
+fn a_failed_native_release_still_hands_over_the_default_minibuffer_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let first = eval
+        .frame_manager_mut()
+        .create_frame("first", 800, 600, scratch);
+    let second = eval
+        .frame_manager_mut()
+        .create_frame("second", 800, 600, scratch);
+    for frame in [first, second] {
+        eval.frame_manager_mut()
+            .get_mut(frame)
+            .unwrap()
+            .set_window_system(Some(Value::symbol("neo")));
+    }
+    let host = crate::test_utils::window_cmds_host::RecordingDisplayHost::new();
+    host.fail_alpha_retire.set(true);
+    eval.set_display_host(Box::new(host));
+    eval.set_variable("default-minibuffer-frame", Value::make_frame(first.0));
+
+    let result =
+        super::super::delete_frame_owned(&mut eval, first, super::super::DeleteFrameMode::Noelisp);
+    assert!(result.is_err(), "the failing release must surface");
+    assert!(eval.frame_manager().get(first).is_none());
+    assert_eq!(live_default_minibuffer_frame(&eval), Some(second));
+    assert_eq!(
+        eval.visible_runtime_variable_value_by_id(intern("default-minibuffer-frame"))
+            .ok()
+            .flatten(),
+        Some(Value::make_frame(second.0))
+    );
+}

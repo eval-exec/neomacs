@@ -80,6 +80,9 @@ pub mod window_cmds_host {
         pub positions: Rc<RefCell<Vec<(crate::window::FrameId, i32, i32)>>>,
         /// Frames whose opacity state the host released.
         pub retired_alpha: Rc<RefCell<Vec<crate::window::FrameId>>>,
+        /// Makes the opacity release fail, the first native release of a
+        /// deleted frame.
+        pub fail_alpha_retire: Rc<Cell<bool>>,
         /// `x-open-connection` resource strings the host received.
         pub resource_databases: Rc<RefCell<Vec<String>>>,
         /// Toolkit (instance, class) identities the host received.
@@ -388,6 +391,9 @@ pub mod window_cmds_host {
             frame_id: crate::window::FrameId,
         ) -> Result<(), String> {
             self.retired_alpha.borrow_mut().push(frame_id);
+            if self.fail_alpha_retire.get() {
+                return Err("opacity channel closed".into());
+            }
             Ok(())
         }
 

@@ -117,6 +117,20 @@ fn invalid_minibuffer_window() -> Flow {
     )
 }
 
+/// The live `default-minibuffer-frame` on TERMINAL_ID, if it names one.  GNU
+/// keeps one default per keyboard (`DEFVAR_KBOARD`, `src/frame.c:7556`), so
+/// a frame on another terminal is never this terminal's default.
+fn live_default_minibuffer_frame_on(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    terminal_id: u64,
+) -> Option<FrameId> {
+    live_default_minibuffer_frame(eval).filter(|&frame| {
+        eval.frame_manager()
+            .get(frame)
+            .is_some_and(|frame| frame.terminal_id == terminal_id)
+    })
+}
+
 /// The live `default-minibuffer-frame`, if it names one.
 fn live_default_minibuffer_frame(eval: &neovm_eval::emacs_core::eval::Context) -> Option<FrameId> {
     eval.visible_runtime_variable_value_by_id(intern("default-minibuffer-frame"))
@@ -133,8 +147,9 @@ fn live_default_minibuffer_frame(eval: &neovm_eval::emacs_core::eval::Context) -
 fn default_minibuffer_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     display: Value,
+    terminal_id: u64,
 ) -> Result<FrameId, Flow> {
-    if let Some(frame) = live_default_minibuffer_frame(eval) {
+    if let Some(frame) = live_default_minibuffer_frame_on(eval, terminal_id) {
         return Ok(frame);
     }
     let created = eval.funcall_general(
@@ -215,7 +230,7 @@ pub(crate) fn resolve_gui_frame_minibuffer(
             Ok(FrameMinibuffer::Surrogate(window))
         }
         MinibufferRequest::Default => {
-            let frame = default_minibuffer_frame(eval, display)?;
+            let frame = default_minibuffer_frame(eval, display, terminal_id)?;
             let window = eval
                 .frame_manager()
                 .get(frame)
@@ -244,6 +259,7 @@ pub(crate) fn resolve_gui_frame_minibuffer_in_state(
         }
         MinibufferRequest::Default => Ok(frames
             .selected_frame()
+            .filter(|frame| frame.terminal_id == terminal_id)
             .and_then(|frame| frame.minibuffer_window)
             .map_or(FrameMinibuffer::Own, FrameMinibuffer::Surrogate)),
     }
@@ -251,13 +267,16 @@ pub(crate) fn resolve_gui_frame_minibuffer_in_state(
 
 /// GNU `x-create-frame`'s last step (`src/xfns.c:5557-5564`): a frame with its
 /// own minibuffer becomes `default-minibuffer-frame` when that names no live
-/// frame.
+/// frame on the frame's terminal (its keyboard's default).
 pub(crate) fn register_default_minibuffer_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
 ) {
+    let Some(terminal_id) = eval.frame_manager().get(frame).map(|f| f.terminal_id) else {
+        return;
+    };
     if eval.frame_manager().has_own_minibuffer(frame)
-        && live_default_minibuffer_frame(eval).is_none()
+        && live_default_minibuffer_frame_on(eval, terminal_id).is_none()
     {
         eval.set_variable("default-minibuffer-frame", Value::make_frame(frame.0));
     }
