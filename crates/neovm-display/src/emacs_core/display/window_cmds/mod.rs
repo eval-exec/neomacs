@@ -10201,6 +10201,13 @@ impl DeleteFrameMode {
     fn allows_terminal_cascade(self) -> bool {
         matches!(self, Self::Public { .. })
     }
+
+    fn surrogate_minibuffer_policy(self) -> SurrogateMinibufferPolicy {
+        match self {
+            Self::Public { .. } => SurrogateMinibufferPolicy::Refuse,
+            Self::Noelisp => SurrogateMinibufferPolicy::DeleteDependentsFirst,
+        }
+    }
 }
 
 /// GNU other_frames distinguishes deleting a frame from merely hiding it.
@@ -10251,6 +10258,25 @@ fn direct_child_frame_ids(
         .collect()
 }
 
+/// What `delete-frame` does with the frames that use the deleted frame's
+/// minibuffer window (GNU `delete_frame`, `src/frame.c:2683-2699`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurrogateMinibufferPolicy {
+    /// Any FORCE but `noelisp`: signal "Attempt to delete a surrogate
+    /// minibuffer frame", even for FORCE `t`.
+    Refuse,
+    /// `noelisp` (`delete-terminal`, a lost display connection): delete the
+    /// dependent frames first.
+    DeleteDependentsFirst,
+}
+
+/// The child frame that owned a deleted frame's minibuffer window and was
+/// unparented instead of deleted.  Only the unparent step makes one, and
+/// [`MinibufferChildFrame::settle`] consumes it after the deletion
+/// (`src/frame.c:3108-3144`).
+#[must_use = "the unparented minibuffer child must be settled after the deletion"]
+struct MinibufferChildFrame(FrameId);
+
 /// Release a deleted frame's native window. GNU `delete_frame` runs no QUIT
 /// in its native release (frame.c `delete_frame_hook`), and these requests
 /// defer cancellation (`FrameHostRequest::defers_cancellation`): a quit or
@@ -10297,15 +10323,75 @@ pub(crate) fn delete_frame_owned(
             vec![Value::string("Attempt to delete daemon's initial frame")],
         ));
     }
+    // GNU `src/frame.c:2633-2644`: a tty frame may not take with it a
+    // minibuffer window that a frame outside its own subtree uses.
+    if matches!(
+        mode,
+        DeleteFrameMode::Public {
+            force_non_nil: false
+        }
+    ) && eval
+        .frame_manager()
+        .get(fid)
+        .is_some_and(|frame| frame.effective_window_system().is_none())
+        && eval.frame_manager().subtree_strands_a_minibuffer(fid)
+    {
+        return Err(signal(
+            "error",
+            vec![Value::string("Cannot delete surrogate minibuffer frame")],
+        ));
+    }
+    // Softly delete the child frames (`src/frame.c:2646-2672`).  A child
+    // that owns this frame's minibuffer window is unparented instead, so
+    // deleting it cannot trip the surrogate check below; it is dealt with
+    // after this frame is gone.
+    let mut minibuffer_child = None;
     for child_id in direct_child_frame_ids(eval, fid) {
-        if eval.frame_manager().get(child_id).is_some() {
-            let _ = delete_frame_owned(
-                eval,
-                child_id,
-                DeleteFrameMode::Public {
-                    force_non_nil: false,
-                },
-            )?;
+        if eval.frame_manager().get(child_id).is_none() {
+            continue;
+        }
+        match eval.frame_manager().child_frame_disposal(fid, child_id) {
+            crate::window::ChildFrameDisposal::Unparent => {
+                super::frame::builtin_modify_frame_parameters(
+                    eval,
+                    vec![
+                        Value::make_frame(child_id.0),
+                        Value::list(vec![Value::cons(Value::symbol("parent-frame"), Value::NIL)]),
+                    ],
+                )?;
+                minibuffer_child = Some(MinibufferChildFrame(child_id));
+            }
+            crate::window::ChildFrameDisposal::Delete => {
+                let _ = delete_frame_owned(
+                    eval,
+                    child_id,
+                    DeleteFrameMode::Public {
+                        force_non_nil: false,
+                    },
+                )?;
+            }
+        }
+    }
+    if eval.frame_manager().get(fid).is_none() {
+        return Ok(Value::NIL);
+    }
+    // Is this frame the surrogate minibuffer frame of any other frame
+    // (`src/frame.c:2683-2699`)?
+    for dependent in eval.frame_manager().minibuffer_dependents(fid) {
+        match mode.surrogate_minibuffer_policy() {
+            SurrogateMinibufferPolicy::Refuse => {
+                return Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "Attempt to delete a surrogate minibuffer frame",
+                    )],
+                ));
+            }
+            SurrogateMinibufferPolicy::DeleteDependentsFirst => {
+                if eval.frame_manager().get(dependent).is_some() {
+                    let _ = delete_frame_owned(eval, dependent, DeleteFrameMode::Noelisp)?;
+                }
+            }
         }
     }
     if eval.frame_manager().get(fid).is_none() {
@@ -10476,7 +10562,59 @@ pub(crate) fn delete_frame_owned(
     } else {
         eval.queue_pending_safe_hook("after-delete-frame-functions", &[frame_value]);
     }
+    if let Some(child) = minibuffer_child {
+        child.settle(eval, mode)?;
+    }
     Ok(Value::NIL)
+}
+
+impl MinibufferChildFrame {
+    /// GNU `src/frame.c:3108-3144`: if another frame still uses this child's
+    /// minibuffer it stays and is made visible; otherwise it is deleted too,
+    /// when that leaves a frame to show.
+    fn settle(
+        self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        mode: DeleteFrameMode,
+    ) -> Result<(), Flow> {
+        let Self(child) = self;
+        let Some(root) = eval
+            .frame_manager()
+            .get(child)
+            .map(|frame| frame.root_window().id())
+        else {
+            return Ok(());
+        };
+        let still_serves = eval.frame_manager().frame_list().into_iter().any(|other| {
+            other != child
+                && eval
+                    .frame_manager()
+                    .get(other)
+                    .is_some_and(|frame| frame.minibuffer_window == Some(root))
+        });
+        if still_serves {
+            let shown = eval
+                .frame_manager()
+                .get(child)
+                .is_some_and(|frame| frame.visibility.is_visible_or_iconified());
+            if !shown {
+                super::frame::builtin_make_frame_visible(eval, vec![Value::make_frame(child.0)])?;
+            }
+            return Ok(());
+        }
+        if mode.bypasses_only_frame_check()
+            || other_frames_in_state(
+                eval,
+                child,
+                OtherFramePurpose::Delete {
+                    force_non_nil: mode.force_non_nil(),
+                },
+            )
+        {
+            let _ = delete_frame_owned(eval, child, DeleteFrameMode::Noelisp)?;
+        }
+        Ok(())
+    }
 }
 
 #[doc(hidden)]

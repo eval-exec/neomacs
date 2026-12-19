@@ -8338,3 +8338,133 @@ fn a_new_frame_avoids_a_hidden_current_buffer_unless_exposed() {
     // The current buffer stays the hidden one either way.
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(hidden));
 }
+
+/// Frames for the surrogate-minibuffer tests: F1 and F2 on the X window
+/// system, and a child created under F1 with F1's minibuffer window.
+fn surrogate_minibuffer_frames(
+    ev: &mut Context,
+) -> (
+    crate::window::FrameId,
+    crate::window::FrameId,
+    crate::window::FrameId,
+) {
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    let gui_frame = |ev: &mut Context, name: &str| {
+        let id = ev.frame_manager_mut().create_frame(name, 800, 600, scratch);
+        let frame = ev.frame_manager_mut().get_mut(id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("x")));
+        frame.char_width = 10.0;
+        frame.char_height = 20.0;
+        id
+    };
+    let f1 = gui_frame(ev, "f1");
+    let f2 = gui_frame(ev, "f2");
+    ev.frame_manager_mut().select_frame(f1);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(ev);
+    let f1_minibuffer = ev
+        .frame_manager()
+        .get(f1)
+        .and_then(|frame| frame.minibuffer_window)
+        .expect("f1 minibuffer window");
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("parent-frame"), Value::make_frame(f1.0)),
+        Value::cons(
+            Value::symbol("minibuffer"),
+            Value::make_window(f1_minibuffer.0),
+        ),
+    ]);
+    let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+    let child =
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![params])
+            .expect("child frame");
+    let child = crate::window::FrameId(child.as_frame_id().expect("child id"));
+    assert_eq!(
+        ev.frame_manager()
+            .get(child)
+            .and_then(|frame| frame.minibuffer_window),
+        Some(f1_minibuffer),
+        "the child shares f1's minibuffer window"
+    );
+    (f1, f2, child)
+}
+
+fn delete_frame_error(
+    ev: &mut Context,
+    frame: crate::window::FrameId,
+    mode: crate::emacs_core::window_cmds::DeleteFrameMode,
+) -> Option<String> {
+    use neovm_value::error::{FlowKind, FlowResultExt as _};
+    match crate::emacs_core::window_cmds::delete_frame_owned(ev, frame, mode).kinded() {
+        Ok(_) => None,
+        Err(FlowKind::Signal(sig)) => sig.data.first().and_then(|message| {
+            message
+                .as_lisp_string()
+                .and_then(|string| string.as_utf8_str().map(str::to_owned))
+        }),
+        Err(other) => panic!("unexpected flow {other:?}"),
+    }
+}
+
+/// GNU `delete_frame` (`src/frame.c:2683-2699`) refuses to delete a frame
+/// whose minibuffer window another live frame uses, even with FORCE `t`.  A
+/// posframe-style child reparented away from F1 keeps F1's minibuffer, so F1
+/// must stay (GH #1110).
+#[test]
+fn delete_frame_refuses_a_surrogate_minibuffer_frame() {
+    use crate::emacs_core::window_cmds::DeleteFrameMode;
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let (f1, f2, child) = surrogate_minibuffer_frames(&mut ev);
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ev,
+        vec![
+            Value::make_frame(child.0),
+            Value::list(vec![Value::cons(
+                Value::symbol("parent-frame"),
+                Value::make_frame(f2.0),
+            )]),
+        ],
+    )
+    .expect("reparent");
+    for force_non_nil in [false, true] {
+        assert_eq!(
+            delete_frame_error(&mut ev, f1, DeleteFrameMode::Public { force_non_nil }).as_deref(),
+            Some("Attempt to delete a surrogate minibuffer frame"),
+            "force {force_non_nil}"
+        );
+        assert!(ev.frame_manager().get(f1).is_some());
+        assert!(ev.frame_manager().get(child).is_some());
+    }
+    // `noelisp` deletes the dependent frame first, then F1.
+    assert_eq!(
+        delete_frame_error(&mut ev, f1, DeleteFrameMode::Noelisp),
+        None
+    );
+    assert!(ev.frame_manager().get(f1).is_none());
+    assert!(ev.frame_manager().get(child).is_none());
+    assert!(ev.frame_manager().get(f2).is_some());
+}
+
+/// A child still under F1 is deleted with it before the surrogate check, so
+/// deleting F1 succeeds (`src/frame.c:2646-2672`).
+#[test]
+fn delete_frame_takes_its_own_child_minibuffer_users_with_it() {
+    use crate::emacs_core::window_cmds::DeleteFrameMode;
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let (f1, f2, child) = surrogate_minibuffer_frames(&mut ev);
+    assert_eq!(
+        delete_frame_error(
+            &mut ev,
+            f1,
+            DeleteFrameMode::Public {
+                force_non_nil: false
+            }
+        ),
+        None
+    );
+    assert!(ev.frame_manager().get(f1).is_none());
+    assert!(ev.frame_manager().get(child).is_none());
+    assert!(ev.frame_manager().get(f2).is_some());
+}
