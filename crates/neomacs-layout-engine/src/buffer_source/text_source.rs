@@ -227,8 +227,15 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// Stop position within this immutable view. Valid only for queries in
     /// [start, end): wrap rewinds and replacement lookahead may query elsewhere.
     property_boundary_run: Cell<Option<(CharPos0, CharPos0)>>,
+    /// Cached next overlay endpoint boundary `(query_byte, next_overlay_char)`
+    /// kept separately from `property_boundary_run` so frequent text-property
+    /// face changes (e.g. 2-char graph lanes) do not re-walk the buffer overlay
+    /// B+ tree while staying inside the same overlay-free span.
+    overlay_boundary_run: Cell<Option<(EmacsBytePos, CharPos0)>>,
     #[cfg(test)]
     property_boundary_queries: Cell<usize>,
+    #[cfg(test)]
+    overlay_boundary_queries: Cell<usize>,
     #[cfg(test)]
     text_slice_queries: Cell<usize>,
     #[cfg(test)]
@@ -316,8 +323,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 window_id,
             ),
             property_boundary_run: Cell::new(None),
+            overlay_boundary_run: Cell::new(None),
             #[cfg(test)]
             property_boundary_queries: Cell::new(0),
+            #[cfg(test)]
+            overlay_boundary_queries: Cell::new(0),
             #[cfg(test)]
             text_slice_queries: Cell::new(0),
             #[cfg(test)]
@@ -638,6 +648,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         self.property_boundary_queries.get()
     }
 
+    #[cfg(test)]
+    pub(crate) fn overlay_boundary_queries(&self) -> usize {
+        self.overlay_boundary_queries.get()
+    }
+
     /// neomacs equivalent of GNU `compute_stop_pos`: the next position at which
     /// the face/display can change, i.e. where the current text run must end.
     /// GNU folds the next text-property change AND the next *overlay* change
@@ -663,12 +678,26 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
             .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
             .unwrap_or(self.end);
-        let overlay_change = self
-            .buffer
-            .layout_overlays()
-            .next_boundary_after_emacs_byte_pos(byte)
-            .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
-            .unwrap_or(self.end);
+        let overlay_change = if let Some((cached_start_byte, cached_end_char)) =
+            self.overlay_boundary_run.get()
+            && cached_start_byte <= byte
+            && char_pos < cached_end_char
+        {
+            cached_end_char
+        } else {
+            #[cfg(test)]
+            self.overlay_boundary_queries
+                .set(self.overlay_boundary_queries.get() + 1);
+            let next_overlay = self
+                .buffer
+                .layout_overlays()
+                .next_boundary_after_emacs_byte_pos(byte)
+                .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
+                .unwrap_or(self.end)
+                .min(self.end);
+            self.overlay_boundary_run.set(Some((byte, next_overlay)));
+            next_overlay
+        };
         let end = prop_change.min(overlay_change).min(self.end);
         self.property_boundary_run.set(Some((char_pos, end)));
         end

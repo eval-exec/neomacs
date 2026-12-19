@@ -4669,11 +4669,6 @@ impl LayoutEngine {
                     && evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
                     && let Some(prev) = self.retained_window_matrices.get(&wid)
                     && prev.face_generation == committed_face_arena.generation()
-                    && self
-                        .retained_frame
-                        .and_then(|frame| self.frame_visual_histories.get(frame))
-                        .and_then(|history| history.cursor_sources_for(wid))
-                        .is_some_and(|sources| sources.can_replay() && sources.unchanged())
                     && prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
                         accuracy.redisplay_optimizations
                             == evaluator.prevent_redisplay_optimizations_revision(buf_id)
@@ -4683,6 +4678,11 @@ impl LayoutEngine {
                         .get(buf_id)
                         .is_some_and(|buffer| buffer.is_modified() == prev.chrome_modified_flag)
                     && RetainedWindowKey::gnu_no_redisplay_eligible(&prev.key, key)
+                    && self
+                        .retained_frame
+                        .and_then(|frame| self.frame_visual_histories.get(frame))
+                        .and_then(|history| history.cursor_sources_for(wid))
+                        .is_some_and(|sources| sources.can_replay() && sources.unchanged())
                     && let Some(retained_chrome) = self.retained_window_chrome_metrics.get(&wid)
                     && let Some(skip) = prev.gnu_no_redisplay_skip(retained_chrome)
                     && WindowLayoutBox::resolve(
@@ -8728,16 +8728,6 @@ impl LayoutEngine {
             );
             return None;
         };
-        // The row key cannot see interval mutations on an existing string.
-        // A missing/expired producer certificate must never retain selection.
-        if !self
-            .retained_frame
-            .and_then(|frame| self.frame_visual_histories.get(frame))
-            .and_then(|history| history.cursor_sources_for(window_id))
-            .is_some_and(|sources| sources.can_replay() && sources.unchanged())
-        {
-            return None;
-        }
         let live_buffer = if prev.key.point != curr_key.point {
             evaluator
                 .buffer_manager()
@@ -8775,6 +8765,17 @@ impl LayoutEngine {
                 return None;
             }
         };
+        // The row key cannot see interval mutations on an existing string.
+        // A missing/expired producer certificate must never retain selection.
+        // Validate only after the cheap matrix/key check accepts replay.
+        if !self
+            .retained_frame
+            .and_then(|frame| self.frame_visual_histories.get(frame))
+            .and_then(|history| history.cursor_sources_for(window_id))
+            .is_some_and(|sources| sources.can_replay() && sources.unchanged())
+        {
+            return None;
+        }
         if prev.chrome_reusable_after_cursor_move(
             &replay,
             chrome_reuse_context(frame_id, params, evaluator, prev),
@@ -9783,15 +9784,19 @@ impl LayoutEngine {
                     .get(frame_id)
                     .and_then(|history| history.cursor_sources_for(source_window))
             });
-        let sources_current = previous_sources
-            .as_ref()
-            .is_some_and(|sources| sources.can_replay() && sources.unchanged());
-        let cursor_only_replay = if sources_current {
-            cursor_only_replay
-        } else {
-            None
-        };
-        let scroll_replay = if sources_current { scroll_replay } else { None };
+        let (cursor_only_replay, scroll_replay) =
+            if cursor_only_replay.is_some() || scroll_replay.is_some() {
+                let sources_current = previous_sources
+                    .as_ref()
+                    .is_some_and(|sources| sources.can_replay() && sources.unchanged());
+                if sources_current {
+                    (cursor_only_replay, scroll_replay)
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
         let face_resolver = face_services.resolver();
         #[cfg(test)]
         let _viewport_retry_depth = viewport_retry_depth_probe::Guard::enter();
@@ -9920,13 +9925,12 @@ impl LayoutEngine {
         if matches!(viewport_resolution, ViewportResolutionPhase::Resolve)
             && !orig_params.force_start
             && resolved_window_start.get() != orig_params.window_start
-            && sources_current
-            && previous_sources
-                .as_ref()
-                .is_some_and(|sources| sources.unchanged())
             && scroll_replay.is_none()
             && cursor_only_replay.is_none()
             && (retry_retained_faces.is_some() || retry_continuation_generation.is_some())
+            && previous_sources
+                .as_ref()
+                .is_some_and(|sources| sources.can_replay() && sources.unchanged())
             && let Some(replay) = {
                 let curr_key = RetainedWindowKey::from_params(params, *layout_box, evaluator);
                 self.build_scroll_replay(params, &curr_key, evaluator)
@@ -10685,21 +10689,27 @@ impl LayoutEngine {
         )
         .with_full_walk_retained_chrome(full_walk_retained_chrome);
         // Conditional display/face callbacks above may have changed a source
-        // after Phase A admission. Validate again at consumption, not just lookup.
-        let sources_current = previous_sources
-            .as_ref()
-            .is_some_and(|sources| sources.can_replay() && sources.unchanged());
-        let cursor_only_replay = if sources_current {
-            cursor_only_replay.map(|mut replay| {
-                replay.ordinary_cursor_source = previous_sources
+        // after Phase A admission. Validate again at consumption, not just lookup,
+        // skipping validation when neither replay path is active.
+        let (cursor_only_replay, scroll_replay) =
+            if cursor_only_replay.is_some() || scroll_replay.is_some() {
+                let sources_current = previous_sources
                     .as_ref()
-                    .and_then(|sources| sources.ordinary_cursor_source_proof());
-                replay
-            })
-        } else {
-            None
-        };
-        let scroll_replay = if sources_current { scroll_replay } else { None };
+                    .is_some_and(|sources| sources.can_replay() && sources.unchanged());
+                if sources_current {
+                    let cursor_only_replay = cursor_only_replay.map(|mut replay| {
+                        replay.ordinary_cursor_source = previous_sources
+                            .as_ref()
+                            .and_then(|sources| sources.ordinary_cursor_source_proof());
+                        replay
+                    });
+                    (cursor_only_replay, scroll_replay)
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
         let canonical_source_walk = cursor_only_replay.is_none() && scroll_replay.is_none();
         let unchanged_body_replay = cursor_only_replay.is_some();
         let produced_freshness = match evaluator

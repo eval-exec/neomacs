@@ -532,6 +532,40 @@ fn oracle_prop_overlay_evaporate() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+#[test]
+fn oracle_prop_overlay_category_evaporate_not_triggered_by_put_text_property() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r####"(with-temp-buffer
+  (insert "abcdef")
+  (let ((cat (make-symbol "neomacs-evap-cat")))
+    (put cat 'evaporate t)
+    ;; An empty overlay inheriting `evaporate' via `category' must NOT
+    ;; evaporate when `put-text-property' modifies text properties over it
+    ;; (GNU only evaporates overlays on character deletion / move-overlay /
+    ;; overlay-put). Deleting characters under a non-empty category-evaporating
+    ;; overlay DOES still evaporate it.
+    (let ((empty-ov (make-overlay 3 3))
+          (span-ov (make-overlay 2 5)))
+      (overlay-put empty-ov 'category cat)
+      (overlay-put span-ov 'category cat)
+      (let ((empty-before (overlayp empty-ov))
+            (empty-buf-before (not (null (overlay-buffer empty-ov)))))
+        (put-text-property 1 7 'face 'bold)
+        (let ((empty-after-prop (not (null (overlay-buffer empty-ov))))
+              (span-after-prop (not (null (overlay-buffer span-ov)))))
+          (delete-region 2 5)
+          (list
+           empty-before
+           empty-buf-before
+           empty-after-prop
+           span-after-prop
+           (not (null (overlay-buffer span-ov)))))))))
+"####;
+    let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 // ---------------------------------------------------------------------------
 // Complex overlay scenario: nested, adjacent, and boundary overlays
 // ---------------------------------------------------------------------------
