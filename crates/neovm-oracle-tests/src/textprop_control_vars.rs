@@ -318,10 +318,28 @@ fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
       (setq-local char-property-alias-alist (list (cons 'cursor-sensor-functions ring)))
       (let ((ov (make-overlay 2 5)))
         (overlay-put ov 'cursor-sensor-functions 'direct)
+        (get-char-property 2 'cursor-sensor-functions))))
+  ;; 7. Circular outer char-property-alias-alist with direct overlay/text hit
+  (list
+    (with-temp-buffer
+      (insert "abcdef")
+      (let ((ov (make-overlay 2 5)))
+        (overlay-put ov 'priority 1)
+        (overlay-put ov 'cursor-sensor-functions 'direct-outer)
+        (let ((outer (list (cons 'other '(x)))))
+          (setcdr outer outer)
+          (setq-local char-property-alias-alist outer)
+          (get-char-property 2 'cursor-sensor-functions))))
+    (with-temp-buffer
+      (insert "abcdef")
+      (put-text-property 2 5 'cursor-sensor-functions 'direct-tp)
+      (let ((outer (list (cons 'other '(x)))))
+        (setcdr outer outer)
+        (setq-local char-property-alias-alist outer)
         (get-char-property 2 'cursor-sensor-functions)))))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15) (3 4 4) direct)""#
+        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15) (3 4 4) direct (direct-outer direct-tp))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

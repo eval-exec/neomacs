@@ -1454,20 +1454,21 @@ fn indexed_filtered_property_boundary_forward_and_backward_and_ranges() {
     ));
 
     // A narrow search on a cold index must NOT publish the whole-buffer
-    // endpoint tree when all overlays lie outside the narrow window.
+    // endpoint tree AND must still filter out unrelated in-range `face`
+    // overlays (matching the warm endpoint tree's filter contract).
     assert!(!list.index.endpoint_index_is_published_for_test());
     assert_eq!(
         list.next_property_boundary_after_until_emacs_byte_pos_indexed(
-            emacs_byte_pos(4_500),
-            emacs_byte_pos(4_510),
+            emacs_byte_pos(200),
+            emacs_byte_pos(300),
             &watch,
         ),
         None
     );
     assert_eq!(
         list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
-            emacs_byte_pos(4_510),
-            emacs_byte_pos(4_500),
+            emacs_byte_pos(300),
+            emacs_byte_pos(200),
             &watch,
         ),
         None

@@ -328,6 +328,8 @@ fn plist_slice_get_value(plist: &[(Value, Value)], prop: Value) -> Option<Value>
 
 fn assq_rest(list: Value, prop: Value) -> Option<Value> {
     let mut cursor = list;
+    let mut slow = list;
+    let mut step = false;
     while cursor.is_cons() {
         let pair_car = cursor.cons_car();
         let pair_cdr = cursor.cons_cdr();
@@ -339,6 +341,13 @@ fn assq_rest(list: Value, prop: Value) -> Option<Value> {
             }
         }
         cursor = pair_cdr;
+        if step {
+            slow = slow.cons_cdr();
+            if slow.bits() == cursor.bits() {
+                break;
+            }
+        }
+        step = !step;
     }
     None
 }
