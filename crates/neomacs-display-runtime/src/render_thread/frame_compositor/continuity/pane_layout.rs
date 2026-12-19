@@ -58,9 +58,12 @@ pub(in crate::render_thread) enum PaneChange {
     },
     /// A window the destination has and the source did not.
     ///
-    /// It grows in the gap the neighbour is giving up. `insets` are that
-    /// window's own chrome in the destination picture, so its mode line stays
-    /// on the stable edge while the seam clips the body.
+    /// It pops in. The finished picture scales on both axes, from half size,
+    /// and fades in on the same clock as the boxes. The card stays inside
+    /// the gap the neighbour is giving up, flush with the moving edge, so
+    /// the two windows do not cover each other. With no such gap it is
+    /// centered on `to`. `insets` are that window's chrome in the
+    /// destination picture. The splice path measures the same gap.
     Entered {
         window: LiveDisplayWindowId,
         to: Rect,
@@ -68,8 +71,8 @@ pub(in crate::render_thread) enum PaneChange {
     },
     /// A window the source had and the destination does not.
     ///
-    /// Drawn opaque from the previous picture and uncovered as surviving
-    /// windows claim its ground.
+    /// The same pop-in, run backward. It scales down toward half size around
+    /// the center of `from` and fades out, sampled from the previous picture.
     Exited {
         window: LiveDisplayWindowId,
         from: Rect,
@@ -192,6 +195,9 @@ impl PixelGrid {
     fn placement(self, mut placement: PanePlacement) -> PanePlacement {
         placement.bounds = self.rect(placement.bounds);
         placement.painted = self.rect(placement.painted);
+        if let Some(mat) = placement.mat {
+            placement.mat = Some(self.rect(mat));
+        }
         // The source origin too: the offset from destination pixel to source
         // texel is `content_origin - bounds.x`, and only whole-texel offsets
         // sample without filtering. Snapping one end and not the other leaves
@@ -504,24 +510,10 @@ impl PaneLayoutMorph {
         grid: PixelGrid,
     ) -> LayoutSample {
         let motion = self.motion.sample(frame);
-        // What the surviving panes have reached, computed before anything is
-        // placed because a departing pane has to be trimmed to what is left.
-        //
-        // Only panes that survive claim ground. An `Entered` pane sits at its
-        // destination from the first frame, so counting it would erase a
-        // departing pane immediately -- which is the jump the morph exists to
-        // remove.
-        let claimed: Vec<Rect> = self
-            .changes()
-            .filter_map(|change| match change {
-                PaneChange::Persisted { to, .. } => intersection(placed_bounds(change, motion), to),
-                PaneChange::Entered { .. } | PaneChange::Exited { .. } => None,
-            })
-            .collect();
         let vacated = self.vacated_at(motion);
         let mut panes = Vec::new();
         for change in self.changes() {
-            place(change, motion, &claimed, &vacated, &mut panes);
+            place(change, motion, &vacated, &mut panes);
         }
         // Snapped once, here, after every placement exists: one rect for what
         // is drawn and what is hit-tested, landing on the device grid.
@@ -532,26 +524,18 @@ impl PaneLayoutMorph {
     }
 }
 
-/// What is left of `rect` once every claimed area is taken out of it.
-///
-/// `None` as soon as one step leaves something this cannot express, because a
-/// departing pane draws the old picture *over* the destination: a quad that is
-/// too large hides the pane taking its place, and dropping it merely means the
-/// old window vanishes a little early.
-fn unclaimed(rect: Rect, claimed: &[Rect]) -> Option<Rect> {
-    claimed
-        .iter()
-        .try_fold(rect, |left, taken| remainder(left, *taken))
-}
-
 /// Where one pane is drawn, and which of its content that shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::render_thread) struct PanePlacement {
     pub(in crate::render_thread) window: LiveDisplayWindowId,
-    /// The pane's rect on the surface right now -- where the pane *is*.
+    /// The pane's rect on the surface right now.
     ///
-    /// Adjacent panes' `bounds` tile without a gap at every instant, which is
-    /// what keeps a moving seam from tearing.
+    /// On a moving seam this edge is the same value as the neighbour's, which
+    /// is what keeps the seam from tearing. A window that is opening is a
+    /// pop-in fitted inside the gap its neighbour has given up: the tight
+    /// axis uses that gap's edges, and [`Self::mat`] is the gap while the
+    /// card has not filled `to`. A window that is closing is the same scale
+    /// around the center of the rect it occupied, and `mat` is that rect.
     pub(in crate::render_thread) bounds: Rect,
     /// The part of `bounds` that actually shows this pane's content.
     ///
@@ -569,6 +553,22 @@ pub(in crate::render_thread) struct PanePlacement {
     /// different place in that picture than its surface position says. This is
     /// that place, and it is what makes the interaction projection exact.
     pub(in crate::render_thread) content_origin: (f32, f32),
+    /// Source region fitted into `painted`, when it is not the painted rect.
+    ///
+    /// `None` samples `painted` at natural scale. `Some` is the finished
+    /// window a pop-in scales into `bounds` on both axes, so the whole
+    /// picture — text and mode line together — grows or shrinks as one.
+    pub(in crate::render_thread) sample_size: Option<(f32, f32)>,
+    /// The slot a pop-in has not yet filled, or has not yet left.
+    ///
+    /// `None` once the window is at full size, and for every pane whose box
+    /// is only moving. While it is set, the pass draws a border and a shadow
+    /// around `bounds`, clipped to this rect. For a window that is opening
+    /// this is the gap, so the shadow stops at the seam.
+    pub(in crate::render_thread) mat: Option<Rect>,
+    /// How solid this picture is. A window that stays is 1. A window that is
+    /// opening fades in with the motion, and a window that is closing fades out.
+    pub(in crate::render_thread) opacity: f32,
     /// Which picture holds this pane's pixels.
     pub(in crate::render_thread) source: neomacs_renderer_wgpu::PaneSource,
 }
@@ -604,6 +604,9 @@ impl PanePlacement {
                         // origin instead would scroll the text inside the pane
                         // as it travelled.
                         content_origin: (to.x, to.y),
+                        sample_size: None,
+                        mat: None,
+                        opacity: 1.0,
                         source: neomacs_renderer_wgpu::PaneSource::Destination,
                     });
                 }
@@ -631,11 +634,15 @@ impl PanePlacement {
                     bounds,
                     painted: visible,
                     content_origin: (visible.x, visible.y),
+                    sample_size: None,
+                    mat: None,
+                    opacity: 1.0,
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
                 }
             }
-            // An entering pane grows in the gap. `place` draws it; this rect
-            // is where a splice resumes from.
+            // Where a splice resumes from. `place` draws the opening window;
+            // this rect stays the gap, so the next motion starts from the
+            // ground the window has claimed rather than from the scaled picture.
             PaneChange::Entered { window, to, .. } => {
                 let bounds = entered_bounds(to, vacated);
                 Self {
@@ -643,6 +650,9 @@ impl PanePlacement {
                     bounds,
                     painted: bounds,
                     content_origin: (to.x, to.y),
+                    sample_size: Some((to.width, to.height)),
+                    mat: None,
+                    opacity: 1.0,
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
                 }
             }
@@ -660,6 +670,9 @@ impl PanePlacement {
                 bounds: from,
                 painted: from,
                 content_origin: (from.x, from.y),
+                sample_size: None,
+                mat: None,
+                opacity: 1.0,
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
             },
         })
@@ -717,43 +730,6 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     (right >= x && bottom >= y).then(|| Rect::new(x, y, right - x, bottom - y))
 }
 
-/// The part of `rect` that `covered` has not taken, when that remainder is a
-/// single rectangle.
-///
-/// `None` means "draw nothing": either `covered` swallows `rect` entirely, or
-/// what is left is an L-shape this cannot express. Dropping in that case is the
-/// safe direction -- an old-picture placement that is too large draws over the
-/// pane replacing it, which is worse than one that is missing.
-fn remainder(rect: Rect, covered: Rect) -> Option<Rect> {
-    let Some(overlap) = intersection(rect, covered) else {
-        return Some(rect);
-    };
-    let spans_rows = overlap.y <= rect.y && overlap.y + overlap.height >= rect.y + rect.height;
-    let spans_cols = overlap.x <= rect.x && overlap.x + overlap.width >= rect.x + rect.width;
-    if spans_rows && spans_cols {
-        return None;
-    }
-    if spans_rows {
-        if overlap.x <= rect.x {
-            let x = overlap.x + overlap.width;
-            return Some(Rect::new(x, rect.y, rect.x + rect.width - x, rect.height));
-        }
-        if overlap.x + overlap.width >= rect.x + rect.width {
-            return Some(Rect::new(rect.x, rect.y, overlap.x - rect.x, rect.height));
-        }
-    }
-    if spans_cols {
-        if overlap.y <= rect.y {
-            let y = overlap.y + overlap.height;
-            return Some(Rect::new(rect.x, y, rect.width, rect.y + rect.height - y));
-        }
-        if overlap.y + overlap.height >= rect.y + rect.height {
-            return Some(Rect::new(rect.x, rect.y, rect.width, overlap.y - rect.y));
-        }
-    }
-    None
-}
-
 /// How much a width must change for the text inside to be worth crossfading.
 ///
 /// Below this a reflow either did not happen or moved nothing a reader would
@@ -772,29 +748,79 @@ const REFLOW_WIDTH_EPSILON: f32 = 1.0;
 /// edge that carries the old one arrives. Glyphs are clipped, not scaled and
 /// not crossfaded. A growing axis leaves a gap the destination shows through.
 ///
-/// An entering pane contributes only the destination, sized to the gap. At
-/// the first instant that gap has no area, so nothing is drawn for it. An
-/// exiting pane stays opaque and is clipped to the ground the survivor has
-/// not yet claimed.
+/// An entering pane is a pop-in. Its finished picture scales on both axes
+/// and fades in on the same clock. The card is fitted inside the gap the
+/// neighbour has given up, so it meets the moving edge and does not cover
+/// the window that is still there. A border and shadow belong to that
+/// picture only while it is still smaller than its slot, and they are
+/// clipped to the gap. At the first instant the fade is zero, so nothing
+/// is drawn for it.
+///
+/// An exiting pane is the same pop-in run backward: it scales down toward
+/// half size around the center of the rect it occupied, and fades out.
+/// The pass paints it before the windows that are resizing, so their boxes
+/// cover it. What remains is the part of the card they have not reached.
+/// The window that stays keeps its glyphs unscaled.
 fn place(
     change: PaneChange,
     motion: MotionSample,
-    claimed: &[Rect],
     vacated: &[VacatedStrip],
     out: &mut Vec<PanePlacement>,
 ) {
     let bounds = placed_bounds(change, motion);
-    if let PaneChange::Entered { window, to, insets } = change {
-        // The new window is the gap: its stable edges stay where they will
-        // settle, and the seam clips the rest. Opaque. No full-size slide.
-        push_fitted(
-            out,
+    if let PaneChange::Entered { window, to, .. } = change {
+        // `content_mix` stays in range when a spring overshoots, so the
+        // fade does too. The neighbour's box uses `progress`. The card
+        // follows the gap that box has opened. Centering it on `to` covers
+        // the window that is still shrinking. Painting it under that window
+        // would hide it for the whole of a vertical split: a card centered
+        // on the finished slot stays across the seam until the last frame.
+        let t = motion.content_mix.get();
+        if t <= 0.0 || to.width <= 0.0 || to.height <= 0.0 {
+            return;
+        }
+        let gap = entered_bounds(to, vacated);
+        if gap.width <= 0.0 || gap.height <= 0.0 {
+            return;
+        }
+        let (drawn, scale) = popin_in_gap(to, gap, t);
+        if drawn.width <= 0.0 || drawn.height <= 0.0 {
+            return;
+        }
+        out.push(PanePlacement {
             window,
-            to,
-            entered_bounds(to, vacated),
-            insets,
-            neomacs_renderer_wgpu::PaneSource::Destination,
-        );
+            bounds: drawn,
+            painted: drawn,
+            content_origin: (to.x, to.y),
+            sample_size: Some((to.width, to.height)),
+            // The shadow reaches past the card. The gap is the only ground
+            // that is not still the neighbour's.
+            mat: (scale < 1.0).then_some(gap),
+            opacity: t,
+            source: neomacs_renderer_wgpu::PaneSource::Destination,
+        });
+        return;
+    }
+    if let PaneChange::Exited { window, from } = change {
+        let t = motion.content_mix.get();
+        if t >= 1.0 || from.width <= 0.0 || from.height <= 0.0 {
+            return;
+        }
+        let scale = popin_scale(t, false);
+        let drawn = popin_rect(from, scale);
+        if drawn.width <= 0.0 || drawn.height <= 0.0 {
+            return;
+        }
+        out.push(PanePlacement {
+            window,
+            bounds: drawn,
+            painted: drawn,
+            content_origin: (from.x, from.y),
+            sample_size: Some((from.width, from.height)),
+            mat: (scale < 1.0).then_some(from),
+            opacity: 1.0 - t,
+            source: neomacs_renderer_wgpu::PaneSource::Previous,
+        });
         return;
     }
     if let PaneChange::Persisted {
@@ -815,30 +841,10 @@ fn place(
             neomacs_renderer_wgpu::PaneSource::Previous,
         );
     }
-    let Some(mut placement) = PanePlacement::at(change, motion, vacated) else {
+    let Some(placement) = PanePlacement::at(change, motion, vacated) else {
         return;
     };
-    if let PaneChange::Exited { from, .. } = change {
-        let Some(left) = unclaimed(placement.bounds, claimed) else {
-            return;
-        };
-        placement.content_origin = old_picture_origin(from, bounds, left);
-        placement.bounds = left;
-        placement.painted = left;
-    }
     out.push(placement);
-}
-
-/// Where in the old picture the content drawn at `visible` came from.
-///
-/// The pane's own content is anchored to the pane, not to the screen: a pane
-/// that moves carries its old pixels with it, so a point's old position is its
-/// offset within the current rect, applied to where the rect used to be.
-fn old_picture_origin(from: Rect, bounds: Rect, visible: Rect) -> (f32, f32) {
-    (
-        from.x + (visible.x - bounds.x),
-        from.y + (visible.y - bounds.y),
-    )
 }
 
 /// The rect an entering window occupies right now.
@@ -888,6 +894,76 @@ fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
     Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
 }
 
+/// Where a pop-in starts, as a fraction of the finished window.
+///
+/// Half is the scale Niri's default open uses (`progress / 2 + 0.5`).
+/// Hyprland's `popin` is the same motion with the percentage chosen in
+/// config; half is the one both describe as a scale around the center
+/// rather than a resize of one edge.
+const POPIN_MIN: f32 = 0.5;
+
+/// `opening` grows from [`POPIN_MIN`] to 1. Closing shrinks from 1 to
+/// [`POPIN_MIN`]. `t` is the clamped mix, so a spring overshoot does not
+/// push the scale outside that range.
+fn popin_scale(t: f32, opening: bool) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if opening {
+        POPIN_MIN + (1.0 - POPIN_MIN) * t
+    } else {
+        1.0 - (1.0 - POPIN_MIN) * t
+    }
+}
+
+/// A uniform scale of `to` that stays inside `gap`.
+///
+/// The scale is the pop-in fraction, unless that card would cross the seam,
+/// in which case it is the largest scale the gap can hold. An axis that is
+/// tight against the gap uses the gap's edges, so the shared seam is the
+/// neighbour's edge value. The other axis stays centered in the gap. With
+/// no retreating neighbour, `gap` is `to` and this is [`popin_rect`].
+fn popin_in_gap(to: Rect, gap: Rect, t: f32) -> (Rect, f32) {
+    let fit_x = gap.width / to.width;
+    let fit_y = gap.height / to.height;
+    let scale = popin_scale(t, true).min(fit_x).min(fit_y).clamp(0.0, 1.0);
+    // `scale` is one of these fits when that axis is what holds the card
+    // back, so the comparison is exact: `min` returns its operand.
+    let x_tight = scale >= fit_x;
+    let y_tight = scale >= fit_y;
+    let width = if x_tight {
+        gap.width
+    } else {
+        (to.width * scale).clamp(0.0, gap.width)
+    };
+    let height = if y_tight {
+        gap.height
+    } else {
+        (to.height * scale).clamp(0.0, gap.height)
+    };
+    let x = if x_tight {
+        gap.x
+    } else {
+        gap.x + (gap.width - width) * 0.5
+    };
+    let y = if y_tight {
+        gap.y
+    } else {
+        gap.y + (gap.height - height) * 0.5
+    };
+    (Rect::new(x, y, width, height), scale)
+}
+
+/// `home` scaled by `scale` on both axes, with the center held still.
+fn popin_rect(home: Rect, scale: f32) -> Rect {
+    let width = (home.width * scale).max(0.0);
+    let height = (home.height * scale).max(0.0);
+    Rect::new(
+        home.x + (home.width - width) * 0.5,
+        home.y + (home.height - height) * 0.5,
+        width,
+        height,
+    )
+}
+
 /// Draw `src` onto `dst` as a nine-patch: chrome pinned to the current edges,
 /// the body clipped rather than scaled, every patch opaque.
 ///
@@ -930,6 +1006,9 @@ fn push_fitted(
                 bounds: rect,
                 painted: rect,
                 content_origin: (column.source, row.source),
+                sample_size: None,
+                mat: None,
+                opacity: 1.0,
                 source,
             });
         }
@@ -1190,8 +1269,12 @@ impl LayoutSample {
             .map(|placement| neomacs_renderer_wgpu::PaneBlit {
                 bounds: placement.painted,
                 content_origin: placement.content_origin,
+                content_size: placement
+                    .sample_size
+                    .unwrap_or((placement.painted.width, placement.painted.height)),
                 source: placement.source,
-                opacity: 1.0,
+                opacity: placement.opacity,
+                mat: placement.mat,
             })
             .collect()
     }
@@ -1232,7 +1315,12 @@ impl LayoutSample {
                     placement.content_origin.0, placement.content_origin.1
                 )
                 .ok()?;
-                neomacs_display_protocol::PaneProjection::new(placement.window, clip, origin).ok()
+                let (sample_w, sample_h) = placement
+                    .sample_size
+                    .unwrap_or((placement.painted.width, placement.painted.height));
+                neomacs_display_protocol::PaneProjection::new(placement.window, clip, origin)
+                    .ok()
+                    .map(|pane| pane.scaled(sample_w, sample_h))
             })
             .collect();
         neomacs_display_protocol::InteractionProjection::new(presentation, panes)

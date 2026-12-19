@@ -88,6 +88,7 @@ fn pinned(
         &out.create_view(&Default::default()),
         (width as f32, H as f32),
         &c.blits,
+        after.background,
     );
     drop(new);
     assert!(matches!(
@@ -137,6 +138,7 @@ fn draw_tick(
         t.native.as_ref().map_or(&view, |n| n.view()),
         (W as f32, H as f32),
         &c.blits,
+        root.background,
     );
     if let Some(n) = &t.native {
         renderer.place_native_content_with_opacity(

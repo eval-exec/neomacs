@@ -11,8 +11,12 @@
 ;; (`setq' stores the value but does not push it to the renderer.)
 ;;
 ;; Animation defaults: window animations and buffer transitions are on.
-;; A window layout change is one spring: the boxes shrink and grow, and
-;; the pictures stay opaque.  A buffer switch uses `page-curl' by default:
+;; A window layout change is one spring.  A window that stays has its box
+;; move, with the picture clipped and opaque.  A window that opens scales
+;; on both axes, from half size, inside the ground its neighbour has given
+;; up, and meets that moving edge.  A window that closes does the same in
+;; reverse, under the resize, so the two do not share pixels.
+;; A buffer switch uses `page-curl' by default:
 ;; the outgoing buffer peels from a corner and the new one is already
 ;; underneath.  Child-frame animations, scroll and cursor-size
 ;; transitions, and the decorative gallery are off.  Cursor motion and
@@ -45,11 +49,18 @@
 (defgroup neomacs-window-animation nil
   "How a window layout change is animated.
 
-A `split-window' or `delete-window' moves the window boxes.  The picture
-that was on screen is clipped by the moving edge, and chrome rides that
-edge: the mode line is the bottom border, the header line and tab line are
-the top border, and the fringes, margins, scroll bars and divider are the
-side borders.  Glyphs are not scaled, and neither picture fades.
+A `split-window' or `delete-window' moves the window boxes.  A window that
+stays on screen keeps its glyphs at their size: the picture is clipped by
+the moving edge, and chrome rides that edge.  The mode line is the bottom
+border, the header line and tab line are the top border, and the fringes,
+margins, scroll bars and divider are the side borders.  A window that is
+opening scales its finished picture on both axes, from half size, and only
+inside the ground its neighbour has given up.  It meets the moving edge.
+A window that is closing scales down toward half size and
+fades out, under those windows, so the close shows only in the ground they
+have not reached.  While it is not at full size it carries a border and a
+shadow, both shades of the frame background, faded with the window.  Those
+marks go away once it is full size.
 
 One spring moves every box.  Emacs windows abut, so two clocks would
 disagree about where their shared edge is, and a one-pixel gap on a moving

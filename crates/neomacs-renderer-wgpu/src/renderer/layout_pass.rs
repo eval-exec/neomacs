@@ -18,12 +18,22 @@
 //!
 //! # Why the source region is anchored at the pane's destination origin
 //!
-//! A pane shows its destination content throughout the motion — that is what
-//! makes the interaction projection a plain translation. So the region of the
-//! composed picture it samples starts at its *destination* origin, extends by
-//! its *current* size, and is drawn into its *current* rect at natural scale.
-//! Stretching destination-sized content to fit would resample the glyphs and
-//! read as a zoom.
+//! A pane that is moving or changing size shows its destination content at
+//! natural scale. The region it samples starts at its destination origin and
+//! extends by its current size, and that region is drawn into its current
+//! rect one texel per pixel. Stretching that picture would resample glyphs
+//! the user is still reading.
+//!
+//! A window that is opening or closing is the exception. `content_size` is
+//! then the finished window, while `bounds` is a uniform scale of that
+//! window. For a split, the opening card sits inside the ground the
+//! neighbour has given up, and `mat` is that ground, so the border and
+//! shadow cannot paint on the neighbour. Those marks are shades of the
+//! frame background, they fade with the window, and they are gone once the
+//! window is at full size. A window that is opening is drawn after the
+//! windows that are resizing, in that gap. A window that is closing is
+//! drawn before them, so their boxes cover it and the close shows only in
+//! the ground they have not reached.
 //!
 //! One consequence is worth naming, because it looks like a bug and is not.
 //! A pane still larger than its destination samples past its destination edge,
@@ -35,7 +45,7 @@
 //! is why the quad itself is the clip: there is nothing to draw outside it.
 
 use crate::renderer::{GlyphVertex, WgpuRenderer};
-use neomacs_display_protocol::types::Rect;
+use neomacs_display_protocol::types::{Color, Rect};
 
 /// Which picture a pane's pixels come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,16 +66,137 @@ pub struct PaneBlit {
     pub bounds: Rect,
     /// Where in its source picture its content lives.
     pub content_origin: (f32, f32),
+    /// How much of the source picture this quad samples.
+    ///
+    /// Equal to `bounds` for a pane drawn at natural scale. The finished
+    /// window, for a window that is opening: both axes of that picture scale
+    /// into `bounds`.
+    pub content_size: (f32, f32),
     pub source: PaneSource,
     /// The source picture's interpolation weight for a pane entering or leaving.
     pub opacity: f32,
+    /// The slot a pop-in has not yet filled, or has not yet left.
+    ///
+    /// `None` for a window whose box is only moving, and once a pop-in is at
+    /// full size. While it is set, the pass draws a border and a shadow
+    /// around `bounds`, clipped to this rect.
+    pub mat: Option<Rect>,
+}
+
+/// One solid rect of the opening window's cradle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InkMark {
+    rect: Rect,
+    color: Color,
+    layer: InkLayer,
+}
+
+/// Where a cradle mark sits relative to the scaled window picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InkLayer {
+    /// Paper and shadow, painted after the backdrop and before the picture.
+    Under,
+    /// The border, painted after the picture and before the previous panes.
+    Over,
+}
+
+/// How far a drop shadow steps down and to the right, in logical pixels.
+const SHADOW_OFFSET_X: f32 = 3.0;
+const SHADOW_OFFSET_Y: f32 = 4.0;
+/// The tighter shadow band, and the wider, softer one behind it.
+const SHADOW_NEAR: f32 = 4.0;
+const SHADOW_WIDE: f32 = 10.0;
+/// The wider band is the same shade at a lower strength.
+const WIDE_ALPHA_SCALE: f32 = 0.45;
+/// The rim around the scaled window, inset so it stays on the picture.
+const BORDER_PX: f32 = 1.5;
+
+/// Shadow and border for one pop-in.
+///
+/// `paper` is the frame background. The border and shadow are the same
+/// shades a page curl uses on that paper: light paper darkens, dark paper
+/// lightens, and the hue stays. `opacity` fades them with the window. The
+/// shadow is clipped to `slot`, so it stays inside the window's place and
+/// does not paint the minibuffer. The border is inset on the scaled window.
+/// The slot itself is not filled: an opaque cradle would hide the window
+/// that is still resizing across that place.
+fn opening_marks(window: Rect, slot: Rect, paper: Color, opacity: f32) -> Vec<InkMark> {
+    let mut marks = Vec::new();
+    if opacity <= 0.0 || slot.width <= 0.0 || slot.height <= 0.0 {
+        return marks;
+    }
+    let fade = |mut color: Color| {
+        color.a *= opacity;
+        color
+    };
+    let cues = super::deform::page_curl_cue_colors(paper);
+    let mut wide = cues.shadow;
+    wide.a *= WIDE_ALPHA_SCALE;
+    for (reach, color) in [(SHADOW_WIDE, wide), (SHADOW_NEAR, cues.shadow)] {
+        let shadow = Rect::new(
+            window.x + SHADOW_OFFSET_X - reach,
+            window.y + SHADOW_OFFSET_Y - reach,
+            window.width + reach * 2.0,
+            window.height + reach * 2.0,
+        );
+        if let Some(rect) = clip_to(shadow, slot) {
+            marks.push(InkMark {
+                rect,
+                color: fade(color),
+                layer: InkLayer::Under,
+            });
+        }
+    }
+    let thickness = BORDER_PX.min(window.width * 0.5).min(window.height * 0.5);
+    if thickness > 0.0 {
+        let inner_height = (window.height - thickness * 2.0).max(0.0);
+        let strips = [
+            Rect::new(window.x, window.y, window.width, thickness),
+            Rect::new(
+                window.x,
+                window.y + window.height - thickness,
+                window.width,
+                thickness,
+            ),
+            Rect::new(window.x, window.y + thickness, thickness, inner_height),
+            Rect::new(
+                window.x + window.width - thickness,
+                window.y + thickness,
+                thickness,
+                inner_height,
+            ),
+        ];
+        for rect in strips {
+            if rect.width > 0.0 && rect.height > 0.0 {
+                marks.push(InkMark {
+                    rect,
+                    color: fade(cues.border),
+                    layer: InkLayer::Over,
+                });
+            }
+        }
+    }
+    marks
+}
+
+/// The overlap of `rect` and `bounds`, when it has area.
+fn clip_to(rect: Rect, bounds: Rect) -> Option<Rect> {
+    let x = rect.x.max(bounds.x);
+    let y = rect.y.max(bounds.y);
+    let right = (rect.x + rect.width).min(bounds.x + bounds.width);
+    let bottom = (rect.y + rect.height).min(bounds.y + bounds.height);
+    let width = right - x;
+    let height = bottom - y;
+    (width > 0.0 && height > 0.0).then_some(Rect::new(x, y, width, height))
 }
 
 impl WgpuRenderer {
     /// Draw `panes` from the composed picture in `source` onto `destination`.
     ///
     /// `frame_size` is the composed picture's logical size, which is what the
-    /// source coordinates are relative to.
+    /// source coordinates are relative to. `paper` is the frame background.
+    /// A pop-in's border and shadow are shades of it, faded with the window,
+    /// while that window is still smaller than its slot.
     pub fn render_pane_layout(
         &mut self,
         source: &wgpu::BindGroup,
@@ -73,6 +204,7 @@ impl WgpuRenderer {
         destination: &wgpu::TextureView,
         frame_size: (f32, f32),
         panes: &[PaneBlit],
+        paper: Color,
     ) {
         let (frame_width, frame_height) = frame_size;
         if frame_width <= 0.0 || frame_height <= 0.0 || panes.is_empty() {
@@ -88,17 +220,22 @@ impl WgpuRenderer {
         };
 
         let mut vertices = Vec::with_capacity((panes.len() + 1) * 6);
-        let mut departing = Vec::new();
+        let mut body_dest = Vec::new();
+        let mut body_prev = Vec::new();
+        let mut popin_dest = Vec::new();
+        let mut popin_prev = Vec::new();
         // The settled picture, underneath everything: the frame the motion is
         // travelling toward. It is a backdrop. The parts of the frame no pane
         // owns (echo area, tab bar, tool bar, padding) stay visible because of
         // it, and a growing pane's gap shows it where the old picture has no
         // pixels.
         //
-        // The `Previous`-sourced group draws on top at the weight the blit
-        // carries. A layout change sets that weight to 1, so the old picture
-        // covers the settled mode line until the moving edge arrives. That
-        // group is why the composition ring has to already be warm when the
+        // The staying window's `Previous` picture draws over its destination
+        // underlayer, at the weight the blit carries. That weight is 1, so
+        // the old picture covers the settled mode line until the moving edge
+        // arrives. A pop-in draws after that, so the card is visible while
+        // the neighbour's box is still crossing its slot. The previous
+        // picture is why the composition ring has to already be warm when the
         // change lands: see `RenderFeaturePlan::compose_offscreen`.
         vertices.extend_from_slice(&[
             corner(0.0, 0.0, 0.0, 0.0, 1.0),
@@ -123,8 +260,8 @@ impl WgpuRenderer {
             let drawn_h = pane.bounds.height;
             let u0 = pane.content_origin.0 / frame_width;
             let v0 = pane.content_origin.1 / frame_height;
-            let u1 = (pane.content_origin.0 + drawn_w) / frame_width;
-            let v1 = (pane.content_origin.1 + drawn_h) / frame_height;
+            let u1 = (pane.content_origin.0 + pane.content_size.0) / frame_width;
+            let v1 = (pane.content_origin.1 + pane.content_size.1) / frame_height;
             let x0 = pane.bounds.x;
             let y0 = pane.bounds.y;
             let x1 = pane.bounds.x + drawn_w;
@@ -137,26 +274,80 @@ impl WgpuRenderer {
                 corner(x1, y1, u1, v1, pane.opacity),
                 corner(x0, y1, u0, v1, pane.opacity),
             ];
-            match pane.source {
-                PaneSource::Destination => vertices.extend_from_slice(&quad),
+            // A pop-in samples a different size than the rect it draws. A
+            // window whose box is only moving samples its rect at 1:1.
+            let popin = (pane.content_size.0 - pane.bounds.width).abs() > 0.5
+                || (pane.content_size.1 - pane.bounds.height).abs() > 0.5;
+            let bucket = match (pane.source, popin) {
+                (PaneSource::Destination, false) => &mut body_dest,
+                (PaneSource::Destination, true) => &mut popin_dest,
                 // Dropped when there is no previous composition. The first frame a
                 // window is ever drawn on has no history, and an unwritten
                 // texture would show whatever that memory held.
-                PaneSource::Previous if previous.is_some() => departing.extend_from_slice(&quad),
-                PaneSource::Previous => {}
+                (PaneSource::Previous, false) if previous.is_some() => &mut body_prev,
+                (PaneSource::Previous, true) if previous.is_some() => &mut popin_prev,
+                (PaneSource::Previous, _) => continue,
+            };
+            bucket.extend_from_slice(&quad);
+        }
+        let body_dest_start = vertices.len() as u32;
+        vertices.append(&mut body_dest);
+        let body_prev_start = vertices.len() as u32;
+        vertices.append(&mut body_prev);
+        let popin_dest_start = vertices.len() as u32;
+        vertices.append(&mut popin_dest);
+        let popin_prev_start = vertices.len() as u32;
+        vertices.append(&mut popin_prev);
+        let vertex_end = vertices.len() as u32;
+        // Shadow under each pop-in, border over it, clipped to the slot.
+        // A closing window's marks travel with its picture, before the windows
+        // that are resizing, so those boxes cover the card. An opening
+        // window's marks stay with its picture, after those boxes.
+        let mut close_under = Vec::new();
+        let mut close_over = Vec::new();
+        let mut open_under = Vec::new();
+        let mut open_over = Vec::new();
+        for pane in panes {
+            let Some(slot) = pane.mat else {
+                continue;
+            };
+            for mark in opening_marks(pane.bounds, slot, paper, pane.opacity) {
+                let dest = match (pane.source, mark.layer) {
+                    (PaneSource::Previous, InkLayer::Under) => &mut close_under,
+                    (PaneSource::Previous, InkLayer::Over) => &mut close_over,
+                    (PaneSource::Destination, InkLayer::Under) => &mut open_under,
+                    (PaneSource::Destination, InkLayer::Over) => &mut open_over,
+                };
+                self.add_rect(
+                    dest,
+                    mark.rect.x,
+                    mark.rect.y,
+                    mark.rect.width,
+                    mark.rect.height,
+                    &mark.color,
+                );
             }
         }
-        // The previous-sourced group draws last, over the destination. Drawn
-        // first, the old picture would be covered from the first frame and the
-        // settled mode line would look parked in the middle.
-        let destination_vertices = vertices.len() as u32;
-        vertices.extend_from_slice(&departing);
+        let close_under_end = close_under.len() as u32;
+        close_under.append(&mut close_over);
+        let close_over_end = close_under.len() as u32;
+        close_under.append(&mut open_under);
+        let open_under_end = close_under.len() as u32;
+        close_under.append(&mut open_over);
+        let ink_end = close_under.len() as u32;
         let upload = self
             .arenas
             .image
             .upload(&self.device, &self.queue, &vertices);
         let Some(upload) = upload else {
             return;
+        };
+        let ink = if close_under.is_empty() {
+            None
+        } else {
+            self.arenas
+                .rect
+                .upload(&self.device, &self.queue, &close_under)
         };
 
         let mut encoder = self
@@ -194,39 +385,60 @@ impl WgpuRenderer {
             pass.set_bind_group(1, source, &[]);
             pass.set_vertex_buffer(0, upload.buffer_slice());
             pass.draw(0..6, 0..1);
-            // A destination patch mixes with the backdrop by its blit weight.
-            // Weight 1 replaces the backdrop in that rect. A layout change
-            // passes 1.
-            pass.set_pipeline(&self.pipelines.picture_interpolate);
-            for start in (6..destination_vertices).step_by(6) {
-                let weight = vertices[start as usize].color[3] as f64;
-                pass.set_blend_constant(wgpu::Color {
-                    r: weight,
-                    g: weight,
-                    b: weight,
-                    a: weight,
-                });
-                pass.draw(start..start + 6, 0..1);
-            }
-            if destination_vertices < vertices.len() as u32
-                && let Some(previous) = previous
-            {
+            // A patch mixes with what is already there by its blit weight.
+            // Weight 1 replaces that rect. The windows that stay pass 1, and
+            // they are drawn after a window that is closing, so their boxes
+            // cover that card. A window that is opening passes its fade and
+            // is drawn after those boxes, so its card stays visible. Each
+            // card's shadow is drawn just before it and its border just after.
+            let draw_range = |pass: &mut wgpu::RenderPass<'_>,
+                              start: u32,
+                              end: u32,
+                              texture: &wgpu::BindGroup| {
+                if start >= end {
+                    return;
+                }
                 pass.set_pipeline(&self.pipelines.picture_interpolate);
-                pass.set_bind_group(1, previous, &[]);
-                // The old picture uses the same mix. The weight is the blit
-                // opacity, not the texture's pixel alpha, so two backgrounds
-                // do not compound the way source-over would.
-                for start in (destination_vertices..vertices.len() as u32).step_by(6) {
-                    let weight = vertices[start as usize].color[3] as f64;
+                pass.set_bind_group(0, frame_params.binding(), &[]);
+                pass.set_bind_group(1, texture, &[]);
+                pass.set_vertex_buffer(0, upload.buffer_slice());
+                let mut at = start;
+                while at < end {
+                    let weight = vertices[at as usize].color[3] as f64;
                     pass.set_blend_constant(wgpu::Color {
                         r: weight,
                         g: weight,
                         b: weight,
                         a: weight,
                     });
-                    pass.draw(start..start + 6, 0..1);
+                    pass.draw(at..at + 6, 0..1);
+                    at += 6;
                 }
+            };
+            let draw_ink = |pass: &mut wgpu::RenderPass<'_>, start: u32, end: u32| {
+                if start >= end {
+                    return;
+                }
+                let Some(ink) = ink.as_ref() else {
+                    return;
+                };
+                pass.set_pipeline(&self.pipelines.rect);
+                pass.set_bind_group(0, frame_params.binding(), &[]);
+                pass.set_vertex_buffer(0, ink.buffer_slice());
+                pass.draw(start..end, 0..1);
+            };
+            draw_ink(&mut pass, 0, close_under_end);
+            if let Some(previous) = previous {
+                draw_range(&mut pass, popin_prev_start, vertex_end, previous);
             }
+            draw_ink(&mut pass, close_under_end, close_over_end);
+            draw_range(&mut pass, body_dest_start, body_prev_start, source);
+            if let Some(previous) = previous {
+                draw_range(&mut pass, body_prev_start, popin_dest_start, previous);
+            }
+            draw_ink(&mut pass, close_over_end, open_under_end);
+            draw_range(&mut pass, popin_dest_start, popin_prev_start, source);
+            draw_ink(&mut pass, open_under_end, ink_end);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
     }

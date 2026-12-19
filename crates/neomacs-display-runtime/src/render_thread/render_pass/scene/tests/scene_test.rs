@@ -717,9 +717,12 @@ fn production_split_delete_placements_keep_background_opacity() {
             &[neomacs_renderer_wgpu::PaneBlit {
                 bounds: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 1.0, 1.0),
                 content_origin: (0.0, 0.0),
+                content_size: (1.0, 1.0),
                 source: neomacs_renderer_wgpu::PaneSource::Destination,
                 opacity: 0.0,
+                mat: None,
             }],
+            expected.background,
         );
         px(&pixels(&renderer, &reference_target), 80, 60)
     };
@@ -810,6 +813,7 @@ fn production_split_delete_placements_keep_background_opacity() {
                 &view,
                 (W as f32, H as f32),
                 &composition.blits,
+                after.background,
             );
             let data = pixels(&renderer, &target);
             renderer.render_pane_layout(
@@ -818,9 +822,24 @@ fn production_split_delete_placements_keep_background_opacity() {
                 &reference_view,
                 (W as f32, H as f32),
                 &composition.blits,
+                after.background,
             );
             let reference_data = pixels(&renderer, &reference_target);
+            // A pop-in's slot is the card, not the flat background. The blend
+            // check is about the picture outside that slot.
+            let in_mat = |x: u32| {
+                let px = x as f32 + 0.5;
+                composition.blits.iter().any(|pane| {
+                    pane.mat.is_some_and(|gap| {
+                        px >= gap.x
+                            && px < gap.x + gap.width
+                            && 40.5 >= gap.y
+                            && 40.5 < gap.y + gap.height
+                    })
+                })
+            };
             let reference_alpha_max = (2..W - 2)
+                .filter(|x| !in_mat(*x))
                 .map(|x| px(&reference_data, x, 40)[3])
                 .max()
                 .unwrap_or(0);

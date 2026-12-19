@@ -17,15 +17,17 @@
 //! [`InteractionProjection`]. There is no constructor that takes two `f32`s,
 //! so no call site can quietly skip the transform.
 //!
-//! # Why translation and a clip, not a scale
+//! # Why translation and a clip, except for a window that is opening
 //!
-//! A moving pane is not a scaled pane. Its glyphs keep their size throughout —
-//! scaling text mid-motion would resample it and read as a zoom, which is not
-//! what splitting a window does. What actually changes is where the pane's
-//! content is drawn and how much of it is visible: the content translates and
-//! the clip rectangle animates. So a [`PaneProjection`] is a translation plus a
-//! clip, which is both the honest description and the reason the inverse is
-//! exact rather than approximate.
+//! A pane that moves or changes size keeps its glyphs at their size. What
+//! changes is where that picture is drawn and how much of it is visible, so
+//! the projection is a translation plus a clip.
+//!
+//! A window that is opening is drawn as its finished picture scaled on both
+//! axes into the gap. A click there has to use the same scale, or it would
+//! land a few pixels into the text while the picture shows a small view of
+//! the whole window. Every other pane keeps scale 1, where the mapping stays
+//! exact.
 
 use crate::frame_chrome::PresentationId;
 use crate::geometry::{
@@ -104,13 +106,18 @@ impl PresentationFramePoint {
 /// One pane's contribution to a composition's interaction transform.
 ///
 /// `translation` carries a surface point into the destination presentation's
-/// frame; `clip` is the pane's rect on the surface right now, which is what
-/// decides whether the point belongs to this pane at all.
+/// frame when the picture is at natural scale. `clip` is the pane's rect on
+/// the surface right now, which decides whether the point belongs to this
+/// pane. `scale_x` and `scale_y` are 1 except for a window opening into its gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneProjection {
     window: LiveDisplayWindowId,
     translation: SurfaceToPresentation,
     clip: GeometryRect<RootSurfaceSpace, LogicalPixels>,
+    /// Source pixels per surface pixel. 1 for every pane except a window
+    /// that is opening, whose finished picture is scaled on both axes.
+    scale_x: f32,
+    scale_y: f32,
 }
 
 impl PaneProjection {
@@ -131,7 +138,26 @@ impl PaneProjection {
             window,
             translation,
             clip,
+            scale_x: 1.0,
+            scale_y: 1.0,
         })
+    }
+
+    /// Map through a picture fitted into this pane's clip.
+    ///
+    /// `sample_width` and `sample_height` are the source region the quad
+    /// shows. When they equal the clip, the scale stays 1.
+    #[must_use]
+    pub fn scaled(mut self, sample_width: f32, sample_height: f32) -> Self {
+        let width = self.clip.width();
+        let height = self.clip.height();
+        if width > 0.0 && sample_width.is_finite() {
+            self.scale_x = sample_width / width;
+        }
+        if height > 0.0 && sample_height.is_finite() {
+            self.scale_y = sample_height / height;
+        }
+        self
     }
 
     #[must_use]
@@ -142,6 +168,26 @@ impl PaneProjection {
     #[must_use]
     pub const fn clip(self) -> GeometryRect<RootSurfaceSpace, LogicalPixels> {
         self.clip
+    }
+
+    /// Where `point` lands in the destination picture this pane samples.
+    ///
+    /// Scale 1 is the translation the other panes use: the content under the
+    /// clip's top-left, plus the surface offset. A fitted picture multiplies
+    /// that offset by how many source pixels each surface pixel stands for.
+    fn map_point(
+        self,
+        point: GeometryPoint<RootSurfaceSpace, LogicalPixels>,
+    ) -> Option<GeometryPoint<PresentationFrameSpace, LogicalPixels>> {
+        let clip_origin =
+            GeometryPoint::<RootSurfaceSpace, LogicalPixels>::from_px(self.clip.x(), self.clip.y())
+                .ok()?;
+        let origin = self.translation.map_point(&clip_origin).ok()?;
+        GeometryPoint::<PresentationFrameSpace, LogicalPixels>::from_px(
+            origin.x() + (point.x() - self.clip.x()) * self.scale_x,
+            origin.y() + (point.y() - self.clip.y()) * self.scale_y,
+        )
+        .ok()
     }
 
     /// Whether `point` falls inside this pane as it is drawn right now.
@@ -207,7 +253,7 @@ impl InteractionProjection {
         point: GeometryPoint<RootSurfaceSpace, LogicalPixels>,
     ) -> Option<PresentationFramePoint> {
         let mapped = match self.panes.iter().find(|pane| pane.contains(point)) {
-            Some(pane) => pane.translation.map_point(&point).ok()?,
+            Some(pane) => pane.map_point(point)?,
             None => GeometryPoint::<PresentationFrameSpace, LogicalPixels>::from_px(
                 point.x(),
                 point.y(),

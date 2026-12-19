@@ -72,8 +72,13 @@ sampled values to 0.05–20.
 Cursor motion, cursor blink, the cursor color cycle, window layout
 animation, and buffer switches animate by default.  A layout change is one
 spring (`neomacs-window-animations-stiffness` 800,
-`neomacs-window-animations-damping-ratio` 1.0): the boxes move, and the
-pictures stay clipped and opaque.  A buffer switch turns a page
+`neomacs-window-animations-damping-ratio` 1.0): the boxes move, a window
+that stays keeps its picture clipped and opaque.  A window that opens
+scales on both axes, from half size, inside the ground its neighbour has
+given up, and meets the moving edge.  A window that closes scales and fades
+the same way in reverse, under those windows, so it shows only in the ground they
+have not reached.  A border and shadow — shades of the frame background —
+show only while it is not yet full size.  A buffer switch turns a page
 (`neomacs-buffer-transition-effect` is `page-curl`, 0.2 seconds; the page
 peels from a corner, and the back of the sheet is a shade of the frame
 background).

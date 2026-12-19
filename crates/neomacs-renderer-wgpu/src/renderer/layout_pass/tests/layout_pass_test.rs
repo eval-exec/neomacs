@@ -1,4 +1,6 @@
 use super::*;
+use super::{InkLayer, WIDE_ALPHA_SCALE, opening_marks};
+use neomacs_display_protocol::types::Color;
 
 /// The quad `render_pane_layout` would emit for one pane, as
 /// `(position, tex_coords)` pairs — the geometry decision the pass makes,
@@ -14,8 +16,8 @@ fn quad(pane: PaneBlit, frame: (f32, f32)) -> Vec<([f32; 2], [f32; 2])> {
     let v0 = pane.content_origin.1 / fh;
     let dw = pane.bounds.width;
     let dh = pane.bounds.height;
-    let u1 = (pane.content_origin.0 + dw) / fw;
-    let v1 = (pane.content_origin.1 + dh) / fh;
+    let u1 = (pane.content_origin.0 + pane.content_size.0) / fw;
+    let v1 = (pane.content_origin.1 + pane.content_size.1) / fh;
     let x0 = pane.bounds.x;
     let y0 = pane.bounds.y;
     let x1 = pane.bounds.x + dw;
@@ -37,8 +39,10 @@ fn a_settled_pane_samples_exactly_the_region_it_covers() {
     let pane = PaneBlit {
         bounds: Rect::new(400.0, 0.0, 400.0, 600.0),
         content_origin: (400.0, 0.0),
+        content_size: (400.0, 600.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(corners[0], ([400.0, 0.0], [0.5, 0.0]));
@@ -53,8 +57,10 @@ fn a_pane_drawn_away_from_its_content_still_samples_its_content() {
     let pane = PaneBlit {
         bounds: Rect::new(200.0, 0.0, 400.0, 600.0),
         content_origin: (400.0, 0.0),
+        content_size: (400.0, 600.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(corners[0].0, [200.0, 0.0], "drawn where the motion puts it");
@@ -73,8 +79,10 @@ fn an_oversized_pane_shows_more_of_the_row_rather_than_a_stretched_copy() {
     let pane = PaneBlit {
         bounds: Rect::new(0.0, 0.0, 600.0, 600.0),
         content_origin: (0.0, 0.0),
+        content_size: (600.0, 600.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(
@@ -85,18 +93,138 @@ fn an_oversized_pane_shows_more_of_the_row_rather_than_a_stretched_copy() {
 }
 
 #[test]
+fn an_opening_window_scales_on_both_axes_into_the_gap() {
+    // C-x 2, one fifth of the way. The slot is the bottom 300px. The
+    // pop-in is 60% of 800×300, centered, and those pixels still sample
+    // the whole finished window.
+    let pane = PaneBlit {
+        bounds: Rect::new(160.0, 360.0, 480.0, 180.0),
+        content_origin: (0.0, 300.0),
+        content_size: (800.0, 300.0),
+        source: PaneSource::Destination,
+        opacity: 0.2,
+        mat: Some(Rect::new(0.0, 300.0, 800.0, 300.0)),
+    };
+    let corners = quad(pane, (800.0, 600.0));
+    assert_eq!(corners[0].0, [160.0, 360.0]);
+    assert_eq!(corners[2].0, [640.0, 540.0]);
+    assert_eq!(
+        corners[0].1,
+        [0.0, 0.5],
+        "the sample starts at the new window"
+    );
+    assert_eq!(
+        corners[2].1,
+        [1.0, 1.0],
+        "and it reaches the mode line at the floor of the finished window"
+    );
+}
+
+#[test]
+fn an_opening_window_carries_a_border_and_shadow_only_while_it_is_smaller() {
+    // The shadow stays inside the slot, offset down-right, so the margin
+    // beside the scaled window reads as depth. The border sits on the
+    // picture. Both colors are the page-curl shades of the paper, faded
+    // with the window. The slot itself is not painted over.
+    let window = Rect::new(160.0, 360.0, 480.0, 180.0);
+    let slot = Rect::new(0.0, 300.0, 800.0, 300.0);
+    let paper = Color::WHITE;
+    let marks = opening_marks(window, slot, paper, 1.0);
+    let cues = super::super::deform::page_curl_cue_colors(paper);
+    assert!(
+        marks.iter().all(|mark| mark.rect != slot),
+        "the slot is not filled with paper"
+    );
+    let mut wide = cues.shadow;
+    wide.a *= WIDE_ALPHA_SCALE;
+    assert!(
+        marks
+            .iter()
+            .any(|mark| mark.color == wide && mark.layer == InkLayer::Under),
+        "the wide shadow is the page-curl shade at a lower strength"
+    );
+    assert!(
+        marks
+            .iter()
+            .any(|mark| mark.color == cues.shadow && mark.layer == InkLayer::Under),
+        "the near shadow is the page-curl shade"
+    );
+    assert!(
+        marks
+            .iter()
+            .any(|mark| mark.color == cues.border && mark.layer == InkLayer::Over),
+        "the border is the page-curl rim"
+    );
+    for mark in &marks {
+        if mark.layer == InkLayer::Under {
+            assert!(
+                mark.rect.x >= slot.x - 1e-3
+                    && mark.rect.y >= slot.y - 1e-3
+                    && mark.rect.x + mark.rect.width <= slot.x + slot.width + 1e-3
+                    && mark.rect.y + mark.rect.height <= slot.y + slot.height + 1e-3,
+                "the shadow stays inside the slot: {:?}",
+                mark.rect
+            );
+        } else {
+            assert!(
+                mark.rect.x >= window.x - 1e-3
+                    && mark.rect.y >= window.y - 1e-3
+                    && mark.rect.x + mark.rect.width <= window.x + window.width + 1e-3
+                    && mark.rect.y + mark.rect.height <= window.y + window.height + 1e-3,
+                "the border stays on the scaled window: {:?}",
+                mark.rect
+            );
+        }
+    }
+    let shadow_right = marks
+        .iter()
+        .filter(|mark| mark.color == wide || mark.color == cues.shadow)
+        .map(|mark| mark.rect.x + mark.rect.width)
+        .fold(0.0, f32::max);
+    assert!(
+        shadow_right > window.x + window.width + 1.0,
+        "the shadow must show in the margin beside the window, not only under it"
+    );
+
+    let dark = Color::new(0.05, 0.06, 0.09, 1.0);
+    let dark_cues = super::super::deform::page_curl_cue_colors(dark);
+    let dark_border = opening_marks(window, slot, dark, 1.0)
+        .into_iter()
+        .find(|mark| mark.layer == InkLayer::Over)
+        .expect("a border");
+    assert_eq!(dark_border.color, dark_cues.border);
+    assert!(
+        dark_border.color.r > dark.r,
+        "dark paper lightens the border"
+    );
+    assert!(cues.border.r < paper.r, "light paper darkens the border");
+    let faded = opening_marks(window, slot, paper, 0.5)
+        .into_iter()
+        .find(|mark| mark.layer == InkLayer::Over)
+        .expect("a faded border");
+    assert!(
+        (faded.color.a - cues.border.a * 0.5).abs() < 1e-4,
+        "the border fades with the window"
+    );
+}
+
+#[test]
 fn every_pane_maps_its_own_region_independently() {
     let left = PaneBlit {
         bounds: Rect::new(0.0, 0.0, 400.0, 600.0),
         content_origin: (0.0, 0.0),
+        content_size: (400.0, 600.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let right = PaneBlit {
         bounds: Rect::new(400.0, 0.0, 400.0, 600.0),
         content_origin: (400.0, 0.0),
+        content_size: (400.0, 600.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let l = quad(left, (800.0, 600.0));
     let r = quad(right, (800.0, 600.0));
@@ -115,8 +243,8 @@ fn the_helper_matches_what_the_pass_emits() {
         "let v0 = pane.content_origin.1 / frame_height;",
         "let drawn_w = pane.bounds.width;",
         "let drawn_h = pane.bounds.height;",
-        "let u1 = (pane.content_origin.0 + drawn_w) / frame_width;",
-        "let v1 = (pane.content_origin.1 + drawn_h) / frame_height;",
+        "let u1 = (pane.content_origin.0 + pane.content_size.0) / frame_width;",
+        "let v1 = (pane.content_origin.1 + pane.content_size.1) / frame_height;",
         "let x1 = pane.bounds.x + drawn_w;",
         "let y1 = pane.bounds.y + drawn_h;",
     ] {
@@ -134,8 +262,10 @@ fn nothing_is_submitted_for_a_frame_with_no_size() {
     let pane = PaneBlit {
         bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
         content_origin: (0.0, 0.0),
+        content_size: (10.0, 10.0),
         source: PaneSource::Destination,
         opacity: 1.0,
+        mat: None,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert!(
@@ -168,13 +298,12 @@ fn the_base_is_the_destination_and_the_motion_rides_on_top_of_it() {
     // The base is a backdrop, not the animation. It is the settled picture, so
     // the frame is complete wherever no pane is currently drawn.
     //
-    // What makes the motion visible is the `Previous` group over it: the
-    // picture from before the change, fitted onto the current rect and drawn
-    // last so it covers the settled mode line. A layout change sets that
-    // weight to 1.
+    // What makes the motion visible is the staying window's `Previous`
+    // picture over that backdrop: fitted onto the current rect, weight 1, so
+    // it covers the settled mode line. A pop-in is drawn after that picture.
     //
     // The trap this guards is basing the quad on `previous` instead. The base
-    // and the old picture are then the same texture, the gap a growing pane
+    // and the old picture are then the same texture, the gap a resizing pane
     // opens has nothing new to show, and the frame looks static while every
     // placement in the model still moves.
     let source = include_str!("../../layout_pass.rs");
@@ -183,15 +312,15 @@ fn the_base_is_the_destination_and_the_motion_rides_on_top_of_it() {
         "the base is sourced from the previous composition again; the base and \
          the fading group are then the same picture and nothing appears to move"
     );
-    let destination_draw = source
+    let backdrop = source
         .find("pass.draw(0..6, 0..1);")
         .expect("the destination draw, carrying the base, is still first");
-    let previous_draw = source
-        .rfind("pass.draw(start..start + 6, 0..1);")
-        .expect("the previous-sourced draw still exists");
+    let staying_previous = source
+        .find("draw_range(&mut pass, body_prev_start, popin_dest_start, previous);")
+        .expect("the staying window's old picture is still drawn from the previous composition");
     assert!(
-        destination_draw < previous_draw,
-        "the outgoing picture must be drawn over the destination, not under it"
+        backdrop < staying_previous,
+        "the outgoing picture must be drawn over the destination backdrop, not under it"
     );
 }
 
@@ -203,30 +332,39 @@ fn a_departing_pane_reads_from_the_previous_composition() {
     // without the previous composition it can only vanish outright.
     let source = include_str!("../../layout_pass.rs");
     assert!(
-        source.contains("PaneSource::Previous if previous.is_some()"),
-        "departing quads no longer select the previous composition"
+        source.contains("(PaneSource::Previous, true) if previous.is_some() => &mut popin_prev,"),
+        "a closing pop-in no longer selects the previous composition"
     );
     assert!(
-        source.contains("pass.set_bind_group(1, previous, &[]);"),
-        "the second draw no longer rebinds to the previous composition"
+        source.contains("pass.set_bind_group(1, texture, &[]);"),
+        "the picture draw no longer binds the texture it was given"
+    );
+    assert!(
+        source.contains("draw_range(&mut pass, popin_prev_start, vertex_end, previous);"),
+        "the closing card is no longer drawn from the previous composition"
     );
 }
 
 #[test]
-fn a_departing_pane_is_drawn_over_the_panes_that_replace_it() {
-    // A bind group cannot change within a draw call, so the two sources are two
-    // draws and their order is fixed by construction. A departing pane rides in
-    // the previous-sourced group, which draws last — so a deleted window's
-    // old picture stays over whatever grows into its place until that
-    // neighbour claims the ground, rather than vanishing on the first frame.
+fn a_departing_pane_is_covered_by_the_panes_that_replace_it() {
+    // A bind group cannot change within a draw call, so each source is its own
+    // range. A closing window is drawn before the windows that stay, and those
+    // windows pass weight 1, so their boxes replace the card wherever the two
+    // cross. A window that is opening is drawn after those boxes.
     let source = include_str!("../../layout_pass.rs");
-    let destination_draw = source
-        .find("pass.draw(0..6, 0..1);")
-        .expect("the destination draw is still first");
-    let previous_draw = source
-        .rfind("pass.draw(start..start + 6, 0..1);")
-        .expect("the departing draw still exists");
-    assert!(destination_draw < previous_draw);
+    let closing = source
+        .find("draw_range(&mut pass, popin_prev_start, vertex_end, previous);")
+        .expect("the closing card is still drawn");
+    let body = source
+        .find("draw_range(&mut pass, body_dest_start, body_prev_start, source);")
+        .expect("the staying destination picture is still drawn");
+    let opening = source
+        .find("draw_range(&mut pass, popin_dest_start, popin_prev_start, source);")
+        .expect("the opening card is still drawn");
+    assert!(
+        closing < body && body < opening,
+        "the resizing windows must cover the closing card, and an opening card stays above them"
+    );
 }
 
 #[test]
@@ -235,7 +373,7 @@ fn a_pane_with_no_previous_composition_to_read_is_dropped_rather_than_faded_from
     // unwritten texture would fade the pane in from whatever that memory held.
     let source = include_str!("../../layout_pass.rs");
     assert!(
-        source.contains("PaneSource::Previous => {}"),
+        source.contains("(PaneSource::Previous, _) => continue,"),
         "a departing pane with no previous composition is no longer dropped"
     );
 }

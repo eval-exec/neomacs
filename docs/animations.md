@@ -7,7 +7,12 @@ Everything is configurable from Elisp — see [Configuration](#configuration).
 
 By default cursor motion, cursor blink, the cursor color cycle, window layout
 animation, and buffer switches animate.  A layout change is one spring: the
-boxes move, and the pictures stay clipped and opaque.  A buffer switch turns
+boxes move, a window that stays keeps its picture clipped and opaque, and a
+window that opens scales on both axes, from half size, inside the ground its
+neighbour has given up, meeting the moving edge.  A window that closes does
+the same scale and fade in reverse, under those windows, so it shows only
+in the ground they have not reached.  A border and shadow show only while
+it is not yet full size.  A buffer switch turns
 a page.
 Child-frame animations, scroll transitions, cursor-size transitions, and the
 decorative gallery start off.

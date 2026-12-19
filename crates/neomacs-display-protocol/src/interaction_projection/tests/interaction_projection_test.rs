@@ -102,6 +102,50 @@ fn a_pane_is_half_open_so_adjacent_panes_never_both_claim_a_point() {
 }
 
 #[test]
+fn an_opening_window_maps_a_click_through_the_fitted_picture() {
+    // The new window is 60px tall on screen and shows 300px of destination
+    // content that starts at y=300. Halfway down the gap is halfway down that
+    // window, not 30px into its text.
+    let pane = PaneProjection::new(
+        window(2),
+        rect(0.0, 540.0, 800.0, 60.0),
+        content(0.0, 300.0),
+    )
+    .expect("a valid pane projection")
+    .scaled(800.0, 300.0);
+    let projection = InteractionProjection::new(presentation(), vec![pane]);
+    let mapped = projection
+        .map(surface(10.0, 570.0))
+        .expect("a mapped point");
+    assert!(
+        (mapped.y() - 450.0).abs() < 0.01,
+        "halfway down the gap is halfway down the window, at {}, not 30px in",
+        mapped.y()
+    );
+    assert!((mapped.x() - 10.0).abs() < 0.01);
+}
+
+#[test]
+fn an_opening_window_scales_a_click_on_both_axes() {
+    // C-x 2 one fifth of the way: 480×180 at (160, 360) shows the 800×300
+    // window that starts at (0, 300). The center of that rect is the center
+    // of the finished window, on X as well as Y.
+    let pane = PaneProjection::new(
+        window(2),
+        rect(160.0, 360.0, 480.0, 180.0),
+        content(0.0, 300.0),
+    )
+    .expect("a valid pane projection")
+    .scaled(800.0, 300.0);
+    let projection = InteractionProjection::new(presentation(), vec![pane]);
+    let mapped = projection
+        .map(surface(400.0, 450.0))
+        .expect("a mapped point");
+    assert!((mapped.x() - 400.0).abs() < 0.01, "mapped x {}", mapped.x());
+    assert!((mapped.y() - 450.0).abs() < 0.01, "mapped y {}", mapped.y());
+}
+
+#[test]
 fn the_mapped_point_names_the_presentation_it_belongs_to() {
     // A hit resolved against a different presentation than the one the point
     // was mapped through would be answering about pixels nobody saw.
