@@ -1302,7 +1302,7 @@ fn bcall_leaf_return_site_does_not_treat_dead_word_as_signal_or_generic() {
     let table = ev.eval_str("(make-hash-table)").expect("table");
     assert!(
         neovm_value::tagged::mutate::with_hash_table_mut(table, |ht| {
-            ht.insert(neovm_value::value::HashKey::Int(1), Value::fixnum(1), dead);
+            ht.insert_value_unchecked(Value::fixnum(1), dead);
         })
         .is_some()
     );

@@ -3414,14 +3414,12 @@ pub(super) fn owner_cons_reserve_grant_preserves_remembered_membership_across_se
             contended::with_run(&mut owner_a, |access| {
                 let mut lease = TableMut::enter(access, table_owner).expect("enter TableMut");
                 lease.edit(|ht| {
-                    let key = table_key.to_hash_key(&HashTableTest::Eq);
-                    ht.data.insert(key, table_key, v);
+                    ht.insert_value_unchecked(table_key, v);
                 });
                 // Second edit on the already-Logged table exercises the pre-CAS
                 // record -> CAS-false -> undo_last path (no leaked count).
                 lease.edit(|ht| {
-                    let key = Value::fixnum(778).to_hash_key(&HashTableTest::Eq);
-                    ht.data.insert(key, Value::fixnum(778), Value::fixnum(1));
+                    ht.insert_value_unchecked(Value::fixnum(778), Value::fixnum(1));
                 });
             });
             v

@@ -29,7 +29,7 @@ fn table() -> Value {
 fn put(table: Value, target: Value) {
     let result = table.with_hash_table_mut(|ht| {
         let key = Value::fixnum(7);
-        ht.insert(key.to_hash_key(&ht.test), key, target);
+        ht.insert_value_unchecked(key, target);
     });
     assert!(result.is_some());
 }

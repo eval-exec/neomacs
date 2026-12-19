@@ -86,14 +86,9 @@ impl<'a> HashTableWrite<'a> {
             }
             HashProbe::Absent(hash) => {
                 self.table.maybe_resize_for_insert(true);
-                let hash_key = key.to_hash_key_for_insert(test, symbols_with_pos_enabled);
-                self.table.data.insert_absent_with_growth(
-                    hash,
-                    hash_key,
-                    key,
-                    value,
-                    charge_growth,
-                );
+                self.table
+                    .data
+                    .insert_absent_with_growth(hash, key, value, charge_growth);
             }
         }
         Ok(())
@@ -120,16 +115,14 @@ impl HashTableStorage {
     #[inline(never)]
     pub(super) fn insert_absent_with_growth(
         &mut self,
-        hash: u64,
-        hash_key: HashKey,
+        hash: IndexHash,
         key: Value,
         value: Value,
         mut report: impl FnMut(usize),
-    ) {
-        debug_assert_eq!(hash, stored_hash(&hash_key, key));
+    ) -> HashSlot {
         let slot = self.alloc_slot_with_growth(key, value, &mut report);
-        self.index
-            .insert_new_with_growth(hash, hash_key, slot, &mut report);
+        self.index.insert_new_with_growth(hash, slot, &mut report);
+        slot
     }
 
     /// The unmetered removal body, also used by detached and sealed callers.
@@ -137,13 +130,13 @@ impl HashTableStorage {
     /// This body formerly lived inside the always-inline try_remove_by_value;
     /// factoring it must preserve that hot-path boundary, not add an ABI thunk.
     #[inline(always)]
-    pub(super) fn remove_found(&mut self, hash: u64, slot: usize) -> Option<Value> {
-        let removed = self
+    pub(super) fn remove_found(&mut self, hash: IndexHash, slot: HashSlot) -> Option<Value> {
+        let _removed = self
             .index
             .remove_matching(hash, |entry| entry.slot == slot)
             .expect("the entry just found is in the index");
-        // Use the removed key so user-hash memo maps retain their invariant.
-        self.forget_user_hash(&removed.key);
+        // Drop any remembered user-hash memo for this slot.
+        self.forget_user_hash(slot);
         self.remove_slot(slot)
     }
 
@@ -161,9 +154,12 @@ impl HashTableStorage {
         // Identity lookup cannot signal. Keep it in this removal extent;
         // only the structural comparison needs the fallible lookup result.
         let found = match test {
-            HashTableTest::Eq | HashTableTest::Eql => {
-                self.identity_entry_by_value(key, test, symbols_with_pos_enabled)
-            }
+            HashTableTest::Eq | HashTableTest::Eql => self.identity_entry_by_value(
+                key,
+                value_hash_for_test(key, test),
+                test,
+                symbols_with_pos_enabled,
+            ),
             HashTableTest::Equal => {
                 self.equal_entry_by_value(key, equal_value_hash(key), symbols_with_pos_enabled)?
             }
@@ -211,14 +207,14 @@ impl HashTableStorage {
         key: Value,
         value: Value,
         report: &mut impl FnMut(usize),
-    ) -> usize {
+    ) -> HashSlot {
         if let Some(slot) = self.free_slots.pop() {
-            debug_assert!(self.slots[slot].is_none());
-            self.slots[slot] = Some(HashTableEntry { key, value });
+            debug_assert!(self.slots[slot.index()].is_none());
+            self.slots[slot.index()] = Some(HashTableEntry { key, value });
             slot
         } else {
-            let slot = self.slots.len();
-            if slot == self.slots.capacity() {
+            let slot = HashSlot(self.slots.len());
+            if slot.index() == self.slots.capacity() {
                 let before = vec_storage_bytes(&self.slots);
                 self.slots.push(Some(HashTableEntry { key, value }));
                 let grown = vec_storage_bytes(&self.slots).saturating_sub(before);

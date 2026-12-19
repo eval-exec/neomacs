@@ -13,11 +13,8 @@ fn hash_table_keys_values_basics() {
     let table = Value::hash_table(HashTableTest::Equal);
     if table.is_hash_table() {
         let _ = table.with_hash_table_mut(|raw| {
-            let test = raw.test;
-            let key_alpha = Value::symbol("alpha").to_hash_key(&test);
-            raw.insert(key_alpha, Value::symbol("alpha"), Value::fixnum(1));
-            let key_beta = Value::symbol("beta").to_hash_key(&test);
-            raw.insert(key_beta, Value::symbol("beta"), Value::fixnum(2));
+            raw.insert_value_unchecked(Value::symbol("alpha"), Value::fixnum(1));
+            raw.insert_value_unchecked(Value::symbol("beta"), Value::fixnum(2));
         });
     } else {
         panic!("expected hash table");
@@ -131,22 +128,18 @@ fn remhash_unlinks_entry_slot_without_compacting_table_order() {
     }
     builtin_remhash(vec![Value::fixnum(5), table]).unwrap();
 
-    let removed_key = {
-        let raw = table.as_hash_table().unwrap();
-        Value::fixnum(5).to_hash_key(&raw.test)
-    };
     let raw = table.as_hash_table().unwrap();
     assert_eq!(raw.data.len(), 15);
-    assert!(!raw.data.contains_key(&removed_key));
+    assert!(!raw.data.contains_value(Value::fixnum(5), raw.test, false));
     assert_eq!(raw.entry_slot_count(), 16);
-    assert_eq!(raw.live_hash_keys_in_slot_order().len(), 15);
+    assert_eq!(raw.entries_in_slot_order().count(), 15);
 
     builtin_puthash(vec![Value::fixnum(5), Value::fixnum(50), table]).unwrap();
 
     let raw = table.as_hash_table().unwrap();
     assert_eq!(raw.data.len(), 16);
     assert_eq!(raw.entry_slot_count(), 16);
-    assert_eq!(raw.live_hash_keys_in_slot_order().len(), 16);
+    assert_eq!(raw.entries_in_slot_order().count(), 16);
     assert_eq!(
         builtin_gethash(vec![Value::fixnum(5), table]).unwrap(),
         Value::fixnum(50)
@@ -666,11 +659,8 @@ fn internal_hash_table_buckets_report_hash_diagnostics() {
     .expect("hash table");
     if table.is_hash_table() {
         let _ = table.with_hash_table_mut(|raw| {
-            let test = raw.test;
-            let key_a = Value::string("a").to_hash_key(&test);
-            raw.insert(key_a, Value::string("a"), Value::symbol("value-a"));
-            let key_b = Value::string("b").to_hash_key(&test);
-            raw.insert(key_b, Value::string("b"), Value::symbol("value-b"));
+            raw.insert_value_unchecked(Value::string("a"), Value::symbol("value-a"));
+            raw.insert_value_unchecked(Value::string("b"), Value::symbol("value-b"));
         });
     } else {
         panic!("expected hash table");
@@ -1126,19 +1116,14 @@ fn pending_dump_entries_hydrate_at_first_access() {
 
     // Park two entries the way the pdump loader does, WITHOUT hydrating:
     // build the tuples through the raw pointer so no accessor runs first.
-    let k1 = Value::fixnum(7).to_hash_key(&HashTableTest::Eq);
-    let k2 = Value::symbol("lazy-key").to_hash_key(&HashTableTest::Eq);
+    let k1 = Value::fixnum(7);
+    let k2 = Value::symbol("lazy-key");
     {
         let ptr = table.as_veclike_ptr().unwrap() as *mut crate::tagged::header::HashTableObj;
         unsafe {
-            (*ptr).table.set_pending_dump_entries(vec![
-                (k1.clone(), Value::fixnum(71), None),
-                (
-                    k2.clone(),
-                    Value::fixnum(72),
-                    Some(Value::symbol("lazy-key")),
-                ),
-            ]);
+            (*ptr)
+                .table
+                .set_pending_dump_entries(vec![(k1, Value::fixnum(71)), (k2, Value::fixnum(72))]);
             assert!((*ptr).table.needs_hydration());
             // GC-visible while parked.
             let pending = (*ptr).table.data.pending_entries().unwrap();
@@ -1149,17 +1134,19 @@ fn pending_dump_entries_hydrate_at_first_access() {
     // First accessor hydrates; lookups observe the parked entries.
     let ht = table.as_hash_table().unwrap();
     assert!(!ht.needs_hydration());
-    assert_eq!(ht.data.get(&k1).copied(), Some(Value::fixnum(71)));
-    assert_eq!(ht.data.get(&k2).copied(), Some(Value::fixnum(72)));
+    assert_eq!(ht.get_value(k1).copied(), Some(Value::fixnum(71)));
+    assert_eq!(ht.get_value(k2).copied(), Some(Value::fixnum(72)));
     assert_eq!(ht.data.len(), 2);
     assert_eq!(
-        ht.key_snapshot(&k2).and_then(|v| v.as_bare_symbol_name()),
+        ht.data
+            .key_by_value(k2, ht.test, false)
+            .and_then(|v| v.as_bare_symbol_name()),
         Some("lazy-key")
     );
 
     // Mutation path stays coherent post-hydration.
     let _ = table.with_hash_table_mut(|raw| {
-        raw.data.remove(&k1);
+        raw.data.remove_by_value(k1, raw.test, false);
     });
     assert_eq!(table.as_hash_table().unwrap().data.len(), 1);
 }

@@ -1,6 +1,6 @@
 use super::*;
 use neovm_value::value::{
-    HashKey, HashTableTest, StringTextPropertyRun, Value, set_string_text_properties_for_value,
+    HashTableTest, StringTextPropertyRun, Value, set_string_text_properties_for_value,
 };
 
 fn build_shared_vector_dag(levels: usize) -> Value {
@@ -122,7 +122,7 @@ fn opaque_heap_objects_render_in_o1_without_traversing_contents() {
     ht.with_hash_table_mut(|table| {
         for i in 0..128 {
             let key = Value::fixnum(i);
-            table.insert(HashKey::Int(i), key, build_shared_vector_dag(40));
+            table.insert_value_unchecked(key, build_shared_vector_dag(40));
         }
     });
     assert_eq!(format_value_for_diagnostic(&ht), "#<hash-table len=128>");

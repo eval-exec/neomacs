@@ -199,8 +199,7 @@ fn decode_switch_preserves_hash_table_byte_targets() {
         panic!("expected hash table constant");
     };
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("foo"), Value::fixnum(8));
+        ht.insert_value_unchecked(Value::symbol("foo"), Value::fixnum(8));
     });
 
     // byte 0: constant key

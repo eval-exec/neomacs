@@ -922,14 +922,7 @@ impl LispString {
     }
 
     /// Rebuild a string from its raw internal bytes and character count.
-    ///
-    /// `schars == bytes.len()` means every byte is one character, which is
-    /// the unibyte shape; anything else is Emacs's multibyte encoding.
-    ///
-    /// The multibyte FLAG is deliberately not recoverable here, and must not
-    /// be: `equal` compares SCHARS, SBYTES and bytes (GNU `Fequal`), so an
-    /// all-ASCII unibyte string and its multibyte twin are `equal` and are
-    /// therefore the same hash key. Distinguishing them would be wrong.
+    #[cfg(test)]
     pub(crate) fn from_bytes_with_schars(bytes: &[u8], schars: usize) -> Self {
         if schars == bytes.len() {
             Self::from_unibyte_slice(bytes)

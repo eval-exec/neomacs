@@ -3295,8 +3295,7 @@ fn baseline_switch_back_edge_polls_store_their_own_roots() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (name, target) in [("jit-sw-carry-a", 0), ("jit-sw-carry-b", 2)] {
-            let key = Value::from_sym_id(intern(name)).to_hash_key(&ht.test);
-            ht.insert(key, Value::from_sym_id(intern(name)), Value::fixnum(target));
+            ht.insert_value_unchecked(Value::from_sym_id(intern(name)), Value::fixnum(target));
         }
     });
     let ops = [
@@ -4800,8 +4799,7 @@ fn a_switch_carries_known_fixnum_slots_to_its_arms() {
     let ctx_ptr = &mut ev as *mut crate::emacs_core::eval::Context as *mut u8;
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("jit-sw2-foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("jit-sw2-foo"), Value::fixnum(16));
+        ht.insert_value_unchecked(Value::symbol("jit-sw2-foo"), Value::fixnum(16));
     });
     // (let ((k (1+ x))) (pcase 'foo (...)) (1+ k)) in both arms: only the
     // first `1+` needs a fixnum guard.
@@ -4877,8 +4875,7 @@ fn switch_jump_table_dispatches_natively() {
     let ctx_ptr = &mut ev as *mut crate::emacs_core::eval::Context as *mut u8;
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("jit-sw-foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("jit-sw-foo"), Value::fixnum(8));
+        ht.insert_value_unchecked(Value::symbol("jit-sw-foo"), Value::fixnum(8));
     });
     let map = vec![GnuByteOffsetMapEntry::new(8, 5)];
     let leaf = lower_leaf_with_map(
@@ -4948,7 +4945,7 @@ fn switch_equal_cons_table_dispatches_natively() {
     let table = Value::hash_table(HashTableTest::Equal);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, offset) in [(Value::list(vec![a, b]), 8), (Value::list(vec![a]), 12)] {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         }
     });
     let leaf = lower_switch_on_arg(table);
@@ -4993,13 +4990,13 @@ fn switch_follows_mutation_after_compile() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, offset) in [(a, 8), (b, 12)] {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         }
     });
     let leaf = lower_switch_on_arg(table);
     let put = |key: Value, target: Value| {
         let _ = table.with_hash_table_mut(|ht| {
-            ht.insert(key.to_hash_key(&ht.test), key, target);
+            ht.insert_value_unchecked(key, target);
         });
     };
     for _ in 0..3 {

@@ -76,8 +76,8 @@ use neovm_value::tagged::header::{
 };
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::value::{
-    ByteCodeKeyPart, HashKey, HashTableTest, HashTableWeakness, LambdaParams, LispHashTable,
-    RuntimeBindingValue, StringTextPropertyRun, Value,
+    HashTableTest, HashTableWeakness, LambdaParams, LispHashTable, RuntimeBindingValue,
+    StringTextPropertyRun, Value,
 };
 use neovm_value::value::{ValueKind, VecLikeType};
 use neovm_value::value::{
@@ -2660,13 +2660,7 @@ impl<'a> LoadDecoder<'a> {
                 } = ht;
                 let entries: Vec<_> = ordered_entries
                     .into_iter()
-                    .map(|(k, v, snap)| {
-                        (
-                            load_hash_key_owned(self, k),
-                            self.load_value_owned(v),
-                            snap.map(|s| self.load_value_owned(s)),
-                        )
-                    })
+                    .map(|(k, v)| (self.load_value_owned(k), self.load_value_owned(v)))
                     .collect();
                 let weak = weakness.is_some();
                 let _ = value.with_hash_table_mut(|table| {
@@ -2855,11 +2849,9 @@ impl<'a> LoadDecoder<'a> {
                     stack.extend(extras);
                 }
                 DumpHeapObject::HashTable(ht) => {
-                    for (_, value, snapshot) in ht.ordered_entries {
+                    for (key, value) in ht.ordered_entries {
+                        stack.push(key);
                         stack.push(value);
-                        if let Some(snap) = snapshot {
-                            stack.push(snap);
-                        }
                     }
                 }
                 DumpHeapObject::Obarray { buckets, .. } => {
@@ -3455,105 +3447,6 @@ pub(crate) fn dump_bytecode(
 
 // --- Hash tables ---
 
-pub(crate) fn dump_hash_key(encoder: &mut DumpEncoder, k: &HashKey) -> DumpHashKey {
-    match k {
-        HashKey::Nil => DumpHashKey::Nil,
-        HashKey::True => DumpHashKey::True,
-        HashKey::Int(n) => DumpHashKey::Int(*n),
-        HashKey::Bignum(limbs) => DumpHashKey::Bignum(limbs.to_vec()),
-        HashKey::Float(bits) => DumpHashKey::Float(*bits),
-        HashKey::FloatEq(bits, id) => DumpHashKey::FloatEq(*bits, *id),
-        HashKey::Symbol(s) => DumpHashKey::Symbol(dump_sym_id(*s)),
-        HashKey::Keyword(s) => DumpHashKey::Keyword(dump_sym_id(*s)),
-        HashKey::Char(c) => DumpHashKey::Char(*c),
-        HashKey::Window(w) => DumpHashKey::Window(*w),
-        HashKey::Frame(f) => DumpHashKey::Frame(*f),
-        HashKey::Ptr(p) => {
-            let value = unsafe {
-                /* SAFETY: dumped word */
-                TaggedValue::from_bits(*p)
-            };
-            if value.is_heap_object() {
-                let id = encoder.value_to_heap_ref(&value);
-                DumpHashKey::HeapRef(id.index)
-            } else {
-                DumpHashKey::Ptr(*p as u64)
-            }
-        }
-        HashKey::EqualCons(_, _) => {
-            // A proper list is one cdr chain. Recursing on it overflows near
-            // the insert budget. Cars stay recursive; their nesting is the
-            // depth cap.
-            let mut cars = Vec::new();
-            let mut node = k;
-            while let HashKey::EqualCons(car, cdr) = node {
-                cars.push(dump_hash_key(encoder, car));
-                node = cdr.as_ref();
-            }
-            let tail = dump_hash_key(encoder, node);
-            let mut dumped = tail;
-            while let Some(car) = cars.pop() {
-                dumped = DumpHashKey::EqualCons(Box::new(car), Box::new(dumped));
-            }
-            dumped
-        }
-        HashKey::EqualVec(v) => {
-            DumpHashKey::EqualVec(v.iter().map(|key| dump_hash_key(encoder, key)).collect())
-        }
-        HashKey::ByteCode(parts) => DumpHashKey::ByteCode(
-            parts
-                .iter()
-                .map(|part| dump_byte_code_key_part(encoder, part))
-                .collect(),
-        ),
-        HashKey::Marker(parts) => DumpHashKey::Marker(parts.0, parts.1),
-        HashKey::Overlay(parts) => DumpHashKey::Overlay {
-            buffer: parts.0,
-            start: parts.1,
-            end: parts.2,
-            plist: Box::new(dump_hash_key(encoder, &parts.3)),
-        },
-        HashKey::BoolVector(parts) => DumpHashKey::BoolVector {
-            nbits: parts.0 as u64,
-            words: parts.1.to_vec(),
-        },
-        HashKey::SymbolWithPos(sym, pos) => DumpHashKey::SymbolWithPos(
-            Box::new(dump_hash_key(encoder, sym)),
-            Box::new(dump_hash_key(encoder, pos)),
-        ),
-        HashKey::Cycle(index) => DumpHashKey::Cycle(*index),
-        HashKey::Text(text) => DumpHashKey::Text(text.to_string()),
-        HashKey::StringContent(content) => {
-            DumpHashKey::StringContent(content.0.to_vec(), content.1 as u64)
-        }
-    }
-}
-
-fn dump_byte_code_key_part(
-    encoder: &mut DumpEncoder,
-    part: &ByteCodeKeyPart,
-) -> DumpByteCodeKeyPart {
-    match part {
-        ByteCodeKeyPart::ObservableSlotCount(count) => {
-            DumpByteCodeKeyPart::ObservableSlotCount(*count)
-        }
-        ByteCodeKeyPart::Value(value) => DumpByteCodeKeyPart::Value(dump_hash_key(encoder, value)),
-        ByteCodeKeyPart::Bytes(bytes) => DumpByteCodeKeyPart::Bytes(bytes.to_vec()),
-        ByteCodeKeyPart::Ops(ops) => DumpByteCodeKeyPart::Ops(ops.to_vec()),
-        ByteCodeKeyPart::Values(values) => DumpByteCodeKeyPart::Values(
-            values
-                .iter()
-                .map(|value| dump_hash_key(encoder, value))
-                .collect(),
-        ),
-        ByteCodeKeyPart::Text { char_count, bytes } => DumpByteCodeKeyPart::Text {
-            char_count: *char_count,
-            bytes: bytes.to_vec(),
-        },
-        ByteCodeKeyPart::Absent => DumpByteCodeKeyPart::Absent,
-    }
-}
-
 pub(crate) fn dump_hash_table_test(t: &HashTableTest) -> DumpHashTableTest {
     match t {
         HashTableTest::Eq => DumpHashTableTest::Eq,
@@ -3586,24 +3479,15 @@ pub(crate) fn dump_hash_table(encoder: &mut DumpEncoder, ht: &LispHashTable) -> 
         ordered_entries: if let Some(pending) = ht.data.pending_entries() {
             pending
                 .iter()
-                .map(|(key, value, snapshot)| {
-                    (
-                        dump_hash_key(encoder, key),
-                        encoder.dump_value(value),
-                        snapshot.as_ref().map(|snap| encoder.dump_value(snap)),
-                    )
-                })
+                .map(|(key, value)| (encoder.dump_value(key), encoder.dump_value(value)))
                 .collect()
         } else {
             ht.data
-                .keyed_entries_in_slot_order()
-                .into_iter()
-                .map(|(key, entry)| {
-                    let snapshot = Some(encoder.dump_value(&entry.key));
+                .entries_in_slot_order()
+                .map(|entry| {
                     (
-                        dump_hash_key(encoder, key),
+                        encoder.dump_value(&entry.key),
                         encoder.dump_value(&entry.value),
-                        snapshot,
                     )
                 })
                 .collect()
@@ -5696,243 +5580,6 @@ fn load_bytecode_owned(
 
 // --- Hash tables ---
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn load_hash_key(decoder: &mut LoadDecoder, k: &DumpHashKey) -> HashKey {
-    match k {
-        DumpHashKey::Nil => HashKey::Nil,
-        DumpHashKey::True => HashKey::True,
-        DumpHashKey::Int(n) => HashKey::Int(*n),
-        DumpHashKey::Bignum(limbs) => HashKey::Bignum(limbs.clone().into_boxed_slice()),
-        DumpHashKey::Float(bits) => HashKey::Float(*bits),
-        DumpHashKey::FloatEq(bits, id) => HashKey::FloatEq(*bits, *id),
-        DumpHashKey::Symbol(s) => HashKey::Symbol(load_sym_id(s)),
-        DumpHashKey::Keyword(s) => HashKey::Keyword(load_sym_id(s)),
-        DumpHashKey::Str(id) => HashKey::Ptr(decoder.heap_ref_to_value(tagged_heap_ref(id)).bits()),
-        DumpHashKey::Char(c) => HashKey::Char(*c),
-        DumpHashKey::Window(w) => HashKey::Window(*w),
-        DumpHashKey::Frame(f) => HashKey::Frame(*f),
-        DumpHashKey::Ptr(p) => HashKey::Ptr(*p as usize),
-        DumpHashKey::HeapRef(a) => HashKey::Ptr(
-            decoder
-                .heap_ref_to_value(TaggedHeapRef { index: *a })
-                .bits(),
-        ),
-        DumpHashKey::EqualCons(_, _) => {
-            let mut cars = Vec::new();
-            let mut node = k;
-            while let DumpHashKey::EqualCons(car, cdr) = node {
-                cars.push(load_hash_key(decoder, car));
-                node = cdr.as_ref();
-            }
-            let tail = load_hash_key(decoder, node);
-            let mut loaded = tail;
-            while let Some(car) = cars.pop() {
-                loaded = HashKey::EqualCons(Box::new(car), Box::new(loaded));
-            }
-            loaded
-        }
-        DumpHashKey::EqualVec(v) => HashKey::EqualVec(
-            v.iter()
-                .map(|item| load_hash_key(decoder, item))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpHashKey::ByteCode(parts) => HashKey::ByteCode(
-            parts
-                .iter()
-                .map(|part| load_byte_code_key_part(decoder, part))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpHashKey::Marker(buffer, bytepos) => HashKey::Marker(Box::new((*buffer, *bytepos))),
-        DumpHashKey::Overlay {
-            buffer,
-            start,
-            end,
-            plist,
-        } => HashKey::Overlay(Box::new((
-            *buffer,
-            *start,
-            *end,
-            load_hash_key(decoder, plist),
-        ))),
-        DumpHashKey::BoolVector { nbits, words } => HashKey::BoolVector(Box::new((
-            *nbits as usize,
-            words.clone().into_boxed_slice(),
-        ))),
-        DumpHashKey::SymbolWithPos(sym, pos) => HashKey::SymbolWithPos(
-            Box::new(load_hash_key(decoder, sym)),
-            Box::new(load_hash_key(decoder, pos)),
-        ),
-        DumpHashKey::Cycle(index) => HashKey::Cycle(*index),
-        DumpHashKey::StringContent(bytes, schars) => {
-            HashKey::string_content(bytes, *schars as usize)
-        }
-        DumpHashKey::Text(text) => HashKey::Text(text.clone().into_boxed_str()),
-    }
-}
-
-fn load_byte_code_key_part(
-    decoder: &mut LoadDecoder,
-    part: &DumpByteCodeKeyPart,
-) -> ByteCodeKeyPart {
-    match part {
-        DumpByteCodeKeyPart::ObservableSlotCount(count) => {
-            ByteCodeKeyPart::ObservableSlotCount(*count)
-        }
-        DumpByteCodeKeyPart::Value(value) => ByteCodeKeyPart::Value(load_hash_key(decoder, value)),
-        DumpByteCodeKeyPart::Bytes(bytes) => {
-            ByteCodeKeyPart::Bytes(bytes.clone().into_boxed_slice())
-        }
-        DumpByteCodeKeyPart::Ops(ops) => ByteCodeKeyPart::Ops(ops.clone().into_boxed_slice()),
-        DumpByteCodeKeyPart::Values(values) => ByteCodeKeyPart::Values(
-            values
-                .iter()
-                .map(|value| load_hash_key(decoder, value))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpByteCodeKeyPart::Text { char_count, bytes } => ByteCodeKeyPart::Text {
-            char_count: *char_count,
-            bytes: bytes.clone().into_boxed_slice(),
-        },
-        DumpByteCodeKeyPart::Absent => ByteCodeKeyPart::Absent,
-    }
-}
-
-fn load_hash_key_owned(decoder: &mut LoadDecoder, mut k: DumpHashKey) -> HashKey {
-    // `DumpHashKey` implements `Drop`, so a by-value match cannot move its
-    // fields out. Drain them through this reference and let the shell drop.
-    load_hash_key_owned_in_place(decoder, &mut k)
-}
-
-fn load_hash_key_owned_in_place(decoder: &mut LoadDecoder, k: &mut DumpHashKey) -> HashKey {
-    match k {
-        DumpHashKey::Nil => HashKey::Nil,
-        DumpHashKey::True => HashKey::True,
-        DumpHashKey::Int(n) => HashKey::Int(*n),
-        DumpHashKey::Bignum(limbs) => HashKey::Bignum(std::mem::take(limbs).into_boxed_slice()),
-        DumpHashKey::Float(bits) => HashKey::Float(*bits),
-        DumpHashKey::FloatEq(bits, id) => HashKey::FloatEq(*bits, *id),
-        DumpHashKey::Symbol(s) => HashKey::Symbol(load_sym_id(s)),
-        DumpHashKey::Keyword(s) => HashKey::Keyword(load_sym_id(s)),
-        DumpHashKey::Str(id) => HashKey::Ptr(decoder.heap_ref_to_value(tagged_heap_ref(id)).bits()),
-        DumpHashKey::Char(c) => HashKey::Char(*c),
-        DumpHashKey::Window(w) => HashKey::Window(*w),
-        DumpHashKey::Frame(f) => HashKey::Frame(*f),
-        DumpHashKey::Ptr(p) => HashKey::Ptr(*p as usize),
-        DumpHashKey::HeapRef(a) => HashKey::Ptr(
-            decoder
-                .heap_ref_to_value(TaggedHeapRef { index: *a })
-                .bits(),
-        ),
-        DumpHashKey::EqualCons(car, cdr) => {
-            load_equal_cons_owned(decoder, car.as_mut(), cdr.as_mut())
-        }
-        DumpHashKey::EqualVec(v) => HashKey::EqualVec(
-            std::mem::take(v)
-                .into_iter()
-                .map(|item| load_hash_key_owned(decoder, item))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpHashKey::ByteCode(parts) => HashKey::ByteCode(
-            std::mem::take(parts)
-                .into_iter()
-                .map(|part| load_byte_code_key_part_owned(decoder, part))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpHashKey::Marker(buffer, bytepos) => HashKey::Marker(Box::new((*buffer, *bytepos))),
-        DumpHashKey::Overlay {
-            buffer,
-            start,
-            end,
-            plist,
-        } => {
-            let plist = std::mem::replace(plist.as_mut(), DumpHashKey::Nil);
-            HashKey::Overlay(Box::new((
-                *buffer,
-                *start,
-                *end,
-                load_hash_key_owned(decoder, plist),
-            )))
-        }
-        DumpHashKey::BoolVector { nbits, words } => HashKey::BoolVector(Box::new((
-            *nbits as usize,
-            std::mem::take(words).into_boxed_slice(),
-        ))),
-        DumpHashKey::SymbolWithPos(sym, pos) => {
-            let sym = std::mem::replace(sym.as_mut(), DumpHashKey::Nil);
-            let pos = std::mem::replace(pos.as_mut(), DumpHashKey::Nil);
-            HashKey::SymbolWithPos(
-                Box::new(load_hash_key_owned(decoder, sym)),
-                Box::new(load_hash_key_owned(decoder, pos)),
-            )
-        }
-        DumpHashKey::Cycle(index) => HashKey::Cycle(*index),
-        DumpHashKey::StringContent(bytes, schars) => {
-            HashKey::string_content(std::mem::take(bytes).as_slice(), *schars as usize)
-        }
-        DumpHashKey::Text(text) => HashKey::Text(std::mem::take(text).into_boxed_str()),
-    }
-}
-
-fn load_equal_cons_owned(
-    decoder: &mut LoadDecoder,
-    car: &mut DumpHashKey,
-    cdr: &mut DumpHashKey,
-) -> HashKey {
-    let mut cars = vec![load_hash_key_owned_in_place(decoder, car)];
-    let mut node = std::mem::replace(cdr, DumpHashKey::Nil);
-    let tail = loop {
-        // End the borrow of `node` before assigning the next cdr into it.
-        let rest = if let DumpHashKey::EqualCons(next_car, next_cdr) = &mut node {
-            cars.push(load_hash_key_owned_in_place(decoder, next_car.as_mut()));
-            Some(std::mem::replace(next_cdr.as_mut(), DumpHashKey::Nil))
-        } else {
-            None
-        };
-        match rest {
-            Some(rest) => node = rest,
-            None => break load_hash_key_owned_in_place(decoder, &mut node),
-        }
-    };
-    let mut loaded = tail;
-    while let Some(car) = cars.pop() {
-        loaded = HashKey::EqualCons(Box::new(car), Box::new(loaded));
-    }
-    loaded
-}
-
-fn load_byte_code_key_part_owned(
-    decoder: &mut LoadDecoder,
-    part: DumpByteCodeKeyPart,
-) -> ByteCodeKeyPart {
-    match part {
-        DumpByteCodeKeyPart::ObservableSlotCount(count) => {
-            ByteCodeKeyPart::ObservableSlotCount(count)
-        }
-        DumpByteCodeKeyPart::Value(value) => {
-            ByteCodeKeyPart::Value(load_hash_key_owned(decoder, value))
-        }
-        DumpByteCodeKeyPart::Bytes(bytes) => ByteCodeKeyPart::Bytes(bytes.into_boxed_slice()),
-        DumpByteCodeKeyPart::Ops(ops) => ByteCodeKeyPart::Ops(ops.into_boxed_slice()),
-        DumpByteCodeKeyPart::Values(values) => ByteCodeKeyPart::Values(
-            values
-                .into_iter()
-                .map(|value| load_hash_key_owned(decoder, value))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DumpByteCodeKeyPart::Text { char_count, bytes } => ByteCodeKeyPart::Text {
-            char_count,
-            bytes: bytes.into_boxed_slice(),
-        },
-        DumpByteCodeKeyPart::Absent => ByteCodeKeyPart::Absent,
-    }
-}
-
 pub(crate) fn load_hash_table_test(t: &DumpHashTableTest) -> HashTableTest {
     match t {
         DumpHashTableTest::Eq => HashTableTest::Eq,
@@ -5955,13 +5602,7 @@ pub(crate) fn load_hash_table(decoder: &mut LoadDecoder, ht: &DumpLispHashTable)
     let entries: Vec<_> = ht
         .ordered_entries
         .iter()
-        .map(|(k, v, snap)| {
-            (
-                load_hash_key(decoder, k),
-                decoder.load_value(v),
-                snap.as_ref().map(|s| decoder.load_value(s)),
-            )
-        })
+        .map(|(k, v)| (decoder.load_value(k), decoder.load_value(v)))
         .collect();
 
     let mut table = LispHashTable::new_unpopulated_with_options(

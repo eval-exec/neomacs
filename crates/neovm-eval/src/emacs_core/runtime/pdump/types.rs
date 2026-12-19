@@ -329,73 +329,6 @@ pub enum DumpHashTableWeakness {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum DumpHashKey {
-    Nil,
-    True,
-    Int(i64),
-    /// Bignum key: canonical two's-complement little-endian limbs.
-    Bignum(Vec<u64>),
-    Float(u64),
-    FloatEq(u64, u32),
-    Symbol(DumpSymId),
-    Keyword(DumpSymId),
-    Str(DumpHeapRef),
-    Char(char),
-    Window(u64),
-    Frame(u64),
-    Ptr(u64),
-    HeapRef(u32),
-    EqualCons(Box<DumpHashKey>, Box<DumpHashKey>),
-    EqualVec(Vec<DumpHashKey>),
-    ByteCode(Vec<DumpByteCodeKeyPart>),
-    Marker(Option<u64>, usize),
-    Overlay {
-        buffer: Option<u64>,
-        start: usize,
-        end: usize,
-        plist: Box<DumpHashKey>,
-    },
-    /// A packed bool-vector key: bit count and words.
-    BoolVector {
-        nbits: u64,
-        words: Vec<u64>,
-    },
-    SymbolWithPos(Box<DumpHashKey>, Box<DumpHashKey>),
-    /// A Lisp string keyed by content: raw internal bytes plus SCHARS.
-    StringContent(Vec<u8>, u64),
-    Cycle(u32),
-    Text(String),
-}
-
-impl Drop for DumpHashKey {
-    fn drop(&mut self) {
-        // Same shape as `HashKey`'s Drop. Take each cdr out of its box and
-        // leave `Nil`, so a long spine does not recurse one frame per cons.
-        // The car drops with the cell. Car nesting stays recursive.
-        let DumpHashKey::EqualCons(_, cdr) = self else {
-            return;
-        };
-        let mut next = std::mem::replace(cdr.as_mut(), DumpHashKey::Nil);
-        while let DumpHashKey::EqualCons(_, cdr) = &mut next {
-            let rest = std::mem::replace(cdr.as_mut(), DumpHashKey::Nil);
-            next = rest;
-        }
-    }
-}
-
-/// Serializable mirror of `ByteCodeKeyPart`.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum DumpByteCodeKeyPart {
-    ObservableSlotCount(usize),
-    Value(DumpHashKey),
-    Bytes(Vec<u8>),
-    Ops(Vec<u64>),
-    Values(Vec<DumpHashKey>),
-    Text { char_count: usize, bytes: Vec<u8> },
-    Absent,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DumpLispHashTable {
     pub test: DumpHashTableTest,
     pub test_name: Option<DumpSymId>,
@@ -403,13 +336,8 @@ pub struct DumpLispHashTable {
     pub weakness: Option<DumpHashTableWeakness>,
     pub rehash_size: f64,
     pub rehash_threshold: f64,
-    /// Entries in INSERTION ORDER, each carrying its key-snapshot Value
-    /// (`None` when the snapshot is just the entry value — the common case).
-    /// One ordered list replaces the old entries/key_snapshots/
-    /// insertion_order triple: the loader used to build two temporary maps
-    /// and re-join them per table (4-5 hash operations per entry); ordered
-    /// entries load with ONE insert per entry.
-    pub ordered_entries: Vec<(DumpHashKey, DumpValue, Option<DumpValue>)>,
+    /// Entries in insertion order as `(key, value)` pairs.
+    pub ordered_entries: Vec<(DumpValue, DumpValue)>,
 }
 
 // ---------------------------------------------------------------------------

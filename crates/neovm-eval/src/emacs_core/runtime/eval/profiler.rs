@@ -186,6 +186,7 @@ impl ProfilerLog {
         build_hash_table_literal_value(
             HashTableTest::Equal,
             None,
+            None,
             entries.len().max(1) as i64,
             None,
             1.5,

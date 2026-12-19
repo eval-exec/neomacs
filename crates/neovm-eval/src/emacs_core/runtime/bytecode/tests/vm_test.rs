@@ -2512,12 +2512,8 @@ fn vm_string_alias_fixture(eval: &mut Context, test: HashTableTest) -> VmStringA
     cell.set_cdr(cell);
     let vector = Value::vector(vec![original, cell, table]);
     table.with_hash_table_mut(|table| {
-        table.insert(original.to_hash_key(&table.test), original, original);
-        table.insert(
-            neovm_value::value::HashKey::Int(2),
-            Value::fixnum(2),
-            vector,
-        );
+        table.insert_value_unchecked(original, original);
+        table.insert_value_unchecked(Value::fixnum(2), vector);
     });
     let symbol = intern("vm-string-alias-root");
     eval.obarray.set_symbol_value_id(symbol, original);
@@ -2547,15 +2543,17 @@ fn vm_string_alias_fixture(eval: &mut Context, test: HashTableTest) -> VmStringA
 fn vm_string_alias_assert_graph(eval: &Context, fixture: &VmStringAliasFixture) {
     let table = fixture.table.as_hash_table().unwrap();
     assert_eq!(table.data.len(), 2);
-    let old_key = fixture.original.to_hash_key(&table.test);
-    let suffix_key = fixture.replacement.to_hash_key(&table.test);
-    assert_eq!(table.data.get(&old_key), Some(&fixture.original));
-    assert!(!table.data.contains_key(&suffix_key));
-    assert_eq!(table.key_snapshot(&old_key), Some(&fixture.original));
-    assert_eq!(
-        table.data.get(&neovm_value::value::HashKey::Int(2)),
-        Some(&fixture.vector)
+    assert_eq!(table.get_value(fixture.original), Some(&fixture.original));
+    assert!(
+        !table
+            .data
+            .contains_value(fixture.replacement, table.test, false)
     );
+    assert_eq!(
+        table.data.key_by_value(fixture.original, table.test, false),
+        Some(&fixture.original)
+    );
+    assert_eq!(table.get_value(Value::fixnum(2)), Some(&fixture.vector));
     assert_eq!(
         fixture.vector.as_vector_data().unwrap().at(0),
         fixture.original
@@ -2636,20 +2634,14 @@ fn vm_redefined_fillarray_preserves_pending_structural_key_table() {
     let original = Value::string("abc");
     let replacement = Value::string("xyz");
     let table = Value::hash_table(HashTableTest::Equal);
-    let parked_key = neovm_value::value::HashKey::EqualVec(
-        vec![
-            neovm_value::value::HashKey::EqualCons(
-                Box::new(neovm_value::value::HashKey::Text("parked".into())),
-                Box::new(neovm_value::value::HashKey::Nil),
-            ),
-            neovm_value::value::HashKey::BoolVector(Box::new((1, vec![1].into()))),
-            neovm_value::value::HashKey::Window(71),
-            neovm_value::value::HashKey::Frame(72),
-        ]
-        .into(),
-    );
+    let parked_key = Value::vector(vec![
+        Value::cons(Value::string("parked"), Value::NIL),
+        neovm_value::boolvec::bool_vector_from_u128(1, 1),
+        Value::make_window(71),
+        Value::make_frame(72),
+    ]);
     table.with_hash_table_mut(|table| {
-        table.set_pending_dump_entries(vec![(parked_key.clone(), original, None)]);
+        table.set_pending_dump_entries(vec![(parked_key, original)]);
     });
     eval.bc_buf
         .extend([table, Value::make_record(vec![original, replacement])]);
@@ -3676,8 +3668,7 @@ fn vm_switch_branches_using_hash_table_jump_table() {
         panic!("expected hash table constant");
     };
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("foo").to_hash_key(&ht.test);
-        ht.insert(key, Value::symbol("foo"), Value::fixnum(8));
+        ht.insert_value_unchecked(Value::symbol("foo"), Value::fixnum(8));
     });
 
     // SAFETY: the ops are hand-built and seal-shaped (trailing Return,
@@ -3766,7 +3757,7 @@ fn switch_table(test: HashTableTest, entries: &[(Value, i64)]) -> Value {
     let table = Value::hash_table(test);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, offset) in entries {
-            ht.insert(key.to_hash_key(&test), *key, Value::fixnum(*offset));
+            ht.insert_value_unchecked(*key, Value::fixnum(*offset));
         }
     });
     table
@@ -3855,11 +3846,11 @@ fn vm_switch_follows_a_jump_table_mutated_after_dispatch() {
         assert_eq!(run_switch(&mut eval, &func, c), 10);
     }
     let _ = table.with_hash_table_mut(|ht| {
-        ht.insert(c.to_hash_key(&ht.test), c, Value::fixnum(12));
+        ht.insert_value_unchecked(c, Value::fixnum(12));
     });
     assert_eq!(run_switch(&mut eval, &func, c), 30, "the new key");
     let _ = table.with_hash_table_mut(|ht| {
-        ht.insert(a.to_hash_key(&ht.test), a, Value::fixnum(12));
+        ht.insert_value_unchecked(a, Value::fixnum(12));
     });
     assert_eq!(run_switch(&mut eval, &func, a), 30, "a key retargeted");
     let _ = table.with_hash_table_mut(|ht| ht.data.remove_by_value(b, ht.test, false));
@@ -7953,7 +7944,7 @@ fn vm_verified_switch_follows_a_mutation_only_onto_a_proven_depth() {
 
     let remap = |key: Value, offset: i64| {
         let _ = table.with_hash_table_mut(|ht| {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         });
     };
     // Onto the other admitted target.
@@ -8069,7 +8060,7 @@ fn vm_verified_multi_depth_switches_execute_and_reject_cross_switch_mutation() {
 
     let remap = |table: Value, key: Value, offset: i64| {
         let _ = table.with_hash_table_mut(|ht| {
-            ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(offset));
+            ht.insert_value_unchecked(key, Value::fixnum(offset));
         });
     };
     // Cross-switch mutation: table1 (depth 1) -> target 11 (proven at depth 2) must fail.

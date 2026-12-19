@@ -43,6 +43,7 @@ fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
         world_sink_flushed: None,
         world_sink_touched: false,
         world_active: None,
+        external_label_promotions: None,
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut depth = PrintDepthGuard::enter(&mut state);

@@ -623,8 +623,7 @@ fn jump_table(entries: &[(&str, i64)]) -> Value {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for &(sym, offset) in entries {
-            let key = Value::from_sym_id(intern(sym)).to_hash_key(&ht.test);
-            ht.insert(key, Value::from_sym_id(intern(sym)), Value::fixnum(offset));
+            ht.insert_value_unchecked(Value::from_sym_id(intern(sym)), Value::fixnum(offset));
         }
     });
     table

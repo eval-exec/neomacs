@@ -285,69 +285,62 @@ pub fn builtin_read_impl(
             }
         }
         ResolvedReadStream::Marker(stream) => {
-            let Some((Some(buf_id), Some(position), _)) =
-                crate::emacs_core::marker::marker_logical_fields(&stream)
-            else {
-                return Err(ReadSourceObject::Anonymous.end_of_file_error());
-            };
-
-            let (read_result, new_position) = {
-                let buf = ctx
-                    .edit
-                    .buffers
-                    .get(buf_id)
-                    .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
-                let start = buf.char_pos_to_emacs_byte_pos_clamped(position.to_char_pos());
+            let (buf_id, start, end) = {
+                let marker_data = stream.as_marker_data().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf_id = marker_data.buffer_id().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let max_pos = crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
+                let start = marker_data.bytepos.min(max_pos);
                 let end = buf.accessible_emacs_byte_region().end();
                 if start >= end {
                     return Err(ReadSourceObject::Anonymous.end_of_file_error());
                 }
-
-                match crate::emacs_core::value_reader::read_one_from_buffer_with_locate_syms_with_symbols(
-                    buf,
-                    EmacsByteRange::new(start, end),
-                    crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
-                    symbol_position_mode,
-                    ctx.variables(),
-                    shorthands.as_ref(),
-                    ctx.symbol_mode(),
-                ) {
-                    Ok((value, new_byte_position)) => (
-                        Ok(value),
-                        buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position),
-                    ),
-                    Err(error) => {
-                        // GNU's source_marker_get/unget updates the marker as
-                        // each character is consumed, including on a reader
-                        // error.  The value reader reports that consumed byte
-                        // position, so publish it before propagating the
-                        // matching Lisp signal.
-                        let new_byte_position =
-                            crate::buffer::EmacsBytePos::new(error.position).min(end);
-                        let new_position = buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position);
-                        // A marker identifies its cursor but GNU does not add
-                        // buffer line/column context to reader signals for it.
-                        // Keep marker errors source-less, like string streams.
-                        (Err({
-                            crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
-                            signal_reader_error_from_string(error)
-                        }), new_position)
-                    }
-                }
+                (buf_id, start, end)
             };
 
-            crate::emacs_core::marker::builtin_set_marker_in_buffers(
-                &mut ctx.edit.buffers,
-                &[
-                    stream,
-                    Value::fixnum(new_position.as_i64()),
-                    Value::make_buffer(buf_id),
-                ],
-            )?;
-            let value =
-                read_result?.ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
-            crate::emacs_core::reader::publish_read_symbols(ctx, value);
-            Ok(value)
+            let marker_roots = ctx.save_specpdl_roots();
+            ctx.push_specpdl_root(stream);
+            let live_result = crate::emacs_core::value_reader::read_one_from_buffer_live(
+                ctx,
+                buf_id,
+                EmacsByteRange::new(start, end),
+                crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
+                symbol_position_mode,
+                crate::emacs_core::value_reader::LiveShorthands::Live,
+                crate::emacs_core::value_reader::LiveStreamSync::Marker { marker: stream },
+            );
+            ctx.restore_specpdl_roots(marker_roots);
+
+            match live_result {
+                Ok((maybe_value, _)) => {
+                    let value = maybe_value
+                        .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
+                    crate::emacs_core::reader::publish_read_symbols(ctx, value);
+                    Ok(value)
+                }
+                Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
+                    crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
+                    Err(signal_reader_error_from_string(error))
+                }
+                Err(crate::emacs_core::value_reader::LiveReadError::CallbackFlow {
+                    flow, ..
+                }) => Err(flow),
+            }
         }
         ResolvedReadStream::Buffer(buf_id) => {
             // GNU reads a buffer stream through `readchar`, which advances
@@ -360,55 +353,54 @@ pub fn builtin_read_impl(
             // over a buffer that is routinely incomplete mid-edit, and makes
             // progress only because the failed read still moved point.
             // Restoring point on error spun that loop forever (issue #375).
-            let outcome = {
-                let buf =
-                    ctx.edit.buffers.get(buf_id).ok_or_else(|| {
+            let (start, end) =
+                {
+                    let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
                         signal("error", vec![Value::string("Buffer does not exist")])
                     })?;
 
-                let start = buf.point_emacs_byte_pos();
-                let end = buf.accessible_emacs_byte_region().end();
-                if start >= end {
-                    return Err(
-                        ReadSourceObject::Buffer(Value::make_buffer(buf_id)).end_of_file_error()
-                    );
-                }
-
-                match crate::emacs_core::value_reader::read_one_from_buffer_with_locate_syms_with_symbols(
-                        buf,
-                        EmacsByteRange::new(start, end),
-                        crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
-                        symbol_position_mode,
-                        ctx.variables(),
-                        shorthands.as_ref(),
-                        ctx.symbol_mode(),
-                    ) {
-                        Ok(result) => Ok(result),
-                        Err(e) => {
-                            // Every `ReadError` records `position: self.pos`, the
-                            // reader's own stop offset, in the same absolute Emacs
-                            // byte space the success path hands to `goto`.  Clamped
-                            // to the accessible end like the marker arm above, so a
-                            // stop offset at the boundary cannot land past it.
-                            let stopped_at = EmacsBytePos::new(e.position).min(end);
-                            Err((e, stopped_at))
-                        }
+                    let start = buf.point_emacs_byte_pos();
+                    let end = buf.accessible_emacs_byte_region().end();
+                    if start >= end {
+                        return Err(ReadSourceObject::Buffer(Value::make_buffer(buf_id))
+                            .end_of_file_error());
                     }
-            };
+                    (start, end)
+                };
 
-            let (maybe_value, new_pt) = match outcome {
-                Ok(result) => result,
-                Err((error, stopped_at)) => {
-                    let _ = &mut ctx
-                        .edit
-                        .buffers
-                        .goto_buffer_emacs_byte_pos(buf_id, stopped_at);
-                    crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
-                    return Err(signal_reader_error_from_buffer(ctx, buf_id, error));
-                }
-            };
+            let (maybe_value, new_pt) =
+                match crate::emacs_core::value_reader::read_one_from_buffer_live(
+                    ctx,
+                    buf_id,
+                    EmacsByteRange::new(start, end),
+                    crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
+                    symbol_position_mode,
+                    crate::emacs_core::value_reader::LiveShorthands::Live,
+                    crate::emacs_core::value_reader::LiveStreamSync::BufferPoint(buf_id),
+                ) {
+                    Ok(result) => result,
+                    Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
+                        let current_end = ctx
+                            .edit
+                            .buffers
+                            .get(buf_id)
+                            .map(|buf| buf.accessible_emacs_byte_region().end())
+                            .unwrap_or(end);
+                        let stopped_at = EmacsBytePos::new(error.position).min(current_end);
+                        let _ = ctx
+                            .edit
+                            .buffers
+                            .goto_buffer_emacs_byte_pos(buf_id, stopped_at);
+                        crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
+                        return Err(signal_reader_error_from_buffer(ctx, buf_id, error));
+                    }
+                    Err(crate::emacs_core::value_reader::LiveReadError::CallbackFlow {
+                        flow,
+                        ..
+                    }) => return Err(flow),
+                };
 
-            let _ = &mut ctx.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, new_pt);
+            let _ = ctx.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, new_pt);
             let value = maybe_value.ok_or_else(|| {
                 ReadSourceObject::Buffer(Value::make_buffer(buf_id)).end_of_file_error()
             })?;

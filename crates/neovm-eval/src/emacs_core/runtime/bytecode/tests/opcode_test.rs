@@ -109,7 +109,7 @@ fn op_disasm_constant_before_switch_prints_jump_table() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         let key = Value::symbol("vsw-foo");
-        ht.insert(key.to_hash_key(&ht.test), key, Value::fixnum(8));
+        ht.insert_value_unchecked(key, Value::fixnum(8));
     });
     let constants = vec![table];
     let text = Op::Constant(0).disasm_in(&constants, Some(&Op::Switch));

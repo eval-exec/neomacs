@@ -13,7 +13,7 @@ use crate::tagged::header::{FloatObj, HashTableObj, StringObj, VecLikeHeader, Ve
 use crate::value::scratch_bridge::{
     push_scratch_gc_root, restore_scratch_gc_roots, save_scratch_gc_roots,
 };
-use crate::value::{HashKey, HashTableTest, LispHashTable};
+use crate::value::{HashTableTest, LispHashTable};
 
 struct ScratchRoots(usize);
 impl ScratchRoots {
@@ -164,10 +164,10 @@ fn bracketed_young_and_live_boxed_tables_are_not_misclassified_as_mapped() {
     let live_child = heap.alloc_cons(TaggedValue::fixnum(111), TaggedValue::NIL);
     let dead_child = heap.alloc_cons(TaggedValue::fixnum(222), TaggedValue::NIL);
     crate::tagged::mutate::with_hash_table_mut(live_young, |ht| {
-        ht.insert(HashKey::Int(1), TaggedValue::fixnum(1), live_child);
+        ht.insert_value_unchecked(TaggedValue::fixnum(1), live_child);
     });
     crate::tagged::mutate::with_hash_table_mut(dead_young, |ht| {
-        ht.insert(HashKey::Int(2), TaggedValue::fixnum(2), dead_child);
+        ht.insert_value_unchecked(TaggedValue::fixnum(2), dead_child);
     });
 
     // Neither young table may enter `r_mapped_seen` or `mapped_remembered`.
@@ -219,8 +219,7 @@ fn bracketed_young_and_live_boxed_tables_are_not_misclassified_as_mapped() {
     let kept = live_young
         .as_hash_table()
         .expect("live_young intact after major GC")
-        .data
-        .get(&HashKey::Int(1))
+        .get_value(TaggedValue::fixnum(1))
         .copied()
         .expect("child entry intact after major GC");
     assert_eq!(kept.cons_car().as_fixnum(), Some(111));

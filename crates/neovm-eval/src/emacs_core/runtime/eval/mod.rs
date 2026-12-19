@@ -3565,16 +3565,30 @@ pub(crate) enum LoadReadShorthands {
     CurrentBinding,
 }
 
-/// One active load-read cursor: the heap `LispString` being read plus a byte
-/// offset into it that BOTH the readevalloop and `(read)` advance.  See
+/// Backing stream source for an active [`LoadReadCursor`].
+pub(crate) enum LoadReadCursorSource {
+    /// Decoded Lisp source string (`.el` load) stored in an `Rc` so repeated
+    /// `(read)` or `load-read-function` invocations clone only the handle in
+    /// O(1) without copying the file payload.
+    LispString(std::rc::Rc<neovm_value::heap_types::LispString>),
+    /// Raw encoded `.elc` file bytes with absolute file offset and GNU's `#@`
+    /// saved-doc-block ring buffer (`streaming_readevalloop`).
+    EncodedFileBytes {
+        bytes: std::rc::Rc<[u8]>,
+        content_start: crate::emacs_core::doc::DocBytePosition,
+        saved_doc_blocks: super::value_reader::SavedDocBlocks,
+    },
+}
+
+/// One active load-read cursor: the stream source being read plus a byte offset
+/// into it that BOTH the readevalloop and `(read)` advance. See
 /// [`LoadReadStreamToken`] and [`Context::load_read_cursors`].
 pub(crate) struct LoadReadCursor {
-    /// Heap `LispString` Value being read.  Rooted for the cursor's lifetime
-    /// via `push_specpdl_root` when the cursor is pushed.
-    pub(crate) source: Value,
-    /// Lisp-visible source object used as `end-of-file' signal data.  Neomacs
-    /// parses a string snapshot, while GNU retains the original buffer or file
-    /// identity for reader diagnostics.
+    /// Backing source bytes / heap `LispString` for this load stream.
+    pub(crate) source: LoadReadCursorSource,
+    /// Lisp-visible source object used as `end-of-file' signal data. Neomacs
+    /// parses a string/byte snapshot, while GNU retains the original buffer or
+    /// file identity for reader diagnostics.
     pub(crate) eof_source: Option<Value>,
     /// Shared byte offset into `source`, advanced by both the readevalloop and
     /// `(read STREAM=standard-input)`.
@@ -6772,49 +6786,49 @@ impl Context {
     fn eval_str_inner(&mut self, source: &str) -> Result<Value, EvalError> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
-        let forms = super::value_reader::read_all(source, self.variables()).map_err(|e| {
-            EvalError::signal(
-                neovm_value::intern::intern("error"),
-                vec![Value::string(format!("Read error: {}", e.message))],
-                None,
-            )
-        })?;
-        if forms.is_empty() {
-            return Ok(Value::NIL);
-        }
-        // Root every parsed form: each `eval_sub` call may trigger GC, and
-        // the un-iterated forms still sitting in the heap-allocated Vec are
-        // otherwise invisible to the exact root walk.
-        let specpdl_root_scope = self.save_specpdl_roots();
-        for form in &forms {
-            self.push_specpdl_root(*form);
-        }
-        // The reader interns as it reads (GNU `Fintern`); materialize that
-        // membership after the forms are rooted, because interning can
-        // allocate and collect.
-        self.intern_read_form_symbols(&forms);
+        let mut pos = 0usize;
         let mut result = Value::NIL;
-        let mut error = None;
-        for form in &forms {
+        loop {
+            let parsed = match super::value_reader::read_one_from_str_live(self, source, pos) {
+                Ok(Some((form, next_pos))) => {
+                    pos = next_pos;
+                    form
+                }
+                Ok(None) => break,
+                Err(super::value_reader::LiveReadError::Read(e)) => {
+                    super::reader::reset_obarray_after_reader_error(self, &e);
+                    return Err(EvalError::signal(
+                        neovm_value::intern::intern("error"),
+                        vec![Value::string(format!("Read error: {}", e.message))],
+                        None,
+                    ));
+                }
+                Err(super::value_reader::LiveReadError::CallbackFlow { flow, .. }) => {
+                    return Err(self
+                        .finalize_public_eval_result(Err(flow))
+                        .expect_err("Err(flow) finalizes to Err"));
+                }
+            };
+            let specpdl_root_scope = self.save_specpdl_roots();
+            self.push_specpdl_root(parsed);
+            // The reader interns as it reads (GNU `Fintern`); materialize that
+            // membership after the form is rooted, because interning can
+            // allocate and collect.
+            self.intern_read_form_symbols(&[parsed]);
             // Each form is one top-level evaluation: its root group ends
             // when the form returns (GNU's Feval frame).
             let eval_result = {
                 let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-                boundary.context().eval_sub(*form)
+                boundary.context().eval_sub(parsed)
             };
-            match self.finalize_public_eval_result(eval_result) {
+            let finalized = self.finalize_public_eval_result(eval_result);
+            self.restore_specpdl_roots(specpdl_root_scope);
+            match finalized {
                 Ok(v) => result = v,
-                Err(e) => {
-                    error = Some(e);
-                    break;
-                }
+                Err(e) => return Err(e),
             }
         }
-        self.restore_specpdl_roots(specpdl_root_scope);
-        match error {
-            Some(e) => Err(e),
-            None => Ok(result),
-        }
+        Ok(result)
     }
 
     /// Evaluate a single Value form and return a public EvalError on failure.
@@ -6866,34 +6880,50 @@ impl Context {
     fn eval_str_each_inner(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
-        let forms = match super::value_reader::read_all(source, self.variables()) {
-            Ok(f) => f,
-            Err(e) => {
-                return vec![Err(EvalError::signal(
-                    intern("error"),
-                    vec![Value::string(format!("Read error: {}", e.message))],
-                    None,
-                ))];
-            }
-        };
-        // Root every parsed form upfront. The previous version only rooted
-        // successful results; un-iterated parsed forms still sitting in the
-        // heap-allocated Vec were otherwise invisible to exact GC.
         let specpdl_root_scope = self.save_specpdl_roots();
-        for form in &forms {
-            self.push_specpdl_root(*form);
-        }
-        // Reader interning happens after rooting: it can allocate and collect.
-        self.intern_read_form_symbols(&forms);
-        let mut results = Vec::with_capacity(forms.len());
-        for form in &forms {
+        let mut results = Vec::new();
+        let mut pos = 0usize;
+        loop {
+            let form = match super::value_reader::read_one_from_str_live(self, source, pos) {
+                Ok(Some((form, next_pos))) => {
+                    pos = next_pos;
+                    form
+                }
+                Ok(None) => break,
+                Err(super::value_reader::LiveReadError::Read(e)) => {
+                    super::reader::reset_obarray_after_reader_error(self, &e);
+                    results.push(Err(EvalError::signal(
+                        intern("error"),
+                        vec![Value::string(format!("Read error: {}", e.message))],
+                        None,
+                    )));
+                    break;
+                }
+                Err(super::value_reader::LiveReadError::CallbackFlow {
+                    flow,
+                    resumable_pos,
+                }) => {
+                    results.push(Err(map_flow(flow)));
+                    match resumable_pos {
+                        Some(next_pos) => {
+                            pos = next_pos;
+                            continue;
+                        }
+                        None => break,
+                    }
+                }
+            };
+            let form_roots = self.save_specpdl_roots();
+            self.push_specpdl_root(form);
+            // Reader interning happens after rooting: it can allocate and collect.
+            self.intern_read_form_symbols(&[form]);
             // Each form is one top-level evaluation: its root group ends when
-            // the form returns (GNU's Feval frame), even though the parsed
-            // forms keep living in `forms`.
+            // the form returns (GNU's Feval frame).
             let result = {
                 let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-                boundary.context().eval_sub(*form).map_err(map_flow)
+                boundary.context().eval_sub(form).map_err(map_flow)
             };
+            self.restore_specpdl_roots(form_roots);
             if let Ok(ref val) = result {
                 self.push_specpdl_root(*val);
             }
