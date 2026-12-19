@@ -6322,6 +6322,10 @@ pub fn builtin_neomacs_record_frame_navigation_intent(
     Ok(Value::NIL)
 }
 
+/// The terminal `x-create-frame` creates its frames on.  Neomacs's
+/// window-system frames share the initial terminal's id; the minibuffer
+/// window check (`src/frame.c:1322-1324`) compares against the same value.
+const WINDOW_SYSTEM_FRAME_TERMINAL_ID: u64 = crate::emacs_core::terminal::pure::TERMINAL_ID;
 const MIN_FRAME_COLS: i64 = 10;
 pub(crate) const MIN_FRAME_TEXT_LINES: i64 = 5;
 pub(crate) const FRAME_TEXT_LINES_PARAM: &str = "neovm--frame-text-lines";
@@ -9064,7 +9068,7 @@ pub fn builtin_x_create_frame(
         if !explicit.all.contains_key(&key) {
             let value = defaults.all.get(&key).copied().unwrap_or_else(|| {
                 let enabled = explicit.parent_frame.is_none()
-                    && explicit.minibuffer != Some(Value::symbol("only"))
+                    && explicit.minibuffer.or(defaults.minibuffer) != Some(Value::symbol("only"))
                     && eval
                         .builtin_var_value(intern(mode))
                         .is_some_and(|value| value.is_truthy());
@@ -9073,9 +9077,13 @@ pub fn builtin_x_create_frame(
             args[0] = Value::cons(Value::cons(symbol, value), args[0]);
         }
     }
+    // GNU reads these through `gui_display_get_arg`, which falls back to
+    // `default-frame-alist` (`src/frame.c:6367-6403`); `minibuffer` included
+    // (`src/xfns.c:4980-4982`).
     for name in [
         "alpha",
         "alpha-background",
+        "minibuffer",
         "ns-appearance",
         "ns-transparent-titlebar",
     ] {
@@ -9128,7 +9136,12 @@ pub fn builtin_x_create_frame(
     // exists (`src/xfns.c:4980-4992`); `make-initial-minibuffer-frame' may
     // create a frame of its own here.
     let minibuffer = eval.routed_host_hop(&parameters, |eval| {
-        resolve_gui_frame_minibuffer(eval, parsed.minibuffer, display.unwrap_or(Value::NIL))
+        resolve_gui_frame_minibuffer(
+            eval,
+            parsed.minibuffer,
+            display.unwrap_or(Value::NIL),
+            WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        )
     })?;
     let parent_id = parsed
         .parent_frame
@@ -9557,8 +9570,11 @@ pub(crate) fn x_create_frame_impl(
         (None, None, None)
     };
     let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
-    let minibuffer =
-        frame_minibuffer::resolve_gui_frame_minibuffer_in_state(frames, parsed.minibuffer)?;
+    let minibuffer = frame_minibuffer::resolve_gui_frame_minibuffer_in_state(
+        frames,
+        parsed.minibuffer,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+    )?;
     let result = x_create_frame_impl_prepared(
         frames,
         buffers,
@@ -9906,7 +9922,13 @@ fn x_create_frame_impl_prepared(
             .unwrap_or(FreshWindowDisplay::at_buffer_start(id))
     };
     let minibuffer_display = minibuffer_buffer_id.map(fresh);
-    let fid = frames.create_frame_value(name, width_px, height_px, fresh(root_buffer_id));
+    let fid = frames.create_frame_value_on_terminal(
+        name,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        width_px,
+        height_px,
+        fresh(root_buffer_id),
+    );
     {
         let frame = frames
             .get_mut(fid)

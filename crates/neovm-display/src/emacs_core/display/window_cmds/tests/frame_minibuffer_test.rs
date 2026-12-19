@@ -71,14 +71,17 @@ fn only_minibuffer_pool_buffers_count_as_minibuffers() {
     }
 }
 
-fn error_message(result: Result<(), Flow>) -> Option<String> {
+/// RESULT with a signalled error reduced to its message.  Any other non-local
+/// exit, or an error without a message string, fails the test.
+fn outcome<T>(result: Result<T, Flow>) -> Result<T, String> {
     match result.kinded() {
-        Ok(()) => None,
-        Err(FlowKind::Signal(sig)) => sig.data.first().and_then(|message| {
-            message
-                .as_lisp_string()
-                .and_then(|string| string.as_utf8_str().map(str::to_owned))
-        }),
+        Ok(value) => Ok(value),
+        Err(FlowKind::Signal(sig)) => Err(sig
+            .data
+            .first()
+            .and_then(|message| message.as_lisp_string())
+            .and_then(|string| string.as_utf8_str().map(str::to_owned))
+            .unwrap_or_else(|| panic!("signal without a message: {sig:?}"))),
         Err(other) => panic!("unexpected flow {other:?}"),
     }
 }
@@ -118,21 +121,20 @@ fn modify_frame_parameters_minibuffer_follows_store_frame_param() {
 
     // A frame with its own minibuffer may only name that window, stored as t.
     assert_eq!(
-        error_message(store_minibuffer_parameter(
+        outcome(store_minibuffer_parameter(
             &mut eval,
             f2,
             Value::make_window(f1_mini.0)
-        ))
-        .as_deref(),
-        Some("Can't change the minibuffer window of a frame with its own minibuffer")
+        )),
+        Err("Can't change the minibuffer window of a frame with its own minibuffer".to_owned())
     );
     assert_eq!(
-        error_message(store_minibuffer_parameter(
+        outcome(store_minibuffer_parameter(
             &mut eval,
             f2,
             Value::make_window(f2_mini.0)
         )),
-        None
+        Ok(())
     );
     assert_eq!(
         eval.frame_manager()
@@ -145,18 +147,17 @@ fn modify_frame_parameters_minibuffer_follows_store_frame_param() {
     );
     // A window that is not a minibuffer window is not a valid minibuffer.
     assert_eq!(
-        error_message(store_minibuffer_parameter(
+        outcome(store_minibuffer_parameter(
             &mut eval,
             f2,
             Value::make_window(f1_root.0)
-        ))
-        .as_deref(),
-        Some("The `minibuffer' parameter does not specify a valid minibuffer window")
+        )),
+        Err("The `minibuffer' parameter does not specify a valid minibuffer window".to_owned())
     );
     // A non-window value cannot change an existing parameter.
     assert_eq!(
-        error_message(store_minibuffer_parameter(&mut eval, f2, Value::fixnum(42))).as_deref(),
-        Some("Can't change the `minibuffer' parameter of this frame")
+        outcome(store_minibuffer_parameter(&mut eval, f2, Value::fixnum(42))),
+        Err("Can't change the `minibuffer' parameter of this frame".to_owned())
     );
 
     // A minibuffer-less frame can be pointed at another minibuffer window,
@@ -177,20 +178,20 @@ fn modify_frame_parameters_minibuffer_follows_store_frame_param() {
         .minibuffer_window
         .unwrap();
     assert_eq!(
-        error_message(store_minibuffer_parameter(
+        outcome(store_minibuffer_parameter(
             &mut eval,
             f2,
             Value::make_window(f3_mini.0)
         )),
-        None
+        Ok(())
     );
     assert_eq!(
         eval.frame_manager().get(f2).unwrap().minibuffer_window,
         Some(f3_mini)
     );
     assert_eq!(
-        error_message(store_minibuffer_parameter(&mut eval, f2, Value::NIL)),
-        None
+        outcome(store_minibuffer_parameter(&mut eval, f2, Value::NIL)),
+        Ok(())
     );
     assert_eq!(
         eval.frame_manager()
@@ -200,5 +201,48 @@ fn modify_frame_parameters_minibuffer_follows_store_frame_param() {
             .get(&Value::symbol("minibuffer"))
             .copied(),
         Some(Value::make_window(f3_mini.0))
+    );
+}
+
+/// GNU `make_frame_without_minibuffer` (`src/frame.c:1322-1324`): a
+/// `minibuffer` WINDOW must be on the new frame's terminal.  Frames with
+/// different roots on that terminal may share it.
+#[test]
+fn a_minibuffer_window_must_be_on_the_new_frames_terminal() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let gui = eval
+        .frame_manager_mut()
+        .create_frame("gui", 800, 600, scratch);
+    let tty = eval
+        .frame_manager_mut()
+        .create_frame_on_terminal("tty", 1, 80, 24, scratch);
+    let window_of = |eval: &Context, frame| {
+        eval.frame_manager()
+            .get(frame)
+            .and_then(|frame| frame.minibuffer_window)
+            .expect("minibuffer window")
+    };
+    let gui_mini = window_of(&eval, gui);
+    let tty_mini = window_of(&eval, tty);
+    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id;
+    assert_ne!(eval.frame_manager().get(tty).unwrap().terminal_id, terminal);
+
+    assert_eq!(
+        outcome(resolve_gui_frame_minibuffer_in_state(
+            eval.frame_manager(),
+            Some(Value::make_window(tty_mini.0)),
+            terminal,
+        )),
+        Err("Frame and minibuffer must be on the same terminal".to_owned())
+    );
+    assert_eq!(
+        outcome(resolve_gui_frame_minibuffer_in_state(
+            eval.frame_manager(),
+            Some(Value::make_window(gui_mini.0)),
+            terminal,
+        )),
+        Ok(FrameMinibuffer::Surrogate(gui_mini))
     );
 }

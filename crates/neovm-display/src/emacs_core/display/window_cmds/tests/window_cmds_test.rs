@@ -6178,6 +6178,46 @@ fn x_create_frame_minibuffer_only_uses_root_as_minibuffer() {
     );
 }
 
+/// GNU `x-create-frame` reads `minibuffer` through `gui_display_get_arg`,
+/// which falls back to `default-frame-alist` (`src/frame.c:6367-6403`,
+/// `src/xfns.c:4980-4982`); a minibuffer-only frame then has no menu bar
+/// (`src/xfns.c:1695`).
+#[test]
+fn x_create_frame_reads_minibuffer_from_default_frame_alist() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let fid = ev
+        .frame_manager_mut()
+        .create_frame("bootstrap", 960, 640, scratch);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("bootstrap frame")
+        .install_backend_less_gui_kind(WindowSystemKind::X);
+    ev.set_variable("terminal-frame", Value::make_frame(fid.0));
+    ev.set_variable("menu-bar-mode", Value::T);
+    ev.set_variable(
+        "default-frame-alist",
+        Value::list(vec![Value::cons(
+            Value::symbol("minibuffer"),
+            Value::symbol("only"),
+        )]),
+    );
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+
+    let params = Value::list(vec![Value::cons(
+        Value::symbol("name"),
+        Value::string("mini"),
+    )]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created_id = crate::window::FrameId(created.as_frame_id().expect("frame object"));
+    let frame = ev.frame_manager().get(created_id).expect("created frame");
+
+    assert_eq!(frame.minibuffer_window, Some(frame.root_window().id()));
+    assert_eq!(frame.parameter("minibuffer"), Some(Value::symbol("only")));
+    assert_eq!(frame.parameter("menu-bar-lines"), Some(Value::fixnum(0)));
+}
+
 #[test]
 fn pixelwise_child_frame_resize_preserves_requested_text_pixels() {
     crate::test_utils::init_test_tracing();

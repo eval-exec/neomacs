@@ -74,10 +74,15 @@ fn is_live_minibuffer_window(frames: &FrameManager, window: WindowId) -> bool {
         .is_some_and(|owner| owner.minibuffer_window == Some(window))
 }
 
-/// GNU's check of a `minibuffer` WINDOW (`CHECK_LIVE_WINDOW` in
-/// `make_frame_without_minibuffer`, then `store_frame_param`'s
-/// `MINI_WINDOW_P`).
-fn validate_minibuffer_window(frames: &FrameManager, value: Value) -> Result<WindowId, Flow> {
+/// GNU's checks of a `minibuffer` WINDOW for a new frame on TERMINAL_ID, in
+/// GNU's order: `make_frame_without_minibuffer`'s `CHECK_LIVE_WINDOW` and
+/// same-terminal check (`src/frame.c:1319-1324`), then `store_frame_param`'s
+/// `MINI_WINDOW_P` (`src/frame.c:3878-3879`).
+fn validate_minibuffer_window(
+    frames: &FrameManager,
+    value: Value,
+    terminal_id: u64,
+) -> Result<WindowId, Flow> {
     let window = value.as_window_id().map(WindowId);
     let Some(window) = window.filter(|&window| frames.is_live_window_id(window)) else {
         return Err(signal(
@@ -85,6 +90,18 @@ fn validate_minibuffer_window(frames: &FrameManager, value: Value) -> Result<Win
             vec![Value::symbol("window-live-p"), value],
         ));
     };
+    let owner_terminal = frames
+        .find_valid_window_frame_id(window)
+        .and_then(|owner| frames.get(owner))
+        .map(|owner| owner.terminal_id);
+    if owner_terminal.is_some_and(|owner_terminal| owner_terminal != terminal_id) {
+        return Err(signal(
+            "error",
+            vec![Value::string(
+                "Frame and minibuffer must be on the same terminal",
+            )],
+        ));
+    }
     if !is_live_minibuffer_window(frames, window) {
         return Err(invalid_minibuffer_window());
     }
@@ -181,18 +198,19 @@ fn ensure_window_shows_a_minibuffer(
 }
 
 /// GNU `x-create-frame`'s choice of minibuffer for a new window-system frame,
-/// top-level or child (`src/xfns.c:4980-4992`).  DISPLAY is the creation
-/// `display` parameter, passed to `make-initial-minibuffer-frame`.
+/// top-level or child, on TERMINAL_ID (`src/xfns.c:4980-4992`).  DISPLAY is
+/// the creation `display` parameter, passed to `make-initial-minibuffer-frame`.
 pub(crate) fn resolve_gui_frame_minibuffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     param: Option<Value>,
     display: Value,
+    terminal_id: u64,
 ) -> Result<FrameMinibuffer, Flow> {
     match MinibufferRequest::parse(param) {
         MinibufferRequest::Own => Ok(FrameMinibuffer::Own),
         MinibufferRequest::Only => Ok(FrameMinibuffer::Only),
         MinibufferRequest::Window(value) => {
-            let window = validate_minibuffer_window(eval.frame_manager(), value)?;
+            let window = validate_minibuffer_window(eval.frame_manager(), value, terminal_id)?;
             ensure_window_shows_a_minibuffer(eval, window);
             Ok(FrameMinibuffer::Surrogate(window))
         }
@@ -216,12 +234,13 @@ pub(crate) fn resolve_gui_frame_minibuffer(
 pub(crate) fn resolve_gui_frame_minibuffer_in_state(
     frames: &FrameManager,
     param: Option<Value>,
+    terminal_id: u64,
 ) -> Result<FrameMinibuffer, Flow> {
     match MinibufferRequest::parse(param) {
         MinibufferRequest::Own => Ok(FrameMinibuffer::Own),
         MinibufferRequest::Only => Ok(FrameMinibuffer::Only),
         MinibufferRequest::Window(value) => {
-            validate_minibuffer_window(frames, value).map(FrameMinibuffer::Surrogate)
+            validate_minibuffer_window(frames, value, terminal_id).map(FrameMinibuffer::Surrogate)
         }
         MinibufferRequest::Default => Ok(frames
             .selected_frame()
