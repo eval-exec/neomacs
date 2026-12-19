@@ -1709,6 +1709,59 @@ impl ReadCharInputPendingLatch {
     }
 }
 
+/// GNU-style idle timer epoch state machine.
+///
+/// Unifies the former `(idle_start_time, last_idle_start_time)` pair so
+/// impossible states (active idle without a recorded epoch, or diverging
+/// current and last epochs) are unrepresentable at compile time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum IdleClock {
+    /// Never entered an idle period yet.
+    #[default]
+    NeverIdle,
+    /// Currently idle since this instant (which is also the last idle epoch).
+    Active(Instant),
+    /// Previously idle; paused across non-user/internal activity and resumable.
+    Suspended(Instant),
+}
+
+impl IdleClock {
+    pub(crate) const fn is_active(self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+
+    pub(crate) const fn active_start(self) -> Option<Instant> {
+        match self {
+            Self::Active(start) => Some(start),
+            Self::NeverIdle | Self::Suspended(_) => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn last_start(self) -> Option<Instant> {
+        match self {
+            Self::Active(start) | Self::Suspended(start) => Some(start),
+            Self::NeverIdle => None,
+        }
+    }
+
+    pub(crate) fn start(&mut self, now: Instant) {
+        *self = Self::Active(now);
+    }
+
+    pub(crate) fn stop(&mut self) {
+        if let Self::Active(start) = *self {
+            *self = Self::Suspended(start);
+        }
+    }
+
+    pub(crate) fn resume(&mut self) {
+        if let Self::Suspended(start) = *self {
+            *self = Self::Active(start);
+        }
+    }
+}
+
 /// State of the command loop.
 pub struct CommandLoop {
     /// Keyboard-local runtime state.
@@ -1728,10 +1781,8 @@ pub struct CommandLoop {
     pub quit_flag: bool,
     /// Inhibit quit (during critical sections).
     pub inhibit_quit: bool,
-    /// GNU-style idle timer epoch: when Emacs most recently became idle.
-    pub(crate) idle_start_time: Option<std::time::Instant>,
-    /// Last idle epoch preserved across non-user internal events.
-    pub(crate) last_idle_start_time: Option<std::time::Instant>,
+    /// GNU-style idle timer epoch and resumable last-idle state.
+    pub(crate) idle_clock: IdleClock,
     /// Value of `num_nonmacro_input_events` the last time an
     /// auto-save fired from the command loop. GNU tracks this in
     /// `static intmax_t last_auto_save` (`src/keyboard.c:237`) -- a plain C
@@ -1757,13 +1808,13 @@ impl CommandLoop {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn idle_start_time_for_test(&self) -> Option<std::time::Instant> {
-        self.idle_start_time
+        self.idle_clock.active_start()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn last_idle_start_time_for_test(&self) -> Option<std::time::Instant> {
-        self.last_idle_start_time
+        self.idle_clock.last_start()
     }
 
     pub fn new() -> Self {
@@ -1776,8 +1827,7 @@ impl CommandLoop {
             running: false,
             quit_flag: false,
             inhibit_quit: false,
-            idle_start_time: None,
-            last_idle_start_time: None,
+            idle_clock: IdleClock::NeverIdle,
             last_auto_save_input_events: 0,
             timers_run: 0,
             last_non_minibuffer_size: 0,

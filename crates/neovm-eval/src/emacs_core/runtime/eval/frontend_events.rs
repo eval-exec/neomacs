@@ -55,6 +55,18 @@ pub(crate) fn report_frame_shader_failure(
     })
 }
 
+/// Single canonical classifier for out-of-band resize / fullscreen geometry
+/// events serviced by `sync_pending_resize_events_in_keyboard_runtime`.
+pub(crate) fn is_resize_or_fullscreen_event(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::ResizeRequestCompleted { .. }
+            | InputEvent::WindowFullscreenChanged { .. }
+            | InputEvent::WindowFrameInsetsChanged { .. }
+            | InputEvent::Resize { .. }
+    )
+}
+
 /// The evaluator's single ordered queue of transport events from the frontend.
 ///
 /// Storage mechanics stay here so semantic servicing cannot accidentally grow
@@ -63,9 +75,26 @@ pub(crate) fn report_frame_shader_failure(
 #[doc(hidden)]
 pub struct FrontendEventQueue {
     events: VecDeque<InputEvent>,
+    /// Number of queued events matching [`is_resize_or_fullscreen_event`],
+    /// maintained across every queue mutation so `extract_resize_or_fullscreen`
+    /// returns in O(1) when none are queued (avoiding O(N) scans over queued
+    /// presentation/input events on every `redisplay`).
+    pending_resize_or_fullscreen: usize,
 }
 
 impl FrontendEventQueue {
+    #[inline]
+    fn debug_check_resize_count(&self) {
+        if cfg!(debug_assertions) && self.events.len() <= 256 {
+            let actual = self
+                .events
+                .iter()
+                .filter(|event| is_resize_or_fullscreen_event(event))
+                .count();
+            debug_assert_eq!(actual, self.pending_resize_or_fullscreen);
+        }
+    }
+
     #[doc(hidden)]
     pub fn front(&self) -> Option<&InputEvent> {
         self.events.front()
@@ -77,12 +106,31 @@ impl FrontendEventQueue {
             !self.events.front().is_some_and(is_internal),
             "internal frontend events must be serviced before visible input is popped"
         );
-        self.events.pop_front()
+        let popped = self.events.pop_front()?;
+        if is_resize_or_fullscreen_event(&popped) {
+            self.pending_resize_or_fullscreen = self.pending_resize_or_fullscreen.saturating_sub(1);
+        }
+        self.debug_check_resize_count();
+        Some(popped)
     }
 
     #[doc(hidden)]
     pub fn push_front(&mut self, event: InputEvent) {
+        if is_resize_or_fullscreen_event(&event) {
+            self.pending_resize_or_fullscreen += 1;
+        }
         self.events.push_front(event);
+        self.debug_check_resize_count();
+    }
+
+    /// O(1) fast-path extraction of out-of-band resize / fullscreen events
+    /// when none are queued, preserving exact FIFO order when present.
+    pub(crate) fn extract_resize_or_fullscreen(&mut self) -> Vec<InputEvent> {
+        if self.pending_resize_or_fullscreen == 0 {
+            self.debug_check_resize_count();
+            return Vec::new();
+        }
+        self.extract_matching(is_resize_or_fullscreen_event)
     }
 
     /// Extract every queued event matching `predicate` in FIFO order while
@@ -101,12 +149,17 @@ impl FrontendEventQueue {
             if idx < first_match {
                 kept.push_back(event);
             } else if idx == first_match || predicate(&event) {
+                if is_resize_or_fullscreen_event(&event) {
+                    self.pending_resize_or_fullscreen =
+                        self.pending_resize_or_fullscreen.saturating_sub(1);
+                }
                 extracted.push(event);
             } else {
                 kept.push_back(event);
             }
         }
         self.events = kept;
+        self.debug_check_resize_count();
         extracted
     }
 
@@ -135,7 +188,11 @@ impl FrontendEventQueue {
             }
             _ => {}
         }
+        if is_resize_or_fullscreen_event(&event) {
+            self.pending_resize_or_fullscreen += 1;
+        }
         self.events.push_back(event);
+        self.debug_check_resize_count();
     }
 
     /// Collapse consecutive continuation `Pinch` events (and their paired
@@ -267,7 +324,11 @@ impl FrontendEventQueue {
         let FrontendEventSemantics::Internal(action) = semantics(self.events.front()?) else {
             return None;
         };
-        self.events.pop_front();
+        let popped = self.events.pop_front();
+        if popped.as_ref().is_some_and(is_resize_or_fullscreen_event) {
+            self.pending_resize_or_fullscreen = self.pending_resize_or_fullscreen.saturating_sub(1);
+        }
+        self.debug_check_resize_count();
         Some(action)
     }
 

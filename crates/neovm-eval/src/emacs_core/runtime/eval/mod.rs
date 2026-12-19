@@ -2959,8 +2959,10 @@ pub struct ResolvedOpenedFont {
     /// Metrics captured from the exact opened font at realization time.
     pub metrics: FontPxProbeResult,
     /// Capability captured with the opened object; `query-font` must not
-    /// reopen a file or depend on the currently selected frame.
-    pub capability: Option<FontOtfCapability>,
+    /// reopen a file or depend on the currently selected frame. Shared via
+    /// `Arc` because parsed OpenType tables are immutable per file identity
+    /// and hot font lookups clone or discard `ResolvedOpenedFont` frequently.
+    pub capability: Option<std::sync::Arc<FontOtfCapability>>,
 }
 
 impl ResolvedOpenedFont {
@@ -3076,7 +3078,7 @@ pub(crate) fn test_resolved_opened_font(
         foundry: foundry.map(neovm_value::heap_types::LispString::from_utf8),
         slant,
         metrics,
-        capability,
+        capability: capability.map(Arc::new),
     }
 }
 
@@ -3200,7 +3202,7 @@ pub struct ResolvedFontEntityMetrics {
     /// GNU `font->pixel_size`, which `font-info` reports and names.
     pub driver_pixel_size: DriverPixelSize,
     pub file: Option<neovm_value::heap_types::LispString>,
-    pub capability: Option<FontOtfCapability>,
+    pub capability: Option<std::sync::Arc<FontOtfCapability>>,
 }
 
 /// Request to open one exact font entity for `open-font`.

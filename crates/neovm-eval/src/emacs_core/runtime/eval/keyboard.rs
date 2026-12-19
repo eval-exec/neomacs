@@ -2838,16 +2838,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     let mut applied_resize = false;
     let mut size_changed = false;
     let pending_input_events = &mut keyboard.pending_input_events;
-
-    let is_resize_or_fullscreen = |event: &InputEvent| {
-        matches!(
-            event,
-            InputEvent::ResizeRequestCompleted { .. }
-                | InputEvent::WindowFullscreenChanged { .. }
-                | InputEvent::WindowFrameInsetsChanged { .. }
-                | InputEvent::Resize { .. }
-        )
-    };
+    let is_resize_or_fullscreen = super::frontend_events::is_resize_or_fullscreen_event;
 
     let mut apply_event =
         |frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
@@ -2906,7 +2897,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     // frame geometry without letting queued Focus, image-decode, presentation,
     // or key events head-of-line block them. Extract every queued resize /
     // fullscreen event while keeping all other events in exact FIFO order.
-    for event in pending_input_events.extract_matching(is_resize_or_fullscreen) {
+    for event in pending_input_events.extract_resize_or_fullscreen() {
         apply_event(frames, event);
     }
 
@@ -7625,7 +7616,7 @@ impl crate::emacs_core::eval::Context {
         {
             return false;
         }
-        if self.command_loop.idle_start_time.is_some()
+        if self.command_loop.idle_clock.is_active()
             && self
                 .builtin_var_value(neovm_value::intern::WellKnown::TimerIdleList.id())
                 .is_some_and(|value| !value.is_nil())
@@ -9917,7 +9908,8 @@ impl crate::emacs_core::eval::Context {
     #[doc(hidden)]
     pub fn current_idle_duration(&self) -> Option<std::time::Duration> {
         self.command_loop
-            .idle_start_time
+            .idle_clock
+            .active_start()
             .map(|start| start.elapsed())
     }
 
@@ -9938,7 +9930,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn timer_start_idle(&mut self) {
-        if self.command_loop.idle_start_time.is_some() {
+        if self.command_loop.idle_clock.is_active() {
             return;
         }
         // Install the background compiles that finished (P2.4): a leaf whose
@@ -9946,8 +9938,7 @@ impl crate::emacs_core::eval::Context {
         #[cfg(feature = "jit")]
         crate::emacs_core::jit::cache::drain_ready_pending(Some(self));
         let now = std::time::Instant::now();
-        self.command_loop.idle_start_time = Some(now);
-        self.command_loop.last_idle_start_time = Some(now);
+        self.command_loop.idle_clock.start(now);
 
         if self.obarray.fboundp_id(INTERNAL_TIMER_START_IDLE.id())
             && let Err(err) = self.apply(Value::symbol(&INTERNAL_TIMER_START_IDLE), vec![])
@@ -9959,21 +9950,17 @@ impl crate::emacs_core::eval::Context {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn idle_timer_running(&self) -> bool {
-        self.command_loop.idle_start_time.is_some()
+        self.command_loop.idle_clock.is_active()
     }
 
     #[doc(hidden)]
     pub fn timer_stop_idle(&mut self) {
-        if let Some(start) = self.command_loop.idle_start_time.take() {
-            self.command_loop.last_idle_start_time = Some(start);
-        }
+        self.command_loop.idle_clock.stop();
     }
 
     #[doc(hidden)]
     pub fn timer_resume_idle(&mut self) {
-        if self.command_loop.idle_start_time.is_none() {
-            self.command_loop.idle_start_time = self.command_loop.last_idle_start_time;
-        }
+        self.command_loop.idle_clock.resume();
     }
 
     #[doc(hidden)]

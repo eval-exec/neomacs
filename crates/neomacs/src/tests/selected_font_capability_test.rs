@@ -14,9 +14,7 @@ fn selected_font_capability_reuse_preserves_the_complete_opened_font() {
             .select_font_for_char('M', "Monospace", 400, false, 16.0)
             .expect("same native selection");
         let cached = core_opened_font_from_selection(selected, |file, face_index| {
-            metrics
-                .otf_capability_for_file(file, face_index)
-                .map(core_font_otf_capability)
+            metrics.core_otf_capability_for_file(file, face_index)
         });
         assert_eq!(
             cached, expected,
@@ -28,9 +26,7 @@ fn selected_font_capability_reuse_preserves_the_complete_opened_font() {
         .select_font_for_char('M', "Monospace", 400, false, 16.0)
         .expect("selection after native invalidation");
     let reopened = core_opened_font_from_selection(selected, |file, face_index| {
-        metrics
-            .otf_capability_for_file(file, face_index)
-            .map(core_font_otf_capability)
+        metrics.core_otf_capability_for_file(file, face_index)
     });
     assert_eq!(reopened, expected);
 }

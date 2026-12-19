@@ -497,7 +497,7 @@ fn build_frame_font_object_from_resolution(
         OpenedFontMetrics::from_probe(opened.metrics),
         opened
             .capability
-            .as_ref()
+            .as_deref()
             .map(otf_capability_to_lisp)
             .unwrap_or(Value::NIL),
         canonical.identity.clone(),
@@ -3823,11 +3823,26 @@ fn match_font_spec_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: neovm_eval::emacs_core::eval::FontSpecResolveRequest,
 ) -> EvalResult {
+    // Where the display host is: main directly (no wire encode/decode),
+    // a hosted worker over the host-service hop (S3b.1 class 1b).
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            let matched = eval
+                .with_local_display_host(|_eval, host| host.resolve_font_for_spec(request))
+                .expect("LocalMain has host")
+                .map_err(|err| signal("error", vec![Value::string(err)]))?;
+            return Ok(matched
+                .as_ref()
+                .map(build_font_entity_for_spec_match)
+                .unwrap_or(Value::NIL));
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Value::NIL),
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
+    }
     use neovm_eval::emacs_core::eval::font_host::{
         FontHostOutcome, FontHostReply, FontHostRequest, FontSpecRequestWire,
     };
-    // Where the display host is: main directly, a hosted worker over the
-    // host-service hop with an encoded request and match (S3b.1 class 1b).
     let encoded =
         neovm_eval::host_effect::encoded::encode(&FontSpecRequestWire::from_request(&request))
             .map_err(|err| signal("error", vec![Value::string(err)]))?;
@@ -4576,7 +4591,7 @@ fn opened_font_from_resolved_match_with_size(
         OpenedFontMetrics::from_probe(opened.metrics),
         opened
             .capability
-            .as_ref()
+            .as_deref()
             .map(otf_capability_to_lisp)
             .unwrap_or(Value::NIL),
         canonical.identity.clone(),
@@ -4883,7 +4898,7 @@ fn font_info_vector_for_entity(
         .unwrap_or(Value::NIL);
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
-    let capability = match opened.capability.as_ref() {
+    let capability = match opened.capability.as_deref() {
         Some(capability) => otf_capability_to_lisp(capability),
         None => match file_value.as_utf8_str().map(str::to_owned) {
             Some(file) => {
@@ -4949,6 +4964,18 @@ fn routed_entity_metrics(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: neovm_eval::emacs_core::eval::FontEntityMetricsRequest,
 ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics>, Flow> {
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            return Ok(eval
+                .with_local_display_host(|_eval, host| host.probe_font_entity_metrics(request))
+                .expect("LocalMain has host")
+                .ok()
+                .flatten());
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(None),
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
+    }
     use neovm_eval::emacs_core::eval::font_host::{
         EntityMetricsRequestWire, FontHostReply, FontHostRequest,
     };
@@ -5025,6 +5052,21 @@ fn otf_capability_lisp(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     file: &str,
 ) -> Result<Value, Flow> {
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            return Ok(eval
+                .with_local_display_host(|_eval, host| host.font_otf_capability(file, 0))
+                .expect("LocalMain has host")
+                .ok()
+                .flatten()
+                .as_deref()
+                .map(otf_capability_to_lisp)
+                .unwrap_or(Value::NIL));
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Value::NIL),
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
+    }
     use neovm_eval::emacs_core::eval::font_host::{FontHostReply, FontHostRequest};
     Ok(
         match eval.font_host_reply(FontHostRequest::OtfCapability {
@@ -5719,7 +5761,7 @@ pub(crate) fn internal_char_font(
 /// GNU returns `face->font` (`src/font.c` `Finternal_char_font`). A later
 /// call with the same realized font is `eq` to the first. Face realization
 /// clears the map, so the next face change builds one new object.
-fn realized_face_font_object(
+pub(crate) fn realized_face_font_object(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     face: &RuntimeFace,

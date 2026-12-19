@@ -398,7 +398,7 @@ use super::font::{
     font_value_fields, font_value_text, font_vector_get_flexible, frame_device_designator_p,
     frame_id_from_designator, frame_parameter_for_face_attribute, is_font, is_font_entity,
     is_font_spec, live_frame_designator_in_state, live_frame_font_attribute_fallback,
-    opened_font_from_resolved_match, publish_face_attribute_to_frame_parameter,
+    publish_face_attribute_to_frame_parameter, realized_face_font_object,
     replace_alternative_font_family_alist, replace_alternative_font_registry_alist,
     resolve_font_match, sync_live_default_face_font_state,
 };
@@ -6101,10 +6101,14 @@ pub fn builtin_face_font(
         neovm_value::emacs_char::EmacsChar::from_char('M')
     };
     // Named `face-font` has no buffer position, so it stays on the implicit
-    // fontset. Buffer `(font-at)` is the path that carries the realized id.
+    // fontset. Reuse the frame's realized font object cache instead of
+    // allocating a throwaway font object and OTF capability cons tree per call.
     Ok(
         resolve_font_match(eval, frame_id, character, &face, None, None)?
-            .and_then(|matched| font_name_value(&opened_font_from_resolved_match(&face, &matched)))
+            .and_then(|matched| {
+                let font_object = realized_face_font_object(eval, frame_id, &face, &matched);
+                font_name_value(&font_object)
+            })
             .unwrap_or(Value::NIL),
     )
 }

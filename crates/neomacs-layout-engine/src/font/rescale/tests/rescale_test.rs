@@ -234,3 +234,47 @@ fn rescaled_sizes_keep_the_lisp_float_precision() {
     assert_eq!(rescaled_device_px_26_6(10 * 64, &dejavu(), &rules), 13 * 64);
     assert_eq!(rescaled_device_px_26_6(20 * 64, &dejavu(), &rules), 26 * 64);
 }
+
+#[test]
+fn rescale_ratio_cache_reuses_equal_rules_and_invalidates_on_change() {
+    use std::sync::Arc;
+
+    let metadata = PlatformFontMetadata {
+        foundry: Some("PfEd".to_owned()),
+        family: "DejaVu Sans Mono".to_owned(),
+        weight: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+        spacing: Some(100),
+        design_metrics: None,
+        size: PlatformFontSize::Scalable,
+    };
+    let rules_a = Arc::new(rules(vec![pattern("DejaVu Sans Mono", 1.5)]));
+    let rules_a_fresh = Arc::new(rules(vec![pattern("DejaVu Sans Mono", 1.5)]));
+    let rules_b = Arc::new(rules(vec![pattern("DejaVu Sans Mono", 2.0)]));
+    let mut cache = RescaleRatioCache::default();
+
+    assert_eq!(
+        cache.ratio_for(&metadata, FontBackendKind::Fontconfig, &rules_a),
+        1.5
+    );
+    assert_eq!(cache.misses(), 1);
+    // Same Arc hits without re-running regexes.
+    assert_eq!(
+        cache.ratio_for(&metadata, FontBackendKind::Fontconfig, &rules_a),
+        1.5
+    );
+    assert_eq!(cache.misses(), 1);
+    // Fresh Arc with equal rules still hits and advances the pinned Arc.
+    assert_eq!(
+        cache.ratio_for(&metadata, FontBackendKind::Fontconfig, &rules_a_fresh),
+        1.5
+    );
+    assert_eq!(cache.misses(), 1);
+    // Different rules immediately invalidate the cached ratio.
+    assert_eq!(
+        cache.ratio_for(&metadata, FontBackendKind::Fontconfig, &rules_b),
+        2.0
+    );
+    assert_eq!(cache.misses(), 2);
+}

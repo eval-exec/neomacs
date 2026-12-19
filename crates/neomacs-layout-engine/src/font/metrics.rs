@@ -15,6 +15,7 @@ use neomacs_display_protocol::GraphicalDisplayIdentity;
 use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_font_materializer::FontFileCache;
+use std::sync::Arc;
 
 fn configured_font_system() -> FontSystem {
     let mut system = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
@@ -1066,6 +1067,7 @@ impl RequestedPx {
     /// `face-font-rescale-alist` `f64` ratio and truncate to integer device
     /// pixels. This is the single rescale site for every font open in the
     /// layout engine.
+    #[cfg(test)]
     pub(crate) fn open(
         self,
         device_scale: neomacs_display_protocol::geometry::DeviceScale,
@@ -1083,6 +1085,27 @@ impl RequestedPx {
                     rules,
                 ))
             }
+            None => OpenedPx(self.0),
+        }
+    }
+
+    pub(crate) fn open_cached(
+        self,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        entity: Option<&crate::font_backend::PlatformFontMetadata>,
+        backend: neomacs_display_protocol::font::FontBackendKind,
+        rules: &Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
+        cache: &mut crate::font::rescale::RescaleRatioCache,
+    ) -> OpenedPx {
+        match entity {
+            Some(metadata) => OpenedPx(crate::font::rescale::rescaled_layout_px_cached(
+                self.0,
+                device_scale,
+                metadata,
+                backend,
+                rules,
+                cache,
+            )),
             None => OpenedPx(self.0),
         }
     }
@@ -1141,6 +1164,7 @@ impl FacePx {
         matches!(self, Self::OpenedFrameFont(_) | Self::OpenedFontObject(_))
     }
 
+    #[cfg(test)]
     pub(crate) fn open_primary(
         self,
         device_scale: neomacs_display_protocol::geometry::DeviceScale,
@@ -1150,6 +1174,20 @@ impl FacePx {
     ) -> OpenedPx {
         match self {
             Self::Requested(px) => px.open(device_scale, entity, backend, rules),
+            Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => px,
+        }
+    }
+
+    pub(crate) fn open_primary_cached(
+        self,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        entity: Option<&crate::font_backend::PlatformFontMetadata>,
+        backend: neomacs_display_protocol::font::FontBackendKind,
+        rules: &Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
+        cache: &mut crate::font::rescale::RescaleRatioCache,
+    ) -> OpenedPx {
+        match self {
+            Self::Requested(px) => px.open_cached(device_scale, entity, backend, rules, cache),
             Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => px,
         }
     }
@@ -1481,6 +1519,59 @@ impl FontSelectionUpdate {
     }
 }
 
+const OPEN_FACE_POLICY_CACHE_CAP: usize = 128;
+
+/// Pre-resolution cache for [`FontMetricsService::open_face_font`], pinned to
+/// the active `Arc<FontRescaleRules>` snapshot so rescale-rule changes
+/// invalidate automatically without ABA pointer aliasing.
+#[derive(Default)]
+struct OpenFacePolicyCache {
+    rules: Option<Arc<neovm_core::emacs_core::fontset::FontRescaleRules>>,
+    entries: HashMap<MetricsCacheKey, Option<SelectedFontInfo>>,
+}
+
+impl OpenFacePolicyCache {
+    fn clear(&mut self) {
+        self.rules = None;
+        self.entries.clear();
+    }
+
+    fn sync_rules(&mut self, rules: &Arc<neovm_core::emacs_core::fontset::FontRescaleRules>) {
+        match &self.rules {
+            Some(cached) if Arc::ptr_eq(cached, rules) => {}
+            Some(cached) if **cached == **rules => {
+                self.rules = Some(Arc::clone(rules));
+            }
+            _ => {
+                self.rules = Some(Arc::clone(rules));
+                self.entries.clear();
+            }
+        }
+    }
+
+    fn get(
+        &mut self,
+        key: &MetricsCacheKey,
+        rules: &Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
+    ) -> Option<&Option<SelectedFontInfo>> {
+        self.sync_rules(rules);
+        self.entries.get(key)
+    }
+
+    fn insert(
+        &mut self,
+        key: MetricsCacheKey,
+        rules: &Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
+        value: Option<SelectedFontInfo>,
+    ) {
+        self.sync_rules(rules);
+        if self.entries.len() >= OPEN_FACE_POLICY_CACHE_CAP {
+            self.entries.clear();
+        }
+        self.entries.insert(key, value);
+    }
+}
+
 /// Cosmic-text based font metrics service.
 ///
 /// Runs on the Emacs/layout thread. Shared selection is owned by
@@ -1582,6 +1673,17 @@ pub struct FontMetricsService {
     /// host queries). Cleared by `clear_caches` and keyed by fontset/alternative-
     /// family generation + device scale.
     opened_face_font_cache: HashMap<MetricsCacheKey, Option<SelectedFontInfo>>,
+    /// Pre-resolution cache for `open_face_font`, keyed by requested face
+    /// attributes + fontset generation and pinned to the active rescale rules.
+    /// Cleared on `clear_realized_face_fonts` (`clear-face-cache`) and
+    /// `clear_measurement_caches` (`clear-font-cache`), so steady-state
+    /// `(window-body-width nil 'remap)` skips `resolve_face_policy` and
+    /// rescale regexes while `clear-face-cache` still re-evaluates `open_px`
+    /// and reuses `opened_face_font_cache` when `open_px` is unchanged.
+    open_face_policy_cache: OpenFacePolicyCache,
+    /// Per-service memoization of `font_rescale_ratio`, pinned to the active
+    /// `Arc<FontRescaleRules>` snapshot. Cleared by `clear_measurement_caches`.
+    rescale_ratio_cache: crate::font::rescale::RescaleRatioCache,
     /// Owns lifetime-stable IDs and catalog-local canonical records together.
     /// Ordinary request/cache invalidation leaves these instances untouched.
     font_instances: FontInstanceInterner,
@@ -1988,6 +2090,8 @@ impl FontMetricsService {
             shaper: crate::text_shaper::default_text_shaper(),
             resolved_face_font_cache: HashMap::default(),
             opened_face_font_cache: HashMap::default(),
+            open_face_policy_cache: OpenFacePolicyCache::default(),
+            rescale_ratio_cache: crate::font::rescale::RescaleRatioCache::default(),
             font_instances: FontInstanceInterner::default(),
             coverage_bitmap_fonts: HashMap::default(),
             resolved_char_font_cache: HashMap::default(),
@@ -2589,8 +2693,17 @@ impl FontMetricsService {
         &mut self,
         file: &str,
         face_index: u32,
-    ) -> Option<crate::font::probe::OtfCapability> {
+    ) -> Option<Arc<crate::font::probe::OtfCapability>> {
         self.font_resolver.otf_capability_for_file(file, face_index)
+    }
+
+    pub fn core_otf_capability_for_file(
+        &mut self,
+        file: &str,
+        face_index: u32,
+    ) -> Option<Arc<neovm_core::emacs_core::eval::FontOtfCapability>> {
+        self.font_resolver
+            .core_otf_capability_for_file(file, face_index)
     }
 
     pub fn resolve_font_entity(
@@ -2805,22 +2918,42 @@ impl FontMetricsService {
     ) -> Option<SelectedFontInfo> {
         let (families, generation) = self.font_resolver.capture_face_family_policy(family)?;
         let font_size = pixel_size.max(1) as f32;
+        let policy_key = MetricsCacheKey::new_at_fontset_generation(
+            family,
+            weight,
+            slant.is_italic(),
+            font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(foundry, slant, width);
+        if let Some(cached) = self
+            .open_face_policy_cache
+            .get(&policy_key, &self.rescale_rules)
+        {
+            return cached.clone();
+        }
         // GNU reopens FRAME_FONT on every `set-frame-font` (`x_new_font`);
         // key the open cache by the size it actually opens at, never by the
         // rules, so a `clear-face-cache`/`set-frame-font` sequence reopens.
-        let matched = self.font_resolver.resolve_face_policy(
+        let Some(matched) = self.font_resolver.resolve_face_policy(
             &families,
             foundry,
             weight,
             slant,
             width,
             self.selection_size(font_size),
-        )?;
-        let open_px = RequestedPx::new(font_size).open(
+        ) else {
+            self.open_face_policy_cache
+                .insert(policy_key, &self.rescale_rules, None);
+            return None;
+        };
+        let open_px = RequestedPx::new(font_size).open_cached(
             self.device_scale,
             Some(&matched.metadata),
             self.font_resolver.backend_kind(),
             &self.rescale_rules,
+            &mut self.rescale_ratio_cache,
         );
         let key = MetricsCacheKey::new_at_fontset_generation(
             family,
@@ -2832,7 +2965,10 @@ impl FontMetricsService {
         )
         .with_face_style(foundry, slant, width);
         if let Some(cached) = self.opened_face_font_cache.get(&key) {
-            return cached.clone();
+            let result = cached.clone();
+            self.open_face_policy_cache
+                .insert(policy_key, &self.rescale_rules, result.clone());
+            return result;
         }
         #[cfg(test)]
         {
@@ -2846,6 +2982,8 @@ impl FontMetricsService {
             )
         });
         self.opened_face_font_cache.insert(key, result.clone());
+        self.open_face_policy_cache
+            .insert(policy_key, &self.rescale_rules, result.clone());
         result
     }
 
@@ -2898,11 +3036,12 @@ impl FontMetricsService {
             .font_resolver
             .classify_unknown_match_size(platform, self.selection_size(font_size))?;
         let platform = self.materialize_platform_match(platform)?;
-        let open_px = face_px.open_primary(
+        let open_px = face_px.open_primary_cached(
             self.device_scale,
             Some(&platform.metadata),
             self.font_resolver.backend_kind(),
             &self.rescale_rules,
+            &mut self.rescale_ratio_cache,
         );
         let handle =
             self.materialize_platform_selection(Some(platform), &family, weight, italic, open_px)?;
@@ -4308,11 +4447,12 @@ impl FontMetricsService {
                         *generation,
                     )
                 });
-                let open_px = face_px.open_primary(
+                let open_px = face_px.open_primary_cached(
                     self.device_scale,
                     platform.as_ref().map(|m| &m.metadata),
                     self.font_resolver.backend_kind(),
                     &self.rescale_rules,
+                    &mut self.rescale_ratio_cache,
                 );
                 (Some(platform), open_px)
             } else {
@@ -5147,11 +5287,12 @@ impl FontMetricsService {
         // already-opened font objects arrive as `Opened*` and stay final).
         let font_size = resolved
             .open_size
-            .open_primary(
+            .open_primary_cached(
                 self.device_scale,
                 resolved.platform.as_ref().map(|m| &m.metadata),
                 self.font_resolver.backend_kind(),
                 &self.rescale_rules,
+                &mut self.rescale_ratio_cache,
             )
             .get();
         let fast_cache_key = resolved
@@ -6527,6 +6668,7 @@ impl FontMetricsService {
     /// and the frame font handle. Called on GNU `(clear-face-cache)`.
     fn clear_realized_face_fonts(&mut self) {
         self.resolved_face_font_cache.clear();
+        self.open_face_policy_cache.clear();
         self.face_metrics_mru.clear();
         self.metrics_cache.clear();
         self.ascii_cache.clear();
@@ -6616,6 +6758,8 @@ impl FontMetricsService {
         self.shaped_run_cache.clear();
         self.resolved_face_font_cache.clear();
         self.opened_face_font_cache.clear();
+        self.open_face_policy_cache.clear();
+        self.rescale_ratio_cache.clear();
         self.resolved_char_font_cache.clear();
         self.interned_char_font_cache.clear();
         self.probed_px_metrics_cache.borrow_mut().clear();
