@@ -228,9 +228,7 @@ pub(crate) fn builtin_query_fontset(
     // GNU `Fquery_fontset` calls `check_window_system (NULL)` before touching
     // the pattern (src/fontset.c:1248), so a headless session signals instead
     // of resolving the fontset registry.
-    if !crate::emacs_core::display::x_window_system_active(eval) {
-        return Err(crate::emacs_core::display::window_system_not_initialized_error());
-    }
+    crate::emacs_core::display::DisplayConnection::require(eval)?;
     let pattern = expect_string_lossy(&args[0])?;
     if pattern.is_empty() {
         return Ok(Value::NIL);

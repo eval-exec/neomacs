@@ -9027,7 +9027,10 @@ pub fn builtin_x_create_frame(
         let default_font = defaults.all.get(&font_key).copied();
         let font = if let Some(font) = default_font {
             Some(font)
-        } else if super::display::x_window_system_active(eval) {
+        } else if super::display::DisplayConnection::is_open(eval) {
+            // GNU `x_default_font_parameter` reads the `font` resource of the
+            // display the frame opens on (`src/xfns.c`); any open connection
+            // serves the same resource database here.
             // ARGS[0] holds freshly consed defaults across this resource
             // query, which hops on a worker (S3b.1 hop-roots).
             let parameters = args[0];

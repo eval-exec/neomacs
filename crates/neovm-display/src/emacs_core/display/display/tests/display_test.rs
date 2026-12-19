@@ -334,14 +334,130 @@ fn gnu_select_el_defines_x_selection_aliases() {
 }
 
 #[test]
-fn x_window_system_active_falls_back_to_window_system_when_initial_is_nil() {
+fn a_display_connection_falls_back_to_window_system_when_initial_is_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     eval.set_variable("initial-window-system", Value::NIL);
     eval.set_variable("window-system", Value::symbol(gui_window_system_symbol()));
 
-    assert!(x_window_system_active(&eval));
-    assert!(x_window_system_active_in_state(eval.variables(), &[]));
+    assert!(DisplayConnection::is_open(&eval));
+    assert!(DisplayConnection::require(&eval).is_ok());
+}
+
+/// GNU `check_window_system (NULL)` does not look at the selected frame: a
+/// `-nw` frame of a process with an open display connection passes, and a
+/// process with no connection signals GNU's error.
+#[test]
+fn a_display_connection_does_not_depend_on_the_selected_frame() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let tty = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(tty)
+        .unwrap()
+        .set_window_system(None);
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    match DisplayConnection::require(&eval).kinded() {
+        Err(FlowKind::Signal(sig)) => assert_eq!(
+            sig.data,
+            vec![Value::string(
+                "Window system is not in use or not initialized"
+            )]
+        ),
+        other => panic!("expected no display connection, got {other:?}"),
+    }
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::X11,
+            ":96",
+        )
+        .unwrap(),
+    ));
+    assert!(DisplayConnection::require(&eval).is_ok());
+    // `x-get-resource` is one of the `check_window_system (NULL)` callers
+    // (`src/frame.c:6334`): from the -nw frame it now reads resources.
+    assert!(
+        builtin_x_get_resource(
+            &mut eval,
+            vec![Value::string("geometry"), Value::string("Geometry")]
+        )
+        .is_ok(),
+        "a -nw frame of a GUI-connected process may read X resources"
+    );
+}
+
+/// The startup window system stands for the GUI connection only until its
+/// terminal registers.  Once the last window-system terminal is deleted, GNU's
+/// `display_available ()` is false, whatever `initial-window-system` still
+/// says, and `check_window_system (NULL)` callers signal.
+#[test]
+fn deleting_the_last_gui_terminal_closes_the_startup_display_connection() {
+    use crate::emacs_core::terminal::pure::{
+        DeleteTerminalMode, TerminalRuntimeConfig, delete_terminal_owned,
+        ensure_terminal_runtime_owner, reset_terminal_runtime, reset_terminal_thread_locals,
+    };
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let tty = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(tty)
+        .unwrap()
+        .set_window_system(None);
+    eval.set_variable("initial-window-system", Value::symbol("x"));
+    // Before its terminal registers, the startup display is open.
+    assert!(DisplayConnection::is_open(&eval));
+
+    ensure_terminal_runtime_owner(
+        7,
+        "gui_terminal",
+        TerminalRuntimeConfig::window_system(
+            GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":96").unwrap(),
+        ),
+    );
+    assert!(DisplayConnection::is_open(&eval));
+    delete_terminal_owned(
+        &mut eval,
+        7,
+        DeleteTerminalMode::Public {
+            force_non_nil: true,
+        },
+    )
+    .expect("delete the GUI terminal");
+
+    assert_eq!(
+        global_window_system_symbol(&eval),
+        Some(Value::symbol("x")),
+        "deleting a terminal leaves initial-window-system alone"
+    );
+    assert!(!DisplayConnection::is_open(&eval));
+    // `x-get-resource` is a `check_window_system (NULL)` caller
+    // (`src/frame.c:6334`), like `query-fontset` (`src/fontset.c:1248`).
+    for result in [
+        DisplayConnection::require(&eval).map(|_| Value::NIL),
+        builtin_x_get_resource(
+            &mut eval,
+            vec![Value::string("geometry"), Value::string("Geometry")],
+        ),
+    ] {
+        match result.kinded() {
+            Err(FlowKind::Signal(sig)) => assert_eq!(
+                sig.data,
+                vec![Value::string(
+                    "Window system is not in use or not initialized"
+                )]
+            ),
+            other => panic!("expected no display connection, got {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -1096,7 +1212,7 @@ fn x_open_connection_test_context() -> neovm_eval::emacs_core::eval::Context {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     eval.set_variable("initial-window-system", Value::symbol("neo"));
     assert!(eval.daemon().is_none());
-    assert!(x_window_system_active(&eval));
+    assert!(DisplayConnection::is_open(&eval));
     eval
 }
 
