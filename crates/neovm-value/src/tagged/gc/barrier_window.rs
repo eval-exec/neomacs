@@ -234,6 +234,52 @@ impl BarrierWindow {
     pub(crate) fn len(self) -> usize {
         self.len
     }
+
+    /// Return a window covering every address in `self` AND every address in a
+    /// non-wrapping linear span `linear` (`linear.lo + linear.len` does not
+    /// overflow).
+    pub(crate) fn union_with_linear(self, linear: Self) -> Self {
+        if linear.len == 0 || self == Self::ALL || self.contains_window(linear) {
+            return self;
+        }
+        if self.len == 0 || linear.contains_window(self) {
+            return linear;
+        }
+        let Some(linear_hi) = linear.lo.checked_add(linear.len) else {
+            return Self::ALL;
+        };
+        if let Some(self_hi) = self.lo.checked_add(self.len) {
+            Self::span(self.lo.min(linear.lo), self_hi.max(linear_hi))
+        } else {
+            // `self` wraps around 0, excluding the single linear gap
+            // `[gap_lo, gap_hi)` where `gap_lo = self.lo.wrapping_add(self.len)`
+            // and `gap_hi = self.lo`. Split that gap around `linear` and keep
+            // the larger remaining uncovered sub-gap.
+            let gap_lo = self.lo.wrapping_add(self.len);
+            let gap_hi = self.lo;
+            let left_len = linear.lo.saturating_sub(gap_lo);
+            let right_len = gap_hi.saturating_sub(linear_hi);
+            if left_len == 0 && right_len == 0 {
+                Self::ALL
+            } else if left_len >= right_len {
+                // Remaining empty gap is `[gap_lo, linear.lo)`.
+                Self::from_lo_len(linear.lo, gap_lo.wrapping_sub(linear.lo))
+            } else {
+                // Remaining empty gap is `[linear_hi, gap_hi)`.
+                Self::from_lo_len(gap_hi, linear_hi.wrapping_sub(gap_hi))
+            }
+        }
+    }
+}
+
+/// Which native store barrier domain is being computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarrierWindowDomain {
+    /// Cons `setcar`/`setcdr` stores (must also cover exposed text-property
+    /// interval plist conses so JIT stores cannot bypass mutation tracking).
+    Cons,
+    /// Vector/Record `aset` slot stores.
+    Slots,
 }
 
 impl TaggedHeap {
@@ -375,6 +421,7 @@ impl TaggedHeap {
                     ..CompiledObservationGate::NONE
                 },
                 false,
+                BarrierWindowDomain::Slots,
             );
             let mut bytes = [0; 40];
             bytes[..size_of::<usize>()].copy_from_slice(&gap.lo.to_ne_bytes());
@@ -429,7 +476,12 @@ impl TaggedHeap {
             let itu_engaged = Self::itu_cons_engaged_from_raw(heap);
             jit_state::JitHeapState::set_barrier_window_raw(
                 std::ptr::addr_of!((*heap).jit),
-                Self::compiled_barrier_window_for(ordinary, gate, itu_engaged),
+                Self::compiled_barrier_window_for(
+                    ordinary,
+                    gate,
+                    itu_engaged,
+                    BarrierWindowDomain::Cons,
+                ),
             );
         }
     }
@@ -443,20 +495,30 @@ impl TaggedHeap {
         ordinary: BarrierWindow,
         gate: CompiledObservationGate,
     ) -> BarrierWindow {
-        Self::compiled_barrier_window_for(ordinary, gate, self.is_itu_cons_engaged())
+        Self::compiled_barrier_window_for(
+            ordinary,
+            gate,
+            self.is_itu_cons_engaged(),
+            BarrierWindowDomain::Cons,
+        )
     }
 
     fn compiled_barrier_window_for(
         ordinary: BarrierWindow,
         gate: CompiledObservationGate,
         itu_engaged: bool,
+        domain: BarrierWindowDomain,
     ) -> BarrierWindow {
         if itu_engaged {
             return BarrierWindow::ALL;
         }
+        let exposed_plist = match domain {
+            BarrierWindowDomain::Cons => super::collection_observed::exposed_plist_barrier_window(),
+            BarrierWindowDomain::Slots => BarrierWindow::NONE,
+        };
         let [below, above] = gate.observed;
         if below.len == 0 && above.len == 0 {
-            return ordinary;
+            return ordinary.union_with_linear(exposed_plist);
         }
         if ordinary == BarrierWindow::ALL {
             return ordinary;
@@ -495,7 +557,7 @@ impl TaggedHeap {
                 }
             }
         };
-        if let Some(gap) = gate.excluded {
+        let hull = if let Some(gap) = gate.excluded {
             debug_assert_ne!(gap.len, 0);
             debug_assert!(ordinary.len == 0 || !gap.covers(ordinary.lo));
             let hi = gap.lo.wrapping_add(gap.len);
@@ -505,10 +567,14 @@ impl TaggedHeap {
             // every collection kind. Refine only by extending that existing
             // exclusion, so every previously inline owner remains inline.
             if hull.contains_window(refined) {
-                return refined;
+                refined
+            } else {
+                hull
             }
-        }
-        hull
+        } else {
+            hull
+        };
+        hull.union_with_linear(exposed_plist)
     }
 
     /// Publish native predicates under the installed mutator's exclusive
@@ -531,6 +597,7 @@ impl TaggedHeap {
                 ..CompiledObservationGate::NONE
             },
             false,
+            BarrierWindowDomain::Slots,
         );
         let mut bytes = [0; 40];
         bytes[..size_of::<usize>()].copy_from_slice(&gap.lo.to_ne_bytes());
@@ -693,6 +760,16 @@ pub(crate) fn publish_collection_observation_window(observed: CompiledObservatio
     });
 }
 
+/// Republish the active mutator heap's JIT cons barrier window after the
+/// exposed text-property plist address hull expands.
+#[cold]
+#[inline(never)]
+pub(super) fn publish_exposed_plist_barrier_window() {
+    let dump = current_collection_dump_window();
+    let observed = super::super::collection_reads::compiled_observation_gate(dump);
+    publish_collection_observation_window(observed);
+}
+
 /// Cold native refusal refinement. A certificate-free owner outside every
 /// ordinary GC obligation can be stored inline after excluding its empty
 /// local interval. This performs Rust bookkeeping only: no Lisp allocation,
@@ -725,6 +802,9 @@ pub unsafe extern "C" fn neovm_jit_unobserved_collection_owner(owner_bits: i64) 
     // its setter and SATB barrier. ALL is the common concurrent-mark refusal,
     // so reject it before reading policy or reconstructing the heap window.
     if TAGGED_HEAP_BARRIER_WINDOW.with(|window| window.get().covers(address)) {
+        return 0;
+    }
+    if super::collection_observed::exposed_plist_barrier_window().covers(address) {
         return 0;
     }
     if compiled_journal_mode() != CompiledJournalMode::Observed {
@@ -775,7 +855,8 @@ fn original_hull_covers_refused_owner(
     // contains no callback or safepoint before the subsequent store.
     let mut observed = super::super::collection_reads::compiled_observation_gate(dump);
     observed.excluded = None;
-    TaggedHeap::compiled_barrier_window_for(ordinary, observed, false).covers(address)
+    TaggedHeap::compiled_barrier_window_for(ordinary, observed, false, BarrierWindowDomain::Cons)
+        .covers(address)
 }
 
 /// Classify this mutator's observations against the currently installed

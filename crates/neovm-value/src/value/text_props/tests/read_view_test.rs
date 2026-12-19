@@ -508,6 +508,11 @@ fn native_point_run_and_walk_borrow_the_same_unexposed_plist() {
     assert!(table.plist_facts_are_current());
 
     assert!(eq_value(&point.expose_to_lisp(), &plist));
+    assert!(table.intervals.has_exposed_nodes());
+    // Read-only exposure without external mutation keeps table facts current.
+    assert!(table.plist_facts_are_current());
+    // An external Lisp `setcar` invalidates table facts immediately.
+    plist.set_car(Value::symbol("mutated-native-key"));
     assert!(!table.plist_facts_are_current());
 }
 
@@ -1095,15 +1100,45 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
         PropertyNamePresence::DefinitelyAbsent
     );
     assert_eq!(view.get_property_at_char_pos(pos, renamed), None);
-    let (presence, reads) =
+    // While exposed plists remain unmutated, an enclosing capture proves
+    // absence in O(1) via the exposed-plist mutation epoch without recording
+    // per-cell spine reads, and invalidates if an exposed plist is mutated.
+    let (presence, clean_reads) =
         crate::tagged::collection_reads::capture(|| table.property_name_presence(unrelated));
-    assert_eq!(presence, PropertyNamePresence::PossiblyPresent);
+    assert_eq!(presence, PropertyNamePresence::DefinitelyAbsent);
+    let clean_reads = clean_reads.expect("the outer capture succeeded");
+    assert!(clean_reads.reads_empty_for_test());
+    assert!(clean_reads.unchanged());
+
+    let (properties, clean_point_reads) = crate::tagged::collection_reads::capture(|| {
+        (
+            table.get_property_at_char_pos(pos, unrelated),
+            view.get_property_at_char_pos(pos, unrelated),
+        )
+    });
+    assert_eq!(properties, (None, None));
+    let clean_point_reads =
+        clean_point_reads.expect("clean exposed point reads succeed via mutation epoch");
+    assert!(clean_point_reads.unchanged());
+    assert!(clean_point_reads.reads_empty_for_test());
+
+    live.set_car(renamed);
+    assert!(!clean_reads.unchanged());
+    assert!(!clean_point_reads.unchanged());
+    // Once an exposed plist has been mutated externally, an enclosing capture
+    // stays conservative for global absence (recording zero spine cells) and
+    // scopes per-cell dependencies to only the interval actually read.
+    let (post_mutation_presence, post_mutation_reads) =
+        crate::tagged::collection_reads::capture(|| table.property_name_presence(unrelated));
+    assert_eq!(
+        post_mutation_presence,
+        PropertyNamePresence::PossiblyPresent
+    );
     assert!(
-        reads
-            .expect("the outer capture succeeded")
+        post_mutation_reads
+            .expect("the post-mutation capture succeeded")
             .reads_empty_for_test()
     );
-
     let (properties, reads) = crate::tagged::collection_reads::capture(|| {
         (
             table.get_property_at_char_pos(pos, unrelated),
@@ -1115,9 +1150,6 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
     assert!(reads.unchanged());
     assert!(reads.contains_owner_for_test(live.bits()));
     assert!(!reads.contains_owner_for_test(other.bits()));
-
-    live.set_car(renamed);
-    assert!(!reads.unchanged());
     assert_eq!(
         table.property_name_presence(renamed),
         PropertyNamePresence::PossiblyPresent
@@ -1126,6 +1158,7 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
 
     live.cons_cdr()
         .set_cdr(Value::list(vec![spliced, Value::T]));
+    assert!(!reads.unchanged());
     assert_eq!(table.get_property_at_char_pos(pos, spliced), Some(Value::T));
     assert_eq!(view.get_property_at_char_pos(pos, spliced), Some(Value::T));
     live.cons_cdr().set_cdr(Value::NIL);
@@ -1158,8 +1191,65 @@ fn point_absence_proof_requires_current_family_revisions() {
     let _ = sibling.plist_facts_are_current();
     assert!(!sibling.can_prove_name_absent_without_plist_read(third));
 
-    // An exposed spine stays outside the point-read proof.
-    let mut exposed = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
-    exposed.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    // An unmutated exposed spine remains current outside captures, while an
+    // external mutation invalidates the point-read absence proof.
+    let exposed = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
+    let live = exposed.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(exposed.can_prove_name_absent_without_plist_read(third));
+    live.set_car(second);
     assert!(!exposed.can_prove_name_absent_without_plist_read(third));
+}
+
+#[test]
+fn exposed_plist_stays_current_until_external_mutation_and_ignores_internal_typed_writes() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    let added = Value::symbol("typed-added-key");
+    let appended = Value::symbol("typed-appended-key");
+    let mutated = Value::symbol("externally-mutated-key");
+    let range = CharRange::from_usize(0, 4);
+    let mut table = make_table(&[(0, 4, Value::list(vec![face, bold]))]);
+
+    // Exposing without mutating keeps facts current.
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(table.intervals.has_exposed_nodes());
+    assert!(table.plist_facts_are_current());
+    assert!(table.plist_facts_are_current_in_range(range));
+
+    // Internal typed writes (`put-text-property` replacing, prepending,
+    // appending, and removing) must NOT falsely bump the external mutation epoch.
+    assert!(table.put_property_in_char_range(range, face, italic));
+    assert!(table.plist_facts_are_current());
+    assert!(table.put_property_in_char_range(range, added, Value::T));
+    assert!(table.plist_facts_are_current());
+    assert!(table.put_property_appending_new_in_char_range(range, appended, Value::fixnum(9)));
+    assert!(table.plist_facts_are_current());
+    let fresh_head = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(table.plist_facts_are_current());
+
+    // Mutating the newly prepended head cell externally DOES invalidate facts.
+    fresh_head.set_car(mutated);
+    assert!(!table.plist_facts_are_current());
+    assert!(!table.plist_facts_are_current_in_range(range));
+    assert_eq!(
+        table.get_property_at_char_pos(CharPos0::ZERO, mutated),
+        Some(Value::T)
+    );
+
+    // A separate table exposed AFTER that earlier mutation starts clean at the
+    // new epoch and remains current until its own exposed plist is mutated.
+    let other = make_table(&[(0, 4, Value::list(vec![face, bold]))]);
+    let other_live = other.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert!(other.plist_facts_are_current());
+    assert!(other.plist_facts_are_current_in_range(range));
+    // Mutating a value cell (`setcar (cdr plist)`) also invalidates facts.
+    other_live.cons_cdr().set_car(italic);
+    assert!(!other.plist_facts_are_current());
+    assert_eq!(
+        other.get_property_at_char_pos(CharPos0::ZERO, face),
+        Some(italic)
+    );
+    // And mutating the earlier table's newly appended tail cell also invalidates.
+    assert!(eq_value(&live.cons_car(), &face));
 }

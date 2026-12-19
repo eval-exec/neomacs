@@ -2575,8 +2575,11 @@ pub(crate) use collection_observed::collection_observed;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use collection_observed::collection_observed_metadata;
 pub(crate) use collection_observed::{
-    advance_collection_observation_epoch, clear_noncons_collection_observed_metadata,
-    mark_collection_observed, reclaimed_collection_observation_count,
+    ExposedPlistMutationEpoch, InternalTextPropWriteGuard, advance_collection_observation_epoch,
+    bump_exposed_plist_mutation_epoch, clear_noncons_collection_observed_metadata,
+    cons_is_exposed_plist, current_exposed_plist_mutation_epoch,
+    external_cons_write_touches_exposed_plist, mark_collection_observed, mark_exposed_plist_pair,
+    mark_exposed_plist_prefix, mark_exposed_plist_spine, reclaimed_collection_observation_count,
 };
 use collection_observed::{
     clear_cons_observed_block, clear_cons_observed_dead, has_noncons_collection_observations,

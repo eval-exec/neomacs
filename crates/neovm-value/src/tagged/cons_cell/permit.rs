@@ -439,6 +439,21 @@ impl Drop for SyntaxConsBumpGuard {
     }
 }
 
+/// Post-store drop guard for external Lisp cons mutations (`setcar`/`setcdr`)
+/// targeting a cons cell belonging to an exposed text-property interval plist.
+/// Advances the exposed-plist mutation epoch AFTER the store completes so any
+/// reader seeing the new epoch also observes the written value.
+struct ExposedPlistWriteGuard(bool);
+
+impl Drop for ExposedPlistWriteGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.0 {
+            crate::tagged::gc::bump_exposed_plist_mutation_epoch();
+        }
+    }
+}
+
 #[inline(always)]
 pub fn store_cons_slot<'a>(
     store: &'a StoreState,
@@ -466,6 +481,8 @@ pub fn store_cons_slot<'a>(
         }
     };
     let _syntax_bump = SyntaxConsBumpGuard(touches_syntax_cons);
+    let touches_exposed_plist = crate::tagged::gc::external_cons_write_touches_exposed_plist(cell);
+    let _exposed_plist_bump = ExposedPlistWriteGuard(touches_exposed_plist);
     match journal {
         ConsJournalPolicy::Record => {
             let _ = record_projected_write_in_store(store, cell, WriteProjection::Cons);

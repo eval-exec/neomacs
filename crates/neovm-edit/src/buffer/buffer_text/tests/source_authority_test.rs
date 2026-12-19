@@ -582,6 +582,22 @@ fn exporting_a_live_plist_revokes_existing_source_authority() {
     let overlapping = CharRange::new(CharPos0::ZERO, CharPos0::new(1));
     let disjoint = CharRange::new(CharPos0::new(1), CharPos0::new(2));
     let current = buffer.capture_motion_source_authority().unwrap();
+    // Read-only exposure without external mutation keeps source authority valid (#1130).
+    for captured in [&authority, &current] {
+        // SAFETY: The native probes cover only the specified range and drop
+        // their leases before any Lisp or mutation.
+        unsafe {
+            assert!(
+                captured
+                    .validate_in_char_range(buffer, overlapping)
+                    .is_some()
+            );
+            assert!(captured.validate_in_char_range(buffer, disjoint).is_some());
+        }
+    }
+    // Mutating the exposed plist revokes source authority on the overlapping
+    // range while preserving disjoint ranges.
+    plist.cons_cdr().set_car(Value::NIL);
     for captured in [authority, current] {
         // SAFETY: The native probes cover only the specified range and drop
         // their leases before any Lisp or mutation.
