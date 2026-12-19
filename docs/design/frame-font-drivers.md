@@ -78,9 +78,16 @@ A `CoreFontDriver` in the display runtime implements GNU's `xfont_driver`
     descent, and the `FONT`, `AVERAGE_WIDTH`, `PIXEL_SIZE` and
     `RELATIVE_WEIGHT` properties.
   - The entity becomes a font object with GNU's field values (`xfont_open`).
-- **`has_char`, `encode_char`, `text_extents`:** computed from the `QueryFont`
-  char infos, exactly as `xfont_encode_char` and `xfont_text_extents` do (byte1
-  and byte2 ranges, `default_char`).
+- **`encode_char`:** as `xfont_encode_char` does it (`src/xfont.c`):
+  - Map the character through the font's encoding charset, which comes from
+    its XLFD registry. For example, ISO-8859-5 maps U+0410 to `0xb0`.
+    `CHARSET_INVALID_CODE` becomes `FONT_INVALID_CODE`.
+  - If the font has a repertory charset, the character must also encode in
+    it.
+  - Otherwise the code must have per-char metrics (`xfont_get_pcm` over the
+    `QueryFont` char infos: byte1 and byte2 ranges, `default_char`).
+- **`has_char` and `text_extents`:** from the same encoding and the
+  `QueryFont` char infos, as `xfont_has_char` and `xfont_text_extents` do.
 - **`draw`:**
   - X core glyphs exist only on the server, and the X server's font path may
     hold fonts the client cannot read. So glyphs are rasterized on the server:
@@ -142,11 +149,21 @@ After `FrameFontDrivers::update` on a frame that has a font:
 Each step lands with GUI oracle rows against the attested linux-gtk3 build,
 in the style of `font_backend_parameter_gui_oracle`:
 
-- **Step 1:** `(list-fonts (font-spec :family "fixed"))`, `font-xlfd-name`,
-  `query-font` and `font-get :type` with `font-backend` `(x)`, plus
-  `(font-at)` after `(set-frame-font "fixed")`.
-- **Step 2:** `list-fonts` and `find-font` under each `font-backend` value in
-  the existing fixture.
+- **Step 1:** the driver is tested directly, because Lisp cannot reach it
+  until step 2 routes queries through the on drivers:
+  - listing `fixed` on Xvfb;
+  - opening it, and checking the opened font's metrics and properties
+    against `xfontsel`/`xlsfonts` output for the same server;
+  - `encode_char` for ASCII and for a Cyrillic character on an ISO-8859-5
+    font.
+- **Step 2:** GUI oracle rows with `font-backend` `(x)`:
+  - `(list-fonts (font-spec :family "fixed"))`;
+  - `font-xlfd-name`, `query-font` and `font-get :type`;
+  - after `(set-frame-font "fixed")`, `(font-at (point-min))` in a buffer with
+    text.
+
+  Plus `list-fonts` and `find-font` under each `font-backend` value in the
+  existing fixture.
 - **Step 3:** `(frame-parameter nil 'font)` after `font-backend` changes away
   from the default font's driver.
 
