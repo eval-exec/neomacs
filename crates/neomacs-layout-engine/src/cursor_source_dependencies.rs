@@ -363,7 +363,7 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
         if !observation
             .reads
             .as_ref()
-            .is_some_and(CollectionReads::unchanged_and_observe)
+            .is_some_and(CollectionReads::unchanged_in_current_world)
         {
             observation.state = CaptureState::Incomplete;
             return None;

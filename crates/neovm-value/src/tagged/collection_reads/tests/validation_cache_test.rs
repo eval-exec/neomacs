@@ -677,3 +677,99 @@ fn try_merge_verified_preserves_category_watched_tick() {
         "category epoch mutation must invalidate a merged certificate whose rhs watched categories"
     );
 }
+
+#[test]
+fn try_merge_verified_invalidates_destination_on_world_admission_failures() {
+    use crate::tagged::gc::{TaggedHeap, set_tagged_heap};
+    use crate::tagged::value::TaggedValue;
+
+    let mut first = Box::new(TaggedHeap::new());
+    set_tagged_heap(&mut first);
+    let first_cell = first.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);
+    let (_, a_for_foreign) = capture(|| first_cell.cons_car());
+    let mut a_for_foreign = a_for_foreign.expect("a_for_foreign");
+    let (_, a_for_non_current) = capture(|| first_cell.cons_car());
+    let mut a_for_non_current = a_for_non_current.expect("a_for_non_current");
+    let (_, a_sibling) = capture(|| first_cell.cons_car());
+    let a_sibling = a_sibling.expect("a_sibling");
+    assert!(a_for_foreign.unchanged_in_current_world());
+    assert!(a_for_non_current.unchanged_in_current_world());
+
+    let mut second = Box::new(TaggedHeap::new());
+    // SAFETY: bare `TaggedHeap` unit test switching heaps on this thread.
+    unsafe { crate::tagged::gc::clear_tagged_heap_if_installed(&first) };
+    set_tagged_heap(&mut second);
+    let second_cell = second.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);
+    let (_, b_foreign) = capture(|| second_cell.cons_car());
+    let b_foreign = b_foreign.expect("b_foreign");
+
+    // Non-current destination (same world, but `second` is currently installed).
+    assert!(!a_for_non_current.unchanged_in_current_world());
+    assert!(!a_for_non_current.try_merge_verified(a_sibling));
+    assert!(
+        !a_for_non_current.unchanged(),
+        "non-current World admission failure must invalidate destination"
+    );
+
+    // Different Worlds (`a_for_foreign` in `first` vs `b_foreign` in `second`).
+    // Switch back to `first` so destination IS current while `b_foreign` is foreign.
+    // SAFETY: bare `TaggedHeap` unit test restoring `first`.
+    unsafe { crate::tagged::gc::clear_tagged_heap_if_installed(&second) };
+    set_tagged_heap(&mut first);
+    assert!(a_for_foreign.unchanged_in_current_world());
+    assert!(!a_for_foreign.try_merge_verified(b_foreign));
+    assert!(
+        !a_for_foreign.unchanged(),
+        "different-World admission failure must invalidate destination"
+    );
+    assert!(
+        !a_for_non_current.unchanged(),
+        "destination invalidated while non-current must remain invalidated after returning to its World"
+    );
+
+    // SAFETY: clean up bare `TaggedHeap` before test exits.
+    unsafe { crate::tagged::gc::clear_tagged_heap_if_installed(&first) };
+}
+
+#[test]
+fn unchanged_in_current_world_does_not_replay_dependencies_into_outer_capture() {
+    let cell = Value::cons(Value::NIL, Value::NIL);
+    let (_, cert) = capture(|| cell.cons_car());
+    let cert = cert.expect("cert");
+
+    let (_, outer) = capture(|| {
+        assert!(cert.unchanged_in_current_world());
+    });
+    let outer = outer.expect("outer");
+    assert!(
+        outer.reads_empty_for_test(),
+        "unchanged_in_current_world must not replay accumulated reads into an outer capture"
+    );
+
+    // Contrast: `unchanged_and_observe` still replays at consumption boundaries.
+    let (_, outer_observed) = capture(|| {
+        assert!(cert.unchanged_and_observe());
+    });
+    let outer_observed = outer_observed.expect("outer_observed");
+    assert!(outer_observed.contains_owner_for_test(cell.bits()));
+}
+
+#[test]
+fn try_merge_verified_preserves_exposed_plist_epoch() {
+    let cell = Value::cons(Value::NIL, Value::NIL);
+    let (_, plain) = capture(|| cell.cons_car());
+    let mut plain = plain.expect("plain");
+    let (_, plist_cert) = capture(|| {
+        let epoch = crate::tagged::gc::current_exposed_plist_mutation_epoch();
+        record_exposed_plist_epoch_dependency(epoch);
+    });
+    let plist_cert = plist_cert.expect("plist_cert");
+    assert!(plain.try_merge_verified(plist_cert));
+    assert!(plain.unchanged());
+
+    crate::tagged::gc::bump_exposed_plist_mutation_epoch();
+    assert!(
+        !plain.unchanged(),
+        "bumping exposed plist mutation epoch must invalidate a merged certificate whose rhs watched it"
+    );
+}
