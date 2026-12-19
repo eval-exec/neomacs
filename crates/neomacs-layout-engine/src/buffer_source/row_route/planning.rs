@@ -143,12 +143,13 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // Fused single-pass overlay scan over the line: walks the overlay
     // interval tree and each overlay's plist ONCE for both overlay-string
     // anchors and post-fit face/hazard classification.
+    let overlay_scan_end_byte = start_byte + line_byte_len;
     let mut line_overlays = routed_row_line_overlay_scan(
         buffer,
         policy.overlay_string_window,
         row.charpos,
         start_byte,
-        start_byte + line_byte_len,
+        overlay_scan_end_byte,
     )?;
     let mut overlay_strings = std::mem::take(&mut line_overlays.strings.anchors);
     let overlay_string_hazards = std::mem::take(&mut line_overlays.strings.hazards);
@@ -252,6 +253,34 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // segment boundaries below. Anything else — strings, display, invisible,
     // window restriction, category indirection — keeps the buffer pipeline.
     let routed_end_byte = start_byte + scan.byte_len;
+    // Zero-width combining marks advance 0 columns, so `routed_line_scan` can
+    // consume more source characters than the initial `scan_window_chars`
+    // pre-scan covered. Reacquire overlays across the full routed coverage so
+    // neither hazard/refusal checks nor reused `line_overlays` miss overlays
+    // beyond `overlay_scan_end_byte`.
+    if routed_end_byte > overlay_scan_end_byte {
+        let extended = routed_row_line_overlay_scan(
+            buffer,
+            policy.overlay_string_window,
+            row.charpos,
+            start_byte,
+            routed_end_byte,
+        )?;
+        if extended
+            .strings
+            .hazards
+            .iter()
+            .any(|&offset| offset <= scan.char_len)
+            || extended
+                .strings
+                .anchors
+                .iter()
+                .any(|anchor| anchor.at() <= scan.char_len && !overlay_strings.contains(anchor))
+        {
+            return Err(RouteRefusal::Overlay);
+        }
+        line_overlays = extended;
+    }
     let overlay_scan = line_overlays
         .finish_for_coverage(buffer, row.charpos, start_byte, routed_end_byte)
         .ok_or(RouteRefusal::Overlay)?;

@@ -593,12 +593,21 @@ impl<'a> CharPropertyResolver<'a> {
         alias_get: impl FnMut(Value) -> Option<Value>,
     ) -> Option<Value> {
         let mut aliases = self.aliases;
+        let mut slow = aliases;
+        let mut step = false;
         let alias_iter = std::iter::from_fn(move || {
             if !aliases.is_cons() {
                 return None;
             }
             let alias = aliases.cons_car();
             aliases = aliases.cons_cdr();
+            if step {
+                slow = slow.cons_cdr();
+                if slow.bits() == aliases.bits() {
+                    aliases = Value::NIL;
+                }
+            }
+            step = !step;
             Some(alias)
         });
         resolve_effective_char_property(
@@ -613,6 +622,37 @@ impl<'a> CharPropertyResolver<'a> {
             alias_get,
             self.default,
         )
+    }
+    /// O(1)-fast-path check whether any key that can affect `self.prop`
+    /// (`prop`, `'category`, or an alias) may appear in `overlays`. Checks
+    /// `self.prop` and `'category` first so a direct hit bypasses alias
+    /// traversal entirely; alias traversal is cycle-guarded.
+    #[inline]
+    fn may_exist_in_overlays(&self, overlays: &crate::buffer::overlay::OverlayList) -> bool {
+        if overlays.may_contain_property(self.prop) {
+            return true;
+        }
+        let category = Value::from_sym_id(category_sym_id());
+        if !eq_value(&self.prop, &category) && overlays.may_contain_property(category) {
+            return true;
+        }
+        let mut aliases = self.aliases;
+        let mut slow = aliases;
+        let mut step = false;
+        while aliases.is_cons() {
+            if overlays.may_contain_property(aliases.cons_car()) {
+                return true;
+            }
+            aliases = aliases.cons_cdr();
+            if step {
+                slow = slow.cons_cdr();
+                if slow.bits() == aliases.bits() {
+                    break;
+                }
+            }
+            step = !step;
+        }
+        false
     }
 }
 
@@ -636,6 +676,8 @@ impl CharPropertyWatchKeys {
             len += 1;
         }
         let mut heap: Option<Vec<Value>> = None;
+        let mut slow = aliases;
+        let mut step = false;
         while aliases.is_cons() {
             let alias = aliases.cons_car();
             aliases = aliases.cons_cdr();
@@ -657,6 +699,13 @@ impl CharPropertyWatchKeys {
                     heap = Some(vec);
                 }
             }
+            if step {
+                slow = slow.cons_cdr();
+                if slow.bits() == aliases.bits() {
+                    break;
+                }
+            }
+            step = !step;
         }
         match heap {
             Some(vec) => Self::Heap(vec),
@@ -695,12 +744,21 @@ impl<'a> CharPropertyResolver<'a> {
             return Value::NIL;
         }
         let mut aliases = self.aliases;
+        let mut slow = aliases;
+        let mut step = false;
         let alias_iter = std::iter::from_fn(move || {
             if !aliases.is_cons() {
                 return None;
             }
             let alias = aliases.cons_car();
             aliases = aliases.cons_cdr();
+            if step {
+                slow = slow.cons_cdr();
+                if slow.bits() == aliases.bits() {
+                    aliases = Value::NIL;
+                }
+            }
+            step = !step;
             Some(alias)
         });
         resolve_effective_char_property(
@@ -2223,18 +2281,14 @@ pub fn builtin_get_text_property_in_state<'a, Vars: EditVariableRead<'a>>(
     ))
 }
 
-fn buffer_overlay_property_at_byte_pos_with_resolver<'a, Vars: EditVariableRead<'a>>(
+fn buffer_overlay_property_at_byte_pos_with_known_presence<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
     buf: &crate::buffer::buffer::Buffer,
     byte_pos: EmacsBytePos,
     resolver: &CharPropertyResolver<'a>,
-    watch_keys: &CharPropertyWatchKeys,
     window_id: Option<WindowId>,
 ) -> Option<(Value, Value)> {
-    if !watch_keys.may_exist_in_overlays(&buf.overlays) {
-        return None;
-    }
     let prop = resolver.prop;
     let value_of = |overlay: Value, property: Value| {
         if eq_value(&property, &prop) {
@@ -2267,14 +2321,15 @@ pub fn buffer_overlay_property_at_byte_pos<'a, Vars: EditVariableRead<'a>>(
         return None;
     }
     let resolver = CharPropertyResolver::snapshot(vars, buffers, prop);
-    let watch_keys = resolver.watch_keys();
-    buffer_overlay_property_at_byte_pos_with_resolver(
+    if !resolver.may_exist_in_overlays(&buf.overlays) {
+        return None;
+    }
+    buffer_overlay_property_at_byte_pos_with_known_presence(
         vars,
         buffers,
         buf,
         EmacsBytePos::new(byte_pos),
         &resolver,
-        &watch_keys,
         window_id,
     )
 }
@@ -2293,8 +2348,7 @@ pub(crate) fn buffer_overlay_property_for_inserted_char_at_byte_pos<
         return None;
     }
     let resolver = CharPropertyResolver::snapshot(vars, buffers, prop);
-    let watch_keys = resolver.watch_keys();
-    if !watch_keys.may_exist_in_overlays(&buf.overlays) {
+    if !resolver.may_exist_in_overlays(&buf.overlays) {
         return None;
     }
     // Every property this picker reads -- the one asked for and `priority' --
@@ -5070,14 +5124,13 @@ fn buffer_char_property_at_validated_pos<'a, Vars: EditVariableRead<'a>>(
     buf: &crate::buffer::buffer::Buffer,
     pos: i64,
     resolver: &CharPropertyResolver<'a>,
-    watch_keys: &CharPropertyWatchKeys,
     overlays_may_carry: bool,
 ) -> Value {
     let char_pos = validated_lisp_char_pos(pos).to_char_pos();
     if overlays_may_carry {
         let byte_pos = buffer_char_to_emacs_byte_pos(buf, char_pos);
-        if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_resolver(
-            vars, buffers, buf, byte_pos, resolver, watch_keys, None,
+        if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_known_presence(
+            vars, buffers, buf, byte_pos, resolver, None,
         ) {
             return value;
         }
@@ -5235,7 +5288,6 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
         buf,
         position,
         &resolver,
-        &watch_keys,
         overlays_may_carry,
     );
     let limit = match args.get(3) {
@@ -5278,7 +5330,6 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
             buf,
             cursor,
             &resolver,
-            &watch_keys,
             overlays_may_carry,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) || cursor >= point_max {
@@ -5377,7 +5428,6 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
         buf,
         initial_position,
         &resolver,
-        &watch_keys,
         overlays_may_carry,
     );
     let clamped_limit = limit.max(point_min);
@@ -5415,7 +5465,6 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
             buf,
             next_cursor - 1,
             &resolver,
-            &watch_keys,
             overlays_may_carry,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) {

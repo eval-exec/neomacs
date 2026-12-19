@@ -2824,6 +2824,17 @@ impl OverlayIndex {
     /// Publish the lazy endpoint index if needed, then find the next overlay
     /// boundary in `(pos, limit]` whose property mask may match
     /// `property_filter` in O(log N), skipping non-carrier subtrees.
+    /// Minimum byte span for a cold filtered boundary query to justify
+    /// publishing the whole-buffer endpoint tree; narrower or small-buffer
+    /// queries stay on the existing interval tree without allocating.
+    const COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES: usize = 256;
+    const COLD_FILTERED_PUBLISH_MIN_OVERLAYS: usize = 64;
+
+    /// Find the next overlay boundary in `(pos, limit]` whose property mask
+    /// may match `property_filter`. Uses the warm endpoint tree in O(log N),
+    /// stays on the cold interval tree for narrow/small queries without
+    /// allocating, and publishes the endpoint tree once for wide queries on
+    /// overlay-heavy buffers.
     pub(super) fn next_boundary_after_matching_published(
         &self,
         pos: EmacsBytePos,
@@ -2832,6 +2843,17 @@ impl OverlayIndex {
     ) -> Option<EmacsBytePos> {
         if pos >= limit {
             return None;
+        }
+        {
+            let core = self.core.read();
+            if let Some(endpoints) = core.endpoints.get() {
+                return endpoints.next_after_filtered(pos, limit, property_filter);
+            }
+        }
+        if limit.get().saturating_sub(pos.get()) <= Self::COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES
+            || self.len() <= Self::COLD_FILTERED_PUBLISH_MIN_OVERLAYS
+        {
+            return self.next_boundary_after_no_alloc(pos, limit);
         }
         publish_endpoints_for(
             &self.intervals,
@@ -2846,9 +2868,11 @@ impl OverlayIndex {
             .and_then(|endpoints| endpoints.next_after_filtered(pos, limit, property_filter))
     }
 
-    /// Publish the lazy endpoint index if needed, then find the previous
-    /// overlay boundary in `[limit, pos)` whose property mask may match
-    /// `property_filter` in O(log N), skipping non-carrier subtrees.
+    /// Find the previous overlay boundary in `[limit, pos)` whose property
+    /// mask may match `property_filter`. Uses the warm endpoint tree in
+    /// O(log N), stays on the cold interval tree for narrow/small queries
+    /// without allocating, and publishes the endpoint tree once for wide
+    /// queries on overlay-heavy buffers.
     pub(super) fn previous_boundary_before_matching_published(
         &self,
         pos: EmacsBytePos,
@@ -2857,6 +2881,17 @@ impl OverlayIndex {
     ) -> Option<EmacsBytePos> {
         if pos <= limit {
             return None;
+        }
+        {
+            let core = self.core.read();
+            if let Some(endpoints) = core.endpoints.get() {
+                return endpoints.previous_before_filtered(pos, limit, property_filter);
+            }
+        }
+        if pos.get().saturating_sub(limit.get()) <= Self::COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES
+            || self.len() <= Self::COLD_FILTERED_PUBLISH_MIN_OVERLAYS
+        {
+            return self.previous_boundary_before(pos, limit);
         }
         publish_endpoints_for(
             &self.intervals,

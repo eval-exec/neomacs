@@ -504,7 +504,9 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
         None
     );
 
-    // Insert sparse watched property runs and check backward stepping + floor clamping.
+    // Insert sparse watched property runs and check inclusive-at-`pos`
+    // backward stepping + floor clamping (matching
+    // `previous_watched_property_state_change_before_char_pos`).
     table.put_property_in_char_range(char_range(10, 20), sensor, Value::symbol("s1"));
     table.put_property_in_char_range(char_range(60, 75), category, Value::symbol("c1"));
 
@@ -522,11 +524,19 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
             char_pos(0),
             &keys,
         ),
+        Some(char_pos(75))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(74),
+            char_pos(0),
+            &keys,
+        ),
         Some(char_pos(60))
     );
     assert_eq!(
         table.previous_watched_property_state_change_before_char_pos_bounded(
-            char_pos(60),
+            char_pos(59),
             char_pos(30),
             &keys,
         ),
@@ -534,7 +544,7 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
     );
     assert_eq!(
         table.previous_watched_property_state_change_before_char_pos_bounded(
-            char_pos(60),
+            char_pos(59),
             char_pos(0),
             &keys,
         ),
@@ -542,7 +552,7 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
     );
     assert_eq!(
         table.previous_watched_property_state_change_before_char_pos_bounded(
-            char_pos(20),
+            char_pos(19),
             char_pos(0),
             &keys,
         ),
@@ -550,7 +560,7 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
     );
     assert_eq!(
         table.previous_watched_property_state_change_before_char_pos_bounded(
-            char_pos(10),
+            char_pos(9),
             char_pos(0),
             &keys,
         ),

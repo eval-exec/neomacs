@@ -1453,6 +1453,30 @@ fn indexed_filtered_property_boundary_forward_and_backward_and_ranges() {
         Value::list(vec![category, Value::symbol("c1")]),
     ));
 
+    // A narrow search on a cold index must NOT publish the whole-buffer
+    // endpoint tree when all overlays lie outside the narrow window.
+    assert!(!list.index.endpoint_index_is_published_for_test());
+    assert_eq!(
+        list.next_property_boundary_after_until_emacs_byte_pos_indexed(
+            emacs_byte_pos(4_500),
+            emacs_byte_pos(4_510),
+            &watch,
+        ),
+        None
+    );
+    assert_eq!(
+        list.previous_property_boundary_before_since_emacs_byte_pos_indexed(
+            emacs_byte_pos(4_510),
+            emacs_byte_pos(4_500),
+            &watch,
+        ),
+        None
+    );
+    assert!(
+        !list.index.endpoint_index_is_published_for_test(),
+        "narrow cold property-boundary searches must not publish the whole-buffer endpoint tree"
+    );
+
     assert_eq!(
         list.next_property_boundary_after_until_emacs_byte_pos_indexed(
             emacs_byte_pos(0),

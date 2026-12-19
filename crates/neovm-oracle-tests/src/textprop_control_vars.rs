@@ -301,10 +301,27 @@ fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
         (previous-single-char-property-change 11 'cursor-sensor-functions)
         (previous-single-char-property-change 8 'cursor-sensor-functions)
         (next-single-char-property-change 5 'cursor-sensor-functions)
-        (next-single-char-property-change 8 'cursor-sensor-functions)))))
+        (next-single-char-property-change 8 'cursor-sensor-functions))))
+  ;; 5. Adjacent 1-char text property [3, 4) searched backward from 4
+  (with-temp-buffer
+    (insert "abcdef")
+    (put-text-property 3 4 'cursor-sensor-functions 'hit)
+    (list
+      (previous-single-char-property-change 4 'cursor-sensor-functions)
+      (previous-single-char-property-change 5 'cursor-sensor-functions)
+      (next-single-char-property-change 3 'cursor-sensor-functions)))
+  ;; 6. Circular char-property-alias-alist tail with direct property hit
+  (with-temp-buffer
+    (insert "abcdef")
+    (let ((ring (list 'my-alias)))
+      (setcdr ring ring)
+      (setq-local char-property-alias-alist (list (cons 'cursor-sensor-functions ring)))
+      (let ((ov (make-overlay 2 5)))
+        (overlay-put ov 'cursor-sensor-functions 'direct)
+        (get-char-property 2 'cursor-sensor-functions)))))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15))""#
+        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15) (3 4 4) direct)""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

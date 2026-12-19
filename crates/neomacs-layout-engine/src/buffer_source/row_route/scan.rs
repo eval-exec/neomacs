@@ -1001,9 +1001,24 @@ fn overlays_possibly_intersecting(
         EmacsBytePos::new(end_byte.saturating_add(1)),
     );
     let mut entries = overlays.overlays_with_ranges_in_emacs_byte_range(scan_range);
-    // Deduplicate by object identity (`eq`), not `Value::eq` (Lisp `equal`).
-    entries.sort_by_key(|(v, _)| v.bits());
-    entries.dedup_by_key(|(v, _)| v.bits());
+    // Deduplicate by object identity (`eq`) while preserving the ascending
+    // `OrderedShiftTree` traversal order so reused line overlays feed face
+    // priority sorting in the exact same order as `overlays_at_emacs_byte_pos`.
+    if entries.len() <= 16 {
+        let mut write = 0usize;
+        for read in 0..entries.len() {
+            let bits = entries[read].0.bits();
+            if !entries[..write].iter().any(|(v, _)| v.bits() == bits) {
+                entries[write] = entries[read];
+                write += 1;
+            }
+        }
+        entries.truncate(write);
+    } else {
+        let mut seen =
+            rustc_hash::FxHashSet::with_capacity_and_hasher(entries.len(), Default::default());
+        entries.retain(|(v, _)| seen.insert(v.bits()));
+    }
     entries
 }
 
