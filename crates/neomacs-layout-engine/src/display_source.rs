@@ -854,11 +854,6 @@ impl DisplaySourceTextPosition {
         self.dpvec_index = 0;
     }
 
-    pub(crate) fn advance_charpos_by_one(&mut self) {
-        self.charpos = self.charpos.saturating_add(1);
-        self.dpvec_index = 0;
-    }
-
     pub(crate) fn advance_one_char(&mut self, ch_len: usize) {
         self.byte_idx = self.byte_idx.saturating_add(ch_len);
         self.charpos = self.charpos.saturating_add(1);

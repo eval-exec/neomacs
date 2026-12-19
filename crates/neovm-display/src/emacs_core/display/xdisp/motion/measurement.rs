@@ -327,7 +327,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
     let mut needs_points = request.goal_x.is_some();
-    let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+    let mut progress_guard = super::MeasurementProgressGuard::new();
     let mut widened_to_begv = false;
     loop {
         let Some(snapshot) = (if request.rows < 0 {
@@ -410,12 +410,12 @@ pub(super) fn resolve_with_snapshot_min_rows(
                     if anchor == accessible.end_lisp()
             )
             && origin_idx.is_some();
-        let last_end = rows.last().and_then(|row| row.end_buffer_pos);
-        let cur_progress = (start, rows.len(), last_end);
+        let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+        let last_end = stamp.last_end();
         let stopped_without_exhausting_budget =
             request.rows < 0 && rows.len() < count.get() && !incomplete_eob_tail;
-        let made_no_progress = prev_progress == Some(cur_progress) && !incomplete_eob_tail;
-        prev_progress = Some(cur_progress);
+        let made_no_progress = progress_guard.observe(stamp) == super::MeasurementProgress::Stalled
+            && !incomplete_eob_tail;
 
         if request.rows < 0
             && let Some(origin_idx) = origin_idx
@@ -450,7 +450,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
             if !widened_to_begv && start > accessible.start_lisp() {
                 start = accessible.start_lisp();
                 widened_to_begv = true;
-                prev_progress = None;
+                progress_guard.reset();
                 continue;
             }
             debug_assert!(

@@ -9292,6 +9292,45 @@ fn layout_frame_rust_lays_out_selective_display() {
 }
 
 #[test]
+fn selective_display_carriage_return_at_eob_without_newline_reaches_zv() {
+    // Regression for issue #1098: when selective-display hides a '\r' tail on
+    // the final line with no trailing newline, skipping to EOB must land at
+    // `walk_end` (not `walk_end + 1`) so the final row records EOB / ZV.
+    let text = "line 1\nline 2\nline 3\nhead\rhidden-tail-at-eob";
+    let setup = |buffer: &mut neovm_core::buffer::Buffer, _buf_id: BufferId, _text: &str| {
+        buffer.set_buffer_local("selective-display", Value::T);
+    };
+    let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
+    let text_rows: Vec<&RowTrace> = trace
+        .matrix_rows
+        .iter()
+        .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+        .collect();
+    let last_row = text_rows.last().expect("expected at least one text row");
+    assert_eq!(
+        last_row.end_charpos,
+        text.chars().count(),
+        "final selective-display row must reach ZV (0-based {}), got {:?}",
+        text.chars().count(),
+        last_row
+    );
+    assert!(
+        last_row.ends_at_zv,
+        "final selective-display row must set ends_at_zv, got {:?}",
+        last_row
+    );
+    let rendered = backend_trace_text_area_text(&trace);
+    assert!(
+        rendered.contains("head..."),
+        "expected visible selective-display prefix + ellipsis, got {rendered:?}"
+    );
+    assert!(
+        !rendered.contains("hidden-tail-at-eob"),
+        "expected '\\r' tail to be hidden, got {rendered:?}"
+    );
+}
+
+#[test]
 fn layout_frame_rust_lays_out_hscroll() {
     // Window hscroll>0 on a truncated long line: the walk skips leading columns
     // BEFORE consuming the source (render_hscroll_skip), so sourcing is bypassed

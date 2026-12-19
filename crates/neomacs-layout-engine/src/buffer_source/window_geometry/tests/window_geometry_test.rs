@@ -841,3 +841,28 @@ fn measurement_pixels_reserves_estimated_rows_while_keeping_pixel_ceiling_914() 
     assert_eq!(scaled_tty_geometry.display_text_rows, 3);
     assert_eq!(scaled_tty_geometry.matrix_body_rows, 3);
 }
+
+#[test]
+fn measurement_pixels_caps_initial_growing_matrix_reservation() {
+    // GH #1098: measurement_pixels walks use OutputWindowRowCapacity::Growing,
+    // so a huge pixel budget must preserve `max_rows` as the logical ceiling
+    // without eagerly preallocating millions of empty GlyphMatrix rows.
+    let mut params = window_params();
+    params.window_system = true;
+    params.char_height = 16.0;
+    params.smallest_opened_font_height = Some(16);
+    params.measurement_pixels = std::num::NonZeroUsize::new(10_000_000);
+    let geometry = geometry_request(&params, 8.0, 16.0, 0.0, 0.0, 0.0)
+        .into_geometry(LineNumberFieldLayout::new(0, params.char_width));
+    assert_eq!(geometry.max_rows, 10_000_000);
+    assert!(
+        geometry.display_text_rows <= 4096,
+        "growing measurement_pixels must cap initial row reservation, got {}",
+        geometry.display_text_rows
+    );
+    assert!(
+        geometry.matrix_body_rows <= 4096,
+        "growing measurement_pixels must cap initial matrix_body_rows, got {}",
+        geometry.matrix_body_rows
+    );
+}

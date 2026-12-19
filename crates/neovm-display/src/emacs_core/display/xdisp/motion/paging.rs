@@ -55,6 +55,7 @@ enum ScrollAmount {
 /// A display-row start and the accessible end have different scrolling
 /// semantics. In particular, EOF can reveal a clipped final row instead of
 /// becoming a new window-start. Keep callers from treating it as a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrollTarget {
     Row(LispCharPos1),
     EndOfBuffer,
@@ -205,88 +206,152 @@ impl RowMeasurer {
             .and_then(|pixels| pixels.checked_add(line_height.max(1)))
             .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         let mut start = self.backtrack(eval, origin, 0)?;
-        let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+        let mut progress_guard = super::MeasurementProgressGuard::new();
         let mut widened_to_begv = false;
+
+        enum ForwardPixelDecision {
+            Resolved(ScrollTarget),
+            WidenToBegv,
+            GrowBudget,
+        }
+
+        enum ForwardCoverageTail {
+            /// Final row covers `accessible_end` (or layout stalled at maximal
+            /// coverage): scrolling past the final row resolves to `EndOfBuffer`.
+            Exhausted,
+            /// Goal falls strictly within the currently measured rows.
+            WithinMeasuredRows,
+        }
+
+        let resolve_target = |rows: &SnapshotTextRows<'_>,
+                              goal: i64,
+                              accessible_end: LispCharPos1,
+                              tail: ForwardCoverageTail|
+         -> Result<ScrollTarget, Flow> {
+            let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
+            if delta > 0 {
+                while target + 1 < rows.len() && rows[target].start_buffer_pos <= Some(origin) {
+                    target += 1;
+                }
+                let last = rows.last().expect("origin row");
+                if matches!(tail, ForwardCoverageTail::Exhausted)
+                    && (goal >= last.y.saturating_add(last.height)
+                        || rows[target].start_buffer_pos <= Some(origin))
+                {
+                    return Ok(ScrollTarget::EndOfBuffer);
+                }
+            }
+            rows[target]
+                .start_buffer_pos
+                .map(|position| ScrollTarget::from_position(position, accessible_end))
+                .ok_or_else(|| failure("Scroll row has no source position"))
+        };
+
         loop {
             let snapshot = self
                 .pixel_rows(eval, start, height)?
                 .ok_or_else(|| failure("Scroll row producer disappeared"))?;
             let rows = snapshot_text_rows(&snapshot);
             let accessible = self.accessible(eval)?;
-            let last_end = rows.last().and_then(|row| row.end_buffer_pos);
-            let cur_progress = (start, rows.len(), last_end);
-            let made_no_progress = prev_progress == Some(cur_progress);
-            prev_progress = Some(cur_progress);
-            if let Some(index) =
-                snapshot_row_index_for_pos_or_truncated_line(&rows, origin, accessible.end_lisp())
+            let accessible_end = accessible.end_lisp();
+            let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+            let progress = progress_guard.observe(stamp);
+
+            let decision = if let Some(index) =
+                snapshot_row_index_for_pos_or_truncated_line(&rows, origin, accessible_end)
             {
                 let goal = rows[index].y.saturating_add(delta);
-                if goal >= rows.last().expect("origin row").y
-                    && rows.last().and_then(|row| row.end_buffer_pos) != Some(accessible.end_lisp())
-                {
-                    // The requested pixel falls beyond measured coverage.
-                } else {
-                    let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
-                    if delta > 0 {
-                        while target + 1 < rows.len()
-                            && rows[target].start_buffer_pos <= Some(origin)
-                        {
-                            target += 1;
-                        }
-                        let last = rows.last().expect("origin row");
-                        if last.end_buffer_pos == Some(accessible.end_lisp())
-                            && (goal >= last.y.saturating_add(last.height)
-                                || rows[target].start_buffer_pos <= Some(origin))
-                        {
-                            return Ok(ScrollTarget::EndOfBuffer);
+                let last = rows.last().expect("origin row");
+                let reached_end = last.reaches_accessible_end(accessible_end);
+                if goal >= last.y && !reached_end {
+                    match progress {
+                        super::MeasurementProgress::Advanced => ForwardPixelDecision::GrowBudget,
+                        super::MeasurementProgress::Stalled => {
+                            // Never keep doubling `height` into OOM if layout
+                            // stopped extending coverage before ZV. Resolve
+                            // from the maximal measured coverage instead.
+                            tracing::error!(
+                                "Forward scroll layout stalled before ZV (origin={:?}, start={:?}, rows={}, last_end={:?}, zv={:?}); resolving from available rows",
+                                origin,
+                                start,
+                                rows.len(),
+                                stamp.last_end(),
+                                accessible_end,
+                            );
+                            ForwardPixelDecision::Resolved(resolve_target(
+                                &rows,
+                                goal,
+                                accessible_end,
+                                ForwardCoverageTail::Exhausted,
+                            )?)
                         }
                     }
-                    return rows[target]
-                        .start_buffer_pos
-                        .map(|position| {
-                            ScrollTarget::from_position(position, accessible.end_lisp())
-                        })
-                        .ok_or_else(|| failure("Scroll row has no source position"));
+                } else {
+                    let tail = if reached_end {
+                        ForwardCoverageTail::Exhausted
+                    } else {
+                        ForwardCoverageTail::WithinMeasuredRows
+                    };
+                    ForwardPixelDecision::Resolved(resolve_target(
+                        &rows,
+                        goal,
+                        accessible_end,
+                        tail,
+                    )?)
                 }
-            } else if last_end == Some(accessible.end_lisp()) || made_no_progress {
+            } else if stamp.last_end() == Some(accessible_end)
+                || progress == super::MeasurementProgress::Stalled
+            {
                 // Note: on huge buffers, widening a forward pixel query to BEGV
                 // and geometrically doubling `height` can lay out up to ~2x the
                 // buffer before settling; this path is only entered on
                 // unexpected coverage gaps.
                 if !widened_to_begv && start > accessible.start_lisp() {
+                    ForwardPixelDecision::WidenToBegv
+                } else {
+                    debug_assert!(
+                        false,
+                        "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?})",
+                        origin,
+                        start,
+                        rows.len(),
+                        stamp.last_end(),
+                    );
+                    tracing::error!(
+                        "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?}); degrading without signalling",
+                        origin,
+                        start,
+                        rows.len(),
+                        stamp.last_end(),
+                    );
+                    let fallback = rows
+                        .iter()
+                        .find(|row| row.start_buffer_pos.is_some_and(|s| s >= origin))
+                        .or_else(|| rows.last())
+                        .and_then(|row| row.start_buffer_pos)
+                        .unwrap_or_else(|| origin.clamp(accessible.start_lisp(), accessible_end));
+                    ForwardPixelDecision::Resolved(ScrollTarget::from_position(
+                        fallback,
+                        accessible_end,
+                    ))
+                }
+            } else {
+                ForwardPixelDecision::GrowBudget
+            };
+
+            match decision {
+                ForwardPixelDecision::Resolved(target) => return Ok(target),
+                ForwardPixelDecision::WidenToBegv => {
                     start = accessible.start_lisp();
                     widened_to_begv = true;
-                    prev_progress = None;
-                    continue;
+                    progress_guard.reset();
                 }
-                debug_assert!(
-                    false,
-                    "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?})",
-                    origin,
-                    start,
-                    rows.len(),
-                    last_end,
-                );
-                tracing::error!(
-                    "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?}); degrading without signalling",
-                    origin,
-                    start,
-                    rows.len(),
-                    last_end,
-                );
-                let fallback = rows
-                    .iter()
-                    .find(|row| row.start_buffer_pos.is_some_and(|s| s >= origin))
-                    .or_else(|| rows.last())
-                    .and_then(|row| row.start_buffer_pos)
-                    .unwrap_or_else(|| {
-                        origin.clamp(accessible.start_lisp(), accessible.end_lisp())
-                    });
-                return Ok(ScrollTarget::from_position(fallback, accessible.end_lisp()));
+                ForwardPixelDecision::GrowBudget => {
+                    height = height.checked_mul(2).ok_or_else(|| {
+                        failure("Scroll measurement exceeds the pixel address space")
+                    })?;
+                }
             }
-            height = height
-                .checked_mul(2)
-                .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         }
     }
 
@@ -371,7 +436,7 @@ impl RowMeasurer {
         .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         let mut budget_height = min_walk_budget;
         let mut chunks_rev: Vec<WindowDisplaySnapshot> = Vec::new();
-        let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+        let mut progress_guard = super::MeasurementProgressGuard::new();
         let mut widened_to_begv = false;
 
         enum BackwardPixelOutcome {
@@ -392,10 +457,8 @@ impl RowMeasurer {
             let accessible = self.accessible(eval)?;
             let outcome = {
                 let rows = snapshot_text_rows(&snapshot);
-                let last_end = rows.last().and_then(|row| row.end_buffer_pos);
-                let cur_progress = (start, rows.len(), last_end);
-                let made_no_progress = prev_progress == Some(cur_progress);
-                prev_progress = Some(cur_progress);
+                let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+                let progress = progress_guard.observe(stamp);
                 if let Some(index) = snapshot_row_index_for_pos_or_truncated_line(
                     &rows,
                     stop_pos,
@@ -445,7 +508,9 @@ impl RowMeasurer {
                             .ok_or_else(|| failure("Scroll row has no source position"))?;
                         BackwardPixelOutcome::Settled(scroll_target)
                     }
-                } else if last_end == Some(accessible.end_lisp()) || made_no_progress {
+                } else if stamp.last_end() == Some(accessible.end_lisp())
+                    || progress == super::MeasurementProgress::Stalled
+                {
                     if !widened_to_begv && start > accessible.start_lisp() {
                         BackwardPixelOutcome::WidenToBegv
                     } else {
@@ -490,7 +555,7 @@ impl RowMeasurer {
                     start = accessible.start_lisp();
                     backtracked_lines = 1;
                     widened_to_begv = true;
-                    prev_progress = None;
+                    progress_guard.reset();
                     continue;
                 }
                 BackwardPixelOutcome::Extend {
@@ -1315,7 +1380,7 @@ fn finish_eob_scroll_check(
             .last()
     });
     if let Some((first, last)) = first.zip(last_visible)
-        && last.end_buffer_pos == Some(accessible_end)
+        && last.reaches_accessible_end(accessible_end)
     {
         let top = last.y - first.y - hidden_top;
         let bottom = top + last.height;
@@ -1367,7 +1432,7 @@ fn fresh_current_viewport_snapshot(
         return None;
     }
     let covered = last.y.saturating_add(last.height).saturating_sub(first.y);
-    if covered < required_height && last.end_buffer_pos != Some(accessible_end) {
+    if covered < required_height && !last.reaches_accessible_end(accessible_end) {
         return None;
     }
     Some(snapshot)
@@ -1867,10 +1932,11 @@ fn resolve_candidate_point_from_spliced_snapshots(
     goal: Option<ScrollGoal>,
 ) -> Option<(CandidatePointResolution, Option<WindowDisplaySnapshot>)> {
     let visual_upper_bound = if new_start < viewport_start {
-        rows.last().and_then(|r| r.end_buffer_pos)
+        rows.last()
+            .and_then(DisplayRowSnapshot::effective_end_buffer_pos)
     } else {
         rows.last()
-            .and_then(|r| r.end_buffer_pos)
+            .and_then(DisplayRowSnapshot::effective_end_buffer_pos)
             .filter(|end| *end == accessible.end_lisp())
     };
     if !can_reuse_snapshot_rows_across_start(
@@ -1900,7 +1966,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
             .collect();
         let last = entries.last()?;
         if last.top + last.row.height < height
-            && last.row.end_buffer_pos != Some(accessible.end_lisp())
+            && !last.row.reaches_accessible_end(accessible.end_lisp())
         {
             return None;
         }
@@ -1938,7 +2004,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
         let last_reused = *reused_rows.last()?;
         let covered_bottom = (last_reused.y - base_y).saturating_add(last_reused.height);
         let complete =
-            covered_bottom >= height || last_reused.end_buffer_pos == Some(accessible.end_lisp());
+            covered_bottom >= height || last_reused.reaches_accessible_end(accessible.end_lisp());
         let entries: Vec<CandidateRow<'_>> = reused_rows
             .iter()
             .map(|row| CandidateRow {
@@ -2133,7 +2199,8 @@ fn resolve_candidate_point_from_spliced_snapshots(
         }
     }
     let last = entries.last()?;
-    if last.top + last.row.height < height && last.row.end_buffer_pos != Some(accessible.end_lisp())
+    if last.top + last.row.height < height
+        && !last.row.reaches_accessible_end(accessible.end_lisp())
     {
         return None;
     }
@@ -2510,5 +2577,175 @@ mod tests {
             .expect("remapped row 1 overlay string");
         assert_eq!(eval.materialize(root_b).expect("mat b").value(), hint_b);
         assert_eq!(cp_b, 4);
+    }
+
+    fn make_row(
+        row: i64,
+        y: i64,
+        height: i64,
+        start: i64,
+        end: i64,
+        truncated_end: Option<i64>,
+    ) -> crate::window::DisplayRowSnapshot {
+        crate::window::DisplayRowSnapshot {
+            row,
+            y,
+            height,
+            extra_line_spacing: 0,
+            start_x: 0,
+            start_col: 0,
+            end_x: 80,
+            end_col: 10,
+            start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(start)),
+            end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(end)),
+            end_source: crate::window::DisplayRowEndSource::Buffer,
+            leading_skip: crate::window::DisplayRowLeadingSkip::None,
+            truncated_end_buffer_pos: truncated_end.map(neovm_edit::buffer::LispCharPos1::new),
+            fringe: Default::default(),
+        }
+    }
+
+    #[test]
+    fn row_measurer_pixels_stops_when_final_row_truncated_end_reaches_zv() {
+        use crate::window::display::WindowDisplayContextExt;
+        use crate::window::{DisplayFrameManagerExt, WindowLayoutQuery, WindowLayoutQueryOutcome};
+        // GH #1098: When the final row reaches ZV via `truncated_end_buffer_pos`
+        // (while `end_buffer_pos < ZV`), forward pixel measurement must recognize
+        // EOB on the first query instead of doubling `height` indefinitely.
+        let mut eval = crate::test_utils::unit_context();
+        let buf_id = eval.edit.buffers.create_buffer("paging-trunc-zv");
+        {
+            let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+            buf.insert("line 1\nline 2\nline 3\nhead-long-truncated-at-zv");
+        }
+        let zv = eval
+            .edit
+            .buffers
+            .get(buf_id)
+            .expect("buffer")
+            .accessible_char_region()
+            .end_lisp()
+            .as_i64();
+        let frame_id = eval.frame_manager_mut().create_frame("f", 640, 480, buf_id);
+        let window_id = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_hook = std::sync::Arc::clone(&calls);
+        eval.install_window_layout_query(move |_eval, _fid, wid, _scope| {
+            let count = calls_hook.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            assert!(
+                count <= 4,
+                "RowMeasurer::pixels looped {count} times instead of stopping at truncated ZV"
+            );
+            WindowLayoutQueryOutcome::Ready(WindowLayoutQuery::new(
+                neovm_edit::buffer::LispCharPos1::new(zv),
+                Some(crate::window::WindowDisplaySnapshot {
+                    window_id: wid,
+                    rows: vec![
+                        make_row(0, 0, 16, 1, 7, None),
+                        make_row(1, 16, 16, 8, 14, None),
+                        make_row(2, 32, 16, 15, 21, None),
+                        make_row(3, 48, 16, 22, 26, Some(zv)),
+                    ],
+                    ..crate::window::WindowDisplaySnapshot::default()
+                }),
+            ))
+        })
+        .expect("install layout query");
+
+        let measurer = super::RowMeasurer {
+            frame: frame_id,
+            window: window_id,
+            buffer: buf_id,
+        };
+        let empty = crate::window::WindowDisplaySnapshot::default();
+        let ref_rows = super::snapshot_text_rows(&empty);
+        let target = measurer
+            .pixels(
+                &mut eval,
+                neovm_edit::buffer::LispCharPos1::ONE,
+                400,
+                16,
+                &ref_rows,
+            )
+            .expect("forward pixel scroll must succeed with EndOfBuffer");
+        assert_eq!(target, super::ScrollTarget::EndOfBuffer);
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "should settle on the very first query when truncated_end_buffer_pos == ZV"
+        );
+    }
+
+    #[test]
+    fn row_measurer_pixels_terminates_when_layout_stalls_before_zv() {
+        use crate::window::display::WindowDisplayContextExt;
+        use crate::window::{DisplayFrameManagerExt, WindowLayoutQuery, WindowLayoutQueryOutcome};
+        // GH #1098: Even if layout stalls early and returns identical rows with
+        // `end_buffer_pos < ZV` and `truncated_end_buffer_pos = None`,
+        // `RowMeasurer::pixels` must detect lack of progress and terminate
+        // cleanly instead of doubling `height` to OOM.
+        let mut eval = crate::test_utils::unit_context();
+        let buf_id = eval.edit.buffers.create_buffer("paging-stalled");
+        {
+            let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+            buf.insert("line 1\nline 2\nline 3\nhead\rhidden-tail-at-eob");
+        }
+        let frame_id = eval.frame_manager_mut().create_frame("f", 640, 480, buf_id);
+        let window_id = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_hook = std::sync::Arc::clone(&calls);
+        eval.install_window_layout_query(move |_eval, _fid, wid, _scope| {
+            let count = calls_hook.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            assert!(
+                count <= 4,
+                "RowMeasurer::pixels doubled height {count} times despite zero layout progress"
+            );
+            WindowLayoutQueryOutcome::Ready(WindowLayoutQuery::new(
+                neovm_edit::buffer::LispCharPos1::new(26),
+                Some(crate::window::WindowDisplaySnapshot {
+                    window_id: wid,
+                    rows: vec![
+                        make_row(0, 0, 16, 1, 7, None),
+                        make_row(1, 16, 16, 8, 14, None),
+                        make_row(2, 32, 16, 15, 21, None),
+                        make_row(3, 48, 16, 22, 26, None),
+                    ],
+                    ..crate::window::WindowDisplaySnapshot::default()
+                }),
+            ))
+        })
+        .expect("install layout query");
+
+        let measurer = super::RowMeasurer {
+            frame: frame_id,
+            window: window_id,
+            buffer: buf_id,
+        };
+        let empty = crate::window::WindowDisplaySnapshot::default();
+        let ref_rows = super::snapshot_text_rows(&empty);
+        let target = measurer
+            .pixels(
+                &mut eval,
+                neovm_edit::buffer::LispCharPos1::ONE,
+                400,
+                16,
+                &ref_rows,
+            )
+            .expect("stalled forward pixel scroll must terminate without OOM");
+        assert_eq!(target, super::ScrollTarget::EndOfBuffer);
+        assert!(
+            calls.load(std::sync::atomic::Ordering::SeqCst) <= 2,
+            "must stop on the first stalled pass (<= 2 queries)"
+        );
     }
 }

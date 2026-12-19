@@ -327,15 +327,18 @@ impl BufferWindowGeometryRequest {
                 // division is a no-op there). Pixel-budget queries keep
                 // `max_rows = height` as a 1-unit logical ceiling, but must not
                 // preallocate one matrix row per pixel (e.g. 1,581 rows per
-                // backward scroll). Reserve the expected row count from the
-                // smallest opened font / line height and let the growing row
-                // grid extend on demand if shorter rows exceed the estimate.
+                // backward scroll) or OOM on huge geometric pixel budgets.
+                // Reserve the expected row count up to a bounded initial slab
+                // and let the typed `Growing` row grid extend on demand if more
+                // rows are actually emitted.
+                const MAX_INITIAL_GROWING_MEASUREMENT_ROWS: usize = 4096;
                 let min_row_h = self
                     .smallest_opened_font_height
                     .map(|h| (h as f32).min(self.char_height.max(1.0)))
                     .unwrap_or_else(|| self.char_height.max(1.0))
                     .max(1.0);
-                ((height.get() as f32 / min_row_h).ceil() as usize).clamp(1, max_rows.max(1))
+                let initial_cap = max_rows.max(1).min(MAX_INITIAL_GROWING_MEASUREMENT_ROWS);
+                ((height.get() as f32 / min_row_h).ceil() as usize).clamp(1, initial_cap)
             } else {
                 max_rows.max(1)
             };

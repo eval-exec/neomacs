@@ -1741,8 +1741,18 @@ impl<'a> BufferSourceSelectiveDisplayTailRenderRequest<'a> {
         let tail_action = source_walk
             .consume_selective_display_tail(selective_display, progress.source_position())
             .apply_to_progress(&mut progress);
-        if !tail_action.is_line_break() {
-            return BufferSourceSelectiveDisplayTailRenderOutcome::ContinueBufferWalk;
+        match tail_action {
+            BufferSourceSelectiveDisplayLineTailAction::Exhausted => {
+                // GNU `display_line` sets `row->end = it->current` after
+                // skipping a selective-display '\r' tail to EOB (no trailing
+                // newline). The synthetic ellipsis emits no buffer-sourced
+                // glyph, so advance `row.end_charpos` explicitly here.
+                source_render.advance_current_row_source_end(progress.charpos() as usize);
+                return BufferSourceSelectiveDisplayTailRenderOutcome::ContinueBufferWalk;
+            }
+            BufferSourceSelectiveDisplayLineTailAction::LineBreak { charpos } => {
+                source_render.advance_current_row_source_end(charpos.saturating_sub(1) as usize);
+            }
         }
 
         progress.reset_physical_line_tabs();
@@ -2587,8 +2597,16 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
         self,
         position: &mut DisplaySourceTextPosition,
     ) -> BufferSourceSelectiveDisplayLineTailAction {
-        position.advance_charpos_by_one();
-        if position.consume_until_line_break(self.text) {
+        // Callers invoke selective-display CR skipping while `position` still
+        // points at the '\r' byte (before `item_render` advances `byte_idx`).
+        // Consume '\r' and the rest of the line atomically so `byte_idx` and
+        // `charpos` never desync (including at EOB with no trailing newline).
+        debug_assert_eq!(
+            self.text.get_byte(position.byte_idx()),
+            Some(b'\r'),
+            "selective-display CR skip must start at the '\\r' byte"
+        );
+        if position.consume_one_then_until_line_break(self.text) {
             return BufferSourceSelectiveDisplayLineTailAction::LineBreak {
                 charpos: position.charpos(),
             };
