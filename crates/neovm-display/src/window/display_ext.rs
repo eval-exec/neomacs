@@ -1804,12 +1804,14 @@ pub trait DisplayFrameManagerExt {
     fn create_frame(&mut self, name: &str, width: u32, height: u32, buffer_id: BufferId)
     -> FrameId;
 
+    /// A frame whose root window shows DISPLAY (GNU `make_frame` runs
+    /// `set_window_buffer` on the root window).
     fn create_frame_value(
         &mut self,
         name: Value,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId;
 
     fn create_frame_on_terminal(
@@ -1827,7 +1829,7 @@ pub trait DisplayFrameManagerExt {
         terminal_id: u64,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId;
 
     fn force_resize_mini_window_to_one_line(&mut self, id: FrameId);
@@ -2208,7 +2210,12 @@ impl DisplayFrameManagerExt for FrameManager {
         height: u32,
         buffer_id: BufferId,
     ) -> FrameId {
-        self.create_frame_value(Value::string(name), width, height, buffer_id)
+        self.create_frame_value(
+            Value::string(name),
+            width,
+            height,
+            FreshWindowDisplay::at_buffer_start(buffer_id),
+        )
     }
 
     fn create_frame_value(
@@ -2216,9 +2223,9 @@ impl DisplayFrameManagerExt for FrameManager {
         name: Value,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId {
-        self.create_frame_value_on_terminal(name, 0, width, height, buffer_id)
+        self.create_frame_value_on_terminal(name, 0, width, height, display)
     }
 
     fn create_frame_on_terminal(
@@ -2234,7 +2241,7 @@ impl DisplayFrameManagerExt for FrameManager {
             terminal_id,
             width,
             height,
-            buffer_id,
+            FreshWindowDisplay::at_buffer_start(buffer_id),
         )
     }
 
@@ -2244,7 +2251,7 @@ impl DisplayFrameManagerExt for FrameManager {
         terminal_id: u64,
         width: u32,
         height: u32,
-        buffer_id: BufferId,
+        display: FreshWindowDisplay,
     ) -> FrameId {
         let frame_id = FrameId(self.next_frame_id);
         self.next_frame_id += 1;
@@ -2258,7 +2265,7 @@ impl DisplayFrameManagerExt for FrameManager {
 
         let window_id = self.next_window_id();
         let bounds = Rect::new(0.0, 0.0, width as f32, height as f32);
-        let root = Window::new_leaf(window_id, buffer_id, bounds);
+        let root = Window::new_leaf_showing(window_id, display, bounds);
 
         // GNU `make_frame' creates the root window first, then the minibuffer
         // window, both drawing from the same global window sequence counter

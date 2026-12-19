@@ -2413,9 +2413,97 @@ pub struct TtyPosnCurrentOwner {
     pub authority: HashMap<WindowId, TtyCurrentMatrixAuthority>,
 }
 
+/// What GNU `set_window_buffer` installs in a window that newly shows a
+/// buffer (`src/window.c:4375-4381`): its point and old point at the
+/// buffer's PT, its start at the buffer's `last_window_start`.
+///
+/// A window showing a buffer is built from this value, so frame creation
+/// cannot leave a new window at position 1 while the buffer's point is
+/// elsewhere; selecting that window would otherwise move the buffer's point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreshWindowDisplay {
+    buffer_id: BufferId,
+    window_start: LispCharPos1,
+    point: LispCharPos1,
+}
+
+impl FreshWindowDisplay {
+    /// GNU's rule for BUFFER.  The start is `set_marker_restricted`: a
+    /// saved `last_window_start` outside the accessible region (the buffer
+    /// shrank or was narrowed since) is clamped into it.
+    pub fn of_buffer(buffer: &neovm_edit::buffer::Buffer) -> Self {
+        Self {
+            buffer_id: buffer.id(),
+            window_start: buffer.last_window_start().clamp(
+                buffer.point_min_lisp_char_pos(),
+                buffer.point_max_lisp_char_pos(),
+            ),
+            point: buffer.point_char_pos().to_lisp(),
+        }
+    }
+
+    /// A buffer that has never been displayed and whose point is at its
+    /// start, where GNU's rule gives position 1 for both: fixtures, and the
+    /// bootstrap frames built before any buffer text exists.
+    pub const fn at_buffer_start(buffer_id: BufferId) -> Self {
+        Self {
+            buffer_id,
+            window_start: LispCharPos1::ONE,
+            point: LispCharPos1::ONE,
+        }
+    }
+
+    pub const fn buffer_id(self) -> BufferId {
+        self.buffer_id
+    }
+
+    pub const fn window_start(self) -> LispCharPos1 {
+        self.window_start
+    }
+
+    pub const fn point(self) -> LispCharPos1 {
+        self.point
+    }
+}
+
 // --- E5-FM-5a Window data accessors (stage-4 W2/E5) ---
 
 impl Window {
+    /// A new leaf window showing DISPLAY's buffer at GNU's fresh-display
+    /// point and start.
+    pub fn new_leaf_showing(id: WindowId, display: FreshWindowDisplay, bounds: Rect) -> Self {
+        let mut window = Self::new_leaf(id, display.buffer_id, bounds);
+        if let Window::Leaf {
+            window_start,
+            point,
+            old_point,
+            ..
+        } = &mut window
+        {
+            *window_start = display.window_start;
+            *point = display.point;
+            *old_point = display.point;
+        }
+        window
+    }
+
+    /// GNU `set_window_buffer` on an existing leaf during frame creation:
+    /// show DISPLAY's buffer at its fresh-display point and start.
+    pub fn show_fresh(&mut self, display: FreshWindowDisplay) {
+        self.set_buffer(display.buffer_id);
+        if let Window::Leaf {
+            window_start,
+            point,
+            old_point,
+            ..
+        } = self
+        {
+            *window_start = display.window_start;
+            *point = display.point;
+            *old_point = display.point;
+        }
+    }
+
     /// Create a new leaf window.
     pub fn new_leaf(id: WindowId, buffer_id: BufferId, bounds: Rect) -> Self {
         Window::Leaf {

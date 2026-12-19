@@ -8162,3 +8162,129 @@ fn set_window_fringes_omitted_right_uses_the_frame_default() {
         .expect("explicit right");
     assert_eq!(explicit, "(5 5 nil nil)");
 }
+
+/// GNU `make_frame` shows the current buffer in the new root window through
+/// `set_window_buffer` (`src/frame.c:1276-1289`, `src/window.c:4375-4381`):
+/// the window's point is the buffer's point, so selecting the new window
+/// leaves the buffer's point where it was.
+#[test]
+fn a_new_frame_window_shows_the_current_buffer_at_its_point() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let probe = ev.edit.buffers.create_buffer("probe");
+    ev.edit.buffers.set_current(probe);
+    ev.edit.buffers.get_mut(probe).unwrap().insert("abcdef");
+    let point = |ev: &Context| {
+        ev.edit
+            .buffers
+            .get(probe)
+            .unwrap()
+            .point_char_pos()
+            .to_lisp()
+    };
+    assert_eq!(point(&ev), LispCharPos1::new(7));
+    let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+    let frame =
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![Value::NIL])
+            .expect("make-frame");
+    let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
+    let window_id = ev.frame_manager().get(frame_id).unwrap().selected_window;
+    match ev
+        .frame_manager()
+        .get(frame_id)
+        .unwrap()
+        .find_window(window_id)
+    {
+        Some(crate::window::Window::Leaf {
+            buffer_id,
+            point,
+            window_start,
+            ..
+        }) => {
+            assert_eq!(*buffer_id, probe);
+            assert_eq!(
+                (*point, *window_start),
+                (LispCharPos1::new(7), LispCharPos1::ONE)
+            );
+        }
+        other => panic!("expected the new root leaf, got {other:?}"),
+    }
+    crate::emacs_core::window_cmds::builtin_select_window(
+        &mut ev,
+        vec![Value::make_window(window_id.0)],
+    )
+    .expect("select-window");
+    // Selecting the new window left the buffer's point where it was.
+    assert_eq!(point(&ev), LispCharPos1::new(7));
+}
+
+/// GNU `set_window_buffer` restricts the saved start to the buffer
+/// (`set_marker_restricted`): a `last_window_start` past the end of a buffer
+/// that shrank since is clamped to its accessible region.
+#[test]
+fn a_new_frame_window_start_is_restricted_to_the_buffer() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let probe = ev.edit.buffers.create_buffer("probe");
+    ev.edit.buffers.set_current(probe);
+    ev.edit.buffers.get_mut(probe).unwrap().insert("abc");
+    let _ = ev
+        .edit
+        .buffers
+        .set_buffer_last_window_start(probe, LispCharPos1::new(7));
+    let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+    let frame =
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![Value::NIL])
+            .expect("make-frame");
+    let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
+    let frame = ev.frame_manager().get(frame_id).unwrap();
+    assert_eq!(
+        frame
+            .find_window(frame.selected_window)
+            .and_then(|w| w.window_start()),
+        Some(LispCharPos1::new(4))
+    );
+}
+
+/// A minibuffer-only child frame's root window is its minibuffer window,
+/// shown with `set_window_buffer` on ` *Minibuf-0*` (GNU
+/// `make_minibuffer_frame`): its point is that buffer's, not the current
+/// buffer's.
+#[test]
+fn a_minibuffer_only_frame_root_shows_the_minibuffer_at_its_point() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    let parent = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let minibuffer = ev.edit.buffers.create_buffer(" *Minibuf-0*");
+    ev.edit.buffers.get_mut(minibuffer).unwrap().insert("ab");
+    let probe = ev.edit.buffers.create_buffer("probe");
+    ev.edit.buffers.set_current(probe);
+    ev.edit.buffers.get_mut(probe).unwrap().insert("abcdef");
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("parent-frame"), Value::make_frame(parent.0)),
+        Value::cons(Value::symbol("minibuffer"), Value::symbol("only")),
+    ]);
+    let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+    let frame =
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![params])
+            .expect("make-frame");
+    let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
+    let frame = ev.frame_manager().get(frame_id).unwrap();
+    match frame.find_window(frame.root_window().id()) {
+        Some(crate::window::Window::Leaf {
+            buffer_id, point, ..
+        }) => assert_eq!((*buffer_id, *point), (minibuffer, LispCharPos1::new(3))),
+        other => panic!("expected the minibuffer root leaf, got {other:?}"),
+    }
+}
