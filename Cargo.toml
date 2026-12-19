@@ -289,7 +289,7 @@ itoa = "1.0"
 winit = "=0.31.0-beta.5"
 # "glsl" gates ShaderSource::Glsl, which the render thread needs to compile
 # composed Shadertoy-dialect surface shaders (shader_surface.rs).
-wgpu = { version = "30", features = ["glsl"] }
+wgpu = { version = "31", features = ["glsl"] }
 # Keep this on the same major version as wgpu: the DMA-BUF importer passes
 # wgpu-hal types through wgpu's public HAL interop API.
 # Its `gpu-allocator` collaborator also exchanges nominal `windows` COM types;
@@ -297,7 +297,7 @@ wgpu = { version = "30", features = ["glsl"] }
 # the two crates onto incompatible Windows binding versions.
 wgpu-hal = { version = "30", features = ["vulkan"] }
 # Shader-surface WGSL/GLSL validation on the Lisp thread (same version wgpu embeds)
-naga = { version = "30", features = ["wgsl-in", "glsl-in"] }
+naga = { version = "31", features = ["wgsl-in", "glsl-in"] }
 raw-window-handle = "0.6"
 
 # macOS-only: native WKWebView inline backend (`neomacs-webview`).
