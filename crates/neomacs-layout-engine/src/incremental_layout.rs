@@ -3069,6 +3069,11 @@ pub struct LayoutStats {
     /// layout makes the next edit copy the whole buffer; steady-state typing
     /// under `NEOMACS_TEXT_SNAPSHOT=share` must keep this at 0.
     pub buffer_text_cow_copies: usize,
+    /// Copy-on-write copies of buffer `TextPropertyTable`s since the previous
+    /// accepted frame (`neovm_core::buffer::text_snapshot`). Post-walk
+    /// fontification (`RowsFontificationDemand::ensure`) must drop the buffer
+    /// snapshot before mutating text properties so this stays 0.
+    pub buffer_text_props_cow_copies: usize,
     /// Mini-windows that stood still this frame: every row reused through the
     /// cursor-only replay (`NEOMACS_LAYOUT_MINI_STILL`).
     pub mini_window_still: usize,

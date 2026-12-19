@@ -330,6 +330,30 @@ impl DisplayWhenConditions {
         matches!(self, Self::Evaluated(answers) if !answers.visits.sites.borrow().is_empty())
     }
 
+    /// GC roots (`property`, `object`) for any recorded post-walk visits.
+    ///
+    /// Returns an empty `Vec` when no visits were recorded (the common case).
+    /// Used when [`crate::neovm_bridge::LayoutBufferSnapshot`] is dropped before
+    /// post-walk fontification so recorded `(when FORM . SPEC)` sites stay
+    /// rooted across fontification GC even after the buffer snapshot's
+    /// text-property and overlay root leases are released.
+    pub(crate) fn recorded_visit_gc_roots(&self) -> Vec<Value> {
+        let Self::Evaluated(answers) = self else {
+            return Vec::new();
+        };
+        let sites = answers.visits.sites.borrow();
+        if sites.is_empty() {
+            return Vec::new();
+        }
+        let mut roots = Vec::with_capacity(sites.len() * 2 + 1);
+        roots.push(answers.buffer);
+        for site in sites.iter() {
+            roots.push(site.property);
+            roots.push(site.object);
+        }
+        roots
+    }
+
     /// Exact `(FORM, site)` answers already evaluated for this walk.
     #[inline]
     pub(crate) fn exact_answers(&self) -> Option<&FxHashMap<DisplayWhenSiteKey, bool>> {

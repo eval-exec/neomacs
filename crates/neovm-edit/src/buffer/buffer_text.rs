@@ -751,6 +751,16 @@ impl BufferTextStorage {
     }
 }
 
+/// The live text-property table, for a mutation. Copies the interval tree first
+/// when a snapshot still shares it (`Rc::strong_count > 1`).
+#[inline]
+fn text_props_mut(table: &mut Rc<TextPropertyTable>) -> &mut TextPropertyTable {
+    if Rc::strong_count(table) != 1 {
+        super::text_snapshot::note_buffer_text_props_cow_copy();
+    }
+    Rc::make_mut(table)
+}
+
 /// The live backend, for a mutation. Copies the bytes first when a snapshot
 /// still shares them (see `BufferTextStorage::backend`).
 #[inline]
@@ -2189,7 +2199,7 @@ impl BufferText {
     /// GNU `set_buffer_intervals (buffer, NULL)` for the whole-text-delete
     /// site (`src/intervals.c:1324-1328`).
     pub(crate) fn clear_text_prop_tree_presence(&self) {
-        Rc::make_mut(&mut self.storage.borrow_mut().text_props).clear_interval_tree_presence();
+        text_props_mut(&mut self.storage.borrow_mut().text_props).clear_interval_tree_presence();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2244,6 +2254,9 @@ impl BufferText {
         f: impl FnOnce(&mut TextPropertyTable) -> R,
     ) -> R {
         let mut storage = self.storage.borrow_mut();
+        if Rc::strong_count(&storage.text_props) != 1 {
+            super::text_snapshot::note_buffer_text_props_cow_copy();
+        }
         let (out, delta) = TextPropertyTable::mutate_with_syntax_delta(&mut storage.text_props, f);
         if let Some(delta) = delta {
             storage
@@ -3330,7 +3343,7 @@ impl BufferText {
         if storage.text_props.is_empty() {
             return;
         }
-        Rc::make_mut(&mut storage.text_props).adjust_for_insert_at_char_pos(pos, len);
+        text_props_mut(&mut storage.text_props).adjust_for_insert_at_char_pos(pos, len);
     }
 
     /// Prepare detached interval edits before storage, undo or anchors change.
@@ -3401,7 +3414,7 @@ impl BufferText {
         if storage.text_props.is_empty() {
             return;
         }
-        Rc::make_mut(&mut storage.text_props).adjust_for_delete_char_range(range);
+        text_props_mut(&mut storage.text_props).adjust_for_delete_char_range(range);
     }
 
     pub(crate) fn adjust_text_props_for_replace_at(
@@ -3410,7 +3423,7 @@ impl BufferText {
         old_len: CharLen,
         new_len: CharLen,
     ) {
-        Rc::make_mut(&mut self.storage.borrow_mut().text_props)
+        text_props_mut(&mut self.storage.borrow_mut().text_props)
             .adjust_for_replace_at_char_pos(start, old_len, new_len);
     }
 
