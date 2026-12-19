@@ -487,53 +487,82 @@ impl ReadSymbolShorthands {
         Some(shorthands)
     }
 
+    fn rewrite_with_pair(
+        name: &neovm_value::heap_types::LispString,
+        short: &neovm_value::heap_types::LispString,
+        long: &neovm_value::heap_types::LispString,
+    ) -> Result<Option<neovm_value::heap_types::LispString>, ReadShorthandError> {
+        let Some(suffix) = name.as_bytes().strip_prefix(short.as_bytes()) else {
+            return Ok(None);
+        };
+        let capacity = long
+            .sbytes()
+            .checked_add(suffix.len())
+            .filter(|&capacity| capacity <= isize::MAX as usize)
+            .ok_or(neovm_value::heap_types::GnuDeclaredCharacterCountError::TooLarge)?;
+        let mut rewritten = Vec::with_capacity(capacity);
+        rewritten.extend_from_slice(long.as_bytes());
+        rewritten.extend_from_slice(suffix);
+        if !name.is_multibyte() {
+            // Keep the inherited UB representation. GNU contradictory
+            // UB headers/padding require a separate registry/source
+            // contract and are outside this bounded metadata repair.
+            return Ok(Some(neovm_value::heap_types::LispString::from_unibyte(
+                rewritten,
+            )));
+        }
+        // GNU lread.c:5004 preserves this signed arithmetic when the
+        // reader calls make_specified_string (alloc.c:2273-2290).
+        let declared = long.schars() as i128 - short.schars() as i128 + name.schars() as i128;
+        let chars = match neovm_value::heap_types::GnuDeclaredCharacterCount::try_from(declared) {
+            Ok(chars) => chars,
+            Err(neovm_value::heap_types::GnuDeclaredCharacterCountError::Negative) => {
+                recount_specified_multibyte_name(&rewritten)?
+            }
+            Err(error @ neovm_value::heap_types::GnuDeclaredCharacterCountError::TooLarge) => {
+                return Err(error.into());
+            }
+        };
+        Ok(Some(
+            neovm_value::heap_types::LispString::from_emacs_bytes_with_declared_chars(
+                rewritten, chars,
+            ),
+        ))
+    }
+
     #[doc(hidden)]
     pub(crate) fn rewrite(
         &self,
         name: &neovm_value::heap_types::LispString,
     ) -> Result<Option<neovm_value::heap_types::LispString>, ReadShorthandError> {
-        let input = name.as_bytes();
         for (short, long) in &self.pairs {
-            let short_bytes = short.as_bytes();
-            if let Some(suffix) = input.strip_prefix(short_bytes) {
-                let capacity = long
-                    .sbytes()
-                    .checked_add(suffix.len())
-                    .filter(|&capacity| capacity <= isize::MAX as usize)
-                    .ok_or(neovm_value::heap_types::GnuDeclaredCharacterCountError::TooLarge)?;
-                let mut rewritten = Vec::with_capacity(capacity);
-                rewritten.extend_from_slice(long.as_bytes());
-                rewritten.extend_from_slice(suffix);
-                if !name.is_multibyte() {
-                    // Keep the inherited UB representation. GNU contradictory
-                    // UB headers/padding require a separate registry/source
-                    // contract and are outside this bounded metadata repair.
-                    return Ok(Some(neovm_value::heap_types::LispString::from_unibyte(
-                        rewritten,
-                    )));
-                }
-                // GNU lread.c:5004 preserves this signed arithmetic when the
-                // reader calls make_specified_string (alloc.c:2273-2290).
-                let declared =
-                    long.schars() as i128 - short.schars() as i128 + name.schars() as i128;
-                let chars = match neovm_value::heap_types::GnuDeclaredCharacterCount::try_from(
-                    declared,
-                ) {
-                    Ok(chars) => chars,
-                    Err(neovm_value::heap_types::GnuDeclaredCharacterCountError::Negative) => {
-                        recount_specified_multibyte_name(&rewritten)?
-                    }
-                    Err(
-                        error @ neovm_value::heap_types::GnuDeclaredCharacterCountError::TooLarge,
-                    ) => {
-                        return Err(error.into());
-                    }
-                };
-                return Ok(Some(
-                    neovm_value::heap_types::LispString::from_emacs_bytes_with_declared_chars(
-                        rewritten, chars,
-                    ),
-                ));
+            if let Some(rewritten) = Self::rewrite_with_pair(name, short, long)? {
+                return Ok(Some(rewritten));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Scan a live `read-symbol-shorthands` Lisp alist without cloning pairs.
+    #[doc(hidden)]
+    pub(crate) fn rewrite_from_lisp_value(
+        value: Value,
+        name: &neovm_value::heap_types::LispString,
+    ) -> Result<Option<neovm_value::heap_types::LispString>, ReadShorthandError> {
+        for entry in neovm_value::value::list_iter(value) {
+            if !entry.is_cons() {
+                continue;
+            }
+            let short_val = entry.cons_car();
+            let Some(short) = short_val.as_lisp_string() else {
+                continue;
+            };
+            let long_val = entry.cons_cdr();
+            let Some(long) = long_val.as_lisp_string() else {
+                continue;
+            };
+            if let Some(rewritten) = Self::rewrite_with_pair(name, short, long)? {
+                return Ok(Some(rewritten));
             }
         }
         Ok(None)
@@ -610,6 +639,17 @@ impl std::error::Error for ReadError {}
 // Reader struct
 // ---------------------------------------------------------------------------
 
+/// State of a live evaluator-owned buffer or marker reader stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LiveBufferSource {
+    /// Currently reading from a live buffer (`(read buf)` or attached marker).
+    Attached(neovm_edit::buffer::BufferId),
+    /// Marker stream detached (or whose target buffer was killed) by a user
+    /// hash-table callback; the next character fetch signals
+    /// `(error "Marker does not point anywhere")`.
+    DetachedMarker,
+}
+
 enum ReaderSource<'a> {
     Runtime(&'a str),
     /// A loaded `.elc` file's raw bytes.  GNU reads a byte-compiled file
@@ -623,10 +663,11 @@ enum ReaderSource<'a> {
     /// immediately visible to subsequent tokens (matching GNU `lread.c`).
     LiveLispString(Value),
     Buffer(&'a Buffer),
-    /// Live evaluator-owned buffer stream read by `BufferId` so user hash-table
-    /// callbacks can borrow `&mut Context`, move point/markers, or edit the
-    /// buffer safely without holding a conflicting `&Buffer` borrow.
-    LiveBuffer(neovm_edit::buffer::BufferId),
+    /// Live evaluator-owned buffer/marker stream so user hash-table callbacks
+    /// can borrow `&mut Context`, move point/markers across buffers, detach a
+    /// marker, or edit buffers safely without holding a conflicting `&Buffer`
+    /// borrow.
+    LiveBuffer(LiveBufferSource),
     Callable(&'a callable::CallableSource<'a>),
 }
 
@@ -819,6 +860,20 @@ impl<'a> From<Option<&'a ReadSymbolShorthands>> for ReaderShorthands<'a> {
 }
 
 impl ReaderShorthands<'_> {
+    #[inline]
+    fn has_active_shorthands(self) -> bool {
+        match self {
+            Self::Unbound => false,
+            Self::Snapshot(_) => true,
+            Self::LiveEval(host) => host
+                .variable("read-symbol-shorthands")
+                .is_some_and(|v| !v.is_nil()),
+            Self::LiveCallable(source) => source
+                .variable("read-symbol-shorthands")
+                .is_some_and(|v| !v.is_nil()),
+        }
+    }
+
     #[doc(hidden)]
     pub fn rewrite(
         self,
@@ -830,16 +885,15 @@ impl ReaderShorthands<'_> {
             Self::LiveEval(host) => match host
                 .variable("read-symbol-shorthands")
                 .filter(|v| !v.is_nil())
-                .and_then(ReadSymbolShorthands::from_lisp_value)
             {
-                Some(shorthands) => shorthands.rewrite(name),
+                Some(value) => ReadSymbolShorthands::rewrite_from_lisp_value(value, name),
                 None => Ok(None),
             },
             Self::LiveCallable(source) => match source
                 .variable("read-symbol-shorthands")
-                .and_then(ReadSymbolShorthands::from_lisp_value)
+                .filter(|v| !v.is_nil())
             {
-                Some(shorthands) => shorthands.rewrite(name),
+                Some(value) => ReadSymbolShorthands::rewrite_from_lisp_value(value, name),
                 None => Ok(None),
             },
         }
@@ -1259,8 +1313,23 @@ impl std::ops::DerefMut for OpenDelimiterGuard<'_, '_> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReadcharOffsetOrigin {
-    RelativeToSourceByte(usize),
+    /// Character offset relative to `origin_byte` in the current source, plus
+    /// `base_chars` already consumed prior to any live stream hop/rebase.
+    RelativeToSourceByte {
+        origin_byte: usize,
+        base_chars: usize,
+    },
     AbsoluteBufferPosition,
+}
+
+impl ReadcharOffsetOrigin {
+    #[inline]
+    const fn relative(origin_byte: usize) -> Self {
+        Self::RelativeToSourceByte {
+            origin_byte,
+            base_chars: 0,
+        }
+    }
 }
 
 /// A circular-reader label that GNU can represent as a nonnegative fixnum.
@@ -1746,7 +1815,7 @@ impl<'a> Reader<'a> {
             read_labels: ReadLabels::for_source(&ReaderSource::Runtime(input)),
             symbol_position_mode: SymbolPositionMode::Bare,
             symbol_mode: SymbolMode::Bare,
-            readchar_offset_origin: ReadcharOffsetOrigin::RelativeToSourceByte(0),
+            readchar_offset_origin: ReadcharOffsetOrigin::relative(0),
             environment: ReaderEnvironment::Variables(vars),
             obarray: ReaderObarrayBinding::resolve_variables(vars),
             lazy_doc_policy: Cell::new(LazyDocPolicy::Unknown),
@@ -1783,7 +1852,7 @@ impl<'a> Reader<'a> {
             read_labels: ReadLabels::for_source(&ReaderSource::FileBytes(input)),
             symbol_position_mode: SymbolPositionMode::Bare,
             symbol_mode: SymbolMode::Bare,
-            readchar_offset_origin: ReadcharOffsetOrigin::RelativeToSourceByte(0),
+            readchar_offset_origin: ReadcharOffsetOrigin::relative(0),
             environment: ReaderEnvironment::Variables(vars),
             obarray: ReaderObarrayBinding::resolve_variables(vars),
             lazy_doc_policy: Cell::new(LazyDocPolicy::Unknown),
@@ -1816,7 +1885,7 @@ impl<'a> Reader<'a> {
             read_labels: ReadLabels::for_source(&ReaderSource::LispString(input)),
             symbol_position_mode: SymbolPositionMode::Bare,
             symbol_mode: SymbolMode::Bare,
-            readchar_offset_origin: ReadcharOffsetOrigin::RelativeToSourceByte(start),
+            readchar_offset_origin: ReadcharOffsetOrigin::relative(start),
             environment: ReaderEnvironment::Variables(vars),
             obarray: ReaderObarrayBinding::resolve_variables(vars),
             lazy_doc_policy: Cell::new(LazyDocPolicy::Unknown),
@@ -1860,9 +1929,7 @@ impl<'a> Reader<'a> {
                 BufferReadcharOffsetOrigin::BufferPoint => {
                     ReadcharOffsetOrigin::AbsoluteBufferPosition
                 }
-                BufferReadcharOffsetOrigin::Zero => {
-                    ReadcharOffsetOrigin::RelativeToSourceByte(start)
-                }
+                BufferReadcharOffsetOrigin::Zero => ReadcharOffsetOrigin::relative(start),
             },
             environment: ReaderEnvironment::Variables(vars),
             obarray: ReaderObarrayBinding::resolve_variables(vars),
@@ -2071,14 +2138,15 @@ impl<'a> Reader<'a> {
     #[doc(hidden)]
     pub fn symbol_position(&self, source_byte: usize) -> usize {
         match self.readchar_offset_origin {
-            ReadcharOffsetOrigin::RelativeToSourceByte(origin) => {
-                self.source_character_distance(origin, source_byte)
-            }
+            ReadcharOffsetOrigin::RelativeToSourceByte {
+                origin_byte,
+                base_chars,
+            } => base_chars + self.source_character_distance(origin_byte, source_byte),
             ReadcharOffsetOrigin::AbsoluteBufferPosition => match self.source {
                 ReaderSource::Buffer(buffer) => buffer
                     .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(source_byte))
                     .as_i64() as usize,
-                ReaderSource::LiveBuffer(buf_id) => self
+                ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)) => self
                     .with_live_buffer(buf_id, |buffer| {
                         let clamped = source_byte.min(buffer.total_emacs_byte_len().get());
                         buffer
@@ -2086,6 +2154,7 @@ impl<'a> Reader<'a> {
                             .as_i64() as usize
                     })
                     .unwrap_or(0),
+                ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => 0,
                 _ => unreachable!("absolute readchar offsets require a buffer source"),
             },
         }
@@ -2134,28 +2203,40 @@ impl<'a> Reader<'a> {
                 })
             }
             ReaderSource::Buffer(buffer) => {
-                buffer
-                    .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(end))
-                    .as_i64() as usize
-                    - buffer
-                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
+                if !self.source_semantics.is_multibyte() {
+                    end.saturating_sub(start)
+                } else {
+                    buffer
+                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(end))
                         .as_i64() as usize
+                        - buffer
+                            .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
+                            .as_i64() as usize
+                }
             }
-            ReaderSource::LiveBuffer(buf_id) => self
-                .with_live_buffer(buf_id, |buffer| {
-                    let max_len = buffer.total_emacs_byte_len().get();
-                    let clamped_end = end.min(max_len);
-                    let clamped_start = start.min(clamped_end);
-                    (buffer
-                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_end))
-                        .as_i64() as usize)
-                        .saturating_sub(
-                            buffer
-                                .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_start))
-                                .as_i64() as usize,
-                        )
-                })
-                .unwrap_or(0),
+            ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)) => {
+                if !self.source_semantics.is_multibyte() {
+                    end.saturating_sub(start)
+                } else {
+                    self.with_live_buffer(buf_id, |buffer| {
+                        let max_len = buffer.total_emacs_byte_len().get();
+                        let clamped_end = end.min(max_len);
+                        let clamped_start = start.min(clamped_end);
+                        (buffer
+                            .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_end))
+                            .as_i64() as usize)
+                            .saturating_sub(
+                                buffer
+                                    .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(
+                                        clamped_start,
+                                    ))
+                                    .as_i64() as usize,
+                            )
+                    })
+                    .unwrap_or(0)
+                }
+            }
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => 0,
         }
     }
 
@@ -3592,6 +3673,19 @@ impl<'a> Reader<'a> {
                     source.finalize_user_hash_table_literal(table, replay_entries)?;
                 }
                 ReaderEnvironment::LiveEval(host) => {
+                    // Capture accumulated readchar count BEFORE running user
+                    // callbacks so cross-buffer or same-buffer marker hops
+                    // (and buffer/string edits) preserve GNU's monotonic
+                    // `readchar_count` for `read-positioning-symbols`.
+                    let pre_callback_readchar_count = match self.readchar_offset_origin {
+                        ReadcharOffsetOrigin::RelativeToSourceByte {
+                            origin_byte,
+                            base_chars,
+                        } => {
+                            Some(base_chars + self.source_character_distance(origin_byte, self.pos))
+                        }
+                        ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
+                    };
                     // Evaluator-backed reads populate each user-defined literal
                     // immediately at its parse boundary (matching GNU `lread.c`),
                     // so callback side effects (e.g. `define-hash-table-test`,
@@ -3604,22 +3698,7 @@ impl<'a> Reader<'a> {
                         self.open_delimiters,
                         &mut self.saved_doc_blocks,
                     )? {
-                        if let Some(new_buf_id) = update.buffer_id
-                            && matches!(self.source, ReaderSource::LiveBuffer(_))
-                        {
-                            self.source = ReaderSource::LiveBuffer(new_buf_id);
-                        }
-                        if let Some(new_limit) = update.limit {
-                            self.limit = new_limit;
-                        }
-                        if let Some(multibyte) = update.multibyte {
-                            self.source_semantics =
-                                ReaderSourceSemantics::for_lisp_object(multibyte);
-                        }
-                        self.pos = update.pos.min(self.limit);
-                        self.step_cache.set(None);
-                        self.dot_syntax.set(None);
-                        self.dot_unread.set(None);
+                        self.apply_live_cursor_update(update, pre_callback_readchar_count);
                     }
                     if let ReaderSource::LiveLispString(string_val) = self.source {
                         let (new_limit, multibyte, remapped_pos) =
@@ -3641,6 +3720,7 @@ impl<'a> Reader<'a> {
                         self.limit = new_limit;
                         self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
                         self.pos = remapped_pos.min(self.limit);
+                        self.rebase_relative_readchar_origin(pre_callback_readchar_count);
                         self.character_cursor = self.character_cursor.after_unread_at(
                             EmacsBytePos::new(self.pos),
                             EmacsBytePos::new(self.limit),
@@ -3656,6 +3736,72 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(table)
+    }
+
+    fn rebase_relative_readchar_origin(&mut self, pre_callback_readchar_count: Option<usize>) {
+        if let Some(base_chars) = pre_callback_readchar_count
+            && matches!(
+                self.readchar_offset_origin,
+                ReadcharOffsetOrigin::RelativeToSourceByte { .. }
+            )
+        {
+            self.readchar_offset_origin = ReadcharOffsetOrigin::RelativeToSourceByte {
+                origin_byte: self.pos,
+                base_chars,
+            };
+        }
+    }
+
+    fn apply_live_cursor_update(
+        &mut self,
+        update: live_eval::LiveCursorUpdate,
+        pre_callback_readchar_count: Option<usize>,
+    ) {
+        match update {
+            live_eval::LiveCursorUpdate::ActiveLoadCursor { pos } => {
+                self.pos = pos.min(self.limit);
+                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+            }
+            live_eval::LiveCursorUpdate::BufferPoint {
+                pos,
+                limit,
+                multibyte,
+            } => {
+                self.limit = limit;
+                self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
+                self.pos = pos.min(self.limit);
+                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+            }
+            live_eval::LiveCursorUpdate::KilledBuffer { pos } => {
+                self.limit = pos;
+                self.pos = pos;
+                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+            }
+            live_eval::LiveCursorUpdate::MarkerAttached {
+                buffer_id,
+                pos,
+                limit,
+            } => {
+                if matches!(self.source, ReaderSource::LiveBuffer(_)) {
+                    self.source = ReaderSource::LiveBuffer(LiveBufferSource::Attached(buffer_id));
+                }
+                self.limit = limit;
+                // Keep `pos` unclamped to `limit`: when a callback moves the
+                // marker past a narrowed buffer's `point-max`, no characters
+                // are read and the marker must remain at `pos` rather than
+                // rewinding to `limit`.
+                self.pos = pos;
+                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+            }
+            live_eval::LiveCursorUpdate::DetachedMarker => {
+                if matches!(self.source, ReaderSource::LiveBuffer(_)) {
+                    self.source = ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker);
+                }
+            }
+        }
+        self.step_cache.set(None);
+        self.dot_syntax.set(None);
+        self.dot_unread.set(None);
     }
 
     // -- Atoms (numbers, symbols) --------------------------------------------
@@ -3674,7 +3820,7 @@ impl<'a> Reader<'a> {
         // cannot rewrite and the original core identity remains canonical.
         // A custom obarray must create its own nil/t, as GNU does, so the
         // obarray is consulted only for these two spellings.
-        if matches!(self.shorthands, ReaderShorthands::Unbound)
+        if !self.shorthands.has_active_shorthands()
             && let Some(id) = match token.bytes.as_slice() {
                 b"nil" => Some(neovm_value::intern::NIL_SYM_ID),
                 b"t" => Some(neovm_value::intern::T_SYM_ID),
@@ -3744,7 +3890,7 @@ impl<'a> Reader<'a> {
         // A computed ASCII spelling has encoding-independent canonical hit
         // identity. Retain this token's exact source encoding only if the
         // shared hit path must create its first canonical symbol.
-        if matches!(self.shorthands, ReaderShorthands::Unbound)
+        if !self.shorthands.has_active_shorthands()
             && token.quoting == SymbolQuoting::Plain
             && let Some(text) = token_text
             && let Ok(name) = neovm_value::intern::ValidatedAsciiName::try_from(text)
@@ -4145,7 +4291,9 @@ impl<'a> Reader<'a> {
         match next {
             Some(next) => self.advance_decoded_to(EmacsBytePos::new(next)),
             None => match self.character_cursor {
-                SourceCharacterCursor::Bytes => self.advance_raw_to(EmacsBytePos::new(self.limit)),
+                SourceCharacterCursor::Bytes => {
+                    self.advance_raw_to(EmacsBytePos::new(self.pos.max(self.limit)))
+                }
                 SourceCharacterCursor::PhysicalEnd { .. }
                 | SourceCharacterCursor::CharacterEnd { .. } => {}
             },
@@ -4240,7 +4388,14 @@ impl<'a> Reader<'a> {
             ReaderSource::Runtime(_)
             | ReaderSource::FileBytes(_)
             | ReaderSource::Buffer(_)
-            | ReaderSource::LiveBuffer(_) => self.advance_raw_to(EmacsBytePos::new(self.limit)),
+            | ReaderSource::LiveBuffer(LiveBufferSource::Attached(_)) => {
+                self.advance_raw_to(EmacsBytePos::new(self.pos.max(self.limit)))
+            }
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => {
+                if let ReaderEnvironment::LiveEval(host) = self.environment {
+                    host.record_detached_marker_error();
+                }
+            }
             ReaderSource::LispString(_) | ReaderSource::LiveLispString(_) => match self
                 .character_cursor
             {
@@ -4338,7 +4493,7 @@ impl<'a> Reader<'a> {
                 }
                 Ok(())
             }
-            ReaderSource::Buffer(_) | ReaderSource::LiveBuffer(_) => {
+            ReaderSource::Buffer(_) | ReaderSource::LiveBuffer(LiveBufferSource::Attached(_)) => {
                 let end = self
                     .pos
                     .checked_add(len)
@@ -4347,6 +4502,15 @@ impl<'a> Reader<'a> {
                     return Err(self.error("byte skip past end of input"));
                 }
                 self.advance_raw_to(EmacsBytePos::new(end));
+                Ok(())
+            }
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => {
+                if len > 0 {
+                    if let ReaderEnvironment::LiveEval(host) = self.environment {
+                        host.record_detached_marker_error();
+                    }
+                    return Err(self.end_of_file_error());
+                }
                 Ok(())
             }
         }
@@ -4444,6 +4608,15 @@ impl<'a> Reader<'a> {
     /// `source_code_at`/`next_pos`.
     #[doc(hidden)]
     pub fn decode_step(&self, pos: usize) -> Option<(u32, usize)> {
+        if matches!(
+            self.source,
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker)
+        ) {
+            if let ReaderEnvironment::LiveEval(host) = self.environment {
+                host.record_detached_marker_error();
+            }
+            return None;
+        }
         if pos >= self.limit {
             return None;
         }
@@ -4471,10 +4644,11 @@ impl<'a> Reader<'a> {
             ReaderSource::Buffer(input) => self
                 .buffer_code_step(input, pos)
                 .map(|(code, width)| (code, pos + width)),
-            ReaderSource::LiveBuffer(buf_id) => self
+            ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)) => self
                 .with_live_buffer(buf_id, |input| self.buffer_code_step(input, pos))
                 .flatten()
                 .map(|(code, width)| (code, pos + width)),
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => unreachable!(),
         }
     }
 
@@ -4660,7 +4834,7 @@ impl<'a> Reader<'a> {
                 // lossy rendering is byte-exact and drops the storage scheme.
                 neovm_value::emacs_char::to_utf8_lossy(slice.as_bytes())
             }
-            ReaderSource::LiveBuffer(buf_id) => self
+            ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)) => self
                 .with_live_buffer(buf_id, |input| {
                     let mut bytes = Vec::with_capacity(end - start);
                     input.copy_emacs_byte_range_to(
@@ -4678,6 +4852,7 @@ impl<'a> Reader<'a> {
                     neovm_value::emacs_char::to_utf8_lossy(slice.as_bytes())
                 })
                 .unwrap_or_default(),
+            ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => String::new(),
         }
     }
 }

@@ -322,13 +322,18 @@ pub fn builtin_read_impl(
                 Ok((maybe_value, new_byte_position)) => {
                     // Follow the marker's current attached buffer (which may
                     // have changed if a hash callback called `set-marker` to a
-                    // different buffer, or been detached).
-                    if let Some((Some(current_buf), _, _)) =
+                    // different buffer, or been detached). Clamp only to the
+                    // buffer's full byte length — not its narrowed accessible
+                    // end — so a marker moved past `point-max` by a callback
+                    // does not move backward when no further characters are read.
+                    if let Some((Some(current_buf), current_pos, _)) =
                         crate::emacs_core::marker::marker_logical_fields(&stream)
                         && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
-                            let limit = buf.accessible_emacs_byte_region().end();
-                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position.min(limit))
+                            let max_pos =
+                                crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
+                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position.min(max_pos))
                         })
+                        && current_pos != Some(new_position)
                     {
                         crate::emacs_core::marker::builtin_set_marker_in_buffers(
                             &mut ctx.edit.buffers,
@@ -348,15 +353,18 @@ pub fn builtin_read_impl(
                     // GNU's source_marker_get/unget updates the marker as
                     // each character is consumed, including on a reader
                     // error. Advance within whichever live buffer the marker is
-                    // currently attached to, leaving detached markers detached.
-                    if let Some((Some(current_buf), _, _)) =
+                    // currently attached to, leaving detached markers detached
+                    // and preserving positions beyond a narrowed `point-max`.
+                    if let Some((Some(current_buf), current_pos, _)) =
                         crate::emacs_core::marker::marker_logical_fields(&stream)
                         && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
-                            let limit = buf.accessible_emacs_byte_region().end();
-                            let new_byte_position =
-                                crate::buffer::EmacsBytePos::new(error.position).min(limit);
-                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position)
+                            let max_pos =
+                                crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
+                            let clamped =
+                                crate::buffer::EmacsBytePos::new(error.position).min(max_pos);
+                            buf.emacs_byte_pos_to_lisp_char_pos(clamped)
                         })
+                        && current_pos != Some(new_position)
                     {
                         let _ = crate::emacs_core::marker::builtin_set_marker_in_buffers(
                             &mut ctx.edit.buffers,

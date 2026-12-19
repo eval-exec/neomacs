@@ -294,7 +294,7 @@ pub(crate) fn read_from_callable(
         symbol_position_mode,
         // Callable readers query the live policy at each semantic boundary.
         symbol_mode: neovm_value::tagged::SymbolMode::Bare,
-        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(0),
+        readchar_offset_origin: super::ReadcharOffsetOrigin::relative(0),
         environment: ReaderEnvironment::Callable(&source),
         obarray: super::ReaderObarrayBinding::LiveCallable(&source),
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),

@@ -17,16 +17,16 @@
 
 use super::callable::RootScope;
 use super::{
-    BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource, LispReaderRange, ReadError,
-    ReadErrorKind, ReadLabels, ReadSymbolShorthands, Reader, ReaderEnvironment,
-    ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics, SavedDocBlocks,
-    SymbolPositionMode, finalize_user_hash_table_literals,
+    BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource, LispReaderRange,
+    LiveBufferSource, ReadError, ReadErrorKind, ReadLabels, ReadSymbolShorthands, Reader,
+    ReaderEnvironment, ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics,
+    SavedDocBlocks, SymbolPositionMode, finalize_user_hash_table_literals,
 };
 use crate::emacs_core::doc::DocBytePosition;
 use crate::emacs_core::eval::{Context, LoadReadCursorSource, push_scratch_gc_root};
 use neovm_edit::buffer::{Buffer, BufferId, CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_edit::emacs_core::marker::{builtin_set_marker_in_buffers, marker_logical_fields};
-use neovm_value::error::Flow;
+use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
@@ -94,14 +94,36 @@ pub enum LiveReadError {
     },
 }
 
-/// Post-callback cursor update returned to `Reader` when a live stream moved
-/// during a user hash-table callback.
+/// Post-callback cursor update returned to `Reader` when a live stream may
+/// have been repositioned, resized, or detached by a user hash-table callback.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LiveCursorUpdate {
-    pub(super) buffer_id: Option<BufferId>,
-    pub(super) pos: usize,
-    pub(super) limit: Option<usize>,
-    pub(super) multibyte: Option<bool>,
+pub(super) enum LiveCursorUpdate {
+    /// Shared `Context::load_read_cursors` top entry repositioned by callback.
+    ActiveLoadCursor { pos: usize },
+    /// Live buffer stream (`(read buf)`) refreshed from buffer point,
+    /// accessible limit, and current buffer encoding.
+    BufferPoint {
+        pos: usize,
+        limit: usize,
+        multibyte: bool,
+    },
+    /// Live buffer stream whose buffer was killed during a callback.
+    KilledBuffer { pos: usize },
+    /// Live marker stream (`(read marker)`) refreshed from its attached buffer.
+    ///
+    /// GNU `source_marker_get` keeps the marker stream's initial encoding
+    /// across buffer hops, so `source_semantics` is intentionally untouched.
+    /// `pos` is kept unclamped relative to `limit` so a marker moved past a
+    /// narrowed buffer's `point-max` stays where the callback placed it when
+    /// no further characters are read.
+    MarkerAttached {
+        buffer_id: BufferId,
+        pos: usize,
+        limit: usize,
+    },
+    /// Live marker stream whose marker was detached (or whose target buffer
+    /// was killed) during a callback.
+    DetachedMarker,
 }
 
 #[derive(Debug)]
@@ -177,6 +199,29 @@ impl<'a> LiveEvalHost<'a> {
     ) -> Option<R> {
         let guard = self.ctx.borrow();
         guard.edit.buffers.get(buf_id).map(f)
+    }
+
+    pub(super) fn record_detached_marker_error(&self) {
+        let mut failed = self.failed.borrow_mut();
+        if failed.is_none() {
+            *failed = Some(LiveCallbackFailure {
+                flow: signal(
+                    LispCondition::Error,
+                    vec![Value::string("Marker does not point anywhere")],
+                ),
+                resumable_pos: None,
+            });
+        }
+    }
+
+    fn take_failure(&self) -> Option<LiveReadError> {
+        self.failed
+            .borrow_mut()
+            .take()
+            .map(|failure| LiveReadError::CallbackFlow {
+                flow: failure.flow,
+                resumable_pos: failure.resumable_pos,
+            })
     }
 
     pub(super) fn finalize_user_hash_table_literal(
@@ -286,56 +331,36 @@ impl<'a> LiveEvalHost<'a> {
             LiveStreamSync::None => None,
             LiveStreamSync::ActiveLoadCursor => cursor_index
                 .and_then(|idx| guard.load_read_cursors.get(idx))
-                .map(|cursor| LiveCursorUpdate {
-                    buffer_id: None,
-                    pos: cursor.pos,
-                    limit: None,
-                    multibyte: None,
-                }),
+                .map(|cursor| LiveCursorUpdate::ActiveLoadCursor { pos: cursor.pos }),
             LiveStreamSync::BufferPoint(buf_id) => Some(match guard.edit.buffers.get(buf_id) {
-                Some(buf) => LiveCursorUpdate {
-                    buffer_id: None,
+                Some(buf) => LiveCursorUpdate::BufferPoint {
                     pos: buf.point_emacs_byte_pos().get(),
-                    limit: Some(buf.accessible_emacs_byte_region().end().get()),
-                    multibyte: Some(buf.get_multibyte()),
+                    limit: buf.accessible_emacs_byte_region().end().get(),
+                    multibyte: buf.get_multibyte(),
                 },
-                None => LiveCursorUpdate {
-                    buffer_id: None,
-                    pos: current_pos,
-                    limit: Some(current_pos),
-                    multibyte: None,
-                },
+                None => LiveCursorUpdate::KilledBuffer { pos: current_pos },
             }),
             LiveStreamSync::Marker { marker } => {
                 // GNU `source_marker_get` reads from `XMARKER(m)->buffer` on
-                // every character, so if a callback moved the marker to another
-                // live buffer, switch the reader's buffer source and continue
-                // from the marker's new position there.
+                // every character, retains the marker stream's initial
+                // encoding across buffer hops, and signals
+                // `(error "Marker does not point anywhere")` on the next
+                // character fetch if the marker was detached or its buffer was
+                // killed.
                 let updated = match marker_logical_fields(&marker) {
                     Some((Some(new_buf_id), Some(pos), _)) => {
                         match guard.edit.buffers.get(new_buf_id) {
-                            Some(buf) => LiveCursorUpdate {
-                                buffer_id: Some(new_buf_id),
+                            Some(buf) => LiveCursorUpdate::MarkerAttached {
+                                buffer_id: new_buf_id,
                                 pos: buf
                                     .char_pos_to_emacs_byte_pos_clamped(pos.to_char_pos())
                                     .get(),
-                                limit: Some(buf.accessible_emacs_byte_region().end().get()),
-                                multibyte: Some(buf.get_multibyte()),
+                                limit: buf.accessible_emacs_byte_region().end().get(),
                             },
-                            None => LiveCursorUpdate {
-                                buffer_id: None,
-                                pos: current_pos,
-                                limit: Some(current_pos),
-                                multibyte: None,
-                            },
+                            None => LiveCursorUpdate::DetachedMarker,
                         }
                     }
-                    _ => LiveCursorUpdate {
-                        buffer_id: None,
-                        pos: current_pos,
-                        limit: Some(current_pos),
-                        multibyte: None,
-                    },
+                    _ => LiveCursorUpdate::DetachedMarker,
                 };
                 Some(updated)
             }
@@ -345,11 +370,8 @@ impl<'a> LiveEvalHost<'a> {
     }
 
     fn map_error(&self, error: ReadError) -> LiveReadError {
-        if let Some(failure) = self.failed.borrow_mut().take() {
-            return LiveReadError::CallbackFlow {
-                flow: failure.flow,
-                resumable_pos: failure.resumable_pos,
-            };
+        if let Some(failure) = self.take_failure() {
+            return failure;
         }
         LiveReadError::Read(error)
     }
@@ -377,7 +399,7 @@ pub fn read_one_from_str_live(
         read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
         symbol_position_mode: SymbolPositionMode::Bare,
         symbol_mode: SymbolMode::Bare,
-        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(0),
+        readchar_offset_origin: super::ReadcharOffsetOrigin::relative(0),
         environment: ReaderEnvironment::LiveEval(&host),
         obarray: ReaderObarrayBinding::LiveEval(&host),
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
@@ -424,7 +446,7 @@ pub(crate) fn read_one_from_encoded_file_bytes_live(
         read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
         symbol_position_mode,
         symbol_mode: SymbolMode::Bare,
-        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(0),
+        readchar_offset_origin: super::ReadcharOffsetOrigin::relative(0),
         environment: ReaderEnvironment::LiveEval(&host),
         obarray: ReaderObarrayBinding::LiveEval(&host),
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
@@ -474,7 +496,7 @@ pub fn read_one_from_buffer_live(
     let _roots = RootScope::new();
     let host = LiveEvalHost::new(ctx, stream_sync);
     let mut reader = Reader {
-        source: ReaderSource::LiveBuffer(buf_id),
+        source: ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)),
         source_semantics: ReaderSourceSemantics::for_lisp_object(multibyte),
         pos: start,
         limit: end,
@@ -489,9 +511,7 @@ pub fn read_one_from_buffer_live(
             BufferReadcharOffsetOrigin::BufferPoint => {
                 super::ReadcharOffsetOrigin::AbsoluteBufferPosition
             }
-            BufferReadcharOffsetOrigin::Zero => {
-                super::ReadcharOffsetOrigin::RelativeToSourceByte(start)
-            }
+            BufferReadcharOffsetOrigin::Zero => super::ReadcharOffsetOrigin::relative(start),
         },
         environment: ReaderEnvironment::LiveEval(&host),
         obarray: ReaderObarrayBinding::LiveEval(&host),
@@ -504,9 +524,15 @@ pub fn read_one_from_buffer_live(
         open_delimiters: 0,
     };
     if !reader.skip_ws_and_comments() {
+        if let Some(failure) = host.take_failure() {
+            return Err(failure);
+        }
         return Ok((None, EmacsBytePos::new(reader.pos)));
     }
     let value = reader.read_form().map_err(|e| host.map_error(e))?;
+    if let Some(failure) = host.take_failure() {
+        return Err(failure);
+    }
     push_scratch_gc_root(value);
     Ok((Some(value), EmacsBytePos::new(reader.pos)))
 }
@@ -546,7 +572,7 @@ pub(crate) fn read_one_from_live_lisp_string(
         read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
         symbol_position_mode,
         symbol_mode: SymbolMode::Bare,
-        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(start),
+        readchar_offset_origin: super::ReadcharOffsetOrigin::relative(start),
         environment: ReaderEnvironment::LiveEval(&host),
         obarray: ReaderObarrayBinding::LiveEval(&host),
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
@@ -641,7 +667,7 @@ impl<'a> LispReadSource<'a> {
             read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
             symbol_position_mode,
             symbol_mode: SymbolMode::Bare,
-            readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(start),
+            readchar_offset_origin: super::ReadcharOffsetOrigin::relative(start),
             environment: ReaderEnvironment::LiveEval(&host),
             obarray: ReaderObarrayBinding::LiveEval(&host),
             lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
