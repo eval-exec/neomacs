@@ -1,12 +1,8 @@
 use super::*;
 use FontDriverKind::{FtCr, FtCrHb, Gdi, Harfbuzz, MacCt, Uniscribe, X};
 
-fn names(kinds: Result<Vec<FontDriverKind>, ImproperDriverList>) -> Vec<&'static str> {
-    kinds
-        .expect("a proper request")
-        .iter()
-        .map(|kind| kind.symbol_name())
-        .collect()
+fn names(kinds: Vec<FontDriverKind>) -> Vec<&'static str> {
+    kinds.iter().map(|kind| kind.symbol_name()).collect()
 }
 
 /// The sequence an attested GNU 31.1 X11 frame (Cairo build) goes through:
@@ -63,13 +59,12 @@ fn each_port_registers_gnus_drivers_and_defaults() {
         let mut drivers = FrameFontDrivers::registered(port);
         assert_eq!(
             drivers.update(&FontDriverRequest::Defaults, superseded),
-            Ok(defaults),
+            defaults,
             "{port:?}"
         );
     }
     let mut w32 = FrameFontDrivers::registered(FontDriverPort::W32);
-    w32.update(&FontDriverRequest::Defaults, superseded)
-        .expect("defaults");
+    w32.update(&FontDriverRequest::Defaults, superseded);
     assert_eq!(
         w32.list_order().collect::<Vec<_>>(),
         [Harfbuzz, Gdi, Uniscribe]
@@ -83,7 +78,7 @@ fn a_cleared_supersession_makes_the_driver_a_default() {
     let mut drivers = FrameFontDrivers::registered(FontDriverPort::X11);
     assert_eq!(
         drivers.update(&FontDriverRequest::Defaults, |_| None),
-        Ok(vec![FtCr, FtCrHb, X])
+        vec![FtCr, FtCrHb, X]
     );
 }
 
@@ -96,7 +91,7 @@ fn a_terminal_frame_has_no_drivers() {
             &FontDriverRequest::Defaults,
             FontDriverKind::builtin_superseded_by
         ),
-        Ok(Vec::new())
+        Vec::<FontDriverKind>::new()
     );
 }
 
@@ -116,29 +111,15 @@ fn driver_symbols_round_trip() {
 /// tail; the drivers it found first are already on.
 #[test]
 fn a_dotted_request_signals_after_turning_on_the_drivers_found_first() {
-    let superseded = FontDriverKind::builtin_superseded_by;
     let mut drivers = FrameFontDrivers::registered(FontDriverPort::X11);
     // Registration order ftcr, ftcrhb, x: `(ftcr . t)` finds ftcr, then
     // misses ftcrhb.
-    assert_eq!(
-        drivers.update(
-            &FontDriverRequest::Improper { prefix: vec![FtCr] },
-            superseded
-        ),
-        Err(ImproperDriverList)
-    );
+    assert_eq!(drivers.update_dotted(&[FtCr]), ImproperDriverList);
     assert_eq!(drivers.active(), [FtCr]);
     assert_eq!(drivers.list_order().collect::<Vec<_>>(), [FtCr, FtCrHb, X]);
 
     // Every driver before the tail: the re-order walk reaches the tail.
     let mut all = FrameFontDrivers::registered(FontDriverPort::Ns);
-    assert_eq!(
-        all.update(
-            &FontDriverRequest::Improper {
-                prefix: vec![MacCt]
-            },
-            superseded
-        ),
-        Err(ImproperDriverList)
-    );
+    assert_eq!(all.update_dotted(&[MacCt]), ImproperDriverList);
+    assert_eq!(all.active(), [MacCt]);
 }

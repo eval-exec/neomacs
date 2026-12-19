@@ -122,15 +122,13 @@ pub enum FontDriverRequest {
     /// only the registered drivers' symbols matter.  GNU branches on the list
     /// being non-nil even when no element in it is a driver.
     Listed(Vec<FontDriverKind>),
-    /// A dotted list: PREFIX holds the drivers among its elements before the
-    /// non-nil tail.  GNU's `Fmemq` over it signals once it reaches the tail.
-    Improper { prefix: Vec<FontDriverKind> },
 }
 
 /// `font_update_drivers` walked a dotted list off its end: GNU signals
 /// `(wrong-type-argument listp LIST)`.  Drivers the walk already turned on
 /// stay on, as GNU's do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "GNU signals `(wrong-type-argument listp LIST)` here"]
 pub struct ImproperDriverList;
 
 /// `f->font_driver_list`: the frame's registered drivers, in list order,
@@ -180,7 +178,7 @@ impl FrameFontDrivers {
         &mut self,
         request: &FontDriverRequest,
         superseded_by: impl Fn(FontDriverKind) -> Option<FontDriverKind>,
-    ) -> Result<Vec<FontDriverKind>, ImproperDriverList> {
+    ) -> Vec<FontDriverKind> {
         let registered: Vec<FontDriverKind> = self.list_order().collect();
         let defaults: Vec<FontDriverKind> = registered
             .iter()
@@ -190,32 +188,21 @@ impl FrameFontDrivers {
         let requested: &[FontDriverKind] = match request {
             FontDriverRequest::Defaults => &defaults,
             FontDriverRequest::Listed(kinds) => kinds,
-            FontDriverRequest::Improper { prefix } => prefix,
         };
 
-        // Turn off the drivers not requested and turn on the requested ones,
-        // in list order.  Neomacs's drivers always start, so no
-        // `start_for_frame` can fail.  On a dotted list `Fmemq` signals at the
-        // first driver it does not find before the tail.
+        // Turn off the drivers not requested and turn on the requested ones.
+        // Neomacs's drivers always start, so no `start_for_frame` can fail.
         for entry in &mut self.entries {
-            let wanted = requested.contains(&entry.0);
-            if !wanted && matches!(request, FontDriverRequest::Improper { .. }) {
-                return Err(ImproperDriverList);
-            }
-            entry.1 = if wanted {
+            entry.1 = if requested.contains(&entry.0) {
                 DriverState::On
             } else {
                 DriverState::Off
             };
         }
 
-        match request {
-            // `NILP (new_drivers)`: only `t` with no default driver gets here.
-            FontDriverRequest::Defaults if defaults.is_empty() => return Ok(Vec::new()),
-            // Every driver was found before the tail, so the re-order walk
-            // reaches the non-cons tail; GNU's `XCAR` of it is not a list.
-            FontDriverRequest::Improper { .. } => return Err(ImproperDriverList),
-            FontDriverRequest::Defaults | FontDriverRequest::Listed(_) => {}
+        // `NILP (new_drivers)`: only `t` with no default driver gets here.
+        if matches!(request, FontDriverRequest::Defaults) && defaults.is_empty() {
+            return Vec::new();
         }
 
         // Reorder: the requested drivers that are on, in request order, then
@@ -251,7 +238,23 @@ impl FrameFontDrivers {
                 }
             }
         }
-        Ok(self.active())
+        self.active()
+    }
+
+    /// GNU `font_update_drivers` given a dotted list whose elements before
+    /// the tail include the drivers in PREFIX.  `Fmemq` walks the frame's
+    /// drivers in list order and signals at the first one it does not find,
+    /// after turning on the ones it found; when it finds them all, the
+    /// re-order walk reaches the non-cons tail instead.  Either way GNU
+    /// signals, so this returns only the error.
+    pub fn update_dotted(&mut self, prefix: &[FontDriverKind]) -> ImproperDriverList {
+        for entry in &mut self.entries {
+            if !prefix.contains(&entry.0) {
+                break;
+            }
+            entry.1 = DriverState::On;
+        }
+        ImproperDriverList
     }
 }
 

@@ -5,7 +5,7 @@
 use crate::window::{DisplayFrameExt, FrameId, FrameParam};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::font_driver::{
-    FontDriverKind, FontDriverPort, FontDriverRequest, FrameFontDrivers,
+    FontDriverKind, FontDriverPort, FontDriverRequest, FrameFontDrivers, ImproperDriverList,
 };
 use neovm_value::value::Value;
 
@@ -102,15 +102,16 @@ fn resolve_font_backend(
         return Ok(old_value);
     }
     let superseded_by = |kind: FontDriverKind| superseded_by_property(eval, kind);
-    let improper = || {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("listp"), new_value],
-        )
+    let active = match driver_list(new_value)? {
+        DriverList::Proper(request) => drivers.update(&request, &superseded_by),
+        DriverList::Dotted(prefix) => {
+            let ImproperDriverList = drivers.update_dotted(&prefix);
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("listp"), new_value],
+            ));
+        }
     };
-    let active = drivers
-        .update(&font_driver_request(new_value)?, &superseded_by)
-        .map_err(|_| improper())?;
     if !active.is_empty() {
         return Ok(Value::list(
             active.iter().map(|&kind| driver_symbol(kind)).collect(),
@@ -124,8 +125,8 @@ fn resolve_font_backend(
     }
     // Restore the previous drivers before signalling.  OLD_VALUE is a list
     // this handler stored, so it is proper.
-    if let Ok(request) = font_driver_request(old_value) {
-        let _ = drivers.update(&request, &superseded_by);
+    if let Ok(DriverList::Proper(request)) = driver_list(old_value) {
+        drivers.update(&request, &superseded_by);
     }
     Err(signal(
         "error",
@@ -195,13 +196,21 @@ fn driver_of(value: Value) -> Option<FontDriverKind> {
     neovm_value::value::eq_value(&driver_symbol(kind), &value).then_some(kind)
 }
 
+/// A `font-backend` value as `font_update_drivers` walks it.
+enum DriverList {
+    /// nil (the defaults, GNU's `t`) or a proper list.
+    Proper(FontDriverRequest),
+    /// A dotted list, with the drivers among its elements before the tail.
+    Dotted(Vec<FontDriverKind>),
+}
+
 /// nil asks for the defaults (GNU passes `t`); a list names drivers, of
 /// which `font_update_drivers` only matches registered driver symbols.  A
 /// dotted list keeps its elements before the tail for GNU's `Fmemq` walk; a
 /// circular one is `Fmemq`'s `circular-list` error.
-fn font_driver_request(value: Value) -> Result<FontDriverRequest, Flow> {
+fn driver_list(value: Value) -> Result<DriverList, Flow> {
     if value.is_nil() {
-        return Ok(FontDriverRequest::Defaults);
+        return Ok(DriverList::Proper(FontDriverRequest::Defaults));
     }
     let mut kinds = Vec::new();
     let mut tail = value;
@@ -223,9 +232,9 @@ fn font_driver_request(value: Value) -> Result<FontDriverRequest, Flow> {
         }
     }
     Ok(if tail.is_nil() {
-        FontDriverRequest::Listed(kinds)
+        DriverList::Proper(FontDriverRequest::Listed(kinds))
     } else {
-        FontDriverRequest::Improper { prefix: kinds }
+        DriverList::Dotted(kinds)
     })
 }
 
