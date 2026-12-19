@@ -528,7 +528,24 @@ fn raw_bytecode_code_hash(code: ByteCodeEqualHashCode<'_>) -> u64 {
             use std::collections::hash_map::DefaultHasher;
             use std::hash::{Hash, Hasher};
             let mut hasher = DefaultHasher::new();
-            ops.hash(&mut hasher);
+            ops.len().hash(&mut hasher);
+            if ops.len() <= SXHASH_MAX_LEN {
+                for op in ops {
+                    op.hash(&mut hasher);
+                }
+            } else {
+                // Bounded O(1) sample (at most `SXHASH_MAX_LEN` ops): hash both
+                // prefix and tail so closures sharing a common prologue still
+                // distribute while large decoded bodies stay O(1) to hash.
+                let prefix = SXHASH_MAX_LEN / 2;
+                let suffix = SXHASH_MAX_LEN - prefix;
+                for op in &ops[..prefix] {
+                    op.hash(&mut hasher);
+                }
+                for op in &ops[ops.len() - suffix..] {
+                    op.hash(&mut hasher);
+                }
+            }
             sxhash_combine(0, hasher.finish())
         }
     }
@@ -651,4 +668,48 @@ fn raw_lambda_equal_hash(value: Value, depth: u32) -> u64 {
     hash = sxhash_combine(hash, raw_equal_hash_obj(body, depth + 1));
     hash = sxhash_combine(hash, raw_equal_hash_obj(env, depth + 1));
     sxhash_combine(hash, raw_equal_hash_obj(doc, depth + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tagged::bytecode::opcode::Op;
+
+    #[test]
+    fn bytecode_ops_code_hash_is_bounded_and_deterministic() {
+        let mut base: Vec<Op> = (0..64u16).map(Op::Constant).collect();
+        let identical = base.clone();
+        assert_eq!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&identical)),
+        );
+
+        let mut diff_middle = base.clone();
+        diff_middle[32] = Op::Nil;
+        assert_eq!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_middle)),
+            "sampling must stay O(1) bounded to SXHASH_MAX_LEN prefix+tail ops",
+        );
+
+        let mut diff_prefix = base.clone();
+        diff_prefix[0] = Op::True;
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_prefix)),
+        );
+
+        let mut diff_suffix = base.clone();
+        *diff_suffix.last_mut().unwrap() = Op::Pop;
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_suffix)),
+        );
+
+        base.push(Op::Dup);
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&identical)),
+        );
+    }
 }

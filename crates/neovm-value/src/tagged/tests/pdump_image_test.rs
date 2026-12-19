@@ -137,11 +137,13 @@ fn stub_bytecode_equal_hash_matches_materialized_twin() {
     buf[gnu_off..gnu_off + gnu_bytes.len()].copy_from_slice(gnu_bytes);
 
     // Populate the ByteCodeObj header + stub ByteCodeFunction in place.
-    let stub_fn = unsafe {
+    // Construct unsealed so `from_parts`'s safety precondition holds, then
+    // forge the saved-image stub marker via the sanctioned test-only helper.
+    let mut stub_fn = unsafe {
         ByteCodeFunction::from_parts(
             0,
             Vec::new(),
-            true,
+            false,
             false,
             LispValueVec::from(Vec::new()),
             StackDepth(0),
@@ -158,6 +160,7 @@ fn stub_bytecode_equal_hash_matches_materialized_twin() {
             Vec::new(),
         )
     };
+    stub_fn.forge_pdump_marker_ops_for_test();
     let obj_ptr = buf.as_mut_ptr().cast::<ByteCodeObj>();
     unsafe {
         std::ptr::addr_of_mut!((*obj_ptr).header).write(VecLikeHeader::new(VecLikeType::ByteCode));
