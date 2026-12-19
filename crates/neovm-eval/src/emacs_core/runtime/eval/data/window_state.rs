@@ -6425,6 +6425,27 @@ mod gui_geometry_hints_tests {
         );
     }
 
+    /// GNU's `FRAME_PIXEL_TO_TEXT_*` macros invert `FRAME_TEXT_TO_PIXEL_*`:
+    /// a text size converted to native pixels and back is unchanged.
+    #[test]
+    fn pixel_to_text_inverts_text_to_pixel() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(3, true);
+        frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
+        frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
+        frame.compact_bar_height = 24;
+        for columns in [1, 80, 200] {
+            let native = frame.text_cols_to_pixel_width(TextColumns(columns));
+            assert_eq!(frame.pixel_to_text_width(native), columns * 9);
+        }
+        for lines in [1, 36, 100] {
+            let native = frame.text_lines_to_pixel_height(TextLines(lines));
+            assert_eq!(frame.pixel_to_text_height(native), lines * 20);
+        }
+        // A native size smaller than the non-text areas has no text.
+        assert_eq!(frame.pixel_to_text_width(10), 0);
+    }
+
     /// GNU `gui_set_left_fringe` takes the absolute value of the parameter, so
     /// a `-8` fringe is 8 pixels wide in the hints as it is in layout.
     #[test]
@@ -7559,6 +7580,19 @@ impl Frame {
                 .saturating_add(self.horizontal_scroll_bar_area_height())
                 .saturating_add(self.internal_border_width().saturating_mul(2)),
         )
+    }
+
+    /// GNU `FRAME_PIXEL_TO_TEXT_WIDTH (f, width)` (`src/frame.h:1804-1808`):
+    /// the text width of a NATIVE pixel width, the inverse of
+    /// [`Frame::non_text_width`].
+    pub fn pixel_to_text_width(&self, native: u32) -> u32 {
+        native.saturating_sub(self.non_text_width())
+    }
+
+    /// GNU `FRAME_PIXEL_TO_TEXT_HEIGHT (f, height)` (`src/frame.h:1810-1814`),
+    /// with the in-surface bars as in [`Frame::non_text_height`].
+    pub fn pixel_to_text_height(&self, native: u32) -> u32 {
+        native.saturating_sub(self.non_text_height())
     }
 
     /// GNU `FRAME_TEXT_COLS_TO_PIXEL_WIDTH (f, cols)` (`src/frame.h:1742-1746`).
@@ -9326,10 +9360,8 @@ impl Frame {
     /// Committed logical/pixel text dimensions derived from the frame's
     /// current native pixel allocation and chrome heights.
     pub fn committed_text_geometry_snapshot(&self) -> (i64, i64, u32, u32) {
-        let non_text_w = self.non_text_width();
-        let non_text_h = self.non_text_height();
-        let committed_text_width = self.width.saturating_sub(non_text_w).max(1);
-        let committed_text_height = self.height.saturating_sub(non_text_h).max(1);
+        let committed_text_width = self.pixel_to_text_width(self.width).max(1);
+        let committed_text_height = self.pixel_to_text_height(self.height).max(1);
         let cw = self.char_width.max(1.0);
         let ch = self.char_height.max(1.0);
         let committed_cols = ((committed_text_width as f32) / cw).floor().max(1.0) as i64;
