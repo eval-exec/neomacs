@@ -291,7 +291,7 @@ pub(crate) fn read_from_callable(
         original_string: super::OriginalStringCacheBinding::Uncached,
         dot_unread: Cell::new(None),
         read_labels: ReadLabels::for_source(&ReaderSource::Callable(&source)),
-        symbol_position_mode,
+        symbol_position_scope: symbol_position_mode.into(),
         // Callable readers query the live policy at each semantic boundary.
         symbol_mode: neovm_value::tagged::SymbolMode::Bare,
         readchar_offset_origin: super::ReadcharOffsetOrigin::relative(0),

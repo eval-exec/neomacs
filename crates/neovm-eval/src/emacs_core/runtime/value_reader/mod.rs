@@ -259,7 +259,7 @@ pub fn read_one_from_buffer_with_locate_syms_with_symbols(
     mode: SymbolMode,
 ) -> Result<(Option<Value>, EmacsBytePos), ReadError> {
     let mut reader = Reader::new_buffer(buffer, range, readchar_offset_origin, vars);
-    reader.symbol_position_mode = symbol_position_mode;
+    reader.symbol_position_scope = symbol_position_mode.into();
     reader.symbol_mode = mode;
     reader.shorthands = shorthands.into();
     if !reader.skip_ws_and_comments() {
@@ -406,7 +406,7 @@ impl<'a> LispReadSource<'a> {
     ) -> Result<Option<(Value, CharPos0)>, ReadError> {
         let mut reader =
             Reader::new_lisp_string(self.input, LispReaderRange::Characters(range), vars);
-        reader.symbol_position_mode = symbol_position_mode;
+        reader.symbol_position_scope = symbol_position_mode.into();
         reader.symbol_mode = mode;
         reader.shorthands = match shorthands {
             ReadSymbolShorthandBinding::Unbound => ReaderShorthands::Unbound,
@@ -1229,8 +1229,8 @@ struct Reader<'a> {
     dot_unread: Cell<Option<DotUnreadCursor>>,
     /// `#N=EXPR` / `#N#` read labels for shared structure in `.elc` files.
     read_labels: ReadLabels,
-    /// Materialization mode for reader symbols and their source positions.
-    symbol_position_mode: SymbolPositionMode,
+    /// Materialization scope for reader symbols and their source positions.
+    symbol_position_scope: SymbolPositionScope,
     /// Dynamic SYMBOLP/EQ policy, supplied by the user-facing reader boundary.
     symbol_mode: SymbolMode,
     /// Coordinate origin for `symbol-with-pos-pos`.  GNU initializes its
@@ -1308,6 +1308,72 @@ impl std::ops::DerefMut for OpenDelimiterGuard<'_, '_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.0
+    }
+}
+
+/// Tracks whether the enclosing read requests `symbol-with-pos` wrappers and
+/// whether a `#s(...)` payload is currently suppressing them (matching GNU
+/// `lread.c`, where `#s(hash-table ...)` and `#s(record ...)` keep all inner
+/// symbols bare while preserving the enclosing read's character count).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SymbolPositionScope {
+    Bare,
+    Positioned { suppressed_depth: usize },
+}
+
+impl From<SymbolPositionMode> for SymbolPositionScope {
+    #[inline]
+    fn from(mode: SymbolPositionMode) -> Self {
+        match mode {
+            SymbolPositionMode::Bare => Self::Bare,
+            SymbolPositionMode::Positioned => Self::Positioned {
+                suppressed_depth: 0,
+            },
+        }
+    }
+}
+
+impl SymbolPositionScope {
+    #[inline]
+    const fn wraps_symbols(self) -> bool {
+        matches!(
+            self,
+            Self::Positioned {
+                suppressed_depth: 0
+            }
+        )
+    }
+
+    #[inline]
+    const fn enclosing_is_positioned(self) -> bool {
+        matches!(self, Self::Positioned { .. })
+    }
+}
+
+/// RAII scope that temporarily suppresses `symbol-with-pos` wrapping while
+/// reading a `#s(...)` payload and restores the enclosing depth on drop.
+struct BareSymbolPositionGuard<'r, 'a>(&'r mut Reader<'a>);
+
+impl<'r, 'a> BareSymbolPositionGuard<'r, 'a> {
+    #[inline]
+    fn enter(reader: &'r mut Reader<'a>) -> Self {
+        if let SymbolPositionScope::Positioned { suppressed_depth } =
+            &mut reader.symbol_position_scope
+        {
+            *suppressed_depth += 1;
+        }
+        Self(reader)
+    }
+}
+
+impl Drop for BareSymbolPositionGuard<'_, '_> {
+    #[inline]
+    fn drop(&mut self) {
+        if let SymbolPositionScope::Positioned { suppressed_depth } =
+            &mut self.0.symbol_position_scope
+        {
+            *suppressed_depth -= 1;
+        }
     }
 }
 
@@ -1813,7 +1879,7 @@ impl<'a> Reader<'a> {
             original_string: OriginalStringCacheBinding::Uncached,
             dot_unread: Cell::new(None),
             read_labels: ReadLabels::for_source(&ReaderSource::Runtime(input)),
-            symbol_position_mode: SymbolPositionMode::Bare,
+            symbol_position_scope: SymbolPositionScope::Bare,
             symbol_mode: SymbolMode::Bare,
             readchar_offset_origin: ReadcharOffsetOrigin::relative(0),
             environment: ReaderEnvironment::Variables(vars),
@@ -1850,7 +1916,7 @@ impl<'a> Reader<'a> {
             original_string: OriginalStringCacheBinding::Uncached,
             dot_unread: Cell::new(None),
             read_labels: ReadLabels::for_source(&ReaderSource::FileBytes(input)),
-            symbol_position_mode: SymbolPositionMode::Bare,
+            symbol_position_scope: SymbolPositionScope::Bare,
             symbol_mode: SymbolMode::Bare,
             readchar_offset_origin: ReadcharOffsetOrigin::relative(0),
             environment: ReaderEnvironment::Variables(vars),
@@ -1883,7 +1949,7 @@ impl<'a> Reader<'a> {
             original_string,
             dot_unread: Cell::new(None),
             read_labels: ReadLabels::for_source(&ReaderSource::LispString(input)),
-            symbol_position_mode: SymbolPositionMode::Bare,
+            symbol_position_scope: SymbolPositionScope::Bare,
             symbol_mode: SymbolMode::Bare,
             readchar_offset_origin: ReadcharOffsetOrigin::relative(start),
             environment: ReaderEnvironment::Variables(vars),
@@ -1923,7 +1989,7 @@ impl<'a> Reader<'a> {
             original_string: OriginalStringCacheBinding::Uncached,
             dot_unread: Cell::new(None),
             read_labels: ReadLabels::for_source(&ReaderSource::Buffer(input)),
-            symbol_position_mode: SymbolPositionMode::Bare,
+            symbol_position_scope: SymbolPositionScope::Bare,
             symbol_mode: SymbolMode::Bare,
             readchar_offset_origin: match readchar_offset_origin {
                 BufferReadcharOffsetOrigin::BufferPoint => {
@@ -2112,24 +2178,20 @@ impl<'a> Reader<'a> {
             _ => self.read_atom(),
         }?;
 
-        // GNU read0 wraps SYMBOLP(val) && !NILP(val) in positioning mode.
-        match self.symbol_position_mode {
-            SymbolPositionMode::Bare => Ok(value),
-            SymbolPositionMode::Positioned => {
-                if value.is_bare_symbol() && !value.is_nil() {
-                    let pos_val = Value::fixnum(self.symbol_position(form_start) as i64);
-                    // SAFETY: pure arena allocation (`alloc_symbol_with_pos`);
-                    // never collects, sweeps, re-enters `with_tagged_heap`,
-                    // mints capability tokens, or mutates existing payloads.
-                    Ok(unsafe {
-                        neovm_value::tagged::gc::with_tagged_heap(|heap| {
-                            heap.alloc_symbol_with_pos(value, pos_val)
-                        })
-                    })
-                } else {
-                    Ok(value)
-                }
-            }
+        // GNU read0 wraps SYMBOLP(val) && !NILP(val) in positioning mode
+        // unless suppressed inside `#s(...)`.
+        if self.symbol_position_scope.wraps_symbols() && value.is_bare_symbol() && !value.is_nil() {
+            let pos_val = Value::fixnum(self.symbol_position(form_start) as i64);
+            // SAFETY: pure arena allocation (`alloc_symbol_with_pos`);
+            // never collects, sweeps, re-enters `with_tagged_heap`,
+            // mints capability tokens, or mutates existing payloads.
+            Ok(unsafe {
+                neovm_value::tagged::gc::with_tagged_heap(|heap| {
+                    heap.alloc_symbol_with_pos(value, pos_val)
+                })
+            })
+        } else {
+            Ok(value)
         }
     }
 
@@ -3528,7 +3590,13 @@ impl<'a> Reader<'a> {
         // #s(hash-table size N test T data (k1 v1 k2 v2 ...))
         // or #s(record-type field1 field2 ...)
         let _roots = callable::RootScope::new();
-        let list = self.read_list_or_dotted()?;
+        // GNU `lread.c` suppresses `locate_syms` while reading `#s(...)` so
+        // both hash-table literals and records keep bare symbols inside their
+        // payload while preserving the enclosing read's character count.
+        let list = {
+            let guard = BareSymbolPositionGuard::enter(self);
+            guard.0.read_list_or_dotted()?
+        };
         push_scratch_gc_root(list);
 
         let mut items: Vec<Value> = Vec::new();
@@ -3709,24 +3777,24 @@ impl<'a> Reader<'a> {
                     // positions are requested AND the source can reposition or
                     // mutate across callbacks (avoiding O(prefix) scans for
                     // `SymbolPositionMode::Bare` and immutable inputs).
-                    let pre_callback_readchar_count =
-                        if matches!(self.symbol_position_mode, SymbolPositionMode::Positioned)
-                            && (host.can_reposition_stream()
-                                || matches!(self.source, ReaderSource::LiveLispString(_)))
-                        {
-                            match self.readchar_offset_origin {
-                                ReadcharOffsetOrigin::RelativeToSourceByte {
-                                    origin_byte,
-                                    base_chars,
-                                } => Some(
-                                    base_chars
-                                        + self.source_character_distance(origin_byte, self.pos),
-                                ),
-                                ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
-                            }
-                        } else {
-                            None
-                        };
+                    let pre_callback_readchar_count = if self
+                        .symbol_position_scope
+                        .enclosing_is_positioned()
+                        && (host.can_reposition_stream()
+                            || matches!(self.source, ReaderSource::LiveLispString(_)))
+                    {
+                        match self.readchar_offset_origin {
+                            ReadcharOffsetOrigin::RelativeToSourceByte {
+                                origin_byte,
+                                base_chars,
+                            } => Some(
+                                base_chars + self.source_character_distance(origin_byte, self.pos),
+                            ),
+                            ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
+                        }
+                    } else {
+                        None
+                    };
                     // Evaluator-backed reads populate each user-defined literal
                     // immediately at its parse boundary (matching GNU `lread.c`),
                     // so callback side effects (e.g. `define-hash-table-test`,

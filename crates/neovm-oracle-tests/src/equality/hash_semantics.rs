@@ -534,6 +534,20 @@ fn oracle_hash_table_user_literal_live_marker_and_buffer_hops_590() {
       (push (list :p2 (symbol-with-pos-pos (aref res 0))
                   (symbol-with-pos-pos (aref res 2))) results)))
 
+  (let* ((a (generate-new-buffer " *m4d*"))
+         (b (generate-new-buffer " *m4e*"))
+         (m (with-current-buffer a
+              (insert "[foo #s(myrec #s(hash-table test m590-p3 data (0 0)) a) bar]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b (insert " a)   baz]"))
+    (define-hash-table-test 'm590-p3 #'equal
+      (lambda (x) (set-marker m 1 b) (sxhash x)))
+    (let ((res (read-positioning-symbols m)))
+      (push (list :p3 (symbol-with-pos-pos (aref res 0))
+                  (symbol-with-pos-p (aref (aref res 1) 2))
+                  (bare-symbol (aref res 2))
+                  (symbol-with-pos-pos (aref res 2))) results)))
+
   ;; 4a, 4b, 4c. Cross-encoding marker hops preserve initial encoding and both marker coords
   (let* ((a (generate-new-buffer " *m5a*"))
          (b (generate-new-buffer " *m5b*"))
@@ -591,7 +605,7 @@ fn oracle_hash_table_user_literal_live_marker_and_buffer_hops_590() {
 "##;
 
     let expect = expect_test::expect![[
-        r#""OK ((:n1 t t 9) (:n2 (end-of-file) t 9) (:d1 t nil) (:d2 (error \"Marker does not point anywhere\")) (:p1 1 46) (:p2 1 43) (:u1 nil 2 6) (:u2 (invalid-read-syntax \")\") 6) (:m1 t 1 5) (:b1 t 1))""#
+        r#""OK ((:n1 t t 9) (:n2 (end-of-file) t 9) (:d1 t nil) (:d2 (error \"Marker does not point anywhere\")) (:p1 1 46) (:p2 1 43) (:p3 1 nil baz 58) (:u1 nil 2 6) (:u2 (invalid-read-syntax \")\") 6) (:m1 t 1 5) (:b1 t 1))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
