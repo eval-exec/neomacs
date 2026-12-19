@@ -1427,6 +1427,33 @@ fn font_family_list_returns_interned_family_symbol_names() {
     );
 }
 
+/// The drivers intern into the current `obarray` (GNU `intern` uses
+/// `Vobarray`), so a caller that binds `obarray` gets the family symbols
+/// there and the global obarray gains none.
+#[test]
+fn font_family_list_interns_into_the_bound_obarray() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ensure_selected_gui_frame(&mut eval);
+    eval.set_display_host(Box::new(FontFamilyListDisplayHost {
+        requested_frame: Rc::new(RefCell::new(None)),
+        families: vec![AvailableFontFamilyName::from_utf8("Only Bound Family").expect("family")],
+    }));
+    let result = eval
+        .eval_str(
+            r#"(let* ((ob (make-vector 3 0))
+                      (names (let ((obarray ob)) (font-family-list))))
+                 (list names
+                       (and (intern-soft "Only Bound Family" ob) t)
+                       (and (intern-soft "Only Bound Family") t)))"#,
+        )
+        .expect("font-family-list under a bound obarray");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result),
+        r#"(("Only Bound Family") t nil)"#
+    );
+}
+
 #[test]
 fn font_xlfd_name_returns_xlfd() {
     crate::test_utils::init_test_tracing();

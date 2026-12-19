@@ -3886,15 +3886,18 @@ pub(crate) fn font_family_list(
     };
     // GNU `Ffont_family_list` returns `SYMBOL_NAME` of each family symbol a
     // driver interned (`src/font.c:4460`): `intern`/`font_intern_prop` build
-    // the name with `make_string`'s multibyte rule, an existing symbol keeps
-    // its own name object, and the symbol is left in the obarray.
+    // the name with `make_string`'s multibyte rule and intern it into the
+    // current `obarray` (`Vobarray`); an existing symbol keeps its own name
+    // object.
     let mut names = Vec::with_capacity(families.len());
     for (bytes, _multibyte) in families {
         let name = Value::heap_string(neovm_value::heap_types::LispString::from_auto_emacs_bytes(
             bytes,
         ));
-        let symbol = eval.obarray_mut().intern_member_lisp_value(name);
-        names.push(neovm_value::intern::materialize_symbol_name_value(symbol));
+        let symbol =
+            neovm_eval::emacs_core::builtins::symbols::intern_in_current_obarray(eval, name)?;
+        let name = neovm_eval::emacs_core::builtins::builtin_symbol_name_1(eval, symbol)?;
+        names.push(name);
     }
     Ok(Value::list(names))
 }
