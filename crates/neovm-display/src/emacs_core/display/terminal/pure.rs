@@ -305,8 +305,25 @@ impl TerminalRecord {
     }
 }
 
+/// Whether the process has registered a window-system terminal.
+///
+/// GNU opens a GUI-started process's display before Lisp runs, so its
+/// connection exists before Neomacs registers the terminal that drives it.
+/// Until then `initial-window-system` stands for that connection; once a
+/// window-system terminal has been registered, the registry alone says which
+/// connections are open, and deleting the last one closes them all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WindowSystemTerminals {
+    /// No window-system terminal yet.
+    #[default]
+    NeverRegistered,
+    /// At least one was registered, whether or not it is still live.
+    Registered,
+}
+
 struct TerminalManager {
     terminals: Vec<TerminalRecord>,
+    window_system_terminals: WindowSystemTerminals,
     /// Strictly monotonic next terminal ID (GNU `next_terminal_id` in
     /// `src/terminal.c:create_terminal`, S3b.3 R1 / N-a). Never decreases
     /// across deletions or rollbacks.
@@ -317,10 +334,20 @@ impl TerminalManager {
     fn new() -> Self {
         let mut this = Self {
             terminals: Vec::new(),
+            window_system_terminals: WindowSystemTerminals::NeverRegistered,
             next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
         };
         this.ensure_initial_terminal();
         this
+    }
+
+    fn note_output_method(&mut self, output_method: TerminalOutputMethod) {
+        match output_method {
+            TerminalOutputMethod::WindowSystem => {
+                self.window_system_terminals = WindowSystemTerminals::Registered;
+            }
+            TerminalOutputMethod::Initial | TerminalOutputMethod::Termcap => {}
+        }
     }
 
     fn note_observed_id(&mut self, id: u64) {
@@ -420,6 +447,7 @@ impl TerminalManager {
         window_system: Option<neovm_value::display_vocab::WindowSystemKind>,
     ) -> &mut TerminalRecord {
         self.note_observed_id(id);
+        self.note_output_method(output_method);
         if let Some(idx) = self.terminals.iter().position(|terminal| terminal.id == id) {
             let terminal = &mut self.terminals[idx];
             terminal.name = name;
@@ -451,6 +479,7 @@ pub fn configure_terminal_runtime(config: impl Into<TerminalRuntimeConfig>) {
     let (name, output_method, runtime, window_system) = terminal_configuration_parts(config.into());
     with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
+        manager.note_output_method(output_method);
         let terminal = manager.ensure_initial_terminal();
         terminal.name = name;
         terminal.output_method = output_method;
@@ -1080,6 +1109,10 @@ pub(crate) fn has_graphical_display() -> bool {
     })
 }
 
+pub(crate) fn window_system_terminals() -> WindowSystemTerminals {
+    with_terminal_manager(|slot| slot.borrow().window_system_terminals)
+}
+
 pub(crate) fn graphical_display_names() -> Vec<String> {
     with_terminal_manager(|slot| {
         slot.borrow()
@@ -1614,12 +1647,12 @@ pub fn builtin_terminal_live_p(
         Ok(Value::symbol(kind.name()))
     } else if terminal_has_frame || usable_tty {
         Ok(Value::T)
-    } else if crate::emacs_core::display::startup_window_system_is_gui(eval) {
+    } else if crate::emacs_core::display::startup_display_awaits_its_terminal(eval) {
         // GNU answers from `t->type` alone (`src/terminal.c:458-480`).  A
         // frameless terminal with no registered kind reaches this arm only
-        // as the startup terminal of a GUI-started process, whose kind
-        // Neomacs does not record yet; a daemon starts without a window
-        // system and answers `t`.
+        // as the startup terminal of a GUI-started process before Neomacs
+        // registers the window-system terminal; a daemon starts without a
+        // window system and answers `t`.
         Ok(Value::symbol(
             crate::emacs_core::display::gui_window_system_symbol(),
         ))
@@ -2214,6 +2247,7 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
         Some(manager) => {
             let incoming = slot.take().unwrap_or(TerminalManager {
                 terminals: Vec::new(),
+                window_system_terminals: WindowSystemTerminals::NeverRegistered,
                 next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
             });
             *slot = Some(std::mem::replace(&mut *manager.borrow_mut(), incoming));

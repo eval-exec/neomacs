@@ -359,9 +359,19 @@ fn active_window_system_symbol(eval: &neovm_eval::emacs_core::eval::Context) -> 
 }
 
 /// Whether the process started on a GUI window system (`initial-window-system`,
-/// or `window-system` when that is unset).
-pub(crate) fn startup_window_system_is_gui(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
-    global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+/// or `window-system` when that is unset) whose display terminal is not
+/// registered yet.  GNU opens that display before Lisp runs; once Neomacs has
+/// registered a window-system terminal, the terminal registry decides, so
+/// deleting the last GUI terminal closes the startup connection too.
+pub(crate) fn startup_display_awaits_its_terminal(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> bool {
+    match super::terminal::pure::window_system_terminals() {
+        super::terminal::pure::WindowSystemTerminals::NeverRegistered => {
+            global_window_system_symbol(eval).is_some_and(gui_window_system_active_value)
+        }
+        super::terminal::pure::WindowSystemTerminals::Registered => false,
+    }
 }
 
 /// Proof that the process holds a window-system display connection: GNU's
@@ -393,7 +403,8 @@ impl DisplayConnection {
     /// Each of these implies an open connection, as it does in GNU: a live
     /// window-system terminal; a live window-system frame, whose display
     /// stays on `x_display_list` while the frame lives; and the startup window
-    /// system, whose initial display GNU opens before Lisp runs.
+    /// system, whose initial display GNU opens before Lisp runs, until a
+    /// window-system terminal is registered.
     pub fn is_open(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
         super::terminal::pure::has_graphical_display()
             || eval.frame_manager().frames().any(|frame| {
@@ -401,7 +412,7 @@ impl DisplayConnection {
                     .effective_window_system()
                     .is_some_and(gui_window_system_active_value)
             })
-            || startup_window_system_is_gui(eval)
+            || startup_display_awaits_its_terminal(eval)
     }
 }
 

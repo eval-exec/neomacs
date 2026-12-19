@@ -393,6 +393,73 @@ fn a_display_connection_does_not_depend_on_the_selected_frame() {
     );
 }
 
+/// The startup window system stands for the GUI connection only until its
+/// terminal registers.  Once the last window-system terminal is deleted, GNU's
+/// `display_available ()` is false, whatever `initial-window-system` still
+/// says, and `check_window_system (NULL)` callers signal.
+#[test]
+fn deleting_the_last_gui_terminal_closes_the_startup_display_connection() {
+    use crate::emacs_core::terminal::pure::{
+        DeleteTerminalMode, TerminalRuntimeConfig, delete_terminal_owned,
+        ensure_terminal_runtime_owner, reset_terminal_runtime, reset_terminal_thread_locals,
+    };
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let tty = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(tty)
+        .unwrap()
+        .set_window_system(None);
+    eval.set_variable("initial-window-system", Value::symbol("x"));
+    // Before its terminal registers, the startup display is open.
+    assert!(DisplayConnection::is_open(&eval));
+
+    ensure_terminal_runtime_owner(
+        7,
+        "gui_terminal",
+        TerminalRuntimeConfig::window_system(
+            GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":96").unwrap(),
+        ),
+    );
+    assert!(DisplayConnection::is_open(&eval));
+    delete_terminal_owned(
+        &mut eval,
+        7,
+        DeleteTerminalMode::Public {
+            force_non_nil: true,
+        },
+    )
+    .expect("delete the GUI terminal");
+
+    assert_eq!(
+        global_window_system_symbol(&eval),
+        Some(Value::symbol("x")),
+        "deleting a terminal leaves initial-window-system alone"
+    );
+    assert!(!DisplayConnection::is_open(&eval));
+    // `x-get-resource` is a `check_window_system (NULL)` caller
+    // (`src/frame.c:6334`), like `query-fontset` (`src/fontset.c:1248`).
+    for result in [
+        DisplayConnection::require(&eval).map(|_| Value::NIL),
+        builtin_x_get_resource(
+            &mut eval,
+            vec![Value::string("geometry"), Value::string("Geometry")],
+        ),
+    ] {
+        match result.kinded() {
+            Err(FlowKind::Signal(sig)) => assert_eq!(
+                sig.data,
+                vec![Value::string(
+                    "Window system is not in use or not initialized"
+                )]
+            ),
+            other => panic!("expected no display connection, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn terminal_parameter_exposes_oracle_defaults() {
     crate::test_utils::init_test_tracing();
