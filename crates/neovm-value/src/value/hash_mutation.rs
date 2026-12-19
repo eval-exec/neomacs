@@ -115,7 +115,7 @@ impl HashTableStorage {
     #[inline(never)]
     pub(super) fn insert_absent_with_growth(
         &mut self,
-        hash: u64,
+        hash: IndexHash,
         key: Value,
         value: Value,
         mut report: impl FnMut(usize),
@@ -130,7 +130,7 @@ impl HashTableStorage {
     /// This body formerly lived inside the always-inline try_remove_by_value;
     /// factoring it must preserve that hot-path boundary, not add an ABI thunk.
     #[inline(always)]
-    pub(super) fn remove_found(&mut self, hash: u64, slot: HashSlot) -> Option<Value> {
+    pub(super) fn remove_found(&mut self, hash: IndexHash, slot: HashSlot) -> Option<Value> {
         let _removed = self
             .index
             .remove_matching(hash, |entry| entry.slot == slot)

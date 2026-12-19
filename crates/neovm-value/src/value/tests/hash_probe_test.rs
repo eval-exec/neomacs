@@ -454,7 +454,7 @@ fn hashing_a_string_key_does_not_scale_with_its_length() {
     struct CountingHasher {
         bytes: usize,
     }
-    impl Hasher for CountingHasher {
+    impl std::hash::Hasher for CountingHasher {
         fn finish(&self) -> u64 {
             0
         }
@@ -478,4 +478,132 @@ fn hashing_a_string_key_does_not_scale_with_its_length() {
             "hashing a {len}-byte key fed a different volume than a 64-byte one"
         );
     }
+}
+
+#[test]
+fn index_hash_mix_unmix_is_bijective_and_preserves_insertion_diagnostic_hash() {
+    use super::super::hash_index::RawEmacsHash;
+
+    for raw in [
+        0_u64,
+        1,
+        2,
+        113,
+        u32::MAX as u64,
+        1_u64 << 63,
+        u64::MAX,
+        0x1234_5678_9abc_def0,
+    ] {
+        let h = RawEmacsHash::new(raw);
+        assert_eq!(h.mix().unmix(), h, "round-trip failed for {raw:#x}");
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..10_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let h = RawEmacsHash::new(state);
+        assert_eq!(h.mix().unmix(), h);
+    }
+
+    // Mutating a string key in place after insertion into an `equal` table must
+    // preserve the insertion-time GNU `HASH_HASH` (`113` for `"a"`), not
+    // recompute `114` for `"b"`.
+    let key = Value::string("a");
+    let mut table = LispHashTable::new(HashTableTest::Equal);
+    table.insert_value(key, Value::fixnum(1)).unwrap();
+    key.with_string_bytes_mut(|bytes| bytes[0] = b'b').unwrap();
+    let entries: Vec<(u32, Value)> = table
+        .data
+        .slotted_entries_with_hashes()
+        .map(|(_, hash, entry)| (hash.unmix().to_diagnostic_u32(), entry.key))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0, 113);
+    assert_eq!(entries[0].1.as_lisp_string().unwrap().as_bytes(), b"b");
+}
+
+#[test]
+fn user_defined_literal_and_remove_user_slot_never_panic() {
+    let key_a = Value::string("a");
+    let key_b = Value::string("b");
+    let table_value = build_hash_table_literal_value(
+        HashTableTest::Equal,
+        Some(intern("my-user-test")),
+        Some(UserHashTableTest {
+            cmp_function: Value::symbol("equal"),
+            hash_function: Value::symbol("sxhash-equal"),
+        }),
+        2,
+        None,
+        1.5,
+        0.8125,
+        vec![(key_a, Value::fixnum(1)), (key_b, Value::fixnum(2))],
+    );
+    table_value
+        .with_hash_table_mut(|table| {
+            let slot_a = table
+                .data
+                .slotted_entries_in_slot_order()
+                .find(|(_, e)| e.key.bits() == key_a.bits())
+                .map(|(slot, _)| slot)
+                .expect("key_a must be present");
+            assert_eq!(
+                table.data.remove_user_slot(slot_a, key_a),
+                Some(Value::fixnum(1))
+            );
+            assert_eq!(table.data.len(), 1);
+        })
+        .expect("table must be a hash table");
+
+    // Also exercise the fallback path where a slot was filed under a non-`eq`
+    // hash: `remove_user_slot` must fall back to linear unlink without panicking.
+    let mut storage = HashTableStorage::default();
+    let key = Value::string("fallback-key");
+    let slot = storage.insert_absent(equal_value_hash(key), key, Value::fixnum(99));
+    assert_eq!(storage.remove_user_slot(slot, key), Some(Value::fixnum(99)));
+    assert!(storage.is_empty());
+}
+
+#[test]
+fn hydrate_pending_preserves_deep_colliding_equal_keys() {
+    let make_deep = |leaf: i64| {
+        let mut node = Value::fixnum(leaf);
+        for _ in 0..210 {
+            node = Value::vector(vec![Value::fixnum(0), node]);
+        }
+        node
+    };
+    let deep_a = make_deep(1);
+    let deep_b = make_deep(2);
+    assert_eq!(equal_value_hash(deep_a), equal_value_hash(deep_b));
+
+    let mut table = LispHashTable::new(HashTableTest::Equal);
+    table.set_pending_dump_entries(vec![
+        (deep_a, Value::fixnum(10)),
+        (deep_b, Value::fixnum(20)),
+    ]);
+    table.hydrate_pending();
+
+    assert_eq!(
+        table.data.len(),
+        2,
+        "neither colliding deep entry may be dropped"
+    );
+    let entries: Vec<(usize, Value)> = table
+        .entries_in_slot_order()
+        .map(|entry| (entry.key.bits(), entry.value))
+        .collect();
+    assert_eq!(
+        entries,
+        vec![
+            (deep_a.bits(), Value::fixnum(10)),
+            (deep_b.bits(), Value::fixnum(20)),
+        ]
+    );
+    assert_eq!(table.get_value(deep_a), Some(&Value::fixnum(10)));
+    assert!(
+        table.try_get_value(deep_b).is_err(),
+        "probing deep_b past deep_a in the same bucket signals equal overflow"
+    );
 }

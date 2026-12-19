@@ -122,7 +122,11 @@ fn p2ht_sealed_storage_bytes_counts_memo_maps_and_index_entries_are_pod() {
 
     // Inserting into the index never adds hidden heap bytes outside
     // `known_storage_bytes` (only Vec/hashbrown backing capacity).
-    let slot = storage.insert_absent(7, Value::fixnum(42), Value::T);
+    let slot = storage.insert_absent(
+        eq_value_hash(Value::fixnum(42)),
+        Value::fixnum(42),
+        Value::T,
+    );
     assert_eq!(
         storage.sealed_storage_bytes(),
         storage.known_storage_bytes(),

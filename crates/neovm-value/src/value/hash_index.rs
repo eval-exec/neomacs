@@ -10,11 +10,22 @@
 //! and a hit on the very key object costs no structural comparison at all.
 //!
 //! This index mirrors GNU directly: every [`IndexEntry`] is a 16-byte `Copy`
-//! `{ hash: u64, slot: HashSlot }` pointing into `HashTableStorage::slots`,
-//! where `HashTableEntry { key: Value, value: Value }` stores the live key and
-//! value objects. No structural [`HashKey`] tree is ever materialized per
-//! entry.
+//! `{ hash: IndexHash, slot: HashSlot }` pointing into
+//! `HashTableStorage::slots`, where `HashTableEntry { key: Value, value: Value }`
+//! stores the live key and value objects. No structural [`HashKey`] tree is
+//! ever materialized per entry.
+//!
+//! Each entry stores [`IndexHash`], a bijective SplitMix64 mixing of the
+//! insertion-time GNU `emacs_uint` hash ([`RawEmacsHash`]). Mixing gives
+//! SwissTable (`hashbrown`) full 64-bit avalanche even for low-entropy GNU
+//! hashes (such as `113` for `"a"` or `8` for fixnum `10`), while exact
+//! inversion lets `internal--hash-table-buckets` recover the original
+//! insertion-time `HASH_HASH(h, i)` even after a key is mutated in place —
+//! with zero extra per-entry storage and zero extra work on `puthash`.
 use super::*;
+use crate::hashtab::{
+    emacs_hash_char_array, reduce_emacs_uint_to_hash_hash, sxhash_combine, sxhash_eq_fixnum_uint,
+};
 
 /// Stable index into [`HashTableStorage::slots`].
 ///
@@ -30,6 +41,85 @@ impl HashSlot {
     }
 }
 
+/// Unmixed 64-bit GNU `emacs_uint` hash computed at key-insertion time.
+///
+/// Kept distinct from [`IndexHash`] at the type level so a raw low-entropy
+/// GNU hash can never be handed directly to `hashbrown` without mixing, and a
+/// mixed table hash can never be passed directly to
+/// [`reduce_emacs_uint_to_hash_hash`] without unmixing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawEmacsHash(u64);
+
+/// Bijective 64-bit hash stored in [`IndexEntry`] and passed to `hashbrown`.
+///
+/// Produced exclusively by [`RawEmacsHash::mix`] and inverted by
+/// [`IndexHash::unmix`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct IndexHash(u64);
+
+// SplitMix64 finalizer multipliers and their exact modular inverses mod 2^64.
+const MIX_M1: u64 = 0xbf58_476d_1ce4_e5b9;
+const MIX_M2: u64 = 0x94d0_49bb_1331_11eb;
+const MIX_M1_INV: u64 = 0x96de_1b17_3f11_9089;
+const MIX_M2_INV: u64 = 0x3196_42b2_d24d_8ec3;
+
+const _: () = {
+    assert!(MIX_M1.wrapping_mul(MIX_M1_INV) == 1);
+    assert!(MIX_M2.wrapping_mul(MIX_M2_INV) == 1);
+};
+
+impl RawEmacsHash {
+    #[inline(always)]
+    pub(crate) const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Mix via SplitMix64's bijective finalizer for SwissTable probing.
+    #[inline(always)]
+    pub(crate) const fn mix(self) -> IndexHash {
+        let mut x = self.0;
+        x ^= x >> 30;
+        x = x.wrapping_mul(MIX_M1);
+        x ^= x >> 27;
+        x = x.wrapping_mul(MIX_M2);
+        x ^= x >> 31;
+        IndexHash(x)
+    }
+
+    /// Fold to GNU's 32-bit `hash_hash_t` (`HASH_HASH(h, i)`).
+    #[inline(always)]
+    pub(crate) fn to_diagnostic_u32(self) -> u32 {
+        reduce_emacs_uint_to_hash_hash(self.0)
+    }
+}
+
+impl IndexHash {
+    #[inline(always)]
+    pub(crate) const fn raw_u64(self) -> u64 {
+        self.0
+    }
+
+    /// Invert [`RawEmacsHash::mix`] back to the exact insertion-time GNU
+    /// `emacs_uint` hash.
+    #[inline(always)]
+    pub(crate) const fn unmix(self) -> RawEmacsHash {
+        let mut x = self.0;
+        x ^= (x >> 31) ^ (x >> 62);
+        x = x.wrapping_mul(MIX_M2_INV);
+        x ^= (x >> 27) ^ (x >> 54);
+        x = x.wrapping_mul(MIX_M1_INV);
+        x ^= (x >> 30) ^ (x >> 60);
+        RawEmacsHash(x)
+    }
+}
+
+const _: () = {
+    assert!(RawEmacsHash::new(0).mix().unmix().0 == 0);
+    assert!(RawEmacsHash::new(113).mix().unmix().0 == 113);
+    assert!(RawEmacsHash::new(u64::MAX).mix().unmix().0 == u64::MAX);
+};
+
 /// GNU `SXHASH_MAX_DEPTH` (src/fns.c): the deepest level `sxhash_obj`
 /// examines.
 const SXHASH_MAX_DEPTH: u32 = 3;
@@ -37,46 +127,20 @@ const SXHASH_MAX_DEPTH: u32 = 3;
 /// level.
 const SXHASH_MAX_LEN: usize = 7;
 
-/// Hash-stream tags for value-native hashing.
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum EqualHashTag {
-    Nil = 0,
-    True = 1,
-    Fixnum = 2,
-    Float = 3,
-    Symbol = 5,
-    Identity = 10,
-    Bignum = 11,
-    List = 12,
-    Vector = 13,
-    Marker = 18,
-    Overlay = 19,
-    ByteCode = 22,
-    String = 23,
-    Record = 24,
-    CharTable = 25,
-    SubCharTable = 26,
-    Lambda = 27,
-    /// A node past [`SXHASH_MAX_DEPTH`], which GNU folds in as 0.
-    Beyond = 28,
-    BoolVector = 29,
-}
-
-impl EqualHashTag {
-    #[inline(always)]
-    fn write(self, hasher: &mut FxHasher) {
-        (self as u8).hash(hasher);
-    }
-}
+/// Pure constant tags for closure types in `equal` tables: reading a
+/// byte-code object's slots would materialize a lazy dump stub, and an
+/// interpreted closure's parameter list is parsed on first use.
+const BYTECODE_EQUAL_HASH_TAG: u64 = 0x4259_5445;
+const LAMBDA_EQUAL_HASH_TAG: u64 = 0x4c41_4d42;
 
 /// One entry of a table's hash index (16 bytes, `Copy`, zero heap allocations).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct IndexEntry {
-    /// The key's hash, computed once when the entry was made (GNU
-    /// `h->hash[i]`): a resize never re-hashes, and a key mutated after
-    /// insertion stays where it was filed.
-    pub(super) hash: u64,
+    /// The key's bijectively-mixed GNU hash, computed once when the entry was
+    /// made (GNU `h->hash[i]`): a resize never re-hashes, and a key mutated
+    /// after insertion stays where it was filed and retains its insertion-time
+    /// diagnostic hash.
+    pub(super) hash: IndexHash,
     /// The entry's slot in the storage's slot vector.
     pub(super) slot: HashSlot,
 }
@@ -100,7 +164,7 @@ impl HashIndex {
         let mut index = Self::default();
         index
             .table
-            .try_reserve(capacity, |entry| entry.hash)
+            .try_reserve(capacity, |entry| entry.hash.raw_u64())
             .map_err(|_| crate::alloc::memory_exhausted())?;
         Ok(index)
     }
@@ -127,7 +191,7 @@ impl HashIndex {
     }
 
     pub(super) fn reserve(&mut self, additional: usize) {
-        self.table.reserve(additional, |entry| entry.hash);
+        self.table.reserve(additional, |entry| entry.hash.raw_u64());
     }
 
     pub(super) fn iter(&self) -> hashbrown::hash_table::Iter<'_, IndexEntry> {
@@ -138,27 +202,27 @@ impl HashIndex {
     #[inline(always)]
     pub(super) fn find(
         &self,
-        hash: u64,
+        hash: IndexHash,
         is_match: impl FnMut(&IndexEntry) -> bool,
     ) -> Option<&IndexEntry> {
-        self.table.find(hash, is_match)
+        self.table.find(hash.raw_u64(), is_match)
     }
 
     /// Unlink and return the entry filed under `hash` that `is_match`
     /// accepts.
     pub(super) fn remove_matching(
         &mut self,
-        hash: u64,
+        hash: IndexHash,
         is_match: impl FnMut(&IndexEntry) -> bool,
     ) -> Option<IndexEntry> {
-        match self.table.find_entry(hash, is_match) {
+        match self.table.find_entry(hash.raw_u64(), is_match) {
             Ok(entry) => Some(entry.remove().0),
             Err(_) => None,
         }
     }
 
     /// File a NEW entry; the caller has established that no entry matches.
-    pub(super) fn insert_new(&mut self, hash: u64, slot: HashSlot) {
+    pub(super) fn insert_new(&mut self, hash: IndexHash, slot: HashSlot) {
         self.insert_new_with_growth(hash, slot, &mut |_| {});
     }
 
@@ -170,13 +234,15 @@ impl HashIndex {
     #[inline]
     pub(super) fn insert_new_with_growth(
         &mut self,
-        hash: u64,
+        hash: IndexHash,
         slot: HashSlot,
         report: &mut impl FnMut(usize),
     ) {
         let before = self.table.capacity();
         self.table
-            .insert_unique(hash, IndexEntry { hash, slot }, |entry| entry.hash);
+            .insert_unique(hash.raw_u64(), IndexEntry { hash, slot }, |entry| {
+                entry.hash.raw_u64()
+            });
         let after = self.table.capacity();
         // Byte scaling is needed only when usable capacity increases. This
         // includes tombstone reuse: capacity is items plus growth_left, so
@@ -224,115 +290,55 @@ fn strip_symbol_pos(value: Value) -> Value {
     }
 }
 
-/// Hash a bignum by sign and machine limbs with zero heap allocation.
+/// Hash a bignum by sign and machine limbs with zero heap allocation, matching
+/// GNU `sxhash_bignum` (src/fns.c).
 #[inline]
-fn write_bignum_hash(value: Value, hasher: &mut FxHasher) {
+fn raw_bignum_hash(value: Value) -> u64 {
     if let Some(bignum) = value.as_bignum() {
-        EqualHashTag::Bignum.write(hasher);
-        (*bignum < 0).hash(hasher);
+        let mut hash: u64 = if *bignum < 0 { 1 } else { 0 };
         for limb in bignum.unsigned_abs_ref().limbs() {
-            limb.hash(hasher);
+            hash = sxhash_combine(hash, limb);
         }
+        hash
     } else {
-        EqualHashTag::Identity.write(hasher);
-        value.bits().hash(hasher);
+        value.bits() as u64
     }
 }
 
-/// The stream [`equal_value_hash`] writes for a packed bool-vector: GNU
-/// `sxhash_bool_vector` (src/fns.c), the size and then the first
-/// [`SXHASH_MAX_LEN`] words. The trailing bits are zero, so `equal`
+/// GNU `sxhash_bool_vector` (src/fns.c:5462): the size, then the first
+/// [`SXHASH_MAX_LEN`] data words. The trailing bits are zero, so `equal`
 /// bool-vectors hash alike.
-fn write_packed_bool_vector(hasher: &mut FxHasher, nbits: usize, words: &[u64]) {
-    EqualHashTag::BoolVector.write(hasher);
-    nbits.hash(hasher);
-    for word in words.iter().take(SXHASH_MAX_LEN) {
-        word.hash(hasher);
+#[inline]
+fn raw_bool_vector_hash(nbits: usize, words: &[u64]) -> u64 {
+    let mut hash = nbits as u64;
+    for &word in words.iter().take(SXHASH_MAX_LEN) {
+        hash = sxhash_combine(hash, word);
     }
-}
-
-/// Write the hash stream for any non-cons, non-veclike leaf value.
-#[inline(always)]
-fn write_leaf_value(value: Value, test: HashTableTest, hasher: &mut FxHasher) {
-    match value.kind() {
-        ValueKind::Nil => EqualHashTag::Nil.write(hasher),
-        ValueKind::T => EqualHashTag::True.write(hasher),
-        ValueKind::Fixnum(n) => {
-            EqualHashTag::Fixnum.write(hasher);
-            n.hash(hasher);
-        }
-        ValueKind::Symbol(id) => {
-            EqualHashTag::Symbol.write(hasher);
-            id.hash(hasher);
-        }
-        ValueKind::Float => match test {
-            HashTableTest::Eq => {
-                EqualHashTag::Identity.write(hasher);
-                value.bits().hash(hasher);
-            }
-            HashTableTest::Eql | HashTableTest::Equal => {
-                EqualHashTag::Float.write(hasher);
-                value.xfloat().to_bits().hash(hasher);
-            }
-        },
-        ValueKind::String => match test {
-            HashTableTest::Equal => {
-                if let Some(string) = value.as_lisp_string() {
-                    EqualHashTag::String.write(hasher);
-                    hash_char_array(string.as_bytes(), hasher);
-                    string.schars().hash(hasher);
-                } else {
-                    EqualHashTag::Identity.write(hasher);
-                    value.bits().hash(hasher);
-                }
-            }
-            HashTableTest::Eq | HashTableTest::Eql => {
-                EqualHashTag::Identity.write(hasher);
-                value.bits().hash(hasher);
-            }
-        },
-        _ => {
-            EqualHashTag::Identity.write(hasher);
-            value.bits().hash(hasher);
-        }
-    }
+    hash
 }
 
 /// The hash an `eq` table files `value` under (zero allocation, invariant
-/// under `symbols-with-pos-enabled`).
+/// under `symbols-with-pos-enabled`, invertible to GNU `HASH_HASH`).
 #[inline(always)]
-pub(crate) fn eq_value_hash(value: Value) -> u64 {
-    let key = strip_symbol_pos(value);
-    let mut hasher = FxHasher::default();
-    key.bits().hash(&mut hasher);
-    hasher.finish()
+pub(crate) fn eq_value_hash(value: Value) -> IndexHash {
+    let raw = match value.kind() {
+        ValueKind::Fixnum(n) => sxhash_eq_fixnum_uint(n as u64),
+        _ => strip_symbol_pos(value).bits() as u64,
+    };
+    RawEmacsHash::new(raw).mix()
 }
 
 /// The hash an `eql` table files `value` under (zero allocation, invariant
-/// under `symbols-with-pos-enabled`).
+/// under `symbols-with-pos-enabled`, invertible to GNU `HASH_HASH`).
 #[inline(always)]
-pub(crate) fn eql_value_hash(value: Value) -> u64 {
-    let mut hasher = FxHasher::default();
-    match value.kind() {
-        ValueKind::Float => {
-            EqualHashTag::Float.write(&mut hasher);
-            value.xfloat().to_bits().hash(&mut hasher);
-            hasher.finish()
-        }
-        ValueKind::Veclike(VecLikeType::Bignum) => {
-            write_bignum_hash(value, &mut hasher);
-            hasher.finish()
-        }
-        ValueKind::Veclike(VecLikeType::SymbolWithPos) => {
-            let key = strip_symbol_pos(value);
-            key.bits().hash(&mut hasher);
-            hasher.finish()
-        }
-        _ => {
-            value.bits().hash(&mut hasher);
-            hasher.finish()
-        }
-    }
+pub(crate) fn eql_value_hash(value: Value) -> IndexHash {
+    let raw = match value.kind() {
+        ValueKind::Fixnum(n) => sxhash_eq_fixnum_uint(n as u64),
+        ValueKind::Float => value.xfloat().to_bits(),
+        ValueKind::Veclike(VecLikeType::Bignum) => raw_bignum_hash(value),
+        _ => strip_symbol_pos(value).bits() as u64,
+    };
+    RawEmacsHash::new(raw).mix()
 }
 
 /// The hash a table with built-in test `test` files `value` under.
@@ -340,7 +346,7 @@ pub(crate) fn eql_value_hash(value: Value) -> u64 {
 /// Always O(1) bounded and allocation-free, and independent of the dynamic
 /// `symbols-with-pos-enabled` flag.
 #[inline(always)]
-pub(crate) fn value_hash_for_test(value: Value, test: HashTableTest) -> u64 {
+pub(crate) fn value_hash_for_test(value: Value, test: HashTableTest) -> IndexHash {
     match test {
         HashTableTest::Eq => eq_value_hash(value),
         HashTableTest::Eql => eql_value_hash(value),
@@ -377,60 +383,63 @@ pub(crate) fn identity_value_matches(
 /// The hash an `equal` table files `value` under: GNU `sxhash_obj`
 /// (src/fns.c), bounded to [`SXHASH_MAX_DEPTH`] levels and
 /// [`SXHASH_MAX_LEN`] elements per level, hashing the object in place with
-/// zero heap allocation.
+/// zero heap allocation and bijectively mixed for `hashbrown`.
 ///
 /// Two `equal` objects always hash alike -- every arm hashes only what
 /// `equal` compares, or less -- and a position-carrying symbol hashes as its
 /// bare symbol, so the hash does not depend on `symbols-with-pos-enabled`.
 #[inline]
-pub(crate) fn equal_value_hash(value: Value) -> u64 {
-    // A symbol, fixnum or string -- what most `equal` tables are keyed by --
-    // is one leaf write, without the walker's call.
-    if !value.is_cons() && !value.is_veclike() {
-        let mut hasher = FxHasher::default();
-        write_leaf_value(value, HashTableTest::Equal, &mut hasher);
-        return hasher.finish();
-    }
-    equal_hash_obj(value, 0, FxHasher::default()).finish()
+pub(crate) fn equal_value_hash(value: Value) -> IndexHash {
+    // A symbol, fixnum, float, or string -- what most `equal` tables are keyed
+    // by -- takes the flat leaf path without entering the recursive walker.
+    let raw = match value.kind() {
+        ValueKind::Fixnum(n) => n as u64,
+        ValueKind::Float => value.xfloat().to_bits(),
+        ValueKind::String => value.as_lisp_string().map_or_else(
+            || value.bits() as u64,
+            |s| emacs_hash_char_array(s.as_bytes()),
+        ),
+        ValueKind::Cons | ValueKind::Veclike(_) => raw_equal_hash_obj(value, 0),
+        _ => value.bits() as u64,
+    };
+    RawEmacsHash::new(raw).mix()
 }
 
 /// Hash a packed bool-vector's `(nbits, words)` identically to
 /// [`equal_value_hash`] without allocating a heap `BoolVectorObj`.
 #[inline]
-pub(crate) fn equal_bool_vector_hash(nbits: usize, words: &[u64]) -> u64 {
-    let mut hasher = FxHasher::default();
-    write_packed_bool_vector(&mut hasher, nbits, words);
-    hasher.finish()
+pub(crate) fn equal_bool_vector_hash(nbits: usize, words: &[u64]) -> IndexHash {
+    RawEmacsHash::new(raw_bool_vector_hash(nbits, words)).mix()
 }
 
-fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
+fn raw_equal_hash_obj(value: Value, depth: u32) -> u64 {
     if depth > SXHASH_MAX_DEPTH {
-        EqualHashTag::Beyond.write(&mut hasher);
-        return hasher;
+        return 0;
     }
-    let identity = |mut hasher: FxHasher| {
-        EqualHashTag::Identity.write(&mut hasher);
-        value.bits().hash(&mut hasher);
-        hasher
-    };
     match value.kind() {
+        ValueKind::Fixnum(n) => n as u64,
+        ValueKind::Float => value.xfloat().to_bits(),
+        ValueKind::String => value.as_lisp_string().map_or_else(
+            || value.bits() as u64,
+            |s| emacs_hash_char_array(s.as_bytes()),
+        ),
         ValueKind::Cons => {
-            EqualHashTag::List.write(&mut hasher);
             // GNU `sxhash_list`: the first SXHASH_MAX_LEN elements one level
             // down, then whatever tail is left, also one level down.
+            let mut hash = 0_u64;
             let mut list = value;
             if depth < SXHASH_MAX_DEPTH {
                 let mut taken = 0;
                 while taken < SXHASH_MAX_LEN && list.is_cons() {
-                    hasher = equal_hash_obj(list.cons_car(), depth + 1, hasher);
+                    hash = sxhash_combine(hash, raw_equal_hash_obj(list.cons_car(), depth + 1));
                     list = list.cons_cdr();
                     taken += 1;
                 }
             }
             if !list.is_nil() {
-                hasher = equal_hash_obj(list, depth + 1, hasher);
+                hash = sxhash_combine(hash, raw_equal_hash_obj(list, depth + 1));
             }
-            hasher
+            hash
         }
         ValueKind::Veclike(kind) => match kind {
             VecLikeType::Vector
@@ -438,54 +447,33 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
             | VecLikeType::TsNode
             | VecLikeType::CharTable => {
                 let Some(view) = StructuralPseudovectorView::from_value(&value, kind) else {
-                    return identity(hasher);
-                };
-                let tag = match kind {
-                    VecLikeType::Vector => EqualHashTag::Vector,
-                    // Preserve the old slot hash for native node wrappers;
-                    // equality still distinguishes their intrinsic type.
-                    VecLikeType::Record | VecLikeType::TsNode => EqualHashTag::Record,
-                    _ => EqualHashTag::CharTable,
+                    return value.bits() as u64;
                 };
                 // GNU `sxhash_vector`: seeded with the size, then the first
                 // SXHASH_MAX_LEN slots one level down.
-                tag.write(&mut hasher);
-                view.len().hash(&mut hasher);
+                let mut hash = view.len() as u64;
                 for index in 0..view.len().min(SXHASH_MAX_LEN) {
-                    hasher = equal_hash_obj(view.slot(index), depth + 1, hasher);
+                    hash = sxhash_combine(hash, raw_equal_hash_obj(view.slot(index), depth + 1));
                 }
-                hasher
+                hash
             }
             // GNU hashes every sub-char-table alike (42): it is not worth
             // looking into.
-            VecLikeType::SubCharTable => {
-                EqualHashTag::SubCharTable.write(&mut hasher);
-                hasher
-            }
+            VecLikeType::SubCharTable => 42,
             VecLikeType::SymbolWithPos => match value.as_symbol_with_pos_sym() {
-                Some(symbol) => equal_hash_obj(symbol, depth, hasher),
-                None => identity(hasher),
+                Some(symbol) => raw_equal_hash_obj(symbol, depth),
+                None => value.bits() as u64,
             },
-            VecLikeType::Bignum => {
-                write_bignum_hash(value, &mut hasher);
-                hasher
-            }
+            VecLikeType::Bignum => raw_bignum_hash(value),
             VecLikeType::BoolVector => match value.as_bool_vector_obj() {
-                Some(bv) => {
-                    write_packed_bool_vector(&mut hasher, bv.nbits, bv.words());
-                    hasher
-                }
-                None => identity(hasher),
+                Some(bv) => raw_bool_vector_hash(bv.nbits, bv.words()),
+                None => value.bits() as u64,
             },
             VecLikeType::Marker => {
                 // `equal` compares the buffer and, in a buffer, the position.
                 match super::marker_equal_logical_fields(&value) {
-                    Some((buffer, bytepos)) => {
-                        EqualHashTag::Marker.write(&mut hasher);
-                        (buffer, bytepos).hash(&mut hasher);
-                        hasher
-                    }
-                    None => identity(hasher),
+                    Some((buffer, bytepos)) => sxhash_combine(buffer.unwrap_or(0), bytepos as u64),
+                    None => value.bits() as u64,
                 }
             }
             // GNU folds in the overlay's start and end too. Those live in
@@ -493,33 +481,20 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
             // may be filed before the buffers are restored; the plist alone
             // keeps the hash a pure function of the object.
             VecLikeType::Overlay => match value.as_overlay_data() {
-                Some(overlay) => {
-                    EqualHashTag::Overlay.write(&mut hasher);
-                    equal_hash_obj(overlay.plist, depth, hasher)
-                }
-                None => identity(hasher),
+                Some(overlay) => raw_equal_hash_obj(overlay.plist, depth),
+                None => value.bits() as u64,
             },
             // Closures hash by kind alone. Reading a byte-code object's
             // slots would materialize a lazy dump stub, and an interpreted
             // closure's parameter list is parsed on first use -- hashing
             // must not change the object it hashes, least of all while a
             // dump is being loaded.
-            VecLikeType::ByteCode => {
-                EqualHashTag::ByteCode.write(&mut hasher);
-                hasher
-            }
-            VecLikeType::Lambda => {
-                EqualHashTag::Lambda.write(&mut hasher);
-                hasher
-            }
+            VecLikeType::ByteCode => BYTECODE_EQUAL_HASH_TAG,
+            VecLikeType::Lambda => LAMBDA_EQUAL_HASH_TAG,
             // Everything else is `equal` only when `eq`.
-            _ => identity(hasher),
+            _ => value.bits() as u64,
         },
-        // nil, t, fixnums, symbols, floats, strings, subrs: the leaf key's
-        // own stream.
-        _ => {
-            write_leaf_value(value, HashTableTest::Equal, &mut hasher);
-            hasher
-        }
+        // nil, t, symbols, subrs: identity bits (exact GNU XHASH semantics).
+        _ => value.bits() as u64,
     }
 }

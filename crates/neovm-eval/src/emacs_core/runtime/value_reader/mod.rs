@@ -31,9 +31,9 @@ use super::builtins::collections::parse_hash_table_test_plist_pair;
 use super::builtins::{bytecode_closure_length, bytecode_closure_slot};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::value::{
-    HashTableLiteralKey, HashTableTest, HashTableWeakness, StringTextPropertyRun, Value, ValueKind,
-    VecLikeType, build_hash_table_literal_value, eq_value, get_string_text_properties_for_value,
-    list_to_vec, set_string_text_properties_for_value,
+    HashTableLiteralKey, HashTableTest, HashTableWeakness, StringTextPropertyRun,
+    UserHashTableTest, Value, ValueKind, VecLikeType, build_hash_table_literal_value, eq_value,
+    get_string_text_properties_for_value, list_to_vec, set_string_text_properties_for_value,
 };
 
 const UNICODE_CHARACTER_NAME_LENGTH_BOUND: usize = 200;
@@ -3343,19 +3343,23 @@ impl<'a> Reader<'a> {
             .chunks_exact(2)
             .map(|pair| (pair[0], pair[1]))
             .collect::<Vec<_>>();
+        let user_test =
+            user_cmp_function
+                .zip(user_hash_function)
+                .map(|(cmp_function, hash_function)| UserHashTableTest {
+                    cmp_function,
+                    hash_function,
+                });
         let table = build_hash_table_literal_value(
             test,
             test_name,
+            user_test,
             (data.len() / 2) as i64,
             weakness,
             1.5,
             0.8125,
             entries,
         );
-        let _ = table.with_hash_table_mut(|hash_table| {
-            hash_table.user_cmp_function = user_cmp_function;
-            hash_table.user_hash_function = user_hash_function;
-        });
         Ok(table)
     }
 

@@ -129,7 +129,8 @@ fn clustered_table() -> (LispHashTable, Vec<i64>) {
     assert_eq!(table.data.index.capacity(), 112);
     let keys: Vec<_> = (0..100_000)
         .filter(|&key| {
-            hash_index::value_hash_for_test(Value::fixnum(key), HashTableTest::Eq) & 127 == 0
+            hash_index::value_hash_for_test(Value::fixnum(key), HashTableTest::Eq).raw_u64() & 127
+                == 0
         })
         .take(64)
         .collect();

@@ -15,12 +15,11 @@ use malachite::integer::Integer;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use rustc_hash::FxHasher;
 use strum::{EnumString, IntoStaticStr};
 
 use self::buffer_vocab::BufferId;
@@ -1038,7 +1037,7 @@ type PendingHashEntries = Vec<(Value, Value)>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashProbe {
     Found(HashSlot),
-    Absent(u64),
+    Absent(IndexHash),
 }
 
 pub struct HashTableIter<'a> {
@@ -1223,10 +1222,10 @@ impl HashTableStorage {
     pub(super) fn identity_entry_by_value(
         &self,
         value: Value,
-        hash: u64,
+        hash: IndexHash,
         test: HashTableTest,
         symbols_with_pos_enabled: bool,
-    ) -> Option<(u64, HashSlot)> {
+    ) -> Option<(IndexHash, HashSlot)> {
         let slots = &self.slots;
         let entry = self.index.find(hash, |entry| {
             let Some(stored) = slots.get(entry.slot.index()).and_then(Option::as_ref) else {
@@ -1246,9 +1245,9 @@ impl HashTableStorage {
     fn equal_entry_by_value(
         &self,
         value: Value,
-        hash: u64,
+        hash: IndexHash,
         symbols_with_pos_enabled: bool,
-    ) -> Result<Option<(u64, HashSlot)>, Flow> {
+    ) -> Result<Option<(IndexHash, HashSlot)>, Flow> {
         let slots = &self.slots;
         let mut failure = None;
         let found = self.index.find(hash, |entry| {
@@ -1275,7 +1274,9 @@ impl HashTableStorage {
                 Ok(equal) => equal,
                 Err(flow) => {
                     failure = Some(flow);
-                    false
+                    // Short-circuit hashbrown's probe loop immediately once
+                    // `equal` signals (matching GNU's non-local signal exit).
+                    true
                 }
             }
         });
@@ -1292,7 +1293,7 @@ impl HashTableStorage {
         value: Value,
         test: HashTableTest,
         symbols_with_pos_enabled: bool,
-    ) -> Result<Option<(u64, HashSlot)>, Flow> {
+    ) -> Result<Option<(IndexHash, HashSlot)>, Flow> {
         match test {
             HashTableTest::Equal => {
                 self.equal_entry_by_value(value, equal_value_hash(value), symbols_with_pos_enabled)
@@ -1421,7 +1422,7 @@ impl HashTableStorage {
 
     /// File a new entry for a key [`Self::try_probe_for_insert`] found
     /// absent under `hash`. Zero structural key materialization.
-    pub fn insert_absent(&mut self, hash: u64, key: Value, value: Value) -> HashSlot {
+    pub fn insert_absent(&mut self, hash: IndexHash, key: Value, value: Value) -> HashSlot {
         let slot = self.alloc_slot(key, value);
         self.index.insert_new(hash, slot);
         slot
@@ -1562,10 +1563,12 @@ impl HashTableStorage {
             .slot_entry(slot)
             .is_some_and(|entry| entry.key.bits() == expected_key.bits())
         {
-            if let Some(value) = self.remove_found(hash, slot) {
-                return Some(value);
-            }
-            if self.index.remove_slot_linear(slot) {
+            if self
+                .index
+                .remove_matching(hash, |entry| entry.slot == slot)
+                .is_some()
+                || self.index.remove_slot_linear(slot)
+            {
                 self.forget_user_hash(slot);
                 return self.remove_slot(slot);
             }
@@ -1713,6 +1716,19 @@ impl HashTableStorage {
             .iter()
             .enumerate()
             .filter_map(|(idx, entry)| entry.as_ref().map(|e| (HashSlot(idx), e)))
+    }
+
+    /// Iterate every live entry alongside its slot and the insertion-time
+    /// [`IndexHash`] stored in the index (for `internal--hash-table-buckets`).
+    pub(crate) fn slotted_entries_with_hashes(
+        &self,
+    ) -> impl Iterator<Item = (HashSlot, IndexHash, &HashTableEntry)> {
+        self.index.iter().filter_map(|entry| {
+            self.slots
+                .get(entry.slot.index())
+                .and_then(Option::as_ref)
+                .map(|stored| (entry.slot, entry.hash, stored))
+        })
     }
 
     pub fn entry_at(&self, slot: usize) -> Option<&HashTableEntry> {
@@ -2546,6 +2562,12 @@ impl LispHashTable {
         self.data.lookup(key, self.test, false)
     }
 
+    /// Fallible counterpart of [`Self::get_value`], propagating `equal`
+    /// comparison errors (e.g. `"Stack overflow in equal"`).
+    pub fn try_get_value(&self, key: Value) -> Result<Option<&Value>, Flow> {
+        self.data.try_lookup(key, self.test, false)
+    }
+
     /// Look up an existing `BoolVector` key in an `equal` table by its raw
     /// `(nbits, words)` without allocating a temporary `BoolVectorObj`.
     pub fn key_by_bool_vector_words(&self, nbits: usize, words: &[u64]) -> Option<&Value> {
@@ -2609,18 +2631,21 @@ impl LispHashTable {
     }
 
     /// Rebuild from insertion-ordered `(key, value)` pairs: one bounded hash
-    /// per entry, zero structural key allocations.
+    /// per entry, zero structural key allocations and no `equal` comparisons
+    /// (matching GNU pdumper `hash_rehash_needed`, so deep colliding `equal`
+    /// entries are never dropped during hydration).
     pub fn rebuild_from_ordered_entries(&mut self, entries: Vec<(Value, Value)>) {
         self.data.clear();
         self.data.reserve(entries.len());
         let is_user_defined = self.user_cmp_function.is_some();
         let test = self.test;
         for (key, value) in entries {
-            if is_user_defined {
-                self.data.insert_user_entry(key, value);
+            let hash = if is_user_defined {
+                eq_value_hash(key)
             } else {
-                let _ = self.data.insert_by_value(key, value, test, false);
-            }
+                value_hash_for_test(key, test)
+            };
+            self.data.insert_absent(hash, key, value);
         }
     }
 
@@ -2647,10 +2672,22 @@ impl LispHashTable {
     }
 }
 
+/// Custom equality and hash function pair from `define-hash-table-test`.
+///
+/// Bundling both hooks makes half-configured user-defined tables
+/// unrepresentable at the literal-builder boundary.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct UserHashTableTest {
+    pub cmp_function: Value,
+    pub hash_function: Value,
+}
+
 #[doc(hidden)]
 pub fn build_hash_table_literal_value(
     test: HashTableTest,
     test_name: Option<SymId>,
+    user_test: Option<UserHashTableTest>,
     size: i64,
     weakness: Option<HashTableWeakness>,
     rehash_size: f64,
@@ -2661,24 +2698,37 @@ pub fn build_hash_table_literal_value(
         Value::hash_table_with_options(test, size, weakness, rehash_size, rehash_threshold);
     let _ = table_value.with_hash_table_mut(|table| {
         table.test_name = test_name;
-        table.user_cmp_function = None;
-        table.user_hash_function = None;
-        for (key_value, val_value) in entries {
-            match table
-                .data
-                .try_probe_for_insert(key_value, table.test, false)
-            {
-                Ok(HashProbe::Found(slot)) => {
-                    if let Some(stored) = table.data.slot_value_mut(slot) {
-                        *stored = val_value;
+        if let Some(user_test) = user_test {
+            table.user_cmp_function = Some(user_test.cmp_function);
+            table.user_hash_function = Some(user_test.hash_function);
+            for (key_value, val_value) in entries {
+                table.data.insert_user_entry(key_value, val_value);
+            }
+        } else {
+            table.user_cmp_function = None;
+            table.user_hash_function = None;
+            for (key_value, val_value) in entries {
+                match table
+                    .data
+                    .try_probe_for_insert(key_value, table.test, false)
+                {
+                    Ok(HashProbe::Found(slot)) => {
+                        if let Some(stored) = table.data.slot_value_mut(slot) {
+                            *stored = val_value;
+                        }
+                    }
+                    Ok(HashProbe::Absent(hash)) => {
+                        table.data.insert_absent(hash, key_value, val_value);
+                    }
+                    // Built-in literal tables have no user comparison function;
+                    // if a deep key collides and exceeds `equal`'s depth limit,
+                    // preserve the entry directly under its bounded hash rather
+                    // than dropping it.
+                    Err(_) => {
+                        let hash = value_hash_for_test(key_value, table.test);
+                        table.data.insert_absent(hash, key_value, val_value);
                     }
                 }
-                Ok(HashProbe::Absent(hash)) => {
-                    table.data.insert_absent(hash, key_value, val_value);
-                }
-                // Literal tables have no user hash/comparison function, so
-                // the probe has nothing to signal.
-                Err(_) => {}
             }
         }
     });
@@ -6785,7 +6835,7 @@ mod hash_index;
 pub mod switch_plan;
 
 use hash_index::HashIndex;
-pub use hash_index::HashSlot;
+pub use hash_index::{HashSlot, IndexHash};
 pub(crate) use hash_index::{
     eq_value_hash, equal_value_hash, identity_value_matches, value_hash_for_test,
 };

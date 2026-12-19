@@ -1145,7 +1145,11 @@ fn print_value_bytes_in_context_inner(
     let number_index = scope.context.world_print().number_index_handle();
     if options.print_circle {
         if let Some(table) = number_table {
-            print_preprocess_external(value, table, options, Some(number_index.as_ref()));
+            if let Err(error) =
+                print_preprocess_external(value, table, options, Some(number_index.as_ref()))
+            {
+                return scope.finish(Err(error));
+            }
         } else {
             print_preprocess(value, &mut circle, options, Some(number_index.as_ref()));
         }
@@ -1307,15 +1311,28 @@ pub(crate) fn enter_print_call(options: &PrintOptions) -> PrintNumberingGuard {
     }
 }
 
-fn get_print_number_table_entry(table_value: Value, value: &Value) -> Option<Value> {
-    let table = table_value.as_hash_table()?;
-    Some(table.get_value(*value).copied().unwrap_or(Value::NIL))
+fn get_print_number_table_entry(
+    table_value: Value,
+    value: &Value,
+) -> Result<Option<Value>, neovm_value::error::Flow> {
+    let Some(table) = table_value.as_hash_table() else {
+        return Ok(None);
+    };
+    let found = table.try_get_value(*value)?.copied();
+    Ok(Some(found.unwrap_or(Value::NIL)))
 }
 
-fn put_print_number_table_entry(table_value: Value, key_value: Value, entry_value: Value) {
-    let _ = table_value.with_hash_table_mut(|table| {
-        table.insert_value_unchecked(key_value, entry_value);
-    });
+fn put_print_number_table_entry(
+    table_value: Value,
+    key_value: Value,
+    entry_value: Value,
+) -> Result<(), neovm_value::error::Flow> {
+    if let Some(result) =
+        table_value.with_hash_table_mut(|table| table.insert_value(key_value, entry_value))
+    {
+        result?;
+    }
+    Ok(())
 }
 
 fn remove_print_number_table_t_entries(table_value: Value) {
@@ -1346,30 +1363,34 @@ fn write_print_number_table_entry(
     value: &Value,
     out: &mut StatefulPrintOutput,
     options: &PrintOptions,
-) -> Option<PrintNumberTableAction> {
+) -> Result<Option<PrintNumberTableAction>, neovm_value::error::Flow> {
     if !options.print_circle {
-        return None;
+        return Ok(None);
     }
 
-    let table_value = active_print_number_table(options)?;
-    let entry = get_print_number_table_entry(table_value, value)?;
+    let Some(table_value) = active_print_number_table(options) else {
+        return Ok(None);
+    };
+    let Some(entry) = get_print_number_table_entry(table_value, value)? else {
+        return Ok(None);
+    };
 
     match entry.kind() {
         ValueKind::String => {
             let s = entry.as_lisp_string().unwrap();
             out.extend_from_slice(s.as_bytes());
-            Some(PrintNumberTableAction::PrintedReference)
+            Ok(Some(PrintNumberTableAction::PrintedReference))
         }
         ValueKind::Fixnum(n) if n < 0 => {
             write!(out, "#{}=", -n).unwrap();
-            put_print_number_table_entry(table_value, *value, Value::fixnum(-n));
-            Some(PrintNumberTableAction::PrintedPrefix)
+            put_print_number_table_entry(table_value, *value, Value::fixnum(-n))?;
+            Ok(Some(PrintNumberTableAction::PrintedPrefix))
         }
         ValueKind::Fixnum(n) if n > 0 => {
             write!(out, "#{n}#").unwrap();
-            Some(PrintNumberTableAction::PrintedReference)
+            Ok(Some(PrintNumberTableAction::PrintedReference))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 
@@ -1491,8 +1512,8 @@ fn print_preprocess_external(
     table_value: Value,
     options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
-) {
-    print_preprocess_external_with_t_removal(value, table_value, options, true, number_index);
+) -> Result<(), neovm_value::error::Flow> {
+    print_preprocess_external_with_t_removal(value, table_value, options, true, number_index)
 }
 
 /// Core of GNU `print_preprocess`. When `remove_t_entries` is true the
@@ -1506,25 +1527,25 @@ fn print_preprocess_external_with_t_removal(
     options: PrintOptions,
     remove_t_entries: bool,
     number_index: Option<&std::sync::atomic::AtomicI64>,
-) {
+) -> Result<(), neovm_value::error::Flow> {
     let mut stack: Vec<Value> = vec![*value];
     while let Some(obj) = stack.pop() {
         if !is_print_circle_candidate(&obj, options.print_gensym) {
             continue;
         }
-        let Some(entry) = get_print_number_table_entry(table_value, &obj) else {
+        let Some(entry) = get_print_number_table_entry(table_value, &obj)? else {
             continue;
         };
         if !entry.is_nil() || (options.print_continuous_numbering && is_uninterned_symbol(&obj)) {
             if print_number_entry_is_symbol(entry) {
                 let label =
                     crate::emacs_core::eval::print_buffer::next_print_number_index(number_index);
-                put_print_number_table_entry(table_value, obj, Value::fixnum(-label));
+                put_print_number_table_entry(table_value, obj, Value::fixnum(-label))?;
             }
             continue;
         }
 
-        put_print_number_table_entry(table_value, obj, Value::T);
+        put_print_number_table_entry(table_value, obj, Value::T)?;
         match obj.kind() {
             ValueKind::Cons => {
                 let pair_car = obj.cons_car();
@@ -1599,6 +1620,7 @@ fn print_preprocess_external_with_t_removal(
     if remove_t_entries {
         remove_print_number_table_t_entries(table_value);
     }
+    Ok(())
 }
 
 fn push_string_text_property_plists(value: Value, stack: &mut Vec<Value>) {
@@ -1626,7 +1648,7 @@ pub fn preprocess_print_number_table(
     table_value: Value,
     print_gensym: bool,
     print_continuous_numbering: bool,
-) {
+) -> Result<(), neovm_value::error::Flow> {
     // GNU Fprint_preprocess (print.c:1521-1528): reset the shared
     // `print_number_index` before the traversal. The World owns the counter.
     context.world_print().reset_number_index();
@@ -1646,7 +1668,7 @@ pub fn preprocess_print_number_table(
         options,
         false,
         Some(number_index.as_ref()),
-    );
+    )
 }
 
 /// Entry point for stateful printing (circle/level/length aware).
@@ -1697,7 +1719,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers(
 pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
     value: &Value,
     buffers: Option<&neovm_edit::buffer::BufferManager>,
-    options: PrintOptions,
+    mut options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> Vec<u8> {
     let _print_guard = enter_print_call(&options);
@@ -1705,14 +1727,24 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
     let number_table = active_print_number_table(&options);
     if options.print_circle {
         let mut circle = PrintCircleState::new();
+        let mut use_external_table = false;
         if let Some(table_value) = number_table {
-            print_preprocess_external(value, table_value, options, number_index);
+            if print_preprocess_external(value, table_value, options, number_index).is_ok() {
+                use_external_table = true;
+            } else {
+                // Diagnostic/infallible print path: if the caller's external
+                // `equal` table signaled (e.g. "Stack overflow in equal"),
+                // fall back to the internal identity circle table so printing
+                // still terminates cleanly.
+                options.print_number_table = None;
+                print_preprocess(value, &mut circle, options, number_index);
+            }
         } else {
             print_preprocess(value, &mut circle, options, number_index);
         }
         let mut state = PrintState {
             options,
-            circle: if number_table.is_some() {
+            circle: if use_external_table {
                 None
             } else {
                 Some(&mut circle)
@@ -2067,11 +2099,15 @@ fn write_value_stateful_inner(
     if is_print_circle_candidate(value, state.options.print_gensym) {
         let mut printed_number_table_prefix = false;
         match write_print_number_table_entry(value, out, &state.options) {
-            Some(PrintNumberTableAction::PrintedReference) => return,
-            Some(PrintNumberTableAction::PrintedPrefix) => {
+            Ok(Some(PrintNumberTableAction::PrintedReference)) => return,
+            Ok(Some(PrintNumberTableAction::PrintedPrefix)) => {
                 printed_number_table_prefix = true;
             }
-            None => {}
+            Ok(None) => {}
+            Err(error) => {
+                state.failure = Some(error);
+                return;
+            }
         }
 
         if !printed_number_table_prefix
@@ -3089,12 +3125,17 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
                         return;
                     }
                     if let Some(table_value) = active_print_number_table(&state.options) {
-                        if let Some(entry) = get_print_number_table_entry(table_value, &cursor)
-                            && print_number_entry_is_cdr_label(entry)
-                        {
-                            out.push_str(" . ");
-                            write_value_stateful(&cursor, out, state);
-                            return;
+                        match get_print_number_table_entry(table_value, &cursor) {
+                            Ok(Some(entry)) if print_number_entry_is_cdr_label(entry) => {
+                                out.push_str(" . ");
+                                write_value_stateful(&cursor, out, state);
+                                return;
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                state.failure = Some(error);
+                                return;
+                            }
                         }
                     } else if let Some(ref circle) = state.circle
                         && let Some(key) = object_identity_key(&cursor)

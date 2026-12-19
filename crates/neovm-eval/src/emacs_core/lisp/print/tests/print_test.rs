@@ -528,10 +528,10 @@ fn print_number_table_cleanup_preserves_only_labeled_entries() {
 
     for i in 0..64 {
         let seen_once = Value::cons(Value::fixnum(i), Value::NIL);
-        put_print_number_table_entry(table, seen_once, Value::T);
+        put_print_number_table_entry(table, seen_once, Value::T).unwrap();
     }
-    put_print_number_table_entry(table, retained, Value::fixnum(7));
-    put_print_number_table_entry(table, alias_key_value, alias);
+    put_print_number_table_entry(table, retained, Value::fixnum(7)).unwrap();
+    put_print_number_table_entry(table, alias_key_value, alias).unwrap();
 
     remove_print_number_table_t_entries(table);
 
@@ -872,6 +872,55 @@ fn hash_table_printer_omits_default_eql_test_like_gnu() {
             "(let ((h (make-hash-table :test 'eql))) (puthash 1 2 h) (prin1-to-string h))"
         ),
         "OK \"#s(hash-table data (1 2))\"",
+    );
+}
+
+#[test]
+fn print_number_table_equal_overflow_signals_instead_of_looping() {
+    crate::test_utils::init_test_tracing();
+    let form = r#"
+(let* ((deep 0)
+       (i 0))
+  (while (< i 210)
+    (setq deep (vector 0 deep))
+    (setq i (1+ i)))
+  (let ((cyc (vector 0 nil))
+        (h (make-hash-table :test 'equal)))
+    (aset cyc 1 cyc)
+    (puthash deep 1 h)
+    (let ((print-circle t)
+          (print-continuous-numbering t)
+          (print-number-table h))
+      (list
+       (condition-case err (prin1-to-string cyc) (error err))
+       (condition-case err (print--preprocess cyc) (error err))
+       (hash-table-count h)))))
+"#;
+    assert_eq!(
+        print_eval_one(form),
+        "OK ((error \"Stack overflow in equal\") (error \"Stack overflow in equal\") 1)",
+    );
+
+    // Also verify the infallible diagnostic printer terminates cleanly by
+    // falling back to its internal identity circle table when an external
+    // `equal` `print-number-table` signals.
+    let mut deep = Value::fixnum(0);
+    for _ in 0..210 {
+        deep = Value::vector(vec![Value::fixnum(0), deep]);
+    }
+    let cyc = Value::vector(vec![Value::fixnum(0), Value::NIL]);
+    cyc.set_vector_slot(1, cyc);
+    let table = Value::hash_table(HashTableTest::Equal);
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value(deep, Value::fixnum(1)).unwrap());
+    let options = PrintOptions {
+        print_circle: true,
+        print_continuous_numbering: true,
+        print_number_table: Some(table),
+        ..PrintOptions::default()
+    };
+    assert_eq!(
+        print_value_stateful_with_buffers(&cyc, None, options),
+        "#1=[0 #1#]",
     );
 }
 

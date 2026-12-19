@@ -320,7 +320,7 @@ pub fn reduce_emacs_uint_to_hash_hash(x: u64) -> u32 {
     (x ^ (x >> 32)) as u32
 }
 
-fn sxhash_eq_fixnum_uint(raw: u64) -> u64 {
+pub(crate) fn sxhash_eq_fixnum_uint(raw: u64) -> u64 {
     let raw = raw & SXHASH_INTMASK;
     // GNU Emacs `sxhash-eq` uses `XHASH ^ XTYPE` for fixnums/chars.
     let xtype = if (raw & 1) == 0 {
@@ -570,39 +570,6 @@ fn internal_hash_table_index_size(table: &LispHashTable) -> usize {
     }
 }
 
-fn internal_hash_table_diagnostic_hash(key: Value, test: HashTableTest) -> u32 {
-    match test {
-        HashTableTest::Eq => match key.kind() {
-            ValueKind::Nil | ValueKind::T | ValueKind::Fixnum(_) | ValueKind::Symbol(_) => {
-                reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-                    &key,
-                    HashTableTest::Eq,
-                    SymbolMode::Bare,
-                ))
-            }
-            // Eq tables carry pointer-identity keys; preserve that identity in
-            // diagnostic hash output.
-            _ => reduce_emacs_uint_to_hash_hash(key.bits() as u64),
-        },
-        HashTableTest::Eql => match key.kind() {
-            ValueKind::Nil
-            | ValueKind::T
-            | ValueKind::Fixnum(_)
-            | ValueKind::Symbol(_)
-            | ValueKind::Float
-            | ValueKind::Veclike(VecLikeType::Bignum) => reduce_emacs_uint_to_hash_hash(
-                sxhash_emacs_uint_for(&key, HashTableTest::Eql, SymbolMode::Bare),
-            ),
-            _ => reduce_emacs_uint_to_hash_hash(key.bits() as u64),
-        },
-        HashTableTest::Equal => reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-            &key,
-            HashTableTest::Equal,
-            SymbolMode::Bare,
-        )),
-    }
-}
-
 fn internal_hash_table_nonempty_buckets<K>(
     table: &LispHashTable,
     sort_key: K,
@@ -615,10 +582,21 @@ where
     }
     let bucket_count = internal_hash_table_index_size(table).max(1);
     let index_bits = bucket_count.trailing_zeros();
-    let test = table.test;
+    let is_user_defined = table.user_hash_function.is_some();
     let mut buckets: Vec<Vec<(Value, i64)>> = vec![Vec::new(); bucket_count];
-    for entry in table.data.entries_in_slot_order() {
-        let hash = internal_hash_table_diagnostic_hash(entry.key, test);
+    for (slot, stored_hash, entry) in table.data.slotted_entries_with_hashes() {
+        // Recover the insertion-time GNU `HASH_HASH(h, i)` from the stored
+        // entry hash (or remembered user hash), so mutating a key in place
+        // after insertion preserves its original bucket hash as GNU does.
+        let hash = if is_user_defined {
+            table
+                .data
+                .user_hash(slot)
+                .map(|user_hash| reduce_emacs_uint_to_hash_hash(user_hash as u64))
+                .unwrap_or_else(|| stored_hash.unmix().to_diagnostic_u32())
+        } else {
+            stored_hash.unmix().to_diagnostic_u32()
+        };
         let index = knuth_hash_index(hash, index_bits);
         buckets[index].push((entry.key, hash as i64));
     }

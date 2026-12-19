@@ -298,3 +298,60 @@ fn oracle_hash_table_tests_follow_eq_eql_equal_keys() {
         expect_test::expect![[r#""OK (missing eql-float eql-float equal-string eq eql equal)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r##"
+(progn
+  (define-hash-table-test
+   'neovm-oracle-lit-590
+   (lambda (a b) (equal a b))
+   (lambda (x) (sxhash-equal x)))
+  (let* ((lit (read "#s(hash-table test neovm-oracle-lit-590 data (\"a\" 1 \"b\" 2))"))
+         (before (list (gethash "a" lit) (gethash "b" lit) (hash-table-count lit)))
+         (_ (remhash "a" lit))
+         (after (list (gethash "a" lit 'gone) (gethash "b" lit) (hash-table-count lit)))
+         (he (make-hash-table :test 'equal))
+         (k (copy-sequence "a")))
+    (puthash k 1 he)
+    (let ((b1 (internal--hash-table-buckets he)))
+      (aset k 0 ?b)
+      (let ((b2 (internal--hash-table-buckets he)))
+        (list before after b1 b2)))))
+"##;
+
+    let expect =
+        expect_test::expect![[r#""OK ((1 2 2) (gone 2 1) (((\"b\" . 113))) (((\"b\" . 113))))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_print_number_table_equal_overflow_signals_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((deep 0)
+       (i 0))
+  (while (< i 210)
+    (setq deep (vector 0 deep))
+    (setq i (1+ i)))
+  (let ((cyc (vector 0 nil))
+        (h (make-hash-table :test 'equal)))
+    (aset cyc 1 cyc)
+    (puthash deep 1 h)
+    (let ((print-circle t)
+          (print-continuous-numbering t)
+          (print-number-table h))
+      (list
+       (condition-case err (prin1-to-string cyc) (error err))
+       (condition-case err (print--preprocess cyc) (error err))
+       (hash-table-count h)))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((error \"Stack overflow in equal\") (error \"Stack overflow in equal\") 1)""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
