@@ -437,7 +437,7 @@ impl LayoutEngine {
         // frame that owns fontset state has actually disappeared. A live
         // redisplay pays for a small frame-id set, not the CJK caches.
         let mut watched = crate::font::fallback_order::fallback_order_frames();
-        if let Some(service) = self.fonts.visible() {
+        if let Some(service) = self.fonts.owned() {
             watched.extend(service.keyed_fontset_frames());
         }
         let frame_died = watched.into_iter().any(|frame| {
@@ -447,7 +447,7 @@ impl LayoutEngine {
                 .is_none()
         });
         if frame_died {
-            if let Some(service) = self.fonts.frame_fonts().into_service() {
+            if let Some(service) = self.fonts.owned_mut() {
                 service.prune_dead_frame_fontsets(|frame| {
                     evaluator
                         .frame_manager()
@@ -503,11 +503,7 @@ impl LayoutEngine {
         let frame = evaluator.frame_manager().selected_frame()?;
         // Pixel scroll coverage measures rows with fonts: a window-system frame
         // only, whatever else the process displays.
-        if self.retained_frame != Some(frame.id)
-            || !self.fonts.is_visible()
-            || crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame)
-                == crate::display_row::face_state::DisplayRowMeasurementMode::LogicalCells
-        {
+        if self.retained_frame != Some(frame.id) || !self.fonts.has_concrete_fonts_for(frame) {
             self.scroll_coverage.cancel();
             return None;
         }

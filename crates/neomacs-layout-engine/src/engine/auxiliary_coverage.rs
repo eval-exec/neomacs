@@ -408,7 +408,7 @@ impl LayoutEngine {
         if !evaluator.input_wait_redisplay_allowed() {
             return Err(Refusal::InitialFrameSkipped);
         }
-        if frame.effective_window_system().is_none() || !self.fonts.is_visible() {
+        if !self.fonts.has_concrete_fonts_for(frame) {
             return Err(Refusal::NoFontMetrics);
         }
         let frame_id = frame.id;

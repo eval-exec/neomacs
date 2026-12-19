@@ -11,9 +11,12 @@ fn a_terminal_frame_never_sees_the_service() {
     assert_eq!(transition, SlotTransition::Withheld);
     assert!(!slot.frame_fonts().is_some());
     assert!(slot.visible().is_none());
-    // Process-wide configuration still reaches the withheld service.
+    assert!(!slot.is_visible());
+    // Process-wide configuration and cache pruning still reach the withheld service.
+    assert!(slot.owned().is_some());
     assert!(slot.owned_mut().is_some());
     slot.leave(transition);
+    assert!(slot.is_visible());
     assert!(slot.frame_fonts().is_some());
 }
 
