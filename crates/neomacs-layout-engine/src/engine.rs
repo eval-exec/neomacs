@@ -5859,6 +5859,7 @@ impl LayoutEngine {
                                     !overlay_view_full,
                                     "whole-buffer overlay view reported exhaustion/underflow/category-miss"
                                 );
+                                cursor_only_replay = None;
                                 overlay_view_full = true;
                                 continue;
                             }
@@ -10329,7 +10330,7 @@ impl LayoutEngine {
             Some(buffer) => {
                 let overlay_source =
                     self.effective_overlay_source_mode(overlay_view_force_captured);
-                if cursor_only_replay.is_some() {
+                if cursor_only_replay.is_some() && !overlay_view_full {
                     super::neovm_bridge::LayoutBufferSnapshot::for_cursor_only_replay(
                         buffer,
                         evaluator.variables(),

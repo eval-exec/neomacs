@@ -330,7 +330,7 @@ impl DisplayWhenConditions {
         matches!(self, Self::Evaluated(answers) if !answers.visits.sites.borrow().is_empty())
     }
 
-    /// GC roots (`form`, `object`) for any recorded post-walk visits.
+    /// GC roots (`property`, `object`) for any recorded post-walk visits.
     ///
     /// Returns an empty `Vec` when no visits were recorded (the common case).
     /// Used when [`crate::neovm_bridge::LayoutBufferSnapshot`] is dropped before
