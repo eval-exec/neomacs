@@ -7,7 +7,12 @@
 //! handles, while legacy integer designators are still accepted in resolver
 //! paths for compatibility.
 
+mod frame_minibuffer;
 mod split_request;
+pub(crate) use frame_minibuffer::{
+    FrameMinibuffer, hand_over_default_minibuffer_frame, register_default_minibuffer_frame,
+    resolve_gui_frame_minibuffer, store_minibuffer_parameter,
+};
 pub(crate) use split_request::SiblingResize;
 
 use crate::window::DisplayFrameExt;
@@ -6317,6 +6322,10 @@ pub fn builtin_neomacs_record_frame_navigation_intent(
     Ok(Value::NIL)
 }
 
+/// The terminal `x-create-frame` creates its frames on.  Neomacs's
+/// window-system frames share the initial terminal's id; the minibuffer
+/// window check (`src/frame.c:1322-1324`) compares against the same value.
+const WINDOW_SYSTEM_FRAME_TERMINAL_ID: u64 = crate::emacs_core::terminal::pure::TERMINAL_ID;
 const MIN_FRAME_COLS: i64 = 10;
 pub(crate) const MIN_FRAME_TEXT_LINES: i64 = 5;
 pub(crate) const FRAME_TEXT_LINES_PARAM: &str = "neovm--frame-text-lines";
@@ -8474,20 +8483,17 @@ pub fn selected_frame_impl(
     let fid = ensure_selected_frame_id_in_state(frames, buffers);
     Ok(Value::make_frame(fid.0))
 }
-#[derive(Clone, Copy)]
-enum ChildMinibuffer {
-    Own,
-    Shared(WindowId),
-    Only,
-}
 
+/// The tty child-frame rule (GNU `make_terminal_frame`, `src/frame.c:1490-1556`):
+/// nil or `none` uses the root frame's minibuffer window, and a window must be
+/// a live minibuffer window under the same root.
 fn resolve_child_shared_minibuffer(
     frames: &FrameManager,
     parent_id: FrameId,
     minibuffer_param: Option<Value>,
-) -> Result<ChildMinibuffer, Flow> {
+) -> Result<FrameMinibuffer, Flow> {
     let Some(minibuffer_param) = minibuffer_param else {
-        return Ok(ChildMinibuffer::Own);
+        return Ok(FrameMinibuffer::Own);
     };
 
     if minibuffer_param.is_nil() || matches!(minibuffer_param.as_bare_symbol_name(), Some("none")) {
@@ -8495,14 +8501,14 @@ fn resolve_child_shared_minibuffer(
             .root_frame_id(parent_id)
             .and_then(|root_id| frames.get(root_id))
             .and_then(|root| root.minibuffer_window)
-            .map_or(ChildMinibuffer::Own, ChildMinibuffer::Shared));
+            .map_or(FrameMinibuffer::Own, FrameMinibuffer::Surrogate));
     }
     if matches!(minibuffer_param.as_bare_symbol_name(), Some("only")) {
-        return Ok(ChildMinibuffer::Only);
+        return Ok(FrameMinibuffer::Only);
     }
 
     let Some(raw_window_id) = minibuffer_param.as_window_id() else {
-        return Ok(ChildMinibuffer::Own);
+        return Ok(FrameMinibuffer::Own);
     };
     let window_id = WindowId(raw_window_id);
     let valid_minibuffer = frames
@@ -8515,7 +8521,7 @@ fn resolve_child_shared_minibuffer(
         })
         .is_some();
     if valid_minibuffer {
-        Ok(ChildMinibuffer::Shared(window_id))
+        Ok(FrameMinibuffer::Surrogate(window_id))
     } else {
         Err(signal(
             "error",
@@ -8714,12 +8720,12 @@ pub(crate) fn make_frame_plain_on_terminal(
             // (GNU `make_minibuffer_frame`); any other shows the current
             // buffer.
             let root_buffer = match child_minibuffer {
-                ChildMinibuffer::Only => Some(
+                FrameMinibuffer::Only => Some(
                     buffers
                         .find_buffer_by_name(" *Minibuf-0*")
                         .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
                 ),
-                ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => Some(root.id()),
+                FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => Some(root.id()),
             };
             let display = root_buffer
                 .and_then(|id| buffers.get(id))
@@ -8752,16 +8758,16 @@ pub(crate) fn make_frame_plain_on_terminal(
             frame.no_accept_focus = no_accept_focus;
             frame.no_split = no_split;
             match child_minibuffer {
-                ChildMinibuffer::Shared(shared_minibuffer) => {
+                FrameMinibuffer::Surrogate(shared_minibuffer) => {
                     frame.minibuffer_leaf = None;
                     frame.minibuffer_window = Some(shared_minibuffer);
                 }
-                ChildMinibuffer::Only => {
+                FrameMinibuffer::Only => {
                     frame.minibuffer_leaf = None;
                     frame.minibuffer_window = Some(frame.root_window().id());
                     frame.no_split = true;
                 }
-                ChildMinibuffer::Own => {}
+                FrameMinibuffer::Own => {}
             }
             for (key, value) in all_params {
                 if let Some(param_key) = FrameParamKey::from_symbol_value(key) {
@@ -8772,12 +8778,11 @@ pub(crate) fn make_frame_plain_on_terminal(
             }
             frame.set_parameter(Value::symbol("width"), Value::fixnum(i64::from(width)));
             frame.set_parameter(Value::symbol("height"), Value::fixnum(i64::from(height)));
-            if let ChildMinibuffer::Shared(shared_minibuffer) = child_minibuffer {
-                frame.set_parameter(
-                    Value::symbol("minibuffer"),
-                    Value::make_window(shared_minibuffer.0),
-                );
-            }
+            // GNU stores `t', `only' or the window, not the request.
+            frame.set_parameter(
+                Value::symbol("minibuffer"),
+                child_minibuffer.parameter_value(),
+            );
             frame.set_known_parameter(FrameParam::ParentFrame, parent_frame);
             frame.set_parameter(Value::symbol("left"), Value::fixnum(left));
             frame.set_parameter(Value::symbol("top"), Value::fixnum(top));
@@ -9063,7 +9068,7 @@ pub fn builtin_x_create_frame(
         if !explicit.all.contains_key(&key) {
             let value = defaults.all.get(&key).copied().unwrap_or_else(|| {
                 let enabled = explicit.parent_frame.is_none()
-                    && explicit.minibuffer != Some(Value::symbol("only"))
+                    && explicit.minibuffer.or(defaults.minibuffer) != Some(Value::symbol("only"))
                     && eval
                         .builtin_var_value(intern(mode))
                         .is_some_and(|value| value.is_truthy());
@@ -9072,9 +9077,13 @@ pub fn builtin_x_create_frame(
             args[0] = Value::cons(Value::cons(symbol, value), args[0]);
         }
     }
+    // GNU reads these through `gui_display_get_arg`, which falls back to
+    // `default-frame-alist` (`src/frame.c:6367-6403`); `minibuffer` included
+    // (`src/xfns.c:4980-4982`).
     for name in [
         "alpha",
         "alpha-background",
+        "minibuffer",
         "ns-appearance",
         "ns-transparent-titlebar",
     ] {
@@ -9123,6 +9132,17 @@ pub fn builtin_x_create_frame(
     let parameters = args[0];
     let parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
+    // GNU resolves the minibuffer before anything else about the new frame
+    // exists (`src/xfns.c:4980-4992`); `make-initial-minibuffer-frame' may
+    // create a frame of its own here.
+    let minibuffer = eval.routed_host_hop(&parameters, |eval| {
+        resolve_gui_frame_minibuffer(
+            eval,
+            parsed.minibuffer,
+            display.unwrap_or(Value::NIL),
+            WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        )
+    })?;
     let parent_id = parsed
         .parent_frame
         .filter(|parent_id| eval.frame_manager().get(*parent_id).is_some());
@@ -9199,6 +9219,7 @@ pub fn builtin_x_create_frame(
         .is_some_and(|key| parsed.all.contains_key(&key));
     let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let prepared = PreparedGuiFrameCreation {
+        minibuffer,
         parameters,
         parsed,
         opening_claim,
@@ -9219,6 +9240,7 @@ pub fn builtin_x_create_frame(
                 &mut buffers,
                 root,
                 grid,
+                prepared.minibuffer,
                 CreationHost::Direct {
                     host: display_host,
                     opening_claim,
@@ -9242,6 +9264,7 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
+        register_default_minibuffer_frame(eval, frame_id);
         if let Some(plan) = font_backend_plan
             && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
         {
@@ -9364,6 +9387,7 @@ fn creation_display_identity(
 }
 
 struct PreparedGuiFrameCreation {
+    minibuffer: FrameMinibuffer,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
     opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
@@ -9384,6 +9408,7 @@ fn x_create_frame_routed(
 ) -> EvalResult {
     use neovm_eval::emacs_core::eval::frame_host;
     let PreparedGuiFrameCreation {
+        minibuffer,
         parameters,
         parsed,
         opening_claim,
@@ -9448,6 +9473,7 @@ fn x_create_frame_routed(
             &mut buffers,
             root,
             grid,
+            minibuffer,
             CreationHost::Routed {
                 answers,
                 deferred: &mut deferred,
@@ -9544,11 +9570,17 @@ pub(crate) fn x_create_frame_impl(
         (None, None, None)
     };
     let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
+    let minibuffer = frame_minibuffer::resolve_gui_frame_minibuffer_in_state(
+        frames,
+        parsed.minibuffer,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+    )?;
     let result = x_create_frame_impl_prepared(
         frames,
         buffers,
         root,
         crate::window::ResizeGrid::Characters,
+        minibuffer,
         CreationHost::Direct {
             host: display_host.as_deref_mut(),
             opening_claim,
@@ -9756,6 +9788,7 @@ fn x_create_frame_impl_prepared(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     root: NewFrameRootBuffer,
     grid: crate::window::ResizeGrid,
+    minibuffer: FrameMinibuffer,
     mut host: CreationHost<'_>,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
@@ -9862,18 +9895,11 @@ fn x_create_frame_impl_prepared(
         .current_buffer()
         .map(|buffer| buffer.id())
         .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
-    let child_minibuffer = match parent_id {
-        Some(parent_id) => resolve_child_shared_minibuffer(frames, parent_id, parsed.minibuffer)?,
-        None if parsed
-            .minibuffer
-            .is_some_and(|v| matches!(v.as_bare_symbol_name(), Some("only"))) =>
-        {
-            ChildMinibuffer::Only
-        }
-        None => ChildMinibuffer::Own,
-    };
+    // Resolved by the caller, where `make-initial-minibuffer-frame' can run
+    // (GNU `x-create-frame', `src/xfns.c:4980-4992').
+    let child_minibuffer = minibuffer;
     let z_order = parent_id.map(|parent_id| 1 + frames.max_child_z_order(parent_id));
-    let minibuffer_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
+    let minibuffer_buffer_id = if matches!(child_minibuffer, FrameMinibuffer::Only) {
         Some(
             buffers
                 .find_buffer_by_name(" *Minibuf-0*")
@@ -9886,8 +9912,8 @@ fn x_create_frame_impl_prepared(
     // `make_frame` shows the current buffer there and the minibuffer in the
     // mini-window.  Each goes through `set_window_buffer`.
     let root_buffer_id = match child_minibuffer {
-        ChildMinibuffer::Only => minibuffer_buffer_id.unwrap_or(root.id()),
-        ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => root.id(),
+        FrameMinibuffer::Only => minibuffer_buffer_id.unwrap_or(root.id()),
+        FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => root.id(),
     };
     let fresh = |id: BufferId| {
         buffers
@@ -9896,7 +9922,13 @@ fn x_create_frame_impl_prepared(
             .unwrap_or(FreshWindowDisplay::at_buffer_start(id))
     };
     let minibuffer_display = minibuffer_buffer_id.map(fresh);
-    let fid = frames.create_frame_value(name, width_px, height_px, fresh(root_buffer_id));
+    let fid = frames.create_frame_value_on_terminal(
+        name,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+        width_px,
+        height_px,
+        fresh(root_buffer_id),
+    );
     {
         let frame = frames
             .get_mut(fid)
@@ -9973,10 +10005,14 @@ fn x_create_frame_impl_prepared(
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);
         }
         frame.set_known_parameter(FrameParam::ParentFrame, parent_frame_value);
+        frame.set_parameter(
+            Value::symbol("minibuffer"),
+            child_minibuffer.parameter_value(),
+        );
         frame.set_parameter(Value::symbol("left"), Value::fixnum(frame.left_pos));
         frame.set_parameter(Value::symbol("top"), Value::fixnum(frame.top_pos));
         match child_minibuffer {
-            ChildMinibuffer::Shared(shared_minibuffer) => {
+            FrameMinibuffer::Surrogate(shared_minibuffer) => {
                 frame.minibuffer_leaf = None;
                 frame.minibuffer_window = Some(shared_minibuffer);
                 frame.set_parameter(
@@ -9984,12 +10020,12 @@ fn x_create_frame_impl_prepared(
                     Value::make_window(shared_minibuffer.0),
                 );
             }
-            ChildMinibuffer::Only => {
+            FrameMinibuffer::Only => {
                 frame.minibuffer_leaf = None;
                 frame.minibuffer_window = Some(frame.root_window().id());
                 frame.no_split = true;
             }
-            ChildMinibuffer::Own => {}
+            FrameMinibuffer::Own => {}
         }
         if let Some(minibuffer_leaf) = frame.minibuffer_leaf.as_mut() {
             if let Some(minibuffer_display) = minibuffer_display {
@@ -10549,6 +10585,7 @@ pub(crate) fn delete_frame_owned(
     // frame manager does not represent tooltip pseudo-frames.
     eval.gnu_mark_mode_lines_all();
     eval.request_global_mode_line_update();
+    hand_over_default_minibuffer_frame(eval, fid, terminal_id);
     if mode.runs_hooks_immediately() {
         let after_delete_hook = neovm_eval::emacs_core::hook_runtime::hook_symbol_by_name(
             eval,
