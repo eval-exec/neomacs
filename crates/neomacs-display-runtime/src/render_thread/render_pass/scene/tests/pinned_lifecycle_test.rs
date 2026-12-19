@@ -232,6 +232,8 @@ fn recreated_device_has_no_old_pane_bindings_and_keeps_cpu_scene() {
     manager.set_primary_pending(GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: W,
             height: H,

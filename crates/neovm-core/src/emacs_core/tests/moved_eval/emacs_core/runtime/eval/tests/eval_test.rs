@@ -2166,6 +2166,45 @@ fn read_char_reswitches_to_cached_frame_when_selected_tty_is_different() {
 }
 
 #[test]
+fn observe_keyboard_input_frame_follows_redirect_frame_focus() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.current_buffer_id().expect("current buffer");
+    let parent = ev.frame_manager_mut().create_frame("parent", 800, 600, buf);
+    let child = ev.frame_manager_mut().create_frame("child", 320, 200, buf);
+    ev.frame_manager_mut()
+        .get_mut(parent)
+        .expect("parent frame")
+        .focus_frame = Value::make_frame(child.0);
+    ev.frame_manager_mut().select_frame(child);
+
+    // GNU `kbd_buffer_get_event` (`src/keyboard.c:4358-4363`) follows
+    // `FRAME_FOCUS_FRAME` before checking `selected_frame`, so keystrokes
+    // tagged with `parent` must land on `child` without emitting switch-frame.
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    ev.init_input_system();
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::KeyPress {
+        key: crate::emacs_core::eval::keyboard::KeyEvent {
+            key: crate::emacs_core::eval::keyboard::Key::Char('q'),
+            modifiers: crate::emacs_core::eval::keyboard::Modifiers::default(),
+        },
+        emacs_frame_id: parent.0,
+    })
+    .expect("queue key for redirected parent frame");
+
+    assert_eq!(
+        ev.read_char()
+            .expect("redirected key must not emit switch-frame"),
+        Value::fixnum('q' as i64)
+    );
+    assert_eq!(
+        ev.eval_symbol("last-event-frame")
+            .expect("last-event-frame"),
+        Value::make_frame(child.0)
+    );
+}
+
+#[test]
 fn read_char_rechecks_source_frame_for_each_byte_of_a_tty_batch() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();

@@ -5020,7 +5020,14 @@ fn x_focus_frame_accepts_live_neomacs_gui_frame() {
 /// Records the host-side activation requests `x-focus-frame` emits.
 #[derive(Default, Clone)]
 struct FocusRecordingDisplayHost {
-    requests: Rc<RefCell<Vec<(crate::window::FrameId, bool)>>>,
+    requests: Rc<
+        RefCell<
+            Vec<(
+                neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+                neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+            )>,
+        >,
+    >,
 }
 
 impl DisplayHost for FocusRecordingDisplayHost {
@@ -5034,10 +5041,10 @@ impl DisplayHost for FocusRecordingDisplayHost {
 
     fn focus_gui_frame(
         &mut self,
-        frame: crate::window::FrameId,
-        no_activate: bool,
+        target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+        activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
     ) -> Result<(), String> {
-        self.requests.borrow_mut().push((frame, no_activate));
+        self.requests.borrow_mut().push((target, activation));
         Ok(())
     }
 }
@@ -5064,7 +5071,19 @@ fn x_focus_frame_activates_the_host_window() {
     builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
     builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
 
-    assert_eq!(&*requests.borrow(), &[(frame_id, false), (frame_id, true)]);
+    assert_eq!(
+        &*requests.borrow(),
+        &[
+            (
+                neovm_eval::emacs_core::eval::GuiFrameFocusTarget::TopLevel(frame_id),
+                neovm_eval::emacs_core::eval::GuiFrameFocusActivation::Activate,
+            ),
+            (
+                neovm_eval::emacs_core::eval::GuiFrameFocusTarget::TopLevel(frame_id),
+                neovm_eval::emacs_core::eval::GuiFrameFocusActivation::ActivateNoRaise,
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -5093,7 +5112,133 @@ fn x_focus_frame_no_activate_skips_x11_host_activation() {
     assert!(requests.borrow().is_empty());
 
     builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
-    assert_eq!(&*requests.borrow(), &[(frame_id, false)]);
+    assert_eq!(
+        &*requests.borrow(),
+        &[(
+            neovm_eval::emacs_core::eval::GuiFrameFocusTarget::TopLevel(frame_id),
+            neovm_eval::emacs_core::eval::GuiFrameFocusActivation::Activate,
+        )]
+    );
+}
+
+#[test]
+fn x_focus_frame_targets_child_and_grandchild_with_owning_root() {
+    use neovm_eval::emacs_core::eval::{GuiFrameFocusActivation, GuiFrameFocusTarget};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let root_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let child_id = eval
+        .frame_manager_mut()
+        .create_frame("child", 200, 120, buf_id);
+    let grandchild_id = eval
+        .frame_manager_mut()
+        .create_frame("grandchild", 100, 80, buf_id);
+    let ws = Some(Value::symbol(gui_window_system_symbol()));
+    eval.frame_manager_mut()
+        .get_mut(root_id)
+        .unwrap()
+        .set_window_system(ws);
+    {
+        let child = eval.frame_manager_mut().get_mut(child_id).unwrap();
+        child.set_window_system(ws);
+        child.parent_frame = Value::make_frame(root_id.0);
+    }
+    {
+        let grandchild = eval.frame_manager_mut().get_mut(grandchild_id).unwrap();
+        grandchild.set_window_system(ws);
+        grandchild.parent_frame = Value::make_frame(child_id.0);
+    }
+
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(FocusRecordingDisplayHost {
+        requests: Rc::clone(&requests),
+    }));
+
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(child_id.0)]).unwrap();
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(grandchild_id.0)]).unwrap();
+
+    assert_eq!(
+        &*requests.borrow(),
+        &[
+            (
+                GuiFrameFocusTarget::Child {
+                    root_frame: root_id,
+                    child_frame: child_id,
+                },
+                GuiFrameFocusActivation::Activate,
+            ),
+            (
+                GuiFrameFocusTarget::Child {
+                    root_frame: root_id,
+                    child_frame: grandchild_id,
+                },
+                GuiFrameFocusActivation::Activate,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn x_focus_frame_no_activate_on_x11_child_uses_logical_only() {
+    use crate::window::{DisplayFrameExt, FrameDisplayIdentity};
+    use neovm_eval::emacs_core::eval::{GuiFrameFocusActivation, GuiFrameFocusTarget};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let root_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let child_id = eval
+        .frame_manager_mut()
+        .create_frame("child", 200, 120, buf_id);
+    let x_ident = FrameDisplayIdentity::Graphical(
+        GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+    );
+    {
+        let root = eval.frame_manager_mut().get_mut(root_id).unwrap();
+        root.set_window_system(Some(Value::symbol("x")));
+        root.set_display_identity(x_ident.clone());
+    }
+    {
+        let child = eval.frame_manager_mut().get_mut(child_id).unwrap();
+        child.set_window_system(Some(Value::symbol("x")));
+        child.set_display_identity(x_ident);
+        child.parent_frame = Value::make_frame(root_id.0);
+    }
+
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(FocusRecordingDisplayHost {
+        requests: Rc::clone(&requests),
+    }));
+
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(child_id.0), Value::T]).unwrap();
+    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(root_id.0), Value::T]).unwrap();
+
+    assert_eq!(
+        &*requests.borrow(),
+        &[
+            (
+                GuiFrameFocusTarget::Child {
+                    root_frame: root_id,
+                    child_frame: child_id,
+                },
+                GuiFrameFocusActivation::LogicalOnly,
+            ),
+            (
+                GuiFrameFocusTarget::TopLevel(root_id),
+                GuiFrameFocusActivation::LogicalOnly,
+            ),
+        ]
+    );
 }
 
 #[test]

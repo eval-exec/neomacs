@@ -53,7 +53,14 @@ pub mod window_cmds_host {
         pub fullscreen_changes: Rc<RefCell<Vec<(crate::window::FrameId, FrameFullscreen)>>>,
         pub visibility_changes:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::FrameVisibility)>>>,
-        pub focus_requests: Rc<RefCell<Vec<(crate::window::FrameId, bool)>>>,
+        pub focus_requests: Rc<
+            RefCell<
+                Vec<(
+                    neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+                    neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+                )>,
+            >,
+        >,
         pub title_changes: Rc<RefCell<Vec<(crate::window::FrameId, String)>>>,
         pub icon_changes: Rc<
             RefCell<
@@ -278,10 +285,10 @@ pub mod window_cmds_host {
         }
         fn focus_gui_frame(
             &mut self,
-            frame: crate::window::FrameId,
-            no_activate: bool,
+            target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+            activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
         ) -> Result<(), String> {
-            self.focus_requests.borrow_mut().push((frame, no_activate));
+            self.focus_requests.borrow_mut().push((target, activation));
             if self.fail_focus_sync.get() {
                 return Err("focus channel closed".into());
             }

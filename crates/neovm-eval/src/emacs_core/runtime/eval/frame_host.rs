@@ -18,11 +18,14 @@
 
 use super::Context;
 use super::green::ThreadKey;
-use super::protocol::{DisplayHost, OpeningGuiFrameClaim, OpeningGuiFrameToken};
+use super::protocol::{
+    DisplayHost, GuiFrameFocusActivation, GuiFrameFocusTarget, OpeningGuiFrameClaim,
+    OpeningGuiFrameToken,
+};
 pub use crate::host_effect::frame_host::{
-    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameIconRequest, FrameVisibilityMode,
-    GraphicalDisplayIdentityPayload, GuiFrameResize, InitialGuiDefaultsReply,
-    PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
+    FrameFocusActivation, FrameFocusTarget, FrameFullscreenMode, FrameHostReply, FrameHostRequest,
+    FrameIconRequest, FrameVisibilityMode, GraphicalDisplayIdentityPayload, GuiFrameResize,
+    InitialGuiDefaultsReply, PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
 };
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
@@ -141,9 +144,25 @@ pub(crate) fn perform_frame_host(
         }
         FrameHostRequest::ShowChild { frame } => host.show_gui_child_frame(FrameId(frame)),
         FrameHostRequest::RemoveChild { frame } => host.remove_gui_child_frame(FrameId(frame)),
-        FrameHostRequest::Focus { frame, no_activate } => {
-            host.focus_gui_frame(FrameId(frame), no_activate)
-        }
+        FrameHostRequest::Focus { target, activation } => host.focus_gui_frame(
+            match target {
+                FrameFocusTarget::TopLevel { frame } => {
+                    GuiFrameFocusTarget::TopLevel(FrameId(frame))
+                }
+                FrameFocusTarget::Child {
+                    root_frame,
+                    child_frame,
+                } => GuiFrameFocusTarget::Child {
+                    root_frame: FrameId(root_frame),
+                    child_frame: FrameId(child_frame),
+                },
+            },
+            match activation {
+                FrameFocusActivation::Activate => GuiFrameFocusActivation::Activate,
+                FrameFocusActivation::ActivateNoRaise => GuiFrameFocusActivation::ActivateNoRaise,
+                FrameFocusActivation::LogicalOnly => GuiFrameFocusActivation::LogicalOnly,
+            },
+        ),
         FrameHostRequest::FocusRedirects(redirects) => host.set_gui_frame_focus_redirects(
             redirects
                 .into_iter()

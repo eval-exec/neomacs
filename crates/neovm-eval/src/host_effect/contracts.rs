@@ -420,8 +420,8 @@ pub enum FrameHostRequest {
         frame: u64,
     },
     Focus {
-        frame: u64,
-        no_activate: bool,
+        target: FrameFocusTarget,
+        activation: FrameFocusActivation,
     },
     FocusRedirects(Vec<(u64, Option<u64>)>),
     Alpha {
@@ -549,12 +549,12 @@ impl FrameHostRequest {
             | Self::Fullscreen { frame, .. }
             | Self::Visibility { frame, .. }
             | Self::ShowChild { frame }
-            | Self::Focus { frame, .. }
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
             | Self::SetIcon { frame, .. }
             | Self::GeometryHints { frame, .. }
             | Self::NativeWindowIds { frame } => Some(*frame),
+            Self::Focus { target, .. } => Some(target.frame_id()),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)
             | Self::Destroy { .. }
@@ -591,6 +591,50 @@ impl FrameHostRequest {
                 | Self::ReleaseOpeningGuiFrameClaim { .. }
         )
     }
+}
+
+/// Logical target of a GUI frame focus request (`x-focus-frame`).
+///
+/// Child frames in Neomacs are composited inside their owning top-level
+/// native window rather than creating separate OS windows. Carrying the
+/// owning top-level root frame alongside a child frame lets the display
+/// host route keyboard input and focus-in/focus-out events to the child
+/// even before the child's first frame payload has been presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFocusTarget {
+    /// Focus a top-level GUI frame directly.
+    TopLevel { frame: u64 },
+    /// Focus a child frame composited inside `root_frame`'s native window.
+    Child { root_frame: u64, child_frame: u64 },
+}
+
+impl FrameFocusTarget {
+    pub const fn frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame,
+            Self::Child { child_frame, .. } => child_frame,
+        }
+    }
+
+    pub const fn root_frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame,
+            Self::Child { root_frame, .. } => root_frame,
+        }
+    }
+}
+
+/// Native window activation policy for a GUI frame focus request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFocusActivation {
+    /// Request OS-level window activation/focus (GNU `NOACTIVATE` nil).
+    Activate,
+    /// GNU `NOACTIVATE` non-nil on a backend where host activation is
+    /// still used (e.g. Windows/macOS/Wayland).
+    ActivateNoRaise,
+    /// Update logical input focus inside the owning native window only,
+    /// without issuing an OS activation request (`_NET_ACTIVE_WINDOW` on X11).
+    LogicalOnly,
 }
 
 /// The plain image of a native GUI frame resize request: the title as its

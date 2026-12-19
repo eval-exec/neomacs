@@ -902,6 +902,7 @@ impl RenderApp {
             let mut captured_events = Vec::new();
             let mut handled_chrome = false;
             let mut delivered_mouse_button = false;
+            let mut focus_transition = None;
             #[cfg(feature = "webview")]
             let mut webview_delivery = None;
             #[cfg(feature = "webview")]
@@ -1145,6 +1146,9 @@ impl RenderApp {
                                 window_state.render.mouse_pos.1,
                             )
                         });
+                    if state == ElementState::Pressed {
+                        focus_transition = window_state.focus_from_pointer_press(target_fid);
+                    }
                     #[cfg(feature = "webview")]
                     if state == ElementState::Pressed {
                         let hit = Self::webview_target_for_frame_window(
@@ -1273,6 +1277,9 @@ impl RenderApp {
                         tracing::warn!(%view, %error, "dropping WebView pointer input");
                     }
                 }
+            }
+            if let Some(transition) = focus_transition {
+                self.apply_intra_window_focus_transition(transition);
             }
             for event in captured_events {
                 self.comms.send_input(event);

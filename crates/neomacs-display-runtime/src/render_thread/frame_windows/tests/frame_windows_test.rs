@@ -30,6 +30,8 @@ fn pending_raster_window(frame_id: u64) -> GuiFrameWindowState {
     GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -584,6 +586,8 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
     let mut window = GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -1801,13 +1805,30 @@ fn focus_before_native_creation_is_kept_for_the_new_window() {
         false,
         WindowVisibility::Visible,
     );
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(
         mgr.pending_creates
             .iter()
             .any(|pending| pending.emacs_frame_id == 7 && pending.focus)
     );
-    assert!(!mgr.focus(8), "unknown frame ids are not focusable");
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(8),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Unknown,
+        "unknown frame ids are not focusable"
+    );
 }
 
 #[test]
@@ -1825,9 +1846,25 @@ fn latest_focus_request_is_the_only_deferred_target() {
             WindowVisibility::Visible,
         );
     }
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(!mgr.pending_primary_focus);
-    assert!(mgr.focus(9));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(9),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     let deferred: Vec<u64> = mgr
         .pending_creates
         .iter()
@@ -1836,7 +1873,15 @@ fn latest_focus_request_is_the_only_deferred_target() {
         .collect();
     assert_eq!(deferred, vec![9], "the latest request must win");
 
-    assert!(!mgr.focus(8));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(8),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Unknown
+    );
     let unchanged: Vec<u64> = mgr
         .pending_creates
         .iter()
@@ -1860,6 +1905,8 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -1879,7 +1926,15 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
     });
     mgr.adopt_primary_frame_id(42);
 
-    assert!(mgr.focus(42));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(42),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(mgr.pending_primary_focus);
 
     // A newer request for a queued secondary frame supersedes it.
@@ -1892,7 +1947,15 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
         false,
         WindowVisibility::Visible,
     );
-    assert!(mgr.focus(7));
+    assert_eq!(
+        mgr.focus(
+            crate::thread_comm::WindowFocusTarget::TopLevel {
+                frame: crate::thread_comm::FrameRef::Frame(7),
+            },
+            crate::thread_comm::WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied { transition: None }
+    );
     assert!(!mgr.pending_primary_focus);
 }
 
@@ -1902,6 +1965,8 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -2218,6 +2283,8 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
     mgr.set_primary_pending(GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -2352,6 +2419,7 @@ fn pending_window_stores_all_fields() {
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
     };
@@ -2374,6 +2442,7 @@ fn pending_window_unicode_title() {
         visibility: WindowVisibility::Visible,
         position: None,
         focus: false,
+        input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
     };
@@ -3101,6 +3170,8 @@ fn apply_geometry_hints_deduplicates_unchanged_hints_on_window_state() {
     let mut state = GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 800,
             height: 600,
@@ -3412,4 +3483,228 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         mac.notify_for_moved_event_at(t0),
         WindowMoveNotify::DispatchMoveFrame
     );
+}
+
+// =======================================================================
+// Child-frame keyboard focus state machine (issue #1123)
+// =======================================================================
+
+fn test_window_state_with_focus(frame_id: u64, os_focused: bool) -> GuiFrameWindowState {
+    GuiFrameWindowState {
+        visibility: WindowVisibility::Visible,
+        pending_scale_factor: None,
+        input_focus: WindowInputFocus::RootFrame,
+        os_focused,
+        lifecycle: FrameLifecycle::Pending {
+            width: 800,
+            height: 600,
+            scale_factor: 1.0,
+            mouse_hidden_for_typing: false,
+            ime_enabled: false,
+            last_ime_cursor_area: None,
+            chrome: Default::default(),
+            geometry_hints: None,
+            pending_position: None,
+        },
+        render: GuiFrameRenderState::new_without_device(
+            frame_id,
+            false,
+            neomacs_display_protocol::frame_time::observe_platform_now(),
+        ),
+    }
+}
+
+#[test]
+fn focus_child_frame_updates_input_focus_and_emits_intra_window_transition() {
+    use crate::thread_comm::{FrameRef, WindowFocusActivation, WindowFocusTarget};
+
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.set_primary_pending(test_window_state_with_focus(42, true));
+    mgr.adopt_primary_frame_id(42);
+
+    // Explicit child focus works even before the child's first frame payload
+    // is presented (`child_frames.frames` is empty).
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::Child {
+                root_frame: FrameRef::Frame(42),
+                child_frame: FrameRef::Frame(99),
+            },
+            WindowFocusActivation::ActivateNative,
+        ),
+        FocusWindowOutcome::Applied {
+            transition: Some(IntraWindowFocusTransition {
+                previous_frame_id: 42,
+                next_frame_id: 99,
+            }),
+        }
+    );
+    assert_eq!(
+        mgr.primary_window().unwrap().input_focus,
+        WindowInputFocus::ChildFrame(99)
+    );
+    assert_eq!(mgr.primary_window().unwrap().input_focus_frame_id(), 99);
+    assert!(mgr.pending_primary_focus);
+
+    // Focusing back to the parent restores RootFrame and emits the reverse
+    // intra-window transition. `LogicalOnly` must not set native activation.
+    mgr.pending_primary_focus = false;
+    assert_eq!(
+        mgr.focus(
+            WindowFocusTarget::TopLevel {
+                frame: FrameRef::Frame(42),
+            },
+            WindowFocusActivation::LogicalOnly,
+        ),
+        FocusWindowOutcome::Applied {
+            transition: Some(IntraWindowFocusTransition {
+                previous_frame_id: 99,
+                next_frame_id: 42,
+            }),
+        }
+    );
+    assert_eq!(
+        mgr.primary_window().unwrap().input_focus,
+        WindowInputFocus::RootFrame
+    );
+    assert!(!mgr.pending_primary_focus);
+}
+
+#[test]
+fn remove_child_frame_reverts_focus_to_living_focusable_ancestor_or_root() {
+    let mut window = test_window_state_with_focus(42, true);
+    window.render.set_current_frame(
+        Some(make_frame(42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+
+    // root(42) -> child(100) -> grandchild(101), plus sibling(300)
+    let mut child = make_frame(100, 42);
+    set_parent_offset(&mut child, 10.0, 10.0);
+    let mut grandchild = make_frame(101, 100);
+    set_parent_offset(&mut grandchild, 20.0, 20.0);
+    let mut sibling = make_frame(300, 42);
+    set_parent_offset(&mut sibling, 100.0, 10.0);
+
+    // root(42) -> no_accept_parent(200) -> grandchild2(201)
+    let mut no_accept_parent = make_frame(200, 42);
+    no_accept_parent.no_accept_focus = true;
+    set_parent_offset(&mut no_accept_parent, 200.0, 10.0);
+    let mut grandchild2 = make_frame(201, 200);
+    set_parent_offset(&mut grandchild2, 210.0, 20.0);
+
+    for frame in [child, grandchild, sibling, no_accept_parent, grandchild2] {
+        window.render.compositor.child_frames.update_frame(frame);
+    }
+
+    // Removing an unrelated sibling leaves focus untouched.
+    assert!(
+        window
+            .set_input_focus(WindowInputFocus::ChildFrame(101))
+            .is_some()
+    );
+    let (removed, transition) = window.remove_child_frame(300);
+    assert!(removed);
+    assert_eq!(transition, None);
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(101));
+
+    // Removing grandchild reverts focus to its focusable parent child(100).
+    let (removed, transition) = window.remove_child_frame(101);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 101,
+            next_frame_id: 100,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Removing child(100) reverts focus to root(42).
+    let (removed, transition) = window.remove_child_frame(100);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 100,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+
+    // Removing grandchild2(201) whose parent(200) has `no_accept_focus = true`
+    // skips 200 and reverts directly to root(42).
+    assert!(
+        window
+            .set_input_focus(WindowInputFocus::ChildFrame(201))
+            .is_some()
+    );
+    let (removed, transition) = window.remove_child_frame(201);
+    assert!(removed);
+    assert_eq!(
+        transition,
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 201,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+}
+
+#[test]
+fn pointer_press_respects_no_accept_focus_for_child_frames() {
+    let mut window = test_window_state_with_focus(42, true);
+    window.render.set_current_frame(
+        Some(make_frame(42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+
+    let mut focusable = make_frame(100, 42);
+    set_parent_offset(&mut focusable, 10.0, 10.0);
+    let mut no_accept = make_frame(200, 42);
+    no_accept.no_accept_focus = true;
+    set_parent_offset(&mut no_accept, 120.0, 10.0);
+    window
+        .render
+        .compositor
+        .child_frames
+        .update_frame(focusable);
+    window
+        .render
+        .compositor
+        .child_frames
+        .update_frame(no_accept);
+
+    // Clicking a `no-accept-focus` child leaves focus on the root frame.
+    assert_eq!(window.focus_from_pointer_press(200), None);
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+
+    // Clicking a focusable child moves focus to it.
+    assert_eq!(
+        window.focus_from_pointer_press(100),
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 42,
+            next_frame_id: 100,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Clicking a `no-accept-focus` child while another child is focused
+    // leaves focus on the focused child.
+    assert_eq!(window.focus_from_pointer_press(200), None);
+    assert_eq!(window.input_focus, WindowInputFocus::ChildFrame(100));
+
+    // Clicking the root frame returns focus to the root frame.
+    assert_eq!(
+        window.focus_from_pointer_press(42),
+        Some(IntraWindowFocusTransition {
+            previous_frame_id: 100,
+            next_frame_id: 42,
+        })
+    );
+    assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
 }

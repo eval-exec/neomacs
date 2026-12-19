@@ -132,6 +132,50 @@ impl TerminalFloatPlacement {
     }
 }
 
+/// Target frame for [`DisplayHost::focus_gui_frame`].
+///
+/// Child frames share their owning top-level frame's native window, so
+/// carrying both IDs makes child-frame focus routing explicit and
+/// exhaustive across the host boundary even before the child's first
+/// display payload is presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiFrameFocusTarget {
+    TopLevel(FrameId),
+    Child {
+        root_frame: FrameId,
+        child_frame: FrameId,
+    },
+}
+
+impl GuiFrameFocusTarget {
+    pub const fn frame_id(self) -> FrameId {
+        match self {
+            Self::TopLevel(frame) => frame,
+            Self::Child { child_frame, .. } => child_frame,
+        }
+    }
+
+    pub const fn root_frame_id(self) -> FrameId {
+        match self {
+            Self::TopLevel(frame) => frame,
+            Self::Child { root_frame, .. } => root_frame,
+        }
+    }
+}
+
+/// Native window activation policy for [`DisplayHost::focus_gui_frame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiFrameFocusActivation {
+    /// Request OS-level window activation/focus (GNU `NOACTIVATE` nil).
+    Activate,
+    /// GNU `NOACTIVATE` non-nil on a backend where host activation is
+    /// still used (e.g. Windows/macOS/Wayland).
+    ActivateNoRaise,
+    /// Update logical input focus inside the owning native window only,
+    /// without issuing an OS activation request (`_NET_ACTIVE_WINDOW` on X11).
+    LogicalOnly,
+}
+
 /// A finite, positive scalar used by point-size and relative-size requests.
 ///
 /// Lisp numbers are validated once when they cross the display-host seam, so
@@ -778,12 +822,14 @@ pub trait DisplayHost {
     ///
     /// GNU dispatches this to the toolkit's `focus_frame_hook`
     /// (`src/frame.c:3767`); the win32 hook calls `SetForegroundWindow`
-    /// (`src/w32term.c:7386`). `no_activate` is GNU's NOACTIVATE, which the
-    /// win32 hook documents as having no effect because Windows cannot
-    /// activate an inactive window without also raising it. Backends without
-    /// a non-activating activation request ignore the flag for the same
-    /// reason.
-    fn focus_gui_frame(&mut self, _frame_id: FrameId, _no_activate: bool) -> Result<(), String> {
+    /// (`src/w32term.c:7386`). `target` distinguishes top-level frames from
+    /// child frames composited inside an ancestor's native window, and
+    /// `activation` carries GNU's `NOACTIVATE` policy.
+    fn focus_gui_frame(
+        &mut self,
+        _target: GuiFrameFocusTarget,
+        _activation: GuiFrameFocusActivation,
+    ) -> Result<(), String> {
         Ok(())
     }
     fn set_gui_frame_title(

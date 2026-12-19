@@ -349,9 +349,19 @@ impl DisplayHost for ParallelHostSuite {
         self.0.fullscreen.borrow_mut().push((frame_id, fullscreen));
         Ok(())
     }
-    fn focus_gui_frame(&mut self, frame_id: FrameId, noactivate: bool) -> Result<(), String> {
+    fn focus_gui_frame(
+        &mut self,
+        target: neovm_eval::emacs_core::eval::GuiFrameFocusTarget,
+        activation: neovm_eval::emacs_core::eval::GuiFrameFocusActivation,
+    ) -> Result<(), String> {
         self.0.note("focus_gui_frame");
-        self.0.focus.borrow_mut().push((frame_id, noactivate));
+        self.0.focus.borrow_mut().push((
+            target.frame_id(),
+            !matches!(
+                activation,
+                neovm_eval::emacs_core::eval::GuiFrameFocusActivation::Activate
+            ),
+        ));
         Ok(())
     }
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {

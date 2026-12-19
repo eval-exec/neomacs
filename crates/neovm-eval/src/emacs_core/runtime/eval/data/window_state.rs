@@ -8500,6 +8500,13 @@ impl FrameManager {
         Some(current)
     }
 
+    /// Whether any live frame lists `id` as its direct parent frame.
+    pub fn has_child_frames(&self, id: FrameId) -> bool {
+        self.frames
+            .values()
+            .any(|frame| frame.parent_frame.as_frame_id() == Some(id.0))
+    }
+
     /// Classify a coordinate `(mx, my)` on a TTY root frame that lands on the
     /// 1-cell decoration border immediately outside a decorated TTY child frame
     /// with `drag-internal-border` non-nil.

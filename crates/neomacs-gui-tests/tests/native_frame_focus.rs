@@ -283,6 +283,9 @@ fn xdotool(env: &[(String, String)], args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+#[path = "native_frame_focus/child_frame.rs"]
+mod child_frame;
+
 #[path = "native_frame_focus/ime.rs"]
 mod ime;
 

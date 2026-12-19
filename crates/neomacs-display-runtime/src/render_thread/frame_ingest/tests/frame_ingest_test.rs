@@ -205,6 +205,8 @@ fn native_chrome_moves_webviews_and_invalidates_the_scene_cache() {
     let mut window = GuiFrameWindowState {
         visibility: crate::thread_comm::WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 1600,
             height: 1200,

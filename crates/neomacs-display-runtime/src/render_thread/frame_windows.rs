@@ -1196,6 +1196,42 @@ pub(crate) enum ChromePress {
     ToolBar(u32),
 }
 
+/// Which Emacs frame currently owns keyboard, IME, and native focus events
+/// within a top-level native OS window.
+///
+/// Child frames in Neomacs are composited inside their owning top-level
+/// native window rather than creating separate OS windows. Tracking this
+/// explicitly on each [`GuiFrameWindowState`] routes keyboard/IME input and
+/// focus-in/focus-out events to a focused child frame instead of the root
+/// frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum WindowInputFocus {
+    /// Keyboard and focus events target the owning top-level root frame.
+    #[default]
+    RootFrame,
+    /// Keyboard and focus events target this child frame ID within the window.
+    ChildFrame(u64),
+}
+
+/// An intra-window focus handoff between two Emacs frames hosted in the
+/// same native OS window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IntraWindowFocusTransition {
+    pub previous_frame_id: u64,
+    pub next_frame_id: u64,
+}
+
+/// Result of applying [`WindowCommand::FocusWindow`] to [`GuiFrameWindowManager`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusWindowOutcome {
+    /// Target top-level window is unknown (neither live nor pending creation).
+    Unknown,
+    /// Target window was found (live or pending) and focus state updated.
+    Applied {
+        transition: Option<IntraWindowFocusTransition>,
+    },
+}
+
 /// Per-window state for a top-level GUI frame.
 ///
 /// The frame window lifecycle is modeled as an explicit state machine.
@@ -1209,6 +1245,10 @@ pub(crate) struct GuiFrameWindowState {
     /// A scale notification is not yet a size observation. Keep it out of
     /// committed render geometry until the corresponding native size is known.
     pub(super) pending_scale_factor: Option<f64>,
+    /// Which Emacs frame within this native window currently owns keyboard focus.
+    pub(super) input_focus: WindowInputFocus,
+    /// Whether this native OS window currently holds OS input focus.
+    pub(super) os_focused: bool,
     pub render: GuiFrameRenderState,
 }
 
@@ -3083,17 +3123,137 @@ impl GuiFrameWindowState {
         self.reset_ime_cursor_area();
     }
 
-    pub(super) fn remove_child_frame(&mut self, frame_id: u64) -> bool {
+    pub(super) fn input_focus_frame_id(&self) -> u64 {
+        match self.input_focus {
+            WindowInputFocus::RootFrame => self.render.emacs_frame_id,
+            WindowInputFocus::ChildFrame(child_id) => child_id,
+        }
+    }
+
+    pub(super) fn set_os_focused(&mut self, focused: bool) {
+        self.os_focused = focused;
+    }
+
+    pub(super) fn set_input_focus(
+        &mut self,
+        next: WindowInputFocus,
+    ) -> Option<IntraWindowFocusTransition> {
+        let next = match next {
+            WindowInputFocus::ChildFrame(id)
+                if self.render.emacs_frame_id != 0 && id == self.render.emacs_frame_id =>
+            {
+                WindowInputFocus::RootFrame
+            }
+            other => other,
+        };
+        let previous_frame_id = self.input_focus_frame_id();
+        self.input_focus = next;
+        let next_frame_id = self.input_focus_frame_id();
+        if self.os_focused && previous_frame_id != next_frame_id {
+            Some(IntraWindowFocusTransition {
+                previous_frame_id,
+                next_frame_id,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Update intra-window keyboard focus in response to a mouse press on
+    /// `target_frame_id`.
+    ///
+    /// Matches GNU Emacs's `no-accept-focus` contract: clicking a child frame
+    /// with `no-accept-focus` non-nil leaves input focus where it was, while
+    /// clicking a focusable child frame or the root frame moves input focus
+    /// there.
+    pub(super) fn focus_from_pointer_press(
+        &mut self,
+        target_frame_id: u64,
+    ) -> Option<IntraWindowFocusTransition> {
+        let next = if target_frame_id == self.render.emacs_frame_id {
+            WindowInputFocus::RootFrame
+        } else {
+            let entry = self
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .get(&target_frame_id)?;
+            if entry.frame.no_accept_focus {
+                return None;
+            }
+            WindowInputFocus::ChildFrame(target_frame_id)
+        };
+        self.set_input_focus(next)
+    }
+
+    /// Resolve the fallback focus target when `frame_id` (and its subtree) is
+    /// removed from this top-level window, walking ancestors like X11's
+    /// `RevertToParent` while skipping `no-accept-focus` frames.
+    fn fallback_focus_after_child_removal(
+        &self,
+        focused_child_id: u64,
+        removed: &std::collections::HashSet<u64>,
+    ) -> WindowInputFocus {
+        let mut cursor = Some(focused_child_id);
+        let mut hops = 0usize;
+        while let Some(current) = cursor {
+            if hops > self.render.compositor.child_frames.frames.len() + 1 {
+                break;
+            }
+            hops += 1;
+            let parent = self
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .get(&current)
+                .and_then(|entry| entry.frame.frame_placement.parent())
+                .map(|parent| parent.get());
+            let Some(parent_id) = parent else {
+                return WindowInputFocus::RootFrame;
+            };
+            if parent_id == self.render.emacs_frame_id {
+                return WindowInputFocus::RootFrame;
+            }
+            if !removed.contains(&parent_id)
+                && let Some(parent_entry) =
+                    self.render.compositor.child_frames.frames.get(&parent_id)
+                && !parent_entry.frame.no_accept_focus
+            {
+                return WindowInputFocus::ChildFrame(parent_id);
+            }
+            cursor = Some(parent_id);
+        }
+        WindowInputFocus::RootFrame
+    }
+
+    pub(super) fn remove_child_frame(
+        &mut self,
+        frame_id: u64,
+    ) -> (bool, Option<IntraWindowFocusTransition>) {
         let target_was_child = self
             .render
             .cursor
             .target_cloned()
             .is_some_and(|target| target.frame_id == frame_id);
+        let removed = self
+            .render
+            .compositor
+            .child_frames
+            .subtree_frame_ids(frame_id);
+        let focus_transition = match self.input_focus {
+            WindowInputFocus::ChildFrame(focused_id) if removed.contains(&focused_id) => {
+                let fallback = self.fallback_focus_after_child_removal(focused_id, &removed);
+                self.set_input_focus(fallback)
+            }
+            _ => None,
+        };
         let changed = self.render.remove_child_frame(frame_id);
         if target_was_child {
             self.reset_ime_cursor_area();
         }
-        changed
+        (changed, focus_transition)
     }
 
     pub(super) fn show_child_frame(&mut self, frame_id: u64) -> bool {
@@ -3265,6 +3425,8 @@ pub(crate) struct PendingWindow {
     pub position: Option<(i32, i32)>,
     /// Activation requested before the native window exists.
     pub focus: bool,
+    /// Logical child-frame focus requested before the native window exists.
+    pub input_focus: WindowInputFocus,
     /// Native window appearance requested before the window exists.
     pub appearance: neomacs_display_protocol::NativeWindowAppearance,
     /// Explicit transparent titlebar override requested before the window exists.
@@ -3484,9 +3646,11 @@ impl GuiFrameWindowManager {
                 } => (None, applied_geometry_hints),
             };
             let winit_id = native.window.id();
+            let os_focused = native.window.has_focus();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
             let mouse_hidden = window_state.lifecycle.mouse_hidden_for_typing();
+            window_state.os_focused = os_focused;
             window_state.lifecycle = FrameLifecycle::Active {
                 native,
                 mouse_hidden_for_typing: mouse_hidden,
@@ -3569,6 +3733,7 @@ impl GuiFrameWindowManager {
             visibility,
             position: None,
             focus: false,
+            input_focus: WindowInputFocus::RootFrame,
             appearance: self.chrome_defaults.appearance,
             transparent_titlebar: self.chrome_defaults.transparent_titlebar,
         });
@@ -3684,46 +3849,118 @@ impl GuiFrameWindowManager {
         found
     }
 
-    /// Activate a frame's native window, GNU's `x-focus-frame` host half.
+    /// Activate a frame's native window and/or update its logical child-frame
+    /// input focus, GNU's `x-focus-frame` host half.
     ///
-    /// A presented child frame activates the top-level window that owns it.
+    /// A child frame resolves to its owning top-level window (even before the
+    /// child's first display payload is presented) and switches that window's
+    /// [`WindowInputFocus`] to the child frame. When the owning native window
+    /// already holds OS focus, an [`IntraWindowFocusTransition`] is returned so
+    /// the render thread updates `frame_opacity` and emits paired focus-out /
+    /// focus-in events immediately.
+    ///
     /// A frame whose native window does not exist yet records the request and
     /// activates the window once it is realized; the primary window lives in
     /// `windows` under a pending lifecycle rather than in `pending_creates`.
-    /// The latest request is authoritative: a presented activation clears
-    /// every deferred request, and a deferred activation replaces them. False
-    /// when the frame is unknown.
-    pub(super) fn focus(&mut self, emacs_frame_id: u64) -> bool {
-        let presented = self
-            .get_mut_by_presented_frame(emacs_frame_id)
-            .map(|window_state| window_state.window().cloned());
-        match presented {
-            Some(Some(window)) => {
-                window.focus_window();
-                self.clear_deferred_focus();
-                true
-            }
-            Some(None) => {
-                // The primary frame before `populate_primary_native`.
-                self.pending_primary_focus = true;
-                self.clear_pending_create_focus();
-                true
-            }
-            None => {
-                if !self
-                    .pending_creates
-                    .iter()
-                    .any(|pending| pending.emacs_frame_id == emacs_frame_id)
-                {
-                    return false;
+    pub(super) fn focus(
+        &mut self,
+        target: crate::thread_comm::WindowFocusTarget,
+        activation: crate::thread_comm::WindowFocusActivation,
+    ) -> FocusWindowOutcome {
+        use crate::thread_comm::{WindowFocusActivation, WindowFocusTarget};
+
+        let activate_native = matches!(activation, WindowFocusActivation::ActivateNative);
+        let (owner_key, desired_focus, pending_root_id) = match target {
+            WindowFocusTarget::TopLevel { frame } => {
+                let fid = frame.raw_id();
+                if self.is_primary_frame_id(fid) {
+                    (
+                        Some(self.primary_frame_key()),
+                        WindowInputFocus::RootFrame,
+                        fid,
+                    )
+                } else if self.windows.contains_key(&FrameKey::Adopted(fid)) {
+                    (
+                        Some(FrameKey::Adopted(fid)),
+                        WindowInputFocus::RootFrame,
+                        fid,
+                    )
+                } else if let Some(key) = self.owner_key_for_presented_child(fid) {
+                    (Some(key), WindowInputFocus::ChildFrame(fid), fid)
+                } else {
+                    (None, WindowInputFocus::RootFrame, fid)
                 }
-                self.pending_primary_focus = false;
-                for pending in self.pending_creates.iter_mut() {
-                    pending.focus = pending.emacs_frame_id == emacs_frame_id;
+            }
+            WindowFocusTarget::Child {
+                root_frame,
+                child_frame,
+            } => {
+                let root_id = root_frame.raw_id();
+                let child_id = child_frame.raw_id();
+                let key = if self.is_primary_frame_id(root_id) {
+                    Some(self.primary_frame_key())
+                } else if self.windows.contains_key(&FrameKey::Adopted(root_id)) {
+                    Some(FrameKey::Adopted(root_id))
+                } else {
+                    self.owner_key_for_presented_child(child_id)
+                };
+                (key, WindowInputFocus::ChildFrame(child_id), root_id)
+            }
+        };
+
+        if let Some(key) = owner_key
+            && let Some(window_state) = self.windows.get_mut(&key)
+        {
+            let transition = window_state.set_input_focus(desired_focus);
+            if activate_native {
+                match window_state.window().cloned() {
+                    Some(window) => {
+                        window.focus_window();
+                        self.clear_deferred_focus();
+                    }
+                    None => {
+                        // The primary frame before `populate_primary_native`.
+                        self.pending_primary_focus = true;
+                        self.clear_pending_create_focus();
+                    }
                 }
-                true
+            }
+            return FocusWindowOutcome::Applied { transition };
+        }
+
+        if !self
+            .pending_creates
+            .iter()
+            .any(|pending| pending.emacs_frame_id == pending_root_id)
+        {
+            return FocusWindowOutcome::Unknown;
+        }
+        if activate_native {
+            self.pending_primary_focus = false;
+        }
+        for pending in self.pending_creates.iter_mut() {
+            if pending.emacs_frame_id == pending_root_id {
+                pending.input_focus = desired_focus;
+                if activate_native {
+                    pending.focus = true;
+                }
+            } else if activate_native {
+                pending.focus = false;
             }
         }
+        FocusWindowOutcome::Applied { transition: None }
+    }
+
+    fn owner_key_for_presented_child(&self, child_frame_id: u64) -> Option<FrameKey> {
+        self.windows.iter().find_map(|(key, window)| {
+            window
+                .render
+                .compositor
+                .child_frames
+                .frames
+                .contains_key(&child_frame_id)
+                .then_some(*key)
+        })
     }
 
     fn clear_deferred_focus(&mut self) {
@@ -3945,11 +4182,14 @@ impl GuiFrameWindowManager {
                         )
                         .expect("native surface dimensions have finite logical extents"),
                     );
+                    let os_focused = window.has_focus();
                     self.windows.insert(
                         FrameKey::Adopted(req.emacs_frame_id),
                         GuiFrameWindowState {
                             visibility: req.visibility,
                             pending_scale_factor: None,
+                            input_focus: req.input_focus,
+                            os_focused,
                             lifecycle: FrameLifecycle::Active {
                                 native: GuiFrameNativeWindowState {
                                     window_chrome: Default::default(),
@@ -4081,6 +4321,22 @@ impl GuiFrameWindowManager {
             Some(self.primary_event_frame_id())
         } else {
             self.emacs_frame_for_winit(winit_id)
+        }
+    }
+
+    /// Look up the Emacs frame ID that should receive keyboard, IME, and
+    /// native focus events arriving on `winit_id`.
+    ///
+    /// Unlike [`Self::event_frame_for_winit`] (which always identifies the
+    /// owning top-level native window for geometry, resize, close, and
+    /// scheduling), this honors the window's active [`WindowInputFocus`] so
+    /// focused child frames receive keystrokes and focus-in/focus-out events
+    /// directly.
+    pub fn keyboard_frame_for_winit(&self, winit_id: WindowId) -> Option<u64> {
+        let window_state = self.get_by_winit(winit_id)?;
+        match window_state.input_focus {
+            WindowInputFocus::RootFrame => self.event_frame_for_winit(winit_id),
+            WindowInputFocus::ChildFrame(child_id) => Some(child_id),
         }
     }
 
@@ -4311,12 +4567,20 @@ impl GuiFrameWindowManager {
         });
     }
 
-    pub(super) fn remove_child_frame_from_top_level_windows(&mut self, frame_id: u64) -> bool {
+    pub(super) fn remove_child_frame_from_top_level_windows(
+        &mut self,
+        frame_id: u64,
+    ) -> (bool, Vec<IntraWindowFocusTransition>) {
         let mut changed = false;
+        let mut transitions = Vec::new();
         self.for_each_top_level_window_mut(|window_state| {
-            changed |= window_state.remove_child_frame(frame_id);
+            let (removed, transition) = window_state.remove_child_frame(frame_id);
+            changed |= removed;
+            if let Some(transition) = transition {
+                transitions.push(transition);
+            }
         });
-        changed
+        (changed, transitions)
     }
 
     pub(super) fn show_child_frame_in_top_level_windows(&mut self, frame_id: u64) -> bool {
