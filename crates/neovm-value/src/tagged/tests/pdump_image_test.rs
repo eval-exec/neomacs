@@ -89,3 +89,140 @@ fn stub_child_walk_refuses_a_short_extras_span() {
         "a span shorter than the header must emit no children"
     );
 }
+
+#[test]
+fn stub_bytecode_equal_hash_matches_materialized_twin() {
+    use crate::tagged::bytecode::chunk::ByteCodeFunction;
+    use crate::tagged::bytecode::function_slots::{FunctionParams, StackDepth};
+    use crate::tagged::header::{
+        ByteCodeSlotObjects, LispByteVec, LispValueVec, VecLikeHeader, VecLikeType,
+    };
+    use crate::tagged::pdump_image::{BC_FLAG_HAS_GNU, stub_bytecode_hash_view};
+    use crate::value::LambdaParams;
+
+    let gnu_bytes: &[u8] = &[0x87, 0x08, 0x87];
+    let constants = [
+        TaggedValue::fixnum(11),
+        TaggedValue::fixnum(22),
+        TaggedValue::fixnum(33),
+    ];
+    let extras = [TaggedValue::fixnum(401), TaggedValue::fixnum(402)];
+    let env = TaggedValue::fixnum(99);
+    let max_stack = 7usize;
+
+    // Build a synthetic mapped ByteCodeObj stub + BytecodeExtras + constants + GNU bytes.
+    let gnu_off = CONST_OFF + N_CONST * 8;
+    let total_len = gnu_off + gnu_bytes.len();
+    let mut aligned_buf = vec![0usize; total_len.div_ceil(std::mem::size_of::<usize>())];
+    let buf =
+        unsafe { std::slice::from_raw_parts_mut(aligned_buf.as_mut_ptr().cast::<u8>(), total_len) };
+
+    let mut header: BytecodeExtras = bytemuck::Zeroable::zeroed();
+    header.max_stack = max_stack as u64;
+    header.flags = BC_FLAG_HAS_GNU | BC_FLAG_HAS_ENV;
+    header.closure_slot_count = 4;
+    header.n_extra_slots = N_EXTRA as u32;
+    header.gnu_rel = gnu_off as i64;
+    header.gnu_len = gnu_bytes.len() as u64;
+    header.env_word = env.bits() as u64;
+    header.const_rel = CONST_OFF as i64;
+    header.const_count = N_CONST as u32;
+    write_header(buf, &header);
+    for (idx, val) in extras.iter().enumerate() {
+        put_word(buf, OBJ + HDR + idx * 8, *val);
+    }
+    for (idx, val) in constants.iter().enumerate() {
+        put_word(buf, CONST_OFF + idx * 8, *val);
+    }
+    buf[gnu_off..gnu_off + gnu_bytes.len()].copy_from_slice(gnu_bytes);
+
+    // Populate the ByteCodeObj header + stub ByteCodeFunction in place.
+    let stub_fn = unsafe {
+        ByteCodeFunction::from_parts(
+            0,
+            Vec::new(),
+            true,
+            false,
+            LispValueVec::from(Vec::new()),
+            StackDepth(0),
+            FunctionParams::Named(LambdaParams::simple(vec![])),
+            TaggedValue::NIL,
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            EXTRAS_LEN,
+            Vec::new(),
+        )
+    };
+    let obj_ptr = buf.as_mut_ptr().cast::<ByteCodeObj>();
+    unsafe {
+        std::ptr::addr_of_mut!((*obj_ptr).header).write(VecLikeHeader::new(VecLikeType::ByteCode));
+        std::ptr::addr_of_mut!((*obj_ptr).data).write(stub_fn);
+        std::ptr::addr_of_mut!((*obj_ptr).slot_objects).write(ByteCodeSlotObjects::EMPTY);
+    }
+    let stub_ref = unsafe { &*obj_ptr };
+    assert!(stub_ref.data.is_pdump_stub());
+    let view = unsafe { stub_bytecode_hash_view(obj_ptr, EXTRAS_LEN) }.expect("valid stub view");
+    assert_eq!(view.observable_slot_count, 6 + N_EXTRA);
+    assert_eq!(view.gnu_bytes, Some(gnu_bytes));
+    assert_eq!(view.constants_len, N_CONST);
+    assert_eq!(view.env, Some(env));
+    assert_eq!(view.max_stack, max_stack as u64);
+    assert_eq!(view.extra_slots_len, N_EXTRA);
+
+    let stub_val = unsafe { TaggedValue::from_veclike_ptr(obj_ptr.cast::<VecLikeHeader>()) };
+    let stub_hash = crate::value::hash_index::equal_value_hash(stub_val);
+    assert!(
+        stub_ref.data.is_pdump_stub(),
+        "hashing a lazy pdump stub must not materialize it"
+    );
+
+    // Build the materialized twin (intentionally differing in `arglist` to prove
+    // hashing is invariant to synthesized arglists on materialization).
+    let materialized_fn = unsafe {
+        ByteCodeFunction::from_parts(
+            1,
+            Vec::new(),
+            false,
+            false,
+            LispValueVec::from(constants.to_vec()),
+            StackDepth(max_stack),
+            FunctionParams::Named(LambdaParams::simple(vec![])),
+            TaggedValue::T,
+            true,
+            Some(env),
+            None,
+            Some(LispByteVec::copy_from_slice(gnu_bytes)),
+            None,
+            None,
+            None,
+            4,
+            extras.to_vec(),
+        )
+    };
+    let mut materialized_obj = Box::new(ByteCodeObj {
+        header: VecLikeHeader::new(VecLikeType::ByteCode),
+        data: materialized_fn,
+        slot_objects: ByteCodeSlotObjects::EMPTY,
+    });
+    let materialized_val = unsafe {
+        TaggedValue::from_veclike_ptr(
+            (&mut *materialized_obj as *mut ByteCodeObj).cast::<VecLikeHeader>(),
+        )
+    };
+    let materialized_hash = crate::value::hash_index::equal_value_hash(materialized_val);
+
+    assert_eq!(
+        stub_hash, materialized_hash,
+        "lazy pdump stub and materialized twin must produce the exact same equal_value_hash"
+    );
+
+    // Clean up manually written stub ByteCodeObj fields before dropping `aligned_buf`.
+    unsafe {
+        std::ptr::drop_in_place(obj_ptr);
+    }
+}

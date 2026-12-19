@@ -2236,6 +2236,18 @@ impl TaggedHeap {
                 unsafe {
                     tables.inspect(tptr, |ht| {
                         let weakness = ht.weakness;
+                        // `KeyAndValue` (`:weakness t`) retains an entry only
+                        // when BOTH key and value are already marked, so it can
+                        // never mark a newly reachable object during the
+                        // fixpoint loop; it only needs the sweep pass below.
+                        match weakness {
+                            None | Some(HashTableWeakness::KeyAndValue) => return,
+                            Some(
+                                HashTableWeakness::Key
+                                | HashTableWeakness::Value
+                                | HashTableWeakness::KeyOrValue,
+                            ) => {}
+                        }
                         for entry in ht.data.entries_in_slot_order() {
                             #[cfg(any(test, feature = "test-support"))]
                             WEAK_ENTRY_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -941,19 +941,12 @@ pub fn validate_maphash_args(args: &[Value]) -> Result<(Value, Value), Flow> {
     Ok((args[0], args[1]))
 }
 
-#[doc(hidden)]
-pub fn maphash_slot_len(table: Value) -> usize {
-    table
-        .as_hash_table()
-        .map(LispHashTable::entry_slot_count)
-        .unwrap_or(0)
-}
+pub use crate::value::MaphashSlotEntry;
 
 #[doc(hidden)]
-pub fn maphash_entry_at_slot(table: Value, slot: usize) -> Option<(Value, Value)> {
+pub fn maphash_next_entry(table: Value, from_slot: usize) -> Option<MaphashSlotEntry> {
     let table = table.as_hash_table()?;
-    let entry = table.entry_at(slot)?;
-    Some((entry.key, entry.value))
+    table.next_entry_from_slot(from_slot)
 }
 
 #[cfg(test)]

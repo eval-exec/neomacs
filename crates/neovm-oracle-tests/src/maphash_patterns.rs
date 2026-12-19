@@ -489,3 +489,28 @@ fn oracle_prop_maphash_set_operations() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_maphash_does_not_pin_remhashed_visited_entries_across_gc() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((ht (make-hash-table :test 'eq))
+      (obs (make-hash-table :test 'eq :weakness 'key))
+      (seen 0)
+      mid)
+  (dotimes (i 64)
+    (let ((k (cons 'k i))
+          (v (cons 'v i)))
+      (puthash k v ht)
+      (puthash v t obs)))
+  (maphash (lambda (k _v)
+             (remhash k ht)
+             (when (= (setq seen (1+ seen)) 32)
+               (garbage-collect)
+               (setq mid (hash-table-count obs))))
+           ht)
+  (garbage-collect)
+  (list mid (hash-table-count ht) (hash-table-count obs)))"#;
+    let expect = expect_test::expect![[r#""OK (33 0 0)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

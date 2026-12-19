@@ -1071,6 +1071,15 @@ fn vec_storage_bytes<T>(values: &Vec<T>) -> usize {
     values.capacity().saturating_mul(size_of::<T>())
 }
 
+/// Next occupied entry discovered at or after a given slot index during
+/// `maphash` slot-order iteration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MaphashSlotEntry {
+    pub next_slot: usize,
+    pub key: Value,
+    pub value: Value,
+}
+
 impl HashTableStorage {
     fn try_with_capacity(
         capacity: crate::alloc::HashTableSize,
@@ -1737,6 +1746,23 @@ impl HashTableStorage {
 
     pub fn slot_count(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Scan forward from `from_slot` for the next occupied slot inline,
+    /// returning its `(key, value)` and the next slot index to resume from.
+    #[inline]
+    pub fn next_entry_from_slot(&self, from_slot: usize) -> Option<MaphashSlotEntry> {
+        let tail = self.slots.get(from_slot..)?;
+        for (offset, slot) in tail.iter().enumerate() {
+            if let Some(entry) = slot {
+                return Some(MaphashSlotEntry {
+                    next_slot: from_slot + offset + 1,
+                    key: entry.key,
+                    value: entry.value,
+                });
+            }
+        }
+        None
     }
 
     /// Capture the slots allocation before a concurrent hash-table mark.
@@ -2627,6 +2653,12 @@ impl LispHashTable {
 
     pub fn entry_slot_count(&self) -> usize {
         self.data.slot_count()
+    }
+
+    /// Scan forward from `from_slot` for the next occupied entry in slot order.
+    #[inline]
+    pub fn next_entry_from_slot(&self, from_slot: usize) -> Option<MaphashSlotEntry> {
+        self.data.next_entry_from_slot(from_slot)
     }
 
     /// Rebuild from insertion-ordered `(key, value)` pairs: one bounded hash
@@ -6829,7 +6861,7 @@ pub fn lexenv_set(cell: Value, value: Value) {
 // Test assertion helpers
 // ---------------------------------------------------------------------------
 
-mod hash_index;
+pub(crate) mod hash_index;
 #[doc(hidden)]
 pub mod switch_plan;
 
