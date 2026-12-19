@@ -175,6 +175,16 @@ pub(crate) struct ScrollingResult {
     actual_major_mode: String,
 }
 
+/// Omitted fontification counters are valid for pre-propertized scenarios;
+/// a present counter MUST be an unsigned integer so explicit JSON `null`
+/// cannot masquerade as omitted.
+fn deserialize_present_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <u64 as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScrollingResultWire {
@@ -189,9 +199,9 @@ struct ScrollingResultWire {
     warm_scroll_us: u64,
     cold_scroll_commands: u64,
     warm_scroll_commands: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present_u64")]
     fontify_calls: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present_u64")]
     fontify_chars: Option<u64>,
     initial_checksum: String,
     final_checksum: String,

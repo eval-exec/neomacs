@@ -1775,6 +1775,31 @@ fn scrolling_long_lines_row_validates_scrolling_contract_and_provenance() {
         ),
         verdict => panic!("stray fontification fields were accepted: {verdict:?}"),
     }
+
+    // Explicit `null` for a fontification counter must fail deserialization
+    // rather than masquerading as an omitted field.
+    for null_payload in [
+        result_json.replace(
+            "\"warm_scroll_commands\": 208,",
+            "\"warm_scroll_commands\": 208, \"fontify_calls\": null,",
+        ),
+        result_json.replace(
+            "\"warm_scroll_commands\": 208,",
+            "\"warm_scroll_commands\": 208, \"fontify_calls\": null, \"fontify_chars\": null,",
+        ),
+    ] {
+        let workspace_null = tempfile::Builder::new()
+            .prefix("neomacs-perf-scrolling-long-lines-null-")
+            .tempdir_in(&workspace_tmp)
+            .expect("create workspace-local test directory");
+        let err = PerfHarness::new(workspace_null.path())
+            .record_fixture_result(&request, &null_payload)
+            .expect_err("explicit null fontification field must fail deserialization");
+        assert!(
+            matches!(err, crate::PerfError::InvalidScenarioResult { .. }),
+            "expected InvalidScenarioResult for explicit null fontification counter, got {err:?}"
+        );
+    }
 }
 
 #[test]
