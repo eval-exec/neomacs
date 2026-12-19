@@ -6768,6 +6768,7 @@ impl Context {
     fn eval_str_inner(&mut self, source: &str) -> Result<Value, EvalError> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
+        let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
         let forms = super::value_reader::read_all(source, self.variables()).map_err(|e| {
             EvalError::signal(
                 neovm_value::intern::intern("error"),
@@ -6789,6 +6790,10 @@ impl Context {
         // membership after the forms are rooted, because interning can
         // allocate and collect.
         self.intern_read_form_symbols(&forms);
+        if let Err(flow) = user_ht_scope.finalize_slice(self, &forms) {
+            self.restore_specpdl_roots(specpdl_root_scope);
+            return Err(map_flow(flow));
+        }
         let mut result = Value::NIL;
         let mut error = None;
         for form in &forms {
@@ -6862,6 +6867,7 @@ impl Context {
     fn eval_str_each_inner(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
+        let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
         let forms = match super::value_reader::read_all(source, self.variables()) {
             Ok(f) => f,
             Err(e) => {
@@ -6881,6 +6887,10 @@ impl Context {
         }
         // Reader interning happens after rooting: it can allocate and collect.
         self.intern_read_form_symbols(&forms);
+        if let Err(flow) = user_ht_scope.finalize_slice(self, &forms) {
+            self.restore_specpdl_roots(specpdl_root_scope);
+            return vec![Err(map_flow(flow))];
+        }
         let mut results = Vec::with_capacity(forms.len());
         for form in &forms {
             // Each form is one top-level evaluation: its root group ends when

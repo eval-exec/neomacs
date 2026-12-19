@@ -206,7 +206,8 @@ impl CallableSource<'_> {
         table: Value,
     ) -> Result<(), super::ReadError> {
         let mut guard = self.ctx.borrow_mut();
-        if let Err(flow) = super::finalize_user_hash_table_literals(&mut guard, table, vec![table])
+        if let Err(flow) =
+            super::finalize_user_hash_table_literals(&mut guard, &[table], vec![table])
         {
             *self.state.borrow_mut() = InputState::Failed(flow);
             return Err(super::ReadError {

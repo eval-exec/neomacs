@@ -1199,6 +1199,7 @@ fn execute_elisp(evaluator: &mut Context, form: &LispValue) -> Result<LispValue,
 
     // The reader uses the owner's interner for symbols and keywords.
     evaluator.setup_thread_locals();
+    let user_ht_scope = emacs_core::value_reader::UserHashTableReadScope::enter();
     let forms =
         emacs_core::value_reader::read_all(source, evaluator.variables()).map_err(|err| {
             TaskError::Failed(Signal {
@@ -1206,6 +1207,9 @@ fn execute_elisp(evaluator: &mut Context, form: &LispValue) -> Result<LispValue,
                 data: Some(err.message),
             })
         })?;
+    user_ht_scope
+        .finalize_slice(evaluator, &forms)
+        .map_err(|flow| eval_error_to_task_error(emacs_core::print::map_flow(flow)))?;
     let mut last = LispValue::default();
     for form in forms {
         match evaluator.eval_form(form) {

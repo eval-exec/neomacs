@@ -2306,6 +2306,7 @@ fn streaming_readevalloop_lisp_source(
                     if let Some(cursor) = eval.load_read_cursors.last_mut() {
                         cursor.pos = probed_next;
                     }
+                    super::reader::publish_read_symbols(eval, probed_form);
                     probe_user_ht_scope
                         .finalize(eval, probed_form)
                         .map_err(map_flow)?;
@@ -2317,7 +2318,9 @@ fn streaming_readevalloop_lisp_source(
                     (probed_form, advanced)
                 }
             };
-            super::reader::publish_read_symbols(eval, form);
+            if read_hook.is_some() {
+                super::reader::publish_read_symbols(eval, form);
+            }
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let preview = load_form_log_preview(path, || {

@@ -903,6 +903,7 @@ pub fn read_from_string_impl_inner(
             signal_reader_error_from_string(error)
         })?
         .ok_or_else(|| signal(LispCondition::EndOfFile, vec![]))?;
+    publish_read_symbols(ctx, value);
     user_ht_scope.finalize(ctx, value)?;
     let absolute_end_char = end_position.get();
 

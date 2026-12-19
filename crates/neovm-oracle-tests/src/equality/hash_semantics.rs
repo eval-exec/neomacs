@@ -374,13 +374,27 @@ fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
 
     let form = r##"
 (let ((cb-calls 0)
-      (src "[#(\"x\" 0 1 (p #s(hash-table test neovm-cb-590 data (\"a\" 1 \"a\" 2))) 0 1 nil) nil]")
+      (cb-interned nil)
+      (src "[#(\"x\" 0 1 (p #s(hash-table test neovm-cb-590 data (neovm-fresh-cb-sym-590 1 \"a\" 2 \"a\" 3))) 0 1 nil) nil]")
       (idx 0)
-      (nested nil))
+      (nested nil)
+      (weak-calls 0))
   (define-hash-table-test
    'neovm-cb-590
    (lambda (a b) (equal a b))
-   (lambda (_x) (setq cb-calls (1+ cb-calls)) 55))
+   (lambda (k)
+     (setq cb-calls (1+ cb-calls))
+     (when (symbolp k)
+       (setq cb-interned (eq k (intern-soft (symbol-name k)))))
+     55))
+  (define-hash-table-test
+   'neovm-weak-gc-590
+   (lambda (a b) (equal a b))
+   (lambda (k)
+     (setq weak-calls (1+ weak-calls))
+     (when (eq k 'trigger-gc)
+       (garbage-collect))
+     88))
   (let ((cb-val (read (lambda (&optional ch)
                         (if ch
                             (setq idx (1- idx))
@@ -388,8 +402,10 @@ fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
                             (garbage-collect))
                           (when (< idx (length src))
                             (prog1 (aref src idx)
-                              (setq idx (1+ idx)))))))))
-    (let ((f (make-temp-file "neovm-590-" nil ".el")))
+                              (setq idx (1+ idx))))))))
+        (pair (read "(#s(hash-table test neovm-weak-gc-590 data (trigger-gc 1)) #s(hash-table test neovm-weak-gc-590 weakness key data ((1 . 2) 99)))")))
+    (let ((weak-count (hash-table-count (cadr pair)))
+          (f (make-temp-file "neovm-590-" nil ".el")))
       (unwind-protect
           (progn
             (with-temp-file f
@@ -399,11 +415,11 @@ fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
              (lambda (a b) (equal a b))
              (lambda (_x) (setq nested (read)) 99))
             (load f nil t t)
-            (list cb-calls cb-val nested))
+            (list cb-calls cb-interned cb-val weak-calls weak-count nested))
         (ignore-errors (delete-file f))))))
 "##;
 
-    let expect = expect_test::expect![[r#""OK (2 [\"x\" nil] 42)""#]];
+    let expect = expect_test::expect![[r#""OK (3 t [\"x\" nil] 2 1 42)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 

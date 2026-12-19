@@ -84,15 +84,26 @@ impl UserHashTableReadScope {
     /// this read by replaying their pairs through `puthash` (matching GNU
     /// `src/lread.c`), keeping `root` GC-rooted across user callbacks.
     pub fn finalize(
-        mut self,
+        self,
         eval: &mut crate::emacs_core::eval::Context,
         root: Value,
+    ) -> Result<(), Flow> {
+        self.finalize_slice(eval, &[root])
+    }
+
+    /// Populate any user-defined `#s(hash-table ...)` literals captured during
+    /// a multi-form read (`read_all`), keeping every value in `roots` GC-rooted
+    /// across user callbacks.
+    pub fn finalize_slice(
+        mut self,
+        eval: &mut crate::emacs_core::eval::Context,
+        roots: &[Value],
     ) -> Result<(), Flow> {
         let tables = self.restore_and_take();
         if tables.is_empty() {
             return Ok(());
         }
-        finalize_user_hash_table_literals(eval, root, tables)
+        finalize_user_hash_table_literals(eval, roots, tables)
     }
 }
 
@@ -118,42 +129,52 @@ fn record_pending_read_user_hash_table(table: Value) {
 
 fn finalize_user_hash_table_literals(
     eval: &mut crate::emacs_core::eval::Context,
-    root: Value,
+    extra_roots: &[Value],
     tables: Vec<Value>,
 ) -> Result<(), Flow> {
     let roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(root);
+    for &root in extra_roots {
+        eval.push_specpdl_root(root);
+    }
     for &table in &tables {
         eval.push_specpdl_root(table);
     }
-    let result = (|| -> Result<(), Flow> {
-        for table in tables {
-            let entries: Vec<(Value, Value)> = table
-                .with_hash_table_mut(|ht| {
-                    let drained: Vec<(Value, Value)> = ht
-                        .entries_in_slot_order()
-                        .map(|entry| (entry.key, entry.value))
-                        .collect();
-                    ht.data.clear();
-                    drained
-                })
-                .unwrap_or_default();
-            if entries.is_empty() {
-                continue;
-            }
-            let entry_roots = eval.save_specpdl_roots();
+    // Drain and root EVERY pending table's entries BEFORE invoking the first
+    // user callback, so a GC triggered by an earlier table's hash/cmp callback
+    // cannot weak-sweep an unreachable key from a later weak literal. Also
+    // publish each table's canonical symbols into the global obarray before
+    // callbacks observe them (matching GNU `lread.c`).
+    let mut drained_tables: Vec<(Value, Vec<(Value, Value)>)> = Vec::with_capacity(tables.len());
+    for table in tables {
+        let entries: Vec<(Value, Value)> = table
+            .with_hash_table_mut(|ht| {
+                let drained: Vec<(Value, Value)> = ht
+                    .entries_in_slot_order()
+                    .map(|entry| (entry.key, entry.value))
+                    .collect();
+                ht.data.clear();
+                drained
+            })
+            .unwrap_or_default();
+        if !entries.is_empty() {
             for &(key, val) in &entries {
                 eval.push_specpdl_root(key);
                 eval.push_specpdl_root(val);
             }
-            let put_result = (|| -> Result<(), Flow> {
-                for (key, val) in entries {
-                    super::builtins::collections::builtin_puthash_3(eval, key, val, table)?;
-                }
-                Ok(())
-            })();
-            eval.restore_specpdl_roots(entry_roots);
-            put_result?;
+            drained_tables.push((table, entries));
+        }
+    }
+    for &(_, ref entries) in &drained_tables {
+        for &(key, val) in entries {
+            crate::emacs_core::reader::publish_read_symbols(eval, key);
+            crate::emacs_core::reader::publish_read_symbols(eval, val);
+        }
+    }
+    let result = (|| -> Result<(), Flow> {
+        for (table, entries) in drained_tables {
+            for (key, val) in entries {
+                super::builtins::collections::builtin_puthash_3(eval, key, val, table)?;
+            }
         }
         Ok(())
     })();
