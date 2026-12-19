@@ -972,8 +972,12 @@ pub struct FontGlyphMetricsRepr {
 pub enum FontHostRequest {
     /// `font-get-system-font` (monospace) / `font-get-system-normal-font`.
     SystemFont { monospace: bool },
-    /// `font-family-list` for frame FRAME.
-    ListFontFamilies { frame: u64 },
+    /// `font-family-list` for frame FRAME, whose `font_driver_list` is
+    /// DRIVERS in list order.
+    ListFontFamilies {
+        frame: u64,
+        drivers: Vec<neovm_value::font_driver::FontDriverKind>,
+    },
     /// `clear-font-cache`'s host half.
     ClearFontCache,
     /// The pixel size the host opens SIZE at (`font-match-p` float sizes).

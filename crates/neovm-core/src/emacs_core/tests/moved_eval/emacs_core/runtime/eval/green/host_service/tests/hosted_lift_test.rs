@@ -57,6 +57,7 @@ impl crate::emacs_core::DisplayHost for FamiliesHost {
     fn list_font_families(
         &mut self,
         _frame_id: neovm_value::display_vocab::FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         Ok(["Neo Mono", "Neo Sans"]
             .into_iter()

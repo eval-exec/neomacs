@@ -19,6 +19,7 @@ use std::path::Path;
 
 #[cfg(any(target_os = "macos", windows))]
 mod candidate_cache;
+pub mod family_list;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -44,6 +45,8 @@ pub use windows::DirectWriteBackend;
 pub(crate) use windows::DirectWriteFaceCache;
 #[cfg(all(test, windows))]
 pub(crate) use windows::exact_directwrite_face_opens;
+#[cfg(windows)]
+pub use windows::w32_frame_family_list;
 
 /// A non-empty platform font-family name.
 ///

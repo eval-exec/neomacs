@@ -77,6 +77,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     fn list_font_families(
         &mut self,
         _frame_id: neovm_value::display_vocab::FrameId,
+        _drivers: &[neovm_value::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
         if self.state.fail_families.get() {
             return Err("font catalog closed".to_owned());

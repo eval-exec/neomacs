@@ -6,6 +6,7 @@
 mod catalog;
 mod cell_metrics;
 mod family_list;
+pub use family_list::frame_family_list_for as w32_frame_family_list;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]

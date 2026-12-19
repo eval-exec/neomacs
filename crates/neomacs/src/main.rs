@@ -1923,47 +1923,99 @@ impl PrimaryWindowDisplayHost {
         self.font_entities.resolve(handle, service)
     }
 
-    /// GNU `Ffont_family_list` for a frame on this host's display.  On Linux
-    /// the frame's drivers depend on its display (`linux_family_list`); the
-    /// other platforms' backends already list their whole frame.
-    fn frame_font_families(&mut self) -> Vec<AvailableFontFamilyName> {
+    /// GNU `Ffont_family_list` for a frame whose `font_driver_list` is
+    /// DRIVERS (`neomacs_layout_engine::font_backend::family_list`).  A frame
+    /// that registered no drivers (a test fixture without a display identity)
+    /// lists as its port's default `font-backend` would.
+    fn frame_font_families(
+        &mut self,
+        drivers: &[neovm_core::font_driver::FontDriverKind],
+    ) -> Vec<AvailableFontFamilyName> {
+        use neomacs_layout_engine::font_backend::family_list::{
+            FamilyEnumeration, compose_frame_family_list,
+        };
+        use neovm_core::font_driver::{FontDriverKind, FontDriverRequest, FrameFontDrivers};
+        #[cfg(target_os = "linux")]
+        let x_display = self
+            .display_identity
+            .as_ref()
+            .and_then(|identity| identity.x_display().map(str::to_owned));
+        let default_order;
+        let drivers = if drivers.is_empty() {
+            let backend = self
+                .display_identity
+                .as_ref()
+                .map(|identity| identity.backend());
+            default_order = backend
+                .and_then(neovm_core::emacs_core::font::font_driver_port)
+                .map(|port| {
+                    let mut list = FrameFontDrivers::registered(port);
+                    list.update(
+                        &FontDriverRequest::Defaults,
+                        FontDriverKind::builtin_superseded_by,
+                    );
+                    list.list_order().collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            default_order.as_slice()
+        } else {
+            drivers
+        };
         let listed = |families: Vec<neomacs_layout_engine::font_backend::FontFamilyName>| {
             families
                 .into_iter()
                 .filter_map(|family| AvailableFontFamilyName::from_utf8(family.as_str()))
                 .collect::<Vec<_>>()
         };
-        #[cfg(target_os = "linux")]
-        {
-            use neomacs_layout_engine::font_backend::linux_family_list::{
-                LinuxFamilyEnumeration, LinuxFrameDisplay, compose_frame_family_list,
-            };
-            let x_display = self
-                .display_identity
-                .as_ref()
-                .and_then(|identity| identity.x_display().map(str::to_owned));
-            let display = match x_display {
-                Some(_) => LinuxFrameDisplay::X11,
-                None => LinuxFrameDisplay::Wayland,
-            };
-            let fontconfig = listed(self.synchronized_font_metrics().list_font_families());
-            compose_frame_family_list(display.driver_order(), |enumeration| match enumeration {
-                LinuxFamilyEnumeration::Fontconfig => fontconfig.clone(),
-                LinuxFamilyEnumeration::XCore => x_display
-                    .as_deref()
-                    .map(neomacs_display_runtime::x11_core_fonts::x11_core_font_families)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|family| {
-                        AvailableFontFamilyName::new(LispString::from_auto_emacs_bytes(family.0))
-                    })
-                    .collect(),
-            })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            listed(self.synchronized_font_metrics().list_font_families())
-        }
+        let mut native = None;
+        let mut native_families = |service: &mut FontMetricsService| {
+            native
+                .get_or_insert_with(|| listed(service.list_font_families()))
+                .clone()
+        };
+        let service = self.synchronized_font_metrics();
+        compose_frame_family_list(drivers.iter().copied(), |enumeration| match enumeration {
+            // Fontconfig and CoreText are this platform's native catalog.
+            FamilyEnumeration::Fontconfig | FamilyEnumeration::CoreText => native_families(service),
+            FamilyEnumeration::XCore => {
+                #[cfg(target_os = "linux")]
+                {
+                    x_display
+                        .as_deref()
+                        .map(neomacs_display_runtime::x11_core_fonts::x11_core_font_families)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|family| {
+                            AvailableFontFamilyName::new(LispString::from_auto_emacs_bytes(
+                                family.0,
+                            ))
+                        })
+                        .collect()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    Vec::new()
+                }
+            }
+            FamilyEnumeration::GdiOpenTypeUnicode | FamilyEnumeration::GdiAllFaces => {
+                #[cfg(windows)]
+                {
+                    // The w32 GDI enumerations compose as one block per
+                    // driver; ask for this driver's block alone.
+                    let driver = match enumeration {
+                        FamilyEnumeration::GdiAllFaces => FontDriverKind::Gdi,
+                        _ => FontDriverKind::Harfbuzz,
+                    };
+                    listed(neomacs_layout_engine::font_backend::w32_frame_family_list(
+                        std::iter::once(driver),
+                    ))
+                }
+                #[cfg(not(windows))]
+                {
+                    Vec::new()
+                }
+            }
+        })
     }
 
     fn synchronized_font_metrics(&mut self) -> &mut FontMetricsService {
@@ -2546,8 +2598,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn list_font_families(
         &mut self,
         _frame_id: FrameId,
+        drivers: &[neovm_core::font_driver::FontDriverKind],
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
-        Ok(self.frame_font_families())
+        Ok(self.frame_font_families(drivers))
     }
 
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {
@@ -8546,6 +8599,27 @@ fn bootstrap_buffers_with_font(
             frame.char_height = frame_metrics.char_height;
         }
         neovm_core::emacs_core::font::seed_live_frame_default_face_from_frame_font(eval, frame_id);
+        // GNU registers the port's font drivers and applies `font-backend`
+        // when it creates the initial window-system frame.
+        if let BootstrapDisplayKind::Gui { identity, .. } = &display.kind
+            && let Some(port) = neovm_core::emacs_core::font::font_driver_port(identity.backend())
+        {
+            // nil asks for the defaults, and every port registers a driver
+            // nothing supersedes, so GNU's "No font backend available"
+            // cannot arise here.
+            match neovm_core::emacs_core::font::FontBackendPlan::prepare(
+                eval,
+                port,
+                neovm_core::emacs_core::Value::NIL,
+            ) {
+                Ok(plan) => {
+                    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                        plan.commit(frame);
+                    }
+                }
+                Err(error) => tracing::error!(?error, "initial frame font-backend"),
+            }
+        }
         // Bootstrap callers inspect the default face and establish initial
         // geometry before the normal redisplay callback exists.  Materialize
         // the newly seeded specification once for those consumers.

@@ -1,35 +1,6 @@
 use super::*;
 
 #[test]
-fn an_x11_frame_lists_fontconfig_then_x_core_then_fontconfig_again() {
-    let composed =
-        compose_frame_family_list(LinuxFrameDisplay::X11.driver_order(), |enumeration| {
-            match enumeration {
-                LinuxFamilyEnumeration::Fontconfig => {
-                    vec!["Noto Sans", "Noto Sans"]
-                }
-                LinuxFamilyEnumeration::XCore => vec!["fixed"],
-            }
-        });
-    assert_eq!(
-        composed,
-        ["Noto Sans", "Noto Sans", "fixed", "Noto Sans", "Noto Sans"]
-    );
-}
-
-#[test]
-fn a_wayland_frame_has_no_x_core_driver() {
-    let mut asked = Vec::new();
-    let composed =
-        compose_frame_family_list(LinuxFrameDisplay::Wayland.driver_order(), |enumeration| {
-            asked.push(enumeration);
-            vec!["Noto Sans"]
-        });
-    assert_eq!(composed, ["Noto Sans", "Noto Sans"]);
-    assert!(!asked.contains(&LinuxFamilyEnumeration::XCore));
-}
-
-#[test]
 fn x_core_families_skip_consecutive_repeats_and_malformed_names() {
     let server_names: [&[u8]; 7] = [
         b"-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso8859-1",

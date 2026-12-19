@@ -41,8 +41,8 @@ pub(crate) fn perform_font_host(
             };
             FontHostReply::SystemFont(host.system_font(role).map(|name| name.as_str().to_owned()))
         }
-        FontHostRequest::ListFontFamilies { frame } => {
-            match host.list_font_families(FrameId(frame)) {
+        FontHostRequest::ListFontFamilies { frame, drivers } => {
+            match host.list_font_families(FrameId(frame), &drivers) {
                 Ok(families) => FontHostReply::Families(
                     families
                         .into_iter()

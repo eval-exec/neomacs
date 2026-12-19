@@ -10,6 +10,7 @@ pub use neovm_text::encoding;
 #[doc(hidden)]
 pub mod fuzz_support;
 pub use neovm_value::display_vocab;
+pub use neovm_value::font_driver;
 pub use neovm_value::gc_trace;
 #[cfg(not(test))]
 pub use neovm_value::heap_types;

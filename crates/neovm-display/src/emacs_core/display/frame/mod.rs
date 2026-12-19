@@ -3127,6 +3127,9 @@ fn modify_frame_parameters_rooted(
                                     }
                                 }
                             }
+                            FrameParamKey::Known(FrameParam::FontBackend) => {
+                                super::font::set_frame_font_backend(eval, fid, pair_cdr)?;
+                            }
                             FrameParamKey::Known(param @ FrameParam::Font) => {
                                 let gui = eval
                                     .frame_manager()

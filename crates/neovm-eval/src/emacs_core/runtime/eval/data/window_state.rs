@@ -4272,6 +4272,9 @@ pub struct Frame {
     /// This frame's automatic fontset (`fontset_from_font`). Absent on a TTY
     /// frame and until the frame font is an opened font object.
     pub frame_fontset: Option<FrameFontset>,
+    /// GNU `f->font_driver_list`: the port's registered font drivers, each on
+    /// or off.  Empty on a terminal frame.
+    pub font_drivers: neovm_value::font_driver::FrameFontDrivers,
     /// GNU `struct frame.icon_name`: explicit icon name, or nil.
     pub icon_name: Value,
     /// GNU `struct frame.focus_frame`: frame receiving this frame's keystrokes,
@@ -8774,6 +8777,7 @@ impl Frame {
             default_face_done: false,
             frame_font: None,
             frame_fontset: None,
+            font_drivers: neovm_value::font_driver::FrameFontDrivers::default(),
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,
