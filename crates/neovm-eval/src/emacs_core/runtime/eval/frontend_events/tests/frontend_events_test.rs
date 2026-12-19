@@ -672,6 +672,8 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
     let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
     assert!(extracted.is_empty());
     assert_eq!(queue.len(), 6);
+    assert_eq!(queue.pending_resize_or_fullscreen, 0);
+    assert!(queue.extract_resize_or_fullscreen().is_empty());
     assert_eq!(
         queue.events.as_slices().0.as_ptr(),
         ptr_before,
@@ -679,7 +681,7 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
     );
     assert_eq!(queue.events.capacity(), cap_before);
 
-    // Interleave resize events and verify exact FIFO extraction + remaining FIFO order.
+    // Interleave resize events and verify exact FIFO extraction + counter tracking.
     queue.push_back(InputEvent::Resize {
         width: 800,
         height: 600,
@@ -693,7 +695,9 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
         scale_factor: 1.0,
         emacs_frame_id: 2,
     });
-    let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
+    assert_eq!(queue.pending_resize_or_fullscreen, 2);
+    let extracted = queue.extract_resize_or_fullscreen();
+    assert_eq!(queue.pending_resize_or_fullscreen, 0);
     assert_eq!(extracted.len(), 2);
     assert!(matches!(
         extracted[0],

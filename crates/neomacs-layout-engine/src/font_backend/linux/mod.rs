@@ -53,41 +53,12 @@ impl PlatformFontCandidate {
             },
         })
     }
+}
 
-    fn finalize_fontconfig(mut self) -> Self {
-        let Some(file) = self.identity.file_path.clone() else {
-            return self;
-        };
-        let Some(face_selector) = self.identity.freetype_selector() else {
-            return self;
-        };
-        let variation_coords =
-            if self.identity.variation_coords.is_empty() && (face_selector >> 16) & 0x7fff != 0 {
-                crate::font::probe::named_instance_variation_coords(&file, face_selector)
-            } else {
-                self.identity.variation_coords.as_slice().to_vec()
-            };
-        let postscript_name = self
-            .identity
-            .postscript_name
-            .clone()
-            .or_else(|| crate::font::probe::postscript_name(&file, face_selector));
-        if let Some(weight) = variation_coords
-            .iter()
-            .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
-            .map(|coord| coord.value().round().clamp(1.0, 1000.0) as u16)
-        {
-            self.metadata.weight = Some(weight);
-        }
-        self.identity =
-            neomacs_display_protocol::font::ResolvedFontIdentity::from_file_with_variations(
-                &file,
-                face_selector,
-                postscript_name,
-                variation_coords,
-            );
-        self
-    }
+#[derive(Clone, Debug)]
+struct FinalizedFontconfigFace {
+    postscript_name: Option<String>,
+    named_instance_variation_coords: Vec<neomacs_display_protocol::font::FontVariationCoord>,
 }
 
 /// Fontconfig adapter for native Linux font discovery.
@@ -101,12 +72,87 @@ pub struct FontconfigBackend {
     /// Per-backend base candidate lists for named-family queries (independent
     /// of the requested character), cleared on every catalog generation bump.
     family_candidates: Mutex<FxHashMap<(String, Vec<String>), Vec<FontCandidate>>>,
+    /// Per-backend FreeType postscript-name & named-instance variation coords
+    /// probed by `finalize_match`, keyed by `(file_path, freetype_selector)`
+    /// and cleared on every catalog generation bump so repeated face queries
+    /// never re-run `FT_Init_FreeType` (`dlsym`) + `FT_New_Face`.
+    finalized_faces: Mutex<FxHashMap<(String, u32), FinalizedFontconfigFace>>,
     /// Lazy per-backend union of `FC_CHARSET` pages across the catalog, built
     /// only after an unconstrained single-character lookup returns empty so
     /// subsequent uncovered characters skip full-catalog `FcFontList` scans.
     catalog_coverage: Mutex<Option<Arc<FontCoveragePages>>>,
     #[cfg(test)]
     source: TestFontconfigSource,
+}
+
+impl FontconfigBackend {
+    fn finalize_fontconfig_cached(
+        &self,
+        mut candidate: PlatformFontCandidate,
+    ) -> PlatformFontCandidate {
+        let Some(file) = candidate.identity.file_path.clone() else {
+            return candidate;
+        };
+        let Some(face_selector) = candidate.identity.freetype_selector() else {
+            return candidate;
+        };
+        let needs_named_coords =
+            candidate.identity.variation_coords.is_empty() && (face_selector >> 16) & 0x7fff != 0;
+        let needs_ps_name = candidate.identity.postscript_name.is_none();
+        if !needs_named_coords && !needs_ps_name {
+            return candidate;
+        }
+        let cached = {
+            let guard = self
+                .finalized_faces
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.get(&(file.clone(), face_selector)).cloned()
+        };
+        let info = match cached {
+            Some(info) => info,
+            None => {
+                let info = FinalizedFontconfigFace {
+                    postscript_name: crate::font::probe::postscript_name(&file, face_selector),
+                    named_instance_variation_coords: if (face_selector >> 16) & 0x7fff != 0 {
+                        crate::font::probe::named_instance_variation_coords(&file, face_selector)
+                    } else {
+                        Vec::new()
+                    },
+                };
+                self.finalized_faces
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert((file.clone(), face_selector), info.clone());
+                info
+            }
+        };
+        let variation_coords = if needs_named_coords {
+            info.named_instance_variation_coords
+        } else {
+            candidate.identity.variation_coords.as_slice().to_vec()
+        };
+        let postscript_name = candidate
+            .identity
+            .postscript_name
+            .clone()
+            .or(info.postscript_name);
+        if let Some(weight) = variation_coords
+            .iter()
+            .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
+            .map(|coord| coord.value().round().clamp(1.0, 1000.0) as u16)
+        {
+            candidate.metadata.weight = Some(weight);
+        }
+        candidate.identity =
+            neomacs_display_protocol::font::ResolvedFontIdentity::from_file_with_variations(
+                &file,
+                face_selector,
+                postscript_name,
+                variation_coords,
+            );
+        candidate
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +172,7 @@ impl FontconfigBackend {
             catalog: Default::default(),
             opened_charsets: Mutex::new(FxHashMap::default()),
             family_candidates: Mutex::new(FxHashMap::default()),
+            finalized_faces: Mutex::new(FxHashMap::default()),
             catalog_coverage: Mutex::new(None),
             source: TestFontconfigSource::Fixture(authority),
         }
@@ -463,7 +510,7 @@ impl FontBackend for FontconfigBackend {
     }
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
-        matched.finalize_fontconfig().into_file_match()
+        self.finalize_fontconfig_cached(matched).into_file_match()
     }
 
     fn advance_catalog_generation(&mut self) {
@@ -472,6 +519,10 @@ impl FontBackend for FontconfigBackend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
         self.family_candidates
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.finalized_faces
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();

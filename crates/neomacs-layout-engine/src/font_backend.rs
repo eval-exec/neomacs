@@ -550,7 +550,7 @@ pub struct PlatformFontMetadata {
 /// `Unknown` is intentionally not treated as scalable. A backend uses it only
 /// when its native catalog cannot classify the face and the target's legacy
 /// materializer must inspect the exact file before GNU size scoring.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlatformFontSize {
     Scalable,
     Fixed {

@@ -119,15 +119,16 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         &mut self,
         file: &str,
         _index: u32,
-    ) -> Result<Option<neovm_eval::emacs_core::eval::FontOtfCapability>, String> {
+    ) -> Result<Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>, String>
+    {
         Ok((file == "/fonts/neo-mono.ttf").then(|| {
-            neovm_eval::emacs_core::eval::FontOtfCapability {
+            std::sync::Arc::new(neovm_eval::emacs_core::eval::FontOtfCapability {
                 gsub: vec![("latn".to_owned(), vec![(None, vec!["liga".to_owned()])])],
                 gpos: vec![(
                     "latn".to_owned(),
                     vec![(Some("TRK ".to_owned()), vec!["kern".to_owned()])],
                 )],
-            }
+            })
         }))
     }
     fn font_character_coverage(

@@ -1202,7 +1202,7 @@ pub trait DisplayHost {
         &mut self,
         _file: &str,
         _face_index: u32,
-    ) -> Result<Option<FontOtfCapability>, String> {
+    ) -> Result<Option<std::sync::Arc<FontOtfCapability>>, String> {
         Ok(None)
     }
     /// Clear host-side font resolution and opened-font metric caches for GNU

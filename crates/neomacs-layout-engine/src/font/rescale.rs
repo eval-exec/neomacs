@@ -299,17 +299,132 @@ fn entity_matches_spec(view: &FontEntityView<'_>, spec: &FontRescaleSpec) -> boo
     true
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RescaleRatioKey {
+    foundry: Option<String>,
+    family: String,
+    weight: Option<u16>,
+    slant: FontSlant,
+    width: Option<FontWidth>,
+    spacing: Option<i32>,
+    size: PlatformFontSize,
+    backend: FontBackendKind,
+}
+
+impl RescaleRatioKey {
+    fn from_metadata(metadata: &PlatformFontMetadata, backend: FontBackendKind) -> Self {
+        Self {
+            foundry: metadata
+                .foundry
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            family: metadata.family.clone(),
+            weight: metadata.weight,
+            slant: metadata.slant,
+            width: metadata.width,
+            spacing: metadata.spacing,
+            size: metadata.size,
+            backend,
+        }
+    }
+}
+
+const RESCALE_RATIO_CACHE_CAP: usize = 256;
+
+/// Per-service memoization of GNU `font_rescale_ratio`, pinned to the exact
+/// `Arc<FontRescaleRules>` snapshot that produced the cached ratios.
+///
+/// Holding the `Arc` prevents ABA pointer reuse across queries; when a fresh
+/// `Arc` carries equal rules, the pinned `Arc` advances so subsequent lookups
+/// within the same pass hit `Arc::ptr_eq` in O(1).
+#[derive(Default)]
+pub(crate) struct RescaleRatioCache {
+    rules: Option<std::sync::Arc<FontRescaleRules>>,
+    entries: rustc_hash::FxHashMap<RescaleRatioKey, f64>,
+    #[cfg(test)]
+    misses: usize,
+}
+
+impl RescaleRatioCache {
+    pub(crate) fn clear(&mut self) {
+        self.rules = None;
+        self.entries.clear();
+    }
+
+    pub(crate) fn ratio_for(
+        &mut self,
+        metadata: &PlatformFontMetadata,
+        backend: FontBackendKind,
+        rules: &std::sync::Arc<FontRescaleRules>,
+    ) -> f64 {
+        if rules.is_empty() {
+            return 1.0;
+        }
+        match &self.rules {
+            Some(cached) if std::sync::Arc::ptr_eq(cached, rules) => {}
+            Some(cached) if **cached == **rules => {
+                self.rules = Some(std::sync::Arc::clone(rules));
+            }
+            _ => {
+                self.rules = Some(std::sync::Arc::clone(rules));
+                self.entries.clear();
+            }
+        }
+        let key = RescaleRatioKey::from_metadata(metadata, backend);
+        if let Some(&ratio) = self.entries.get(&key) {
+            return ratio;
+        }
+        #[cfg(test)]
+        {
+            self.misses += 1;
+        }
+        let view = entity_view(metadata, backend);
+        let ratio = font_rescale_ratio(&view, rules);
+        if self.entries.len() >= RESCALE_RATIO_CACHE_CAP {
+            self.entries.clear();
+        }
+        self.entries.insert(key, ratio);
+        ratio
+    }
+
+    #[cfg(test)]
+    pub(crate) fn misses(&self) -> usize {
+        self.misses
+    }
+}
+
 /// GNU applies the ratio to the integer DEVICE pixel size before opening
 /// (`size *= font_rescale_ratio (entity)`). The requested layout size becomes
 /// device pixels, the product truncates, and the result returns to layout
 /// pixels, so a 19 px open at 1.5 requests 28 px, not 28.5.
+#[cfg(test)]
 pub(crate) fn rescaled_layout_px(
     requested_px: f32,
     scale: neomacs_display_protocol::geometry::DeviceScale,
     view: &FontEntityView<'_>,
     rules: &FontRescaleRules,
 ) -> f32 {
-    let ratio = font_rescale_ratio(view, rules);
+    rescaled_layout_px_with_ratio(requested_px, scale, font_rescale_ratio(view, rules))
+}
+
+pub(crate) fn rescaled_layout_px_cached(
+    requested_px: f32,
+    scale: neomacs_display_protocol::geometry::DeviceScale,
+    metadata: &PlatformFontMetadata,
+    backend: FontBackendKind,
+    rules: &std::sync::Arc<FontRescaleRules>,
+    cache: &mut RescaleRatioCache,
+) -> f32 {
+    let ratio = cache.ratio_for(metadata, backend, rules);
+    rescaled_layout_px_with_ratio(requested_px, scale, ratio)
+}
+
+fn rescaled_layout_px_with_ratio(
+    requested_px: f32,
+    scale: neomacs_display_protocol::geometry::DeviceScale,
+    ratio: f64,
+) -> f32 {
     if ratio == 1.0 {
         return requested_px;
     }

@@ -1047,11 +1047,46 @@ pub struct OtfCapability {
     pub gpos: Vec<OtfScript>,
 }
 
+/// Convert a parsed [`OtfCapability`] into the evaluator's
+/// [`neovm_core::emacs_core::eval::FontOtfCapability`] representation.
+pub fn otf_capability_to_core(
+    caps: &OtfCapability,
+) -> neovm_core::emacs_core::eval::FontOtfCapability {
+    let side = |scripts: &[OtfScript]| {
+        scripts
+            .iter()
+            .map(|script| {
+                (
+                    script.tag.clone(),
+                    script
+                        .lang_syses
+                        .iter()
+                        .map(|lang| (lang.tag.clone(), lang.features.clone()))
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    neovm_core::emacs_core::eval::FontOtfCapability {
+        gsub: side(&caps.gsub),
+        gpos: side(&caps.gpos),
+    }
+}
+
+struct CachedOtfEntry {
+    identity: OtfFileIdentity,
+    parsed: Option<std::sync::Arc<OtfCapability>>,
+    core: Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>>,
+}
+
 /// Metadata belongs to the native FontMetricsService and is retired with its
-/// caches. Store only parsed capabilities, never whole font allocations.
+/// caches. Store only parsed capabilities (shared via `Arc` so hot font
+/// lookups never deep-clone or reconvert the GSUB/GPOS trees), never whole
+/// font allocations.
 #[derive(Default)]
 pub(crate) struct OtfCapabilityCache {
-    entries: std::collections::HashMap<(String, u32), (OtfFileIdentity, Option<OtfCapability>)>,
+    entries: rustc_hash::FxHashMap<String, Vec<(u32, CachedOtfEntry)>>,
+    entry_count: usize,
 }
 
 const OTF_CAPABILITY_CACHE_CAP: usize = 64;
@@ -1099,43 +1134,100 @@ impl OtfFileIdentity {
 impl OtfCapabilityCache {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.entry_count = 0;
     }
 
-    pub(crate) fn get(&mut self, file: &str, face_index: u32) -> Option<OtfCapability> {
-        self.get_with(file, face_index, |path| std::fs::read(path))
+    pub(crate) fn get(
+        &mut self,
+        file: &str,
+        face_index: u32,
+    ) -> Option<std::sync::Arc<OtfCapability>> {
+        self.get_entry_with(file, face_index, |path| std::fs::read(path))
+            .and_then(|(parsed, _)| parsed)
     }
 
+    pub(crate) fn get_core(
+        &mut self,
+        file: &str,
+        face_index: u32,
+    ) -> Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>> {
+        self.get_entry_with(file, face_index, |path| std::fs::read(path))
+            .and_then(|(_, core)| core)
+    }
+
+    #[cfg(test)]
     fn get_with(
         &mut self,
         file: &str,
         face_index: u32,
         read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
-    ) -> Option<OtfCapability> {
-        let key = (file.to_owned(), face_index);
+    ) -> Option<std::sync::Arc<OtfCapability>> {
+        self.get_entry_with(file, face_index, read)
+            .and_then(|(parsed, _)| parsed)
+    }
+
+    fn remove_entry(&mut self, file: &str, face_index: u32) {
+        let remove_file = if let Some(faces) = self.entries.get_mut(file) {
+            if let Some(pos) = faces.iter().position(|(idx, _)| *idx == face_index) {
+                faces.swap_remove(pos);
+                self.entry_count = self.entry_count.saturating_sub(1);
+            }
+            faces.is_empty()
+        } else {
+            false
+        };
+        if remove_file {
+            self.entries.remove(file);
+        }
+    }
+
+    fn get_entry_with(
+        &mut self,
+        file: &str,
+        face_index: u32,
+        read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
+    ) -> Option<(
+        Option<std::sync::Arc<OtfCapability>>,
+        Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>>,
+    )> {
         let identity = OtfFileIdentity::for_file(file);
         if let Some(identity) = &identity
-            && let Some((cached_identity, capability)) = self.entries.get(&key)
-            && identity == cached_identity
+            && let Some(faces) = self.entries.get(file)
+            && let Some((_, entry)) = faces.iter().find(|(idx, _)| *idx == face_index)
+            && identity == &entry.identity
         {
-            return capability.clone();
+            return Some((entry.parsed.clone(), entry.core.clone()));
         }
         // Never return an earlier successful observation after a missing,
         // unreadable or changed file. Read errors remain immediately retryable.
-        self.entries.remove(&key);
+        self.remove_entry(file, face_index);
         let data = read(file).ok()?;
-        let capability = otf_capability_from_bytes(&data, face_index);
+        let parsed = otf_capability_from_bytes(&data, face_index).map(std::sync::Arc::new);
+        let core = parsed
+            .as_deref()
+            .map(otf_capability_to_core)
+            .map(std::sync::Arc::new);
         // A malformed but unchanged readable asset may cache None; a changing
         // asset is not cached. This is a metadata observation, not an atomic
         // defense against adversarial concurrent file replacement.
         if let Some(identity) = identity
             && Some(&identity) == OtfFileIdentity::for_file(file).as_ref()
         {
-            if self.entries.len() >= OTF_CAPABILITY_CACHE_CAP {
+            if self.entry_count >= OTF_CAPABILITY_CACHE_CAP {
                 self.clear();
             }
-            self.entries.insert(key, (identity, capability.clone()));
+            let entry = CachedOtfEntry {
+                identity,
+                parsed: parsed.clone(),
+                core: core.clone(),
+            };
+            self.entries
+                .entry(file.to_owned())
+                .or_default()
+                .push((face_index, entry));
+            self.entry_count += 1;
         }
-        capability
+        Some((parsed, core))
     }
 }
 

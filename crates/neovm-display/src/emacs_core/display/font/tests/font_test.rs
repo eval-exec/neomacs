@@ -491,8 +491,8 @@ impl DisplayHost for FontAtDisplayHost {
         &mut self,
         _file: &str,
         _face_index: u32,
-    ) -> Result<Option<FontOtfCapability>, String> {
-        Ok(self.capability.clone())
+    ) -> Result<Option<std::sync::Arc<FontOtfCapability>>, String> {
+        Ok(self.capability.clone().map(std::sync::Arc::new))
     }
 }
 
