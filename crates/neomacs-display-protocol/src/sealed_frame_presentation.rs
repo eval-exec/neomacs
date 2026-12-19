@@ -91,6 +91,11 @@ impl SealedFramePresentation {
         self.state.materialize()
     }
 
+    #[must_use]
+    pub fn materialize_with_media(&self) -> (FrameGlyphBuffer, crate::FrameMediaInventory) {
+        self.state.materialize_with_media()
+    }
+
     /// Image identities pinned by this queued presentation.
     #[must_use]
     pub fn referenced_images(&self) -> RetainedImageSet {

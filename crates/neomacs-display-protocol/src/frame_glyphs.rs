@@ -1342,6 +1342,59 @@ pub enum ContentTransitionHint {
 
 /// Buffer collecting glyphs for current frame.
 ///
+/// Image and video identities referenced by a materialized frame, collected in
+/// the same pass that produces [`FrameGlyphBuffer::glyphs`] so downstream
+/// residency and video-visibility checks never re-scan pure-text frames.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrameMediaInventory {
+    images: crate::image::RetainedImageSet,
+    videos: Vec<VideoId>,
+}
+
+impl FrameMediaInventory {
+    #[inline]
+    pub fn record_glyph(&mut self, glyph: &FrameGlyph) {
+        match glyph {
+            FrameGlyph::Image { image_id, .. } => {
+                self.images.insert(*image_id);
+            }
+            FrameGlyph::Video { video_id, .. } => {
+                if !self.videos.contains(video_id) {
+                    self.videos.push(*video_id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[must_use]
+    pub fn from_frame(frame: &FrameGlyphBuffer) -> Self {
+        let mut inventory = Self::default();
+        for glyph in &frame.glyphs {
+            inventory.record_glyph(glyph);
+        }
+        inventory
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn images(&self) -> &crate::image::RetainedImageSet {
+        &self.images
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn videos(&self) -> &[VideoId] {
+        &self.videos
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.images.iter().next().is_none() && self.videos.is_empty()
+    }
+}
+
 /// With matrix-based rendering, this buffer is cleared and rebuilt from scratch
 /// each frame by the C-side matrix walker. No incremental state management needed.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -2492,6 +2545,20 @@ impl FrameGlyphBuffer {
             FrameGlyph::Image { image_id, .. } => Some(*image_id),
             _ => None,
         })
+    }
+
+    /// Video assets referenced by this immutable frame.
+    pub fn referenced_videos(&self) -> impl Iterator<Item = VideoId> + '_ {
+        self.glyphs.iter().filter_map(|glyph| match glyph {
+            FrameGlyph::Video { video_id, .. } => Some(*video_id),
+            _ => None,
+        })
+    }
+
+    /// Collect all image and video identities referenced by this frame in one pass.
+    #[must_use]
+    pub fn media_inventory(&self) -> FrameMediaInventory {
+        FrameMediaInventory::from_frame(self)
     }
 
     /// Return a mutable reference to the active (selected window's) cursor.

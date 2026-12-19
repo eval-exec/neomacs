@@ -3192,11 +3192,52 @@ impl FrameDisplayState {
     ///
     /// Materializes the `GlyphMatrix` grid into pixel-positioned
     /// `FrameGlyph` entries and appends all non-grid items (backgrounds,
+    /// Lower-bound estimate of the number of [`FrameGlyph`]s that
+    /// [`Self::materialize_with_media`] will push, used to pre-size
+    /// `FrameGlyphBuffer::glyphs` in one allocation instead of growing
+    /// repeatedly on every frame.
+    fn estimated_materialized_glyph_count(&self) -> usize {
+        let mut count = self.backgrounds.len()
+            + self.face_fills.len()
+            + self.fringe_backgrounds.len()
+            + self.borders.len()
+            + self.scroll_bars.len();
+        for band in self.frame_chrome.bands() {
+            if let FrameChromeContent::DisplayRow(content) = band.content() {
+                let row = content.row();
+                if row.enabled {
+                    count += row.glyphs.iter().map(Vec::len).sum::<usize>() + 1;
+                }
+            }
+        }
+        for entry in &self.window_matrices {
+            for row in &entry.matrix.rows {
+                if row.enabled {
+                    count += row.glyphs.iter().map(Vec::len).sum::<usize>()
+                        + usize::from(row.left_fringe_bitmap.is_some())
+                        + usize::from(row.overlay_arrow_bitmap.is_some())
+                        + usize::from(row.right_fringe_bitmap.is_some())
+                        + usize::from(row.role.is_chrome());
+                }
+            }
+        }
+        count
+    }
+
     /// borders, cursors, etc.).
     pub fn materialize(&self) -> FrameGlyphBuffer {
+        self.materialize_with_media().0
+    }
+
+    /// Materialize this frame display state into a flat [`FrameGlyphBuffer`]
+    /// together with its [`FrameMediaInventory`] collected in the same pass.
+    pub fn materialize_with_media(&self) -> (FrameGlyphBuffer, super::FrameMediaInventory) {
         #[cfg(debug_assertions)]
         MATERIALIZE_CALL_COUNT.with(|count| count.set(count.get() + 1));
         let mut buf = FrameGlyphBuffer::with_size(self.frame_pixel_width, self.frame_pixel_height);
+        buf.glyphs
+            .reserve(self.estimated_materialized_glyph_count());
+        let mut media = super::FrameMediaInventory::default();
         buf.presentation_id = self.presentation_id;
         buf.scroll_input_policy = self.scroll_input_policy;
         buf.input_checkpoint = self.input_checkpoint.clone();
@@ -3259,7 +3300,10 @@ impl FrameDisplayState {
         buf.frame_chrome = self.frame_chrome.clone();
 
         // --- Materialize all glyphs in canonical row/overlay order ---
-        self.for_each_glyph(|g| buf.glyphs.push(g));
+        self.for_each_glyph(|g| {
+            media.record_glyph(&g);
+            buf.glyphs.push(g);
+        });
 
         // --- Materialize cursors ---
         // These are non-active cursor presentations. Their typed role remains
@@ -3349,7 +3393,7 @@ impl FrameDisplayState {
         buf.install_presented_hit_index(hit_index)
             .expect("FrameDisplayState hit index must match its presentation");
 
-        buf
+        (buf, media)
     }
 
     /// Visit every `FrameGlyph` this state materializes, in the canonical
@@ -4227,7 +4271,24 @@ impl FrameDisplayState {
         char_h: f32,
         emit: &mut impl FnMut(FrameGlyph),
     ) {
-        let mut materialized_row = Vec::new();
+        // Non-chrome rows (and frame tab bars) never undergo legacy chrome
+        // tail completion, so stream directly into `emit` without allocating
+        // a per-row staging buffer.
+        if !glyph_row.role.is_chrome() || glyph_row.role == GlyphRowRole::TabBar {
+            let _ = self.walk_grid_row_glyphs(
+                window_id,
+                row_index,
+                glyph_row,
+                pixel_bounds,
+                area_layout,
+                char_w,
+                char_h,
+                &mut |glyph, _source, _row| emit(glyph),
+            );
+            return;
+        }
+        let row_glyph_cap = glyph_row.glyphs.iter().map(Vec::len).sum::<usize>() + 1;
+        let mut materialized_row = Vec::with_capacity(row_glyph_cap);
         let Some(end) = self.walk_grid_row_glyphs(
             window_id,
             row_index,

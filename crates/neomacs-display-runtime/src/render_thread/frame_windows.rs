@@ -1247,11 +1247,9 @@ pub(super) enum FrameLifecycle {
 
 impl GuiFrameRenderState {
     fn extend_retained_images(&self, retained: &mut RetainedImageSet) {
-        if let Some(frame) = &self.compositor.current_frame {
-            retained.extend(frame.referenced_images());
-        }
+        retained.extend(self.compositor.current_frame_media.images().iter());
         for entry in self.compositor.child_frames.frames.values() {
-            retained.extend(entry.frame.referenced_images());
+            retained.extend(entry.media.images().iter());
         }
     }
 
@@ -2202,9 +2200,25 @@ impl GuiFrameRenderState {
         (changed, self.take_deferred_pointer_retirements())
     }
 
+    #[cfg(test)]
     pub(super) fn set_current_frame(
         &mut self,
         frame: Option<crate::core::frame_glyphs::FrameGlyphBuffer>,
+        row_damage: Option<neomacs_renderer_wgpu::FrameRowDamage>,
+        scroll_anchors: super::frame_compositor::ScrollAnchorsByWindow,
+        reflow_imprints: super::frame_compositor::ReflowImprintsByWindow,
+    ) -> Option<ActivePresentationTransition> {
+        let media = frame
+            .as_ref()
+            .map(neomacs_display_protocol::FrameMediaInventory::from_frame)
+            .unwrap_or_default();
+        self.set_current_frame_with_media(frame, media, row_damage, scroll_anchors, reflow_imprints)
+    }
+
+    pub(super) fn set_current_frame_with_media(
+        &mut self,
+        frame: Option<crate::core::frame_glyphs::FrameGlyphBuffer>,
+        media: neomacs_display_protocol::FrameMediaInventory,
         row_damage: Option<neomacs_renderer_wgpu::FrameRowDamage>,
         scroll_anchors: super::frame_compositor::ScrollAnchorsByWindow,
         reflow_imprints: super::frame_compositor::ReflowImprintsByWindow,
@@ -2274,6 +2288,7 @@ impl GuiFrameRenderState {
                 .sync_withheld_timer(self.native_resize_withheld());
         }
         self.compositor.current_frame = frame;
+        self.compositor.current_frame_media = media;
         #[cfg(feature = "neo-term")]
         {
             self.compositor.terminal_expansion = TerminalExpansion::default();

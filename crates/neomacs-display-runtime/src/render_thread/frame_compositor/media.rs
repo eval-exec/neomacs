@@ -7,8 +7,6 @@
 #[cfg(feature = "video")]
 use std::collections::HashSet;
 
-#[cfg(feature = "video")]
-use crate::core::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use crate::render_thread::frame_windows::GuiFrameRenderState;
 #[cfg(feature = "neo-term")]
 use crate::render_thread::terminal_expansion::{TerminalExpansion, TerminalExpansionUpdate};
@@ -18,19 +16,21 @@ use neomacs_display_protocol::types::VideoId;
 impl GuiFrameRenderState {
     #[cfg(feature = "video")]
     pub(in crate::render_thread) fn refresh_visible_videos(&mut self) {
-        fn collect(frame: &FrameGlyphBuffer, output: &mut HashSet<VideoId>) {
-            output.extend(frame.glyphs.iter().filter_map(|glyph| match glyph {
-                FrameGlyph::Video { video_id, .. } => Some(*video_id),
-                _ => None,
-            }));
+        let root_videos = self.compositor.current_frame_media.videos();
+        let has_child_videos = self
+            .compositor
+            .child_frames
+            .frames
+            .values()
+            .any(|entry| !entry.media.videos().is_empty());
+        if root_videos.is_empty() && !has_child_videos {
+            self.compositor.visible_videos.clear();
+            return;
         }
-
-        let mut visible = HashSet::new();
-        if let Some(frame) = &self.compositor.current_frame {
-            collect(frame, &mut visible);
-        }
+        let mut visible = HashSet::with_capacity(root_videos.len());
+        visible.extend(root_videos.iter().copied());
         for entry in self.compositor.child_frames.frames.values() {
-            collect(&entry.frame, &mut visible);
+            visible.extend(entry.media.videos().iter().copied());
         }
         self.compositor.visible_videos = visible;
     }

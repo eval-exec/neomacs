@@ -4119,3 +4119,90 @@ fn viewport_overlay_cache_checkpoint_preserves_aliased_string_category_and_unsup
         );
     }
 }
+
+#[test]
+fn walk_newline_plain_policy_classifies_defaults_aliases_categories_and_line_spacing() {
+    use crate::buffer_source::face_resolution::WalkNewlinePlainPolicy;
+
+    // 1. Plain buffer -> DirectAlways.
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = buffer_with_text(&mut eval, "plain line\nnext line\n");
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        let policy = WalkNewlinePlainPolicy::capture(&view);
+        assert_eq!(policy, WalkNewlinePlainPolicy::DirectAlways);
+        assert!(policy.allows_direct_newline(&view, EmacsBytePos::new(10)));
+    }
+
+    // 2. Direct `line-spacing` text property on one newline -> CheckLineSpacingTextProp:
+    //    allows plain newlines elsewhere, defers the spaced newline to BufferElementProducer.
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = buffer_with_text(&mut eval, "first\nsecond\n");
+        eval.buffer_manager_mut().set_current(buf_id);
+        eval.eval_str("(put-text-property 6 7 'line-spacing 4)")
+            .expect("line-spacing on first newline");
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        let policy = WalkNewlinePlainPolicy::capture(&view);
+        assert_eq!(policy, WalkNewlinePlainPolicy::CheckLineSpacingTextProp);
+        assert!(
+            !policy.allows_direct_newline(&view, EmacsBytePos::new(5)),
+            "newline with line-spacing text property must defer to producer"
+        );
+        assert!(
+            policy.allows_direct_newline(&view, EmacsBytePos::new(12)),
+            "plain newline without line-spacing text property may consume directly"
+        );
+    }
+
+    // 3. `default-text-properties`, `category` text property, or alias of
+    //    `line-spacing`/`line-height`/`mouse-face`/`display` -> DeferToProducer.
+    for (label, setup) in [
+        (
+            "default-text-properties line-height",
+            "(set (make-local-variable 'default-text-properties) '(line-height 2))",
+        ),
+        (
+            "category text property",
+            "(progn (put 'my-nl-cat 'line-spacing 3) (put-text-property 1 7 'category 'my-nl-cat))",
+        ),
+        (
+            "char-property-alias-alist line-spacing alias",
+            "(set (make-local-variable 'char-property-alias-alist) '((line-spacing my-ls)))",
+        ),
+    ] {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = buffer_with_text(&mut eval, "hello\nworld\n");
+        eval.buffer_manager_mut().set_current(buf_id);
+        eval.eval_str(setup).expect("setup defer case");
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        let policy = WalkNewlinePlainPolicy::capture(&view);
+        assert_eq!(
+            policy,
+            WalkNewlinePlainPolicy::DeferToProducer,
+            "{label}: must defer trailing newline to producer"
+        );
+        assert!(!policy.allows_direct_newline(&view, EmacsBytePos::new(5)));
+    }
+}

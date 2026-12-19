@@ -32,11 +32,84 @@ use neovm_core::emacs_core::image_catalog::ImageScaleEnvironment;
 pub(crate) type WalkMeasuredFaceCache =
     crate::neovm_bridge::WalkFaceResolutionCache<std::rc::Rc<DisplayRowResolvedMeasuredFace>>;
 
+/// Walk-scoped eligibility for consuming a whole-line routed row's trailing
+/// `'\n'` directly through `BufferSourceLineBreakRenderRequest` instead of
+/// handing it back to `BufferElementProducer`.
+///
+/// `PlainRowPlan` already excludes point, automatic/static compositions, active
+/// display tables, `display`/`mouse-face`/`line-height` text properties,
+/// invisible newlines, overlay strings anchored at the newline, and refused
+/// overlays covering the newline. This enum captures the remaining buffer-wide
+/// sources that could still supply `line-height`, `line-spacing`, `mouse-face`,
+/// or `display` on a trailing newline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalkNewlinePlainPolicy {
+    /// No default, alias, category, or `line-spacing` text-property source can
+    /// affect a routed trailing newline.
+    DirectAlways,
+    /// Only direct `line-spacing` text properties may exist in the buffer;
+    /// allow direct consumption when the newline byte carries none.
+    CheckLineSpacingTextProp,
+    /// Defer trailing newlines to `BufferElementProducer` because
+    /// `default-text-properties`, `category` text properties, or
+    /// `char-property-alias-alist` aliases may supply newline properties.
+    DeferToProducer,
+}
+
+impl WalkNewlinePlainPolicy {
+    pub(crate) fn capture<B: LayoutBufferView>(buffer: &B) -> Self {
+        use neovm_core::emacs_core::intern::WellKnown;
+        use neovm_core::emacs_core::value::Value;
+
+        if buffer.layout_text_prop_present_anywhere(Value::symbol(WellKnown::Category)) {
+            return Self::DeferToProducer;
+        }
+        for prop in [
+            WellKnown::LineHeight,
+            WellKnown::LineSpacing,
+            WellKnown::MouseFace,
+            WellKnown::Display,
+        ] {
+            let lookup =
+                crate::neovm_bridge::LayoutCharPropertyLookup::new(buffer, Value::symbol(prop));
+            if lookup.default_value().is_some() || lookup.has_aliases() {
+                return Self::DeferToProducer;
+            }
+        }
+        if buffer.layout_text_prop_present_anywhere(Value::symbol(WellKnown::LineSpacing)) {
+            Self::CheckLineSpacingTextProp
+        } else {
+            Self::DirectAlways
+        }
+    }
+
+    #[inline]
+    pub(crate) fn allows_direct_newline<B: LayoutBufferView>(
+        self,
+        buffer: &B,
+        newline_byte: neovm_core::buffer::EmacsBytePos,
+    ) -> bool {
+        match self {
+            Self::DirectAlways => true,
+            Self::CheckLineSpacingTextProp => buffer
+                .layout_text_prop_at_emacs_byte_pos(
+                    newline_byte,
+                    neovm_core::emacs_core::value::Value::symbol(
+                        neovm_core::emacs_core::intern::WellKnown::LineSpacing,
+                    ),
+                )
+                .is_none(),
+            Self::DeferToProducer => false,
+        }
+    }
+}
+
 /// Walk-scoped overlay and measured-face caches reused across candidate rows
 /// and checkpoints during one visible buffer walk.
 pub(crate) struct BufferWalkCaches {
     pub(crate) overlays: crate::buffer_source::row_route::ViewportOverlayCache,
     pub(crate) faces: WalkMeasuredFaceCache,
+    pub(crate) newline_policy: WalkNewlinePlainPolicy,
 }
 
 impl BufferWalkCaches {
@@ -50,6 +123,7 @@ impl BufferWalkCaches {
                 buffer, viewport,
             ),
             faces: WalkMeasuredFaceCache::capture(buffer, face_resolver),
+            newline_policy: WalkNewlinePlainPolicy::capture(buffer),
         }
     }
 }

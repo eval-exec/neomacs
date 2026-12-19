@@ -68,6 +68,7 @@ impl EntryAnimation {
 pub(crate) struct ChildFrameEntry {
     pub frame_id: u64,
     pub frame: FrameGlyphBuffer,
+    pub media: neomacs_display_protocol::FrameMediaInventory,
     /// Last applied native opacity; GNU nil retains this across payloads.
     pub applied_frame_alpha: f32,
     /// Computed absolute position on screen (from parent_x/parent_y)
@@ -577,11 +578,13 @@ impl ChildFrameManager {
             .frames
             .get(&frame_id.get())
             .map_or(1.0, |entry| entry.applied_frame_alpha);
+        let media = buf.media_inventory();
         self.frames.insert(
             frame_id.get(),
             ChildFrameEntry {
                 frame_id: frame_id.get(),
                 frame: buf,
+                media,
                 applied_frame_alpha,
                 abs_x: placed.root_relative().x(),
                 abs_y: placed.root_relative().y(),

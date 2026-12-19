@@ -219,6 +219,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     &mut walk_caches,
                 ) {
                     PlainRowRouteOutcome::Rendered => continue,
+                    PlainRowRouteOutcome::RenderedAndStop => break,
                     PlainRowRouteOutcome::NotRouted => {}
                 }
             }
@@ -629,7 +630,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         request.render_next_and_apply(source_walk, self.reborrow())
     }
 
-    fn render_face_checkpoint_for_context<B: LayoutBufferView>(
+    #[inline]
+    pub(super) fn render_face_checkpoint_for_context<B: LayoutBufferView>(
         &mut self,
         face_resolution_context: BufferSourceFaceResolutionContext<'_, B>,
         active_face_state: &mut DisplayRowActiveFaceState,
