@@ -598,13 +598,8 @@ impl DisplayFrameExt for Frame {
         total_lines: i64,
         host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId {
-        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
-        let non_text_h = self
-            .menu_bar_height
-            .saturating_add(self.reserved_tool_bar_height())
-            .saturating_add(self.tab_bar_height)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let non_text_w = self.non_text_width();
+        let non_text_h = self.non_text_height();
         let committed_text = (
             self.width.saturating_sub(non_text_w).max(1),
             self.height.saturating_sub(non_text_h).max(1),

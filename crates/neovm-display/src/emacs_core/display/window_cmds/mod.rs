@@ -6439,23 +6439,6 @@ pub(crate) fn frame_realized_lines(frame: &crate::window::Frame) -> i64 {
     (total - top_margin).max(1)
 }
 
-fn frame_non_text_height_pixels(frame: &crate::window::Frame) -> u32 {
-    // GNU frame text size includes the minibuffer window.  Only true frame
-    // chrome lives outside the text area for sizing math here. The tool bar
-    // contributes the reserved height, which is 0 while an explicit size has
-    // left an unallocated bar out of the window.
-    frame
-        .menu_bar_height
-        .saturating_add(frame.reserved_tool_bar_height())
-        .saturating_add(frame.tab_bar_height)
-}
-
-fn frame_internal_border_total_pixels(frame: &crate::window::Frame) -> u32 {
-    u32::try_from(frame.internal_border_width().max(0))
-        .unwrap_or(u32::MAX / 2)
-        .saturating_mul(2)
-}
-
 pub(crate) fn frame_non_text_total_width_pixels_in_state(
     frames: &FrameManager,
     fid: FrameId,
@@ -6466,13 +6449,14 @@ pub(crate) fn frame_non_text_total_width_pixels_in_state(
         .unwrap_or(0)
 }
 
+/// [`Frame::non_text_width`](crate::window::Frame::non_text_width).
 fn frame_non_text_total_width_pixels(frame: &crate::window::Frame) -> u32 {
-    (frame.horizontal_non_text_width().max(0) as u32)
-        .saturating_add(frame_internal_border_total_pixels(frame))
+    frame.non_text_width()
 }
 
+/// [`Frame::non_text_height`](crate::window::Frame::non_text_height).
 pub(crate) fn frame_non_text_total_height_pixels(frame: &crate::window::Frame) -> u32 {
-    frame_non_text_height_pixels(frame).saturating_add(frame_internal_border_total_pixels(frame))
+    frame.non_text_height()
 }
 
 /// Chrome added above a requested text height when building the host window.
