@@ -9541,6 +9541,13 @@ pub(crate) fn x_create_frame_impl(
     let parameters = args[0];
     let parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
+    // Resolved before the opening-frame claim, as in `builtin_x_create_frame`:
+    // an error here has no claim to release.
+    let minibuffer = frame_minibuffer::resolve_gui_frame_minibuffer_in_state(
+        frames,
+        parsed.minibuffer,
+        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
+    )?;
     let parent_id = parsed
         .parent_frame
         .filter(|parent_id| frames.get(*parent_id).is_some());
@@ -9570,11 +9577,6 @@ pub(crate) fn x_create_frame_impl(
         (None, None, None)
     };
     let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
-    let minibuffer = frame_minibuffer::resolve_gui_frame_minibuffer_in_state(
-        frames,
-        parsed.minibuffer,
-        WINDOW_SYSTEM_FRAME_TERMINAL_ID,
-    )?;
     let result = x_create_frame_impl_prepared(
         frames,
         buffers,
@@ -10527,6 +10529,9 @@ pub(crate) fn delete_frame_owned(
                 selected: SelectedFrameAfterDeletion::Cleared,
             } => {}
         }
+        // The frame has left the model: hand its default-minibuffer role over
+        // now, before the native releases below can fail.
+        hand_over_default_minibuffer_frame(eval, fid, terminal_id);
         // The native window goes where the display host is: main directly, a
         // hosted Green worker over the frame hop (S3b.1 class 3a); without a
         // host there is no native window to release.
@@ -10585,7 +10590,6 @@ pub(crate) fn delete_frame_owned(
     // frame manager does not represent tooltip pseudo-frames.
     eval.gnu_mark_mode_lines_all();
     eval.request_global_mode_line_update();
-    hand_over_default_minibuffer_frame(eval, fid, terminal_id);
     if mode.runs_hooks_immediately() {
         let after_delete_hook = neovm_eval::emacs_core::hook_runtime::hook_symbol_by_name(
             eval,
