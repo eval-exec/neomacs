@@ -298,6 +298,7 @@ impl<'a, 'face> BufferDisplayPropertyTextReplacementRenderContext<'a, 'face> {
         let text = self.request.text;
         outcome.apply_to_progress_with_newline_counter(
             text,
+            buffer.layout_text_storage(),
             progress,
             line_numbers,
             |start_byte, end_byte| {
@@ -336,6 +337,7 @@ impl<'a, 'face> BufferDisplayPropertyTextReplacementRenderContext<'a, 'face> {
         }
         .apply_to_progress_with_newline_counter(
             text,
+            buffer.layout_text_storage(),
             progress,
             line_numbers,
             |start_byte, end_byte| {
@@ -383,7 +385,12 @@ impl<'a, 'face> BufferDisplayPropertyTextReplacementRenderRequest<'a, 'face> {
             RenderFaceRef::FaceId(self.active_face_state.face_id()),
         )?;
         let (item, start_byte_idx, start_charpos, source_char) = fallback.into_parts();
-        let source_item = DisplaySourceItem::new(item, start_byte_idx, start_charpos, source_char);
+        let source_item = DisplaySourceItem::new(
+            item,
+            start_byte_idx,
+            start_charpos,
+            source_char.map(neovm_core::emacs_core::emacs_char::EmacsChar::from_char),
+        );
         DisplaySourceStepItem::new(source_item, self.text_start_byte)
     }
 
@@ -485,7 +492,12 @@ impl BufferDisplayPropertyTextReplacementOutcome {
         self.replacement.end_position()
     }
 
-    fn skip_covered_buffer_text(self, text: &[u8], position: &mut DisplaySourceTextPosition) {
+    fn skip_covered_buffer_text(
+        self,
+        text: &[u8],
+        storage: crate::unicode::EmacsTextStorage,
+        position: &mut DisplaySourceTextPosition,
+    ) {
         if let Some(end_byte_idx) = self.skip_to_byte_idx
             && end_byte_idx >= position.byte_idx()
             && self.skip_to >= position.charpos()
@@ -496,7 +508,7 @@ impl BufferDisplayPropertyTextReplacementOutcome {
             position.advance_to(end_byte_idx, self.skip_to);
             return;
         }
-        position.skip_chars_until(text, self.skip_to);
+        position.skip_chars_until(text, storage, self.skip_to);
     }
 
     fn capture_cursor_info_if_point(
@@ -535,9 +547,10 @@ impl BufferDisplayPropertyTextReplacementOutcome {
     fn walk_update(
         self,
         text: &[u8],
+        storage: crate::unicode::EmacsTextStorage,
         mut source_position: DisplaySourceTextPosition,
     ) -> BufferDisplayPropertyTextReplacementWalkUpdate {
-        self.skip_covered_buffer_text(text, &mut source_position);
+        self.skip_covered_buffer_text(text, storage, &mut source_position);
         BufferDisplayPropertyTextReplacementWalkUpdate::new(self.end_position(), source_position)
     }
 
@@ -579,6 +592,7 @@ impl BufferDisplayPropertyTextReplacementOutcome {
         );
         self.apply_to_progress_with_newline_counter(
             text,
+            crate::unicode::EmacsTextStorage::Multibyte,
             progress,
             line_numbers,
             |start_byte, end_byte| {
@@ -591,12 +605,13 @@ impl BufferDisplayPropertyTextReplacementOutcome {
     fn apply_to_progress_with_newline_counter(
         self,
         text: &[u8],
+        storage: crate::unicode::EmacsTextStorage,
         progress: &mut DisplaySourceProgressState<'_>,
         line_numbers: &mut LineNumberRenderState,
         count_newlines: impl FnOnce(usize, usize) -> i64,
     ) {
         let start_byte = progress.byte_idx();
-        let walk_update = self.walk_update(text, progress.source_position());
+        let walk_update = self.walk_update(text, storage, progress.source_position());
         progress.apply_row_position(walk_update.row_position());
         progress.apply_source_position(walk_update.source_position());
         if line_numbers.is_enabled() {

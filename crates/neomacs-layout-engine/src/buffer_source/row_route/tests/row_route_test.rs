@@ -2856,6 +2856,41 @@ fn classifier_prefix_byte_len_tracks_multibyte_chars() {
     assert_eq!(plan.line_byte_len(), 6);
 }
 
+#[test]
+fn classifier_refuses_unibyte_high_bytes_even_when_valid_utf8_and_routes_ascii() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    eval.eval_str(
+        r#"(progn
+             (set-buffer-multibyte nil)
+             (insert "plain\n")
+             (insert (unibyte-string ?A #xe4 #xb8 #xad ?Z ?\n)))"#,
+    )
+    .expect("populate unibyte buffer");
+
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    assert!(!buffer.layout_is_multibyte());
+    let text = b"plain\nA\xe4\xb8\xadZ\n";
+
+    // Pure-ASCII unibyte row still routes cleanly.
+    let ascii_plan =
+        plan_plain_row_classified(buffer, row_start(text, 0, 0), wide_fit(), plain_policy())
+            .expect("pure ASCII unibyte row routes");
+    assert_eq!(ascii_plan.line_char_len(), 5);
+    assert_eq!(ascii_plan.line_byte_len(), 5);
+    assert_eq!(ascii_plan.line_end(), RoutedRowLineEnd::Newline);
+
+    // Raw high bytes forming valid UTF-8 ("中") must be refused so the
+    // canonical buffer pipeline renders 4-column octal escapes (\344\270\255).
+    let raw_refusal =
+        plan_plain_row_classified(buffer, row_start(text, 6, 6), wide_fit(), plain_policy());
+    assert_eq!(raw_refusal.unwrap_err(), RouteRefusal::ScanChar);
+}
+
 // ---- Phase 2h rung 1: empty lines (bare-newline rows) ----
 
 #[test]

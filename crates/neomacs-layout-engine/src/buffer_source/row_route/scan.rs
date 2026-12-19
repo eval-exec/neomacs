@@ -162,6 +162,7 @@ pub(super) struct RoutedLineScan {
 /// becomes the cluster's last char, a tab's stretch glyph clears it.
 pub(super) fn routed_line_scan(
     tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+    storage: EmacsTextStorage,
     text: &[u8],
     byte_idx: usize,
     fit: RowRouteFit<'_>,
@@ -224,12 +225,20 @@ pub(super) fn routed_line_scan(
                 if idx >= text.len() || text[idx] == b'\n' {
                     return Err(RouteRefusal::Replacement);
                 }
-                let (ch, consumed) = decode_utf8(&text[idx..]);
-                if consumed == 0 || ch.len_utf8() != consumed {
-                    return Err(RouteRefusal::ScanChar);
+                match storage {
+                    EmacsTextStorage::Unibyte => {
+                        char_len += 1;
+                        idx += 1;
+                    }
+                    EmacsTextStorage::Multibyte => {
+                        let (ch, consumed) = decode_utf8(&text[idx..]);
+                        if consumed == 0 || ch.len_utf8() != consumed {
+                            return Err(RouteRefusal::ScanChar);
+                        }
+                        char_len += 1;
+                        idx += consumed;
+                    }
                 }
-                char_len += 1;
-                idx += consumed;
             }
             next_replacement.next();
             continue;
@@ -274,6 +283,13 @@ pub(super) fn routed_line_scan(
             merge_target = RoutedScanMergeTarget::None;
             next_anchor.next();
             continue;
+        }
+        if storage == EmacsTextStorage::Unibyte && text[idx] >= 0x80 {
+            // In unibyte storage every byte 0x80..=0xFF is an eight-bit raw
+            // byte rendered as a 4-column octal escape (`\NNN`) by the
+            // canonical buffer pipeline, even when adjacent bytes happen to
+            // form valid UTF-8.
+            return Err(RouteRefusal::ScanChar);
         }
         let (ch, consumed) = decode_utf8(&text[idx..]);
         // Reject malformed UTF-8 (decode yields U+FFFD over fewer bytes than

@@ -15,6 +15,16 @@ pub(crate) enum EmacsTextStorage {
     Multibyte,
 }
 
+impl EmacsTextStorage {
+    pub(crate) const fn from_multibyte(is_multibyte: bool) -> Self {
+        if is_multibyte {
+            Self::Multibyte
+        } else {
+            Self::Unibyte
+        }
+    }
+}
+
 /// Decode one character without narrowing Emacs's 22-bit character domain to
 /// Rust's Unicode-only [`char`].
 pub(crate) fn decode_emacs_char(

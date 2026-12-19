@@ -137,6 +137,8 @@ mod sparse_exhaustion_test;
 mod trailing_whitespace;
 #[path = "../../tests/engine_tty_chrome_test.rs"]
 mod tty_chrome;
+#[path = "../../tests/engine_unibyte_layout_test.rs"]
+mod unibyte_layout;
 
 #[path = "../../tests/engine_display_motion_test.rs"]
 mod display_motion;

@@ -33,7 +33,7 @@ use crate::string_property_snapshot::{
     RetiredStringSourceRoots, StringPropertySnapshot, StringSourceRootScope,
 };
 use crate::types::{NobreakDisplayMode, WindowParams};
-use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
+use crate::unicode::{EmacsTextStorage, decode_emacs_char};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, CharRange, EmacsBytePos};
@@ -869,48 +869,95 @@ impl DisplaySourceTextPosition {
         self.byte_idx == byte_idx && self.charpos == charpos
     }
 
-    pub(crate) fn peek_step_char(self, text: &[u8]) -> Option<DisplaySourceStepChar> {
-        if self.byte_idx >= text.len() {
-            return None;
-        }
-        let (ch, ch_len) = decode_utf8(&text[self.byte_idx..]);
+    pub(crate) fn peek_step_char(
+        self,
+        text: &[u8],
+        storage: EmacsTextStorage,
+    ) -> Option<DisplaySourceStepChar> {
+        let rest = text.get(self.byte_idx..)?;
+        let (character, ch_len) = decode_emacs_char(rest, storage)?;
         if ch_len == 0 {
             return None;
         }
-        Some(DisplaySourceStepChar::new(ch, self.byte_idx, self.charpos))
+        Some(DisplaySourceStepChar::from_emacs_char(
+            character,
+            self.byte_idx,
+            self.charpos,
+        ))
     }
 
-    pub(crate) fn consume_step_char(&mut self, text: &[u8]) -> Option<DisplaySourceStepChar> {
-        if self.byte_idx >= text.len() {
-            return None;
-        }
+    pub(crate) fn consume_step_char(
+        &mut self,
+        text: &[u8],
+        storage: EmacsTextStorage,
+    ) -> Option<DisplaySourceStepChar> {
+        let rest = text.get(self.byte_idx..)?;
         let start_byte_idx = self.byte_idx;
         let start_charpos = self.charpos;
-        let (ch, ch_len) = decode_utf8(&text[start_byte_idx..]);
+        let (character, ch_len) = decode_emacs_char(rest, storage)?;
         if ch_len == 0 {
             return None;
         }
         self.advance_one_char(ch_len);
-        Some(DisplaySourceStepChar::new(
-            ch,
+        Some(DisplaySourceStepChar::from_emacs_char(
+            character,
             start_byte_idx,
             start_charpos,
         ))
     }
 
-    pub(crate) fn skip_chars_until(&mut self, text: &[u8], charpos: i64) {
-        while self.charpos < charpos && self.byte_idx < text.len() {
-            if self.consume_step_char(text).is_none() {
-                break;
+    pub(crate) fn skip_chars_until(
+        &mut self,
+        text: &[u8],
+        storage: EmacsTextStorage,
+        charpos: i64,
+    ) {
+        match storage {
+            EmacsTextStorage::Unibyte => {
+                if self.charpos < charpos && self.byte_idx < text.len() {
+                    let remaining = text.len() - self.byte_idx;
+                    let wanted =
+                        usize::try_from(charpos.abs_diff(self.charpos)).unwrap_or(usize::MAX);
+                    let advance = wanted.min(remaining);
+                    self.byte_idx += advance;
+                    self.charpos = self.charpos.saturating_add(advance as i64);
+                    self.dpvec_index = 0;
+                }
+            }
+            EmacsTextStorage::Multibyte => {
+                while self.charpos < charpos && self.byte_idx < text.len() {
+                    if self.consume_step_char(text, storage).is_none() {
+                        break;
+                    }
+                }
             }
         }
     }
 
-    pub(crate) fn consume_until_line_break(&mut self, text: &[u8]) -> bool {
-        // GNU skips to the next line with `find_newline` (src/search.c). Up to
-        // the first newline or non-ASCII byte each byte is one character, so
-        // the walk below would stop where this run ends: advance over it in
-        // one step.
+    pub(crate) fn consume_until_line_break(
+        &mut self,
+        text: &[u8],
+        storage: EmacsTextStorage,
+    ) -> bool {
+        // GNU skips to the next line with `find_newline` (src/search.c).
+        let rest = text.get(self.byte_idx..).unwrap_or_default();
+        if storage == EmacsTextStorage::Unibyte {
+            // In unibyte storage every byte 0x00..=0xFF is one character, so
+            // `byte_idx` and `charpos` advance identically up to and including
+            // the next raw '\n' (or end of slice).
+            let (advance, found_newline) = match memchr::memchr(b'\n', rest) {
+                Some(newline) => (newline + 1, true),
+                None => (rest.len(), false),
+            };
+            self.byte_idx += advance;
+            self.charpos = self.charpos.saturating_add(advance as i64);
+            self.dpvec_index = 0;
+            return found_newline;
+        }
+
+        // In multibyte storage, up to the first newline or non-ASCII byte each
+        // byte is one character, so the walk below would stop where this run
+        // ends: advance over it in one step.
         //
         // A short run is usually one line, where the plain scan below is
         // cheaper than `memchr` (measured for
@@ -918,7 +965,6 @@ impl DisplaySourceTextPosition {
         // remainder is the opposite case: `memchr` finds the newline and
         // `is_ascii` proves the prefix at bulk speed before the same one-step
         // advance applies.
-        let rest = text.get(self.byte_idx..).unwrap_or_default();
         const BULK_SCAN_MIN: usize = 4096;
         let run = if rest.len() >= BULK_SCAN_MIN {
             match memchr::memchr(b'\n', rest) {
@@ -942,7 +988,7 @@ impl DisplaySourceTextPosition {
             return found_newline;
         }
         while self.byte_idx < text.len() {
-            let Some(source_char) = self.consume_step_char(text) else {
+            let Some(source_char) = self.consume_step_char(text, storage) else {
                 break;
             };
             if source_char.ch() == '\n' {
@@ -952,32 +998,48 @@ impl DisplaySourceTextPosition {
         false
     }
 
-    pub(crate) fn consume_one_then_until_line_break(&mut self, text: &[u8]) -> bool {
-        let Some(source_char) = self.consume_step_char(text) else {
+    pub(crate) fn consume_one_then_until_line_break(
+        &mut self,
+        text: &[u8],
+        storage: EmacsTextStorage,
+    ) -> bool {
+        let Some(source_char) = self.consume_step_char(text, storage) else {
             return false;
         };
-        source_char.ch() == '\n' || self.consume_until_line_break(text)
+        source_char.ch() == '\n' || self.consume_until_line_break(text, storage)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DisplaySourceStepChar {
-    ch: char,
+    character: EmacsChar,
     start_byte_idx: usize,
     start_charpos: i64,
 }
 
 impl DisplaySourceStepChar {
-    pub(crate) const fn new(ch: char, start_byte_idx: usize, start_charpos: i64) -> Self {
+    pub(crate) fn new(ch: char, start_byte_idx: usize, start_charpos: i64) -> Self {
+        Self::from_emacs_char(EmacsChar::from_char(ch), start_byte_idx, start_charpos)
+    }
+
+    pub(crate) const fn from_emacs_char(
+        character: EmacsChar,
+        start_byte_idx: usize,
+        start_charpos: i64,
+    ) -> Self {
         Self {
-            ch,
+            character,
             start_byte_idx,
             start_charpos,
         }
     }
 
+    pub(crate) fn character(self) -> EmacsChar {
+        self.character
+    }
+
     pub(crate) fn ch(self) -> char {
-        self.ch
+        self.character.as_rust_char().unwrap_or('\u{FFFD}')
     }
 
     pub(crate) fn start_byte_idx(self) -> usize {
@@ -996,7 +1058,11 @@ impl DisplaySourceStepChar {
         self,
         nobreak_display_policy: NobreakDisplayMode,
     ) -> DisplaySourceTextChar {
-        DisplaySourceTextChar::new(self.ch, self.source_range().start(), nobreak_display_policy)
+        DisplaySourceTextChar::new(
+            self.ch(),
+            self.source_range().start(),
+            nobreak_display_policy,
+        )
     }
 }
 
@@ -1028,7 +1094,7 @@ pub(crate) struct DisplaySourceItem {
     item: DisplayItem,
     start_byte_idx: usize,
     start_charpos: i64,
-    source_char: Option<char>,
+    source_char: Option<EmacsChar>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1190,7 +1256,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let first = source_item.first_text_run_char(text_start_byte)?;
         DisplaySourceStepItem::new(first, text_start_byte)
@@ -1206,7 +1272,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let (first, pending) = source_item.split_text_run_items(text_start_byte)?;
         let first = DisplaySourceStepItem::new(first, text_start_byte)?;
@@ -1228,7 +1294,7 @@ impl DisplaySourceStepItem {
             self.item,
             source_step_char.start_byte_idx(),
             source_step_char.start_charpos(),
-            Some(source_step_char.ch()),
+            Some(source_step_char.character()),
         );
         let (prefix, suffix) =
             source_item.split_text_run_at_charpos(split_charpos, text_start_byte)?;
@@ -1265,7 +1331,7 @@ impl DisplaySourceItem {
         item: DisplayItem,
         start_byte_idx: usize,
         start_charpos: i64,
-        source_char: Option<char>,
+        source_char: Option<EmacsChar>,
     ) -> Self {
         Self {
             item,
@@ -1282,22 +1348,27 @@ impl DisplaySourceItem {
         start_charpos: i64,
         source_char: Option<char>,
     ) -> Self {
-        Self::new(item, start_byte_idx, start_charpos, source_char)
+        Self::new(
+            item,
+            start_byte_idx,
+            start_charpos,
+            source_char.map(EmacsChar::from_char),
+        )
     }
 
-    pub(crate) fn direct_source_char(&self) -> Option<char> {
+    pub(crate) fn direct_source_char(&self) -> Option<EmacsChar> {
         match &self.item.kind {
-            DisplayItemKind::TextRun(run) => run.text.chars().next(),
-            DisplayItemKind::RowBreak(_) => Some('\n'),
-            DisplayItemKind::ControlChar { ch } => Some(*ch),
-            DisplayItemKind::Glyphless(glyphless) => Some(glyphless.ch),
+            DisplayItemKind::TextRun(run) => run.text.chars().next().map(EmacsChar::from_char),
+            DisplayItemKind::RowBreak(_) => Some(EmacsChar::from_char('\n')),
+            DisplayItemKind::ControlChar { ch } => Some(EmacsChar::from_char(*ch)),
+            DisplayItemKind::Glyphless(glyphless) => Some(EmacsChar::from_char(glyphless.ch)),
             DisplayItemKind::SourceMappedText(mapped) => self.source_char.or_else(|| {
                 mapped
                     .semantic_face_overlay()
                     .is_some_and(|overlay| {
                         overlay == crate::display_item::DisplayItemFaceOverlay::EscapeGlyph
                     })
-                    .then(|| mapped.text.chars().next())
+                    .then(|| mapped.text.chars().next().map(EmacsChar::from_char))
                     .flatten()
             }),
             _ => None,
@@ -1357,13 +1428,15 @@ impl DisplaySourceItem {
             );
             return Err((failure, self));
         };
-        let byte_len = self.buffer_byte_len().unwrap_or_else(|| ch.len_utf8());
+        let byte_len = self
+            .buffer_byte_len()
+            .unwrap_or_else(|| ch.as_rust_char().map_or(1, char::len_utf8));
         position.advance_byte_idx_to(self.start_byte_idx().saturating_add(byte_len));
         Ok(self)
     }
 
     pub(crate) fn source_step_char(&self) -> Option<DisplaySourceStepChar> {
-        Some(DisplaySourceStepChar::new(
+        Some(DisplaySourceStepChar::from_emacs_char(
             self.direct_source_char()?,
             self.start_byte_idx,
             self.start_charpos,
@@ -1444,7 +1517,7 @@ impl DisplaySourceItem {
                 ),
             self.start_byte_idx,
             self.start_charpos,
-            Some(ch),
+            Some(EmacsChar::from_char(ch)),
         ))
     }
 
@@ -1500,7 +1573,7 @@ impl DisplaySourceItem {
                     ),
                 byte_idx,
                 charpos,
-                Some(ch),
+                Some(EmacsChar::from_char(ch)),
             ));
             byte_idx = byte_idx.saturating_add(ch_len);
             charpos = charpos.saturating_add(1);
