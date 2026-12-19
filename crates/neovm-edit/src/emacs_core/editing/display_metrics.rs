@@ -607,6 +607,48 @@ impl FrameColumnWidth {
     }
 }
 
+impl FrameColumnWidth {
+    /// The pixel width of COLUMNS canonical columns (`cols * FRAME_COLUMN_WIDTH`).
+    pub fn span(self, columns: TextColumns) -> i64 {
+        i64::from(columns.0).saturating_mul(self.px())
+    }
+}
+
+/// GNU `FRAME_LINE_HEIGHT` of a frame: its canonical line height in whole
+/// device pixels, 1 on a text terminal.  The line counterpart of
+/// [`FrameColumnWidth`], non-zero by construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameLineHeight(std::num::NonZeroI64);
+
+impl FrameLineHeight {
+    /// [`WindowBodyCellSize::along_whole_pixels`]'s rounding of the frame's
+    /// cell height, the one place it becomes `FRAME_LINE_HEIGHT`.
+    pub fn from_cell_size(cell: WindowBodyCellSize) -> Self {
+        let px = cell.along_whole_pixels(WindowBodyAxis::Height).max(1);
+        Self(std::num::NonZeroI64::new(px).expect("clamped to at least one pixel"))
+    }
+
+    /// Pixels per canonical line.
+    pub const fn px(self) -> i64 {
+        self.0.get()
+    }
+
+    /// The pixel height of LINES canonical lines (`lines * FRAME_LINE_HEIGHT`).
+    pub fn span(self, lines: TextLines) -> i64 {
+        i64::from(lines.0).saturating_mul(self.px())
+    }
+}
+
+/// A count of canonical text columns, as GNU's `FRAME_TEXT_COLS_TO_PIXEL_WIDTH`
+/// takes; never a pixel width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextColumns(pub u32);
+
+/// A count of canonical text lines, as GNU's `FRAME_TEXT_LINES_TO_PIXEL_HEIGHT`
+/// takes; never a pixel height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextLines(pub u32);
+
 /// A `vertical-motion` goal already converted to window-relative pixels.
 ///
 /// GNU never carries the goal as a column through the motion walk:
