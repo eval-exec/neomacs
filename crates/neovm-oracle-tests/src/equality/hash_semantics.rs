@@ -601,11 +601,28 @@ fn oracle_hash_table_user_literal_live_marker_and_buffer_hops_590() {
     (let* ((res (read buf)) (s (aref res 1)))
       (push (list :b1 (multibyte-string-p s) (length s)) results)))
 
+  ;; 6. Buffer read with read-positioning-symbols keeps monotonic readchar_count across goto-char
+  (let ((buf (generate-new-buffer " *m6b*"))
+        (jumped nil))
+    (with-current-buffer buf
+      (insert "bar] [foo #s(hash-table test m590-b2 data (0 0)) x]")
+      (goto-char 6))
+    (define-hash-table-test 'm590-b2 #'equal
+      (lambda (x)
+        (unless jumped
+          (setq jumped t)
+          (with-current-buffer buf (goto-char 1)))
+        (sxhash x)))
+    (let ((res (read-positioning-symbols buf)))
+      (push (list :b2 (symbol-with-pos-pos (aref res 0))
+                  (bare-symbol (aref res 2))
+                  (symbol-with-pos-pos (aref res 2))) results)))
+
   (nreverse results))
 "##;
 
     let expect = expect_test::expect![[
-        r#""OK ((:n1 t t 9) (:n2 (end-of-file) t 9) (:d1 t nil) (:d2 (error \"Marker does not point anywhere\")) (:p1 1 46) (:p2 1 43) (:p3 1 nil baz 58) (:u1 nil 2 6) (:u2 (invalid-read-syntax \")\") 6) (:m1 t 1 5) (:b1 t 1))""#
+        r#""OK ((:n1 t t 9) (:n2 (end-of-file) t 9) (:d1 t nil) (:d2 (error \"Marker does not point anywhere\")) (:p1 1 46) (:p2 1 43) (:p3 1 nil baz 58) (:u1 nil 2 6) (:u2 (invalid-read-syntax \")\") 6) (:m1 t 1 5) (:b1 t 1) (:b2 7 bar 49))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

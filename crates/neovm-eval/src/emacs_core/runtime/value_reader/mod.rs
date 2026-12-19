@@ -3777,24 +3777,16 @@ impl<'a> Reader<'a> {
                     // positions are requested AND the source can reposition or
                     // mutate across callbacks (avoiding O(prefix) scans for
                     // `SymbolPositionMode::Bare` and immutable inputs).
-                    let pre_callback_readchar_count = if self
-                        .symbol_position_scope
-                        .enclosing_is_positioned()
-                        && (host.can_reposition_stream()
-                            || matches!(self.source, ReaderSource::LiveLispString(_)))
-                    {
-                        match self.readchar_offset_origin {
-                            ReadcharOffsetOrigin::RelativeToSourceByte {
-                                origin_byte,
-                                base_chars,
-                            } => Some(
-                                base_chars + self.source_character_distance(origin_byte, self.pos),
-                            ),
-                            ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
-                        }
-                    } else {
-                        None
-                    };
+                    // Capturing `self.symbol_position(self.pos)` handles both
+                    // `RelativeToSourceByte` (marker/string/load streams) and
+                    // `AbsoluteBufferPosition` (buffer streams, converting them
+                    // to `RelativeToSourceByte` after callback updates to keep
+                    // GNU's monotonic `readchar_count` across `goto-char`).
+                    let pre_callback_readchar_count =
+                        (self.symbol_position_scope.enclosing_is_positioned()
+                            && (host.can_reposition_stream()
+                                || matches!(self.source, ReaderSource::LiveLispString(_))))
+                        .then(|| self.symbol_position(self.pos));
                     // Evaluator-backed reads populate each user-defined literal
                     // immediately at its parse boundary (matching GNU `lread.c`),
                     // so callback side effects (e.g. `define-hash-table-test`,
@@ -3829,7 +3821,7 @@ impl<'a> Reader<'a> {
                         self.limit = new_limit;
                         self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
                         self.pos = remapped_pos.min(self.limit);
-                        self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+                        self.rebase_readchar_origin(pre_callback_readchar_count);
                         self.character_cursor = self.character_cursor.after_unread_at(
                             EmacsBytePos::new(self.pos),
                             EmacsBytePos::new(self.limit),
@@ -3847,13 +3839,8 @@ impl<'a> Reader<'a> {
         Ok(table)
     }
 
-    fn rebase_relative_readchar_origin(&mut self, pre_callback_readchar_count: Option<usize>) {
-        if let Some(base_chars) = pre_callback_readchar_count
-            && matches!(
-                self.readchar_offset_origin,
-                ReadcharOffsetOrigin::RelativeToSourceByte { .. }
-            )
-        {
+    fn rebase_readchar_origin(&mut self, pre_callback_readchar_count: Option<usize>) {
+        if let Some(base_chars) = pre_callback_readchar_count {
             self.readchar_offset_origin = ReadcharOffsetOrigin::RelativeToSourceByte {
                 origin_byte: self.pos,
                 base_chars,
@@ -3869,19 +3856,19 @@ impl<'a> Reader<'a> {
         match update {
             live_eval::LiveCursorUpdate::ActiveLoadCursor { pos } => {
                 self.pos = pos.min(self.limit);
-                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+                self.rebase_readchar_origin(pre_callback_readchar_count);
             }
             live_eval::LiveCursorUpdate::BufferPoint { pos, limit } => {
                 self.limit = limit;
                 // Keep initial `source_semantics` captured at read start
                 // (matching GNU `source_buffer_get`).
                 self.pos = pos.min(self.limit);
-                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+                self.rebase_readchar_origin(pre_callback_readchar_count);
             }
             live_eval::LiveCursorUpdate::KilledBuffer { pos } => {
                 self.limit = pos;
                 self.pos = pos;
-                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+                self.rebase_readchar_origin(pre_callback_readchar_count);
             }
             live_eval::LiveCursorUpdate::MarkerAttached {
                 buffer_id,
@@ -3897,7 +3884,7 @@ impl<'a> Reader<'a> {
                 // are read and the marker must remain at `pos` rather than
                 // rewinding to `limit`.
                 self.pos = pos;
-                self.rebase_relative_readchar_origin(pre_callback_readchar_count);
+                self.rebase_readchar_origin(pre_callback_readchar_count);
             }
             live_eval::LiveCursorUpdate::DetachedMarker => {
                 if matches!(self.source, ReaderSource::LiveBuffer(_)) {
