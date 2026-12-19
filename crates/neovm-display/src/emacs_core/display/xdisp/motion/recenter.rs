@@ -124,6 +124,7 @@ fn measure(
         RecenterPlacement::FromTop(_) => return Ok(None),
     };
     let mut count = rows_below.unwrap_or(0).saturating_add(4);
+    let mut progress_guard = super::MeasurementProgressGuard::new();
     loop {
         let Some(snapshot) = measurement::query(
             eval,
@@ -146,6 +147,8 @@ fn measure(
         if rows.is_empty() {
             return Err(failure("Recenter measurement has no source rows"));
         }
+        let stamp = super::MeasurementProgressStamp::from_rows(start, &rows);
+        let progress = progress_guard.observe(stamp);
         if let Some(anchor) = rows
             .iter()
             .position(|row| row.start_buffer_pos == Some(origin))
@@ -155,9 +158,11 @@ fn measure(
         {
             let budget = if let Some(below) = rows_below {
                 let available = rows.len() - anchor;
-                let at_end =
-                    rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp());
-                if below > available && !at_end {
+                let at_end = rows
+                    .last()
+                    .is_some_and(|row| row.reaches_accessible_end(accessible.end_lisp()));
+                if below > available && !at_end && progress == super::MeasurementProgress::Advanced
+                {
                     count = expand(count)?;
                     continue;
                 }
@@ -199,7 +204,9 @@ fn measure(
                 return Ok(Some(RecenterTarget::Start(position)));
             }
             start = measurement::backtrack(source, start, count);
-        } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
+        } else if stamp.last_end() == Some(accessible.end_lisp())
+            || progress == super::MeasurementProgress::Stalled
+        {
             return Err(failure("Recenter point is outside measured coverage"));
         }
         count = expand(count)?;

@@ -1592,6 +1592,25 @@ pub struct DisplayRowSnapshot {
     pub fringe: RowFringeBitmaps,
 }
 
+impl DisplayRowSnapshot {
+    /// Last source position covered by this row, including any right-truncated
+    /// line tail (`truncated_end_buffer_pos`) when present.
+    #[inline]
+    pub fn effective_end_buffer_pos(&self) -> Option<LispCharPos1> {
+        match (self.end_buffer_pos, self.truncated_end_buffer_pos) {
+            (Some(end), Some(truncated)) => Some(end.max(truncated)),
+            (end, truncated) => truncated.or(end),
+        }
+    }
+
+    /// Whether this row's covered source span reaches `accessible_end` (ZV),
+    /// whether directly via visible glyphs or via a right-truncated tail.
+    #[inline]
+    pub fn reaches_accessible_end(&self, accessible_end: LispCharPos1) -> bool {
+        self.effective_end_buffer_pos() == Some(accessible_end)
+    }
+}
+
 /// Body-local row facts emitted directly by redisplay for semantic queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresentedBodyRowSnapshot {

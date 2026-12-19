@@ -2114,7 +2114,7 @@ fn buffer_selective_display_context_skips_carriage_return_tail_to_newline() {
         1,
         8,
     );
-    let mut position = DisplaySourceTextPosition::new(2, 1);
+    let mut position = DisplaySourceTextPosition::new(1, 1);
 
     assert!(context.hides_carriage_return_tail('\r'));
     let action = context.skip_rest_of_line_after_carriage_return(&mut position);
@@ -2165,7 +2165,7 @@ fn buffer_selective_display_context_reports_exhausted_carriage_return_tail() {
         1,
         8,
     );
-    let mut position = DisplaySourceTextPosition::new(2, 1);
+    let mut position = DisplaySourceTextPosition::new(1, 1);
 
     let action = context.skip_rest_of_line_after_carriage_return(&mut position);
 
@@ -3290,7 +3290,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
         DisplayRowLineWrap::Truncate,
     );
     let text = b"a\rb\nc";
-    let mut byte_idx = 2;
+    let mut byte_idx = 1;
     let source_step_char = DisplaySourceStepChar::new('\r', 1, 1);
     let mut charpos = 1;
     let mut col = 0;
