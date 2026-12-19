@@ -267,6 +267,18 @@ cat >"$app_bundle/Contents/Info.plist" <<PLIST
   <true/>
   <key>CFBundleIconFile</key>
   <string>neomacs</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>${product_name} requires permission to send AppleEvents to other applications.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Documents folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>${product_name} requires permission to access files in your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>${product_name} requires permission to access files on Removable Volumes.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>${product_name} requires permission to access files on Network Volumes.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

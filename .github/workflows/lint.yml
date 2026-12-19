@@ -86,6 +86,7 @@ jobs:
             scripts/lib/macos-macho.sh \
             scripts/vendor-macos-runtime.sh \
             scripts/test-macos-dependency-closure.sh \
+            scripts/test-macos-info-plist.sh \
             scripts/package-release.sh \
             scripts/package-appimage.sh \
             scripts/package-deb.sh \
@@ -113,7 +114,8 @@ jobs:
             scripts/test-main-cache.sh \
             scripts/lib/macos-macho.sh \
             scripts/vendor-macos-runtime.sh \
-            scripts/test-macos-dependency-closure.sh
+            scripts/test-macos-dependency-closure.sh \
+            scripts/test-macos-info-plist.sh
 
       - name: Test Docker runtime context contract
         run: ./scripts/test-docker-runtime-context.sh
@@ -149,6 +151,9 @@ jobs:
       # forty minutes in.
       - name: Test macOS dependency closure contract
         run: ./scripts/test-macos-dependency-closure.sh
+
+      - name: Test macOS Info.plist TCC contract
+        run: ./scripts/test-macos-info-plist.sh
 
   fmt:
     name: cargo fmt (${{ matrix.label }})
