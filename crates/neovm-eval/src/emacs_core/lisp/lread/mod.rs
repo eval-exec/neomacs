@@ -175,7 +175,7 @@ fn eval_forms_from_lisp_source_streaming(
         eval.load_read_stream_token.as_lisp_value(),
     )?;
     eval.load_read_cursors.push(super::eval::LoadReadCursor {
-        source: source_value,
+        source: super::eval::LoadReadCursorSource::LispString(source_value),
         eof_source,
         pos: start_pos,
         shorthands: super::eval::LoadReadShorthands::CurrentBinding,
@@ -197,12 +197,19 @@ fn eval_forms_from_lisp_source_streaming(
             // read; a byte-backed source cannot run Lisp mid-form, so one form
             // still reads with a fixed snapshot.
             let shorthands = super::reader::current_read_symbol_shorthands(eval);
-            let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
             let read_result = read_source
-                .read_one_with_shorthands(pos, eval.variables(), shorthands.as_ref())
-                .map_err(|error| {
-                    super::reader::reset_obarray_after_reader_error(eval, &error);
-                    signal_reader_error_for_eval_source(error, eof_source)
+                .read_one_with_shorthands_live(
+                    eval,
+                    pos,
+                    shorthands.as_ref(),
+                    super::value_reader::LiveStreamSync::ActiveLoadCursor,
+                )
+                .map_err(|error| match error {
+                    super::value_reader::LiveReadError::Read(error) => {
+                        super::reader::reset_obarray_after_reader_error(eval, &error);
+                        signal_reader_error_for_eval_source(error, eof_source)
+                    }
+                    super::value_reader::LiveReadError::CallbackFlow { flow, .. } => flow,
                 })?;
             let Some((form, next_pos)) = read_result else {
                 break;
@@ -216,7 +223,6 @@ fn eval_forms_from_lisp_source_streaming(
             // read form's canonical symbols before evaluating it, exactly as
             // the file-loading streaming loops do.
             super::reader::publish_read_symbols(eval, form);
-            user_ht_scope.finalize(eval, form)?;
 
             let eval_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);

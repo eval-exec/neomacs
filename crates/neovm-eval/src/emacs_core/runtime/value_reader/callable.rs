@@ -295,6 +295,7 @@ pub(crate) fn read_from_callable(
         shorthands: ReaderShorthands::LiveCallable(&source),
         step_cache: Cell::new(None),
         dot_syntax: Cell::new(None),
+        open_delimiters: 0,
     };
     let parsed = if reader.skip_ws_and_comments() {
         reader.read_form().map_err(|error| {

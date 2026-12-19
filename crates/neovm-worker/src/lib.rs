@@ -1199,39 +1199,43 @@ fn execute_elisp(evaluator: &mut Context, form: &LispValue) -> Result<LispValue,
 
     // The reader uses the owner's interner for symbols and keywords.
     evaluator.setup_thread_locals();
-    let user_ht_scope = emacs_core::value_reader::UserHashTableReadScope::enter();
-    let forms =
-        emacs_core::value_reader::read_all(source, evaluator.variables()).map_err(|err| {
-            TaskError::Failed(Signal {
-                symbol: "invalid-read-syntax".to_string(),
-                data: Some(err.message),
-            })
-        })?;
-    let specpdl_roots = evaluator.save_specpdl_roots();
-    for &form in &forms {
-        evaluator.push_specpdl_root(form);
-    }
-    let result = (|| -> Result<LispValue, TaskError> {
-        user_ht_scope
-            .finalize_slice(evaluator, &forms)
-            .map_err(|flow| eval_error_to_task_error(emacs_core::print::map_flow(flow)))?;
-        let mut last = LispValue::default();
-        for form in forms {
-            match evaluator.eval_form(form) {
-                Ok(value) => {
-                    let value_roots = evaluator.save_specpdl_roots();
-                    evaluator.push_specpdl_root(value);
-                    let bytes = emacs_core::print_value_bytes_with_eval(evaluator, &value);
-                    evaluator.restore_specpdl_roots(value_roots);
-                    last = LispValue { bytes };
-                }
-                Err(err) => return Err(eval_error_to_task_error(err)),
+    let mut pos = 0usize;
+    let mut last = LispValue::default();
+    loop {
+        let form = match emacs_core::value_reader::read_one_from_str_live(evaluator, source, pos) {
+            Ok(Some((form, next_pos))) => {
+                pos = next_pos;
+                form
             }
+            Ok(None) => break,
+            Err(emacs_core::value_reader::LiveReadError::Read(err)) => {
+                emacs_core::reader::reset_obarray_after_reader_error(evaluator, &err);
+                return Err(TaskError::Failed(Signal {
+                    symbol: "invalid-read-syntax".to_string(),
+                    data: Some(err.message),
+                }));
+            }
+            Err(emacs_core::value_reader::LiveReadError::CallbackFlow { flow, .. }) => {
+                return Err(eval_error_to_task_error(emacs_core::print::map_flow(flow)));
+            }
+        };
+        let form_roots = evaluator.save_specpdl_roots();
+        evaluator.push_specpdl_root(form);
+        emacs_core::reader::publish_read_symbols(evaluator, form);
+        let eval_result = evaluator.eval_form(form);
+        evaluator.restore_specpdl_roots(form_roots);
+        match eval_result {
+            Ok(value) => {
+                let value_roots = evaluator.save_specpdl_roots();
+                evaluator.push_specpdl_root(value);
+                let bytes = emacs_core::print_value_bytes_with_eval(evaluator, &value);
+                evaluator.restore_specpdl_roots(value_roots);
+                last = LispValue { bytes };
+            }
+            Err(err) => return Err(eval_error_to_task_error(err)),
         }
-        Ok(last)
-    })();
-    evaluator.restore_specpdl_roots(specpdl_roots);
-    result
+    }
+    Ok(last)
 }
 
 fn enqueue_error_to_signal(err: EnqueueError) -> Signal {

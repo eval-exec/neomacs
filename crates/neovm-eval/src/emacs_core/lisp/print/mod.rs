@@ -537,6 +537,11 @@ pub(crate) struct PrintState<'a> {
     /// owns it. Every accumulator operation requires it, so the renderer
     /// cannot touch the accumulator without a prepare-minted proof.
     world_active: Option<crate::emacs_core::eval::print_buffer::PrintActive>,
+    /// Optional log of `(key, original_negative_label)` promotions written to a
+    /// caller's external `print-number-table` during standalone infallible
+    /// rendering so a mid-render fallback can roll them back before discarding
+    /// the partial output.
+    external_label_promotions: Option<Vec<(Value, i64)>>,
 }
 
 /// Select the bindings used by the print destination. Scratch/format targets
@@ -1173,6 +1178,7 @@ fn print_value_bytes_in_context_inner(
         world_sink_flushed: active.is_some().then_some(0),
         world_sink_touched: world_sink_prefilled,
         world_active: active,
+        external_label_promotions: None,
     };
     let mut output = StatefulPrintOutput::default();
     write_value_stateful(value, &mut output, &mut state);
@@ -1363,6 +1369,7 @@ fn write_print_number_table_entry(
     value: &Value,
     out: &mut StatefulPrintOutput,
     options: &PrintOptions,
+    promotions: Option<&mut Vec<(Value, i64)>>,
 ) -> Result<Option<PrintNumberTableAction>, neovm_value::error::Flow> {
     if !options.print_circle {
         return Ok(None);
@@ -1384,6 +1391,9 @@ fn write_print_number_table_entry(
         ValueKind::Fixnum(n) if n < 0 => {
             write!(out, "#{}=", -n).unwrap();
             put_print_number_table_entry(table_value, *value, Value::fixnum(-n))?;
+            if let Some(log) = promotions {
+                log.push((*value, n));
+            }
             Ok(Some(PrintNumberTableAction::PrintedPrefix))
         }
         ValueKind::Fixnum(n) if n > 0 => {
@@ -1391,6 +1401,43 @@ fn write_print_number_table_entry(
             Ok(Some(PrintNumberTableAction::PrintedReference))
         }
         _ => Ok(None),
+    }
+}
+
+/// RAII rollback guard for external `print-number-table` label promotions made
+/// during infallible standalone rendering. Calling [`Self::commit`] keeps the
+/// promotions when external rendering succeeds; dropping without committing
+/// restores every promoted entry back to its original negative label so a
+/// discarded `#N=` prefix never leaves a retained table emitting dangling
+/// `#N#` references.
+struct ExternalLabelPromotionRollback {
+    table: Value,
+    promotions: Vec<(Value, i64)>,
+    committed: bool,
+}
+
+impl ExternalLabelPromotionRollback {
+    fn new(table: Value, promotions: Vec<(Value, i64)>) -> Self {
+        Self {
+            table,
+            promotions,
+            committed: false,
+        }
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for ExternalLabelPromotionRollback {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        for (key, orig_neg) in self.promotions.drain(..).rev() {
+            let _ = put_print_number_table_entry(self.table, key, Value::fixnum(orig_neg));
+        }
     }
 }
 
@@ -1761,7 +1808,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
         } else {
             print_preprocess(value, &mut circle, options, number_index);
         }
-        let render_failed = {
+        let (render_failed, promotions) = {
             let mut state = PrintState {
                 options,
                 circle: if use_external_table {
@@ -1780,14 +1827,25 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
                 world_sink_flushed: None,
                 world_sink_touched: false,
                 world_active: None,
+                external_label_promotions: use_external_table.then(Vec::new),
             };
             write_value_stateful(value, &mut out, &mut state);
-            use_external_table && state.failure.is_some()
+            (
+                use_external_table && state.failure.is_some(),
+                state.external_label_promotions.unwrap_or_default(),
+            )
         };
+        if let Some(table_value) = number_table.filter(|_| use_external_table) {
+            let rollback = ExternalLabelPromotionRollback::new(table_value, promotions);
+            if !render_failed {
+                rollback.commit();
+            }
+        }
         if render_failed {
             // Diagnostic/infallible print path: if rendering via the caller's
             // external `print-number-table` signaled (e.g. "Stack overflow in
-            // equal"), discard the truncated output and re-render using the
+            // equal"), discard the truncated output (after rolling back any
+            // retained label promotions above) and re-render using the
             // internal identity circle table.
             options.print_number_table = None;
             out = StatefulPrintOutput::default();
@@ -1807,6 +1865,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
                 world_sink_flushed: None,
                 world_sink_touched: false,
                 world_active: None,
+                external_label_promotions: None,
             };
             write_value_stateful(value, &mut out, &mut fallback_state);
         }
@@ -1825,6 +1884,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
             world_sink_flushed: None,
             world_sink_touched: false,
             world_active: None,
+            external_label_promotions: None,
         };
         write_value_stateful(value, &mut out, &mut state);
     }
@@ -2146,7 +2206,12 @@ fn write_value_stateful_inner(
     // Circle check: if this object is a circle candidate, handle #N= / #N#
     if is_print_circle_candidate(value, state.options.print_gensym) {
         let mut printed_number_table_prefix = false;
-        match write_print_number_table_entry(value, out, &state.options) {
+        match write_print_number_table_entry(
+            value,
+            out,
+            &state.options,
+            state.external_label_promotions.as_mut(),
+        ) {
             Ok(Some(PrintNumberTableAction::PrintedReference)) => return,
             Ok(Some(PrintNumberTableAction::PrintedPrefix)) => {
                 printed_number_table_prefix = true;

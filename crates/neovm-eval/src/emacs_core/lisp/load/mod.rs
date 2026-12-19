@@ -2078,54 +2078,101 @@ fn streaming_readevalloop(
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let macroexpand_roots = eval.save_specpdl_roots();
+    let setup_specpdl_base = eval.specpdl.len();
+    let eof_source = source.error_datum();
+    if let Some(eof_source) = eof_source {
+        eval.push_specpdl_root(eof_source);
+    }
     if let Some(mexp) = macroexpand_fn {
         eval.push_specpdl_root(mexp);
     }
+    eval.try_specbind_or_unwind_to(
+        setup_specpdl_base,
+        intern("standard-input"),
+        eval.load_read_stream_token.as_lisp_value(),
+    )
+    .map_err(map_flow)?;
+    let doc_origin = crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start);
+    let encoded_bytes: std::rc::Rc<[u8]> = std::rc::Rc::from(content);
+    eval.load_read_cursors.push(super::eval::LoadReadCursor {
+        source: super::eval::LoadReadCursorSource::EncodedFileBytes {
+            bytes: std::rc::Rc::clone(&encoded_bytes),
+            content_start: doc_origin,
+            saved_doc_blocks: crate::emacs_core::value_reader::SavedDocBlocks::new(),
+        },
+        eof_source,
+        pos: 0,
+        shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
+    });
+
     let load_specpdl_base = eval.specpdl.len();
 
-    let mut pos = 0;
-    let mut form_idx = 0;
-    // GNU's `saved_strings`: the last two `#@` blocks skipped while
-    // `load-force-doc-strings` was non-nil. It outlives each `Reader` because
-    // the streaming loop reads one top-level form per reader instance, and a
-    // block may be skipped in one form and referenced from the next.
-    let mut saved_doc_blocks = crate::emacs_core::value_reader::SavedDocBlocks::new();
-
-    let result = (|| -> Result<Value, EvalError> {
+    let loop_result: Result<(), EvalError> = (|| {
+        let mut form_idx = 0;
         loop {
             debug_assert_eq!(
                 eval.specpdl.len(),
                 load_specpdl_base,
                 "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
             );
-            let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
-            let read_result = super::value_reader::read_one_from_encoded_file_bytes(
-                content,
+            let cursor_idx = eval
+                .load_read_cursors
+                .len()
+                .checked_sub(1)
+                .expect("load-read cursor present during streaming_readevalloop");
+            let pos = eval.load_read_cursors[cursor_idx].pos;
+            let mut saved_doc_blocks = match &mut eval.load_read_cursors[cursor_idx].source {
+                super::eval::LoadReadCursorSource::EncodedFileBytes {
+                    saved_doc_blocks, ..
+                } => std::mem::replace(
+                    saved_doc_blocks,
+                    crate::emacs_core::value_reader::SavedDocBlocks::new(),
+                ),
+                super::eval::LoadReadCursorSource::LispString(_) => {
+                    unreachable!("streaming_readevalloop pushed EncodedFileBytes cursor")
+                }
+            };
+            let read_result = super::value_reader::read_one_from_encoded_file_bytes_live(
+                eval,
+                &encoded_bytes,
                 pos,
-                crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start),
+                doc_origin,
                 &mut saved_doc_blocks,
-                eval.variables(),
                 shorthands,
-            )
-            .map_err(|e| {
-                super::reader::reset_obarray_after_reader_error(eval, &e);
-                read_error_for_load(path, source, e)
+                super::value_reader::SymbolPositionMode::Bare,
+                super::value_reader::LiveStreamSync::ActiveLoadCursor,
+            );
+            if let Some(cursor) = eval.load_read_cursors.get_mut(cursor_idx)
+                && let super::eval::LoadReadCursorSource::EncodedFileBytes {
+                    saved_doc_blocks: cursor_blocks,
+                    ..
+                } = &mut cursor.source
+            {
+                *cursor_blocks = saved_doc_blocks;
+            }
+            let read_result = read_result.map_err(|error| match error {
+                super::value_reader::LiveReadError::Read(e) => {
+                    super::reader::reset_obarray_after_reader_error(eval, &e);
+                    read_error_for_load(path, source, e)
+                }
+                super::value_reader::LiveReadError::CallbackFlow { flow, .. } => map_flow(flow),
             })?;
 
             let Some((form, next_pos)) = read_result else {
                 break; // EOF
             };
+            if let Some(cursor) = eval.load_read_cursors.get_mut(cursor_idx) {
+                cursor.pos = next_pos;
+            }
             super::reader::publish_read_symbols(eval, form);
-            user_ht_scope.finalize(eval, form).map_err(map_flow)?;
 
             // Log a preview of the form source text.
             let form_start = pos;
-            pos = next_pos;
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let preview = load_form_log_preview(path, || {
-                    String::from_utf8_lossy(&content[form_start..next_pos])
+                    let preview_start = form_start.min(next_pos);
+                    String::from_utf8_lossy(&encoded_bytes[preview_start..next_pos])
                         .chars()
                         .take(160)
                         .collect()
@@ -2158,7 +2205,8 @@ fn streaming_readevalloop(
                 && should_log_load_form_error(eval, e)
             {
                 let preview = load_form_log_preview(path, || {
-                    String::from_utf8_lossy(&content[form_start..next_pos])
+                    let preview_start = form_start.min(next_pos);
+                    String::from_utf8_lossy(&encoded_bytes[preview_start..next_pos])
                         .chars()
                         .take(120)
                         .collect()
@@ -2174,14 +2222,25 @@ fn streaming_readevalloop(
             );
             form_idx += 1;
         }
-
-        // GNU `readevalloop` builds load-history before unwinding the load
-        // context so `current-load-list` still names the file being loaded.
-        build_load_history(eval, hist_file_name, true);
-        Ok(Value::T)
+        Ok(())
     })();
-    eval.restore_specpdl_roots(macroexpand_roots);
-    result
+
+    // Unwind the compiled load-read cursor and the `standard-input` binding
+    // regardless of how the loop exited, restoring any enclosing `.el` stream.
+    eval.load_read_cursors.pop();
+    let loop_result = eval
+        .unbind_to_with_result(
+            setup_specpdl_base,
+            loop_result
+                .map(|()| Value::T)
+                .map_err(neovm_value::error::flow_from_eval_error),
+        )
+        .map_err(map_flow)?;
+
+    // GNU `readevalloop` builds load-history before unwinding the load
+    // context so `current-load-list` still names the file being loaded.
+    build_load_history(eval, hist_file_name, true);
+    Ok(loop_result)
 }
 
 fn streaming_readevalloop_lisp_source(
@@ -2226,7 +2285,7 @@ fn streaming_readevalloop_lisp_source(
     )
     .map_err(map_flow)?;
     eval.load_read_cursors.push(super::eval::LoadReadCursor {
-        source: content_value,
+        source: super::eval::LoadReadCursorSource::LispString(content_value),
         eof_source,
         pos: 0,
         shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
@@ -2265,38 +2324,18 @@ fn streaming_readevalloop_lisp_source(
             // builtin on this stream yields this form) and leaves the bootstrap
             // path off the Lisp call route.
             // GNU `readevalloop` skips whitespace and comments and breaks on EOF
-            // BEFORE invoking the reader, so the read function is called exactly
-            // once per form (lread.c). Probing here keeps that call count: the
-            // probe never consumes -- the cursor advances only from the reader
-            // chosen below.
-            let probe_user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
-            let probe = read_source
-                .read_one_with_shorthands(pos, eval.variables(), shorthands)
-                .map_err(|e| {
-                    super::reader::reset_obarray_after_reader_error(eval, &e);
-                    read_error_for_load(path, source, e)
-                })?;
-            let Some((probed_form, probed_next)) = probe else {
-                break;
-            };
-            // Then read the form through `load-read-function` when it is non-nil:
-            //     else if (! NILP (Vload_read_function))
-            //       val = calln (Vload_read_function, readcharfun);   (lread.c:2317)
-            // Edebug installs itself exactly there (`add-function :around
-            // load-read-function #'edebug--read`) to instrument definitions AS they
-            // are read, so a loader that never calls the hook leaves
-            // `edebug-all-defs` silently doing nothing. The hook reads from the
-            // shared cursor, so ITS advance is the next position -- the probe's is
-            // discarded. Staying on the internal reader while the hook is still the
-            // default `read` symbol is observably identical and keeps the bootstrap
-            // path off the Lisp call route.
+            // BEFORE invoking `load-read-function` (lread.c:2317). Check EOF
+            // without parsing when a custom hook is active so we never double-
+            // parse or run user hash-table callbacks on a discarded probe.
             let read_hook = eval
                 .builtin_var_value_by_name("load-read-function")
                 .filter(|hook| !hook.is_nil() && !hook.is_symbol_named("read", symbol_mode));
             let form_start = pos;
             let (form, next_pos) = match read_hook {
                 Some(hook) => {
-                    drop(probe_user_ht_scope);
+                    if !read_source.has_next_form(pos, eval.variables()) {
+                        break;
+                    }
                     let hooked = eval
                         .funcall_general(hook, vec![eval.load_read_stream_token.as_lisp_value()])
                         .map_err(map_flow)?;
@@ -2304,38 +2343,41 @@ fn streaming_readevalloop_lisp_source(
                         .load_read_cursors
                         .last()
                         .map(|cursor| cursor.pos)
-                        .unwrap_or(probed_next);
+                        .unwrap_or(pos);
                     (hooked, advanced)
                 }
                 None => {
-                    // Advance the shared load cursor BEFORE replaying user
-                    // hash-table callbacks so a callback that calls `(read)`
-                    // reads the next form rather than re-reading this literal,
-                    // and preserve any further cursor progress made by that
-                    // callback.
+                    let parsed = read_source
+                        .read_one_with_shorthands_live(
+                            eval,
+                            pos,
+                            shorthands,
+                            super::value_reader::LiveStreamSync::ActiveLoadCursor,
+                        )
+                        .map_err(|error| match error {
+                            super::value_reader::LiveReadError::Read(e) => {
+                                super::reader::reset_obarray_after_reader_error(eval, &e);
+                                read_error_for_load(path, source, e)
+                            }
+                            super::value_reader::LiveReadError::CallbackFlow { flow, .. } => {
+                                map_flow(flow)
+                            }
+                        })?;
+                    let Some((parsed_form, parsed_next)) = parsed else {
+                        break;
+                    };
                     if let Some(cursor) = eval.load_read_cursors.last_mut() {
-                        cursor.pos = probed_next;
+                        cursor.pos = parsed_next;
                     }
-                    super::reader::publish_read_symbols(eval, probed_form);
-                    probe_user_ht_scope
-                        .finalize(eval, probed_form)
-                        .map_err(map_flow)?;
-                    let advanced = eval
-                        .load_read_cursors
-                        .last()
-                        .map(|cursor| cursor.pos)
-                        .unwrap_or(probed_next);
-                    (probed_form, advanced)
+                    (parsed_form, parsed_next)
                 }
             };
-            if read_hook.is_some() {
-                super::reader::publish_read_symbols(eval, form);
-            }
+            super::reader::publish_read_symbols(eval, form);
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let preview = load_form_log_preview(path, || {
                     read_source
-                        .storage_slice_range(form_start, next_pos)
+                        .storage_slice_range(form_start.min(next_pos), next_pos)
                         .chars()
                         .take(160)
                         .collect()

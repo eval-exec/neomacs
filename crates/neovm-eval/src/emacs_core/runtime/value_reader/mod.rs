@@ -25,116 +25,9 @@ use neovm_edit::buffer::{
 use neovm_value::emacs_char;
 use neovm_value::tagged::SymbolMode;
 use smallvec::SmallVec;
-use std::cell::{Cell, RefCell};
-use std::marker::PhantomData;
-use std::rc::Rc;
+use std::cell::Cell;
 
 type PendingUserHashTable = (Value, Vec<(Value, Value)>);
-
-thread_local! {
-    /// Active evaluator-backed read scope collecting `#s(hash-table ...)`
-    /// literals with a `define-hash-table-test` test together with their
-    /// original ordered `(key, value)` data pairs so they can be populated
-    /// through `puthash` (running the user's hash and comparison functions on
-    /// every pair, matching GNU `lread.c`) right after parsing completes.
-    ///
-    /// `None` outside an active [`UserHashTableReadScope`], so standalone
-    /// evaluator-less readers never accumulate entries.
-    static PENDING_READ_USER_HASH_TABLES: RefCell<Option<Vec<PendingUserHashTable>>> =
-        const { RefCell::new(None) };
-}
-
-/// RAII scope that captures user-defined `#s(hash-table ...)` literals read
-/// during one evaluator-backed `read` call and populates them via `puthash`
-/// on [`Self::finalize`].
-///
-/// Nesting-safe (restores any outer scope on finalize or drop) and leak-proof
-/// (dropping without finalizing discards any entries captured by a failed or
-/// aborted read).
-#[must_use = "call finalize(ctx, root) on read success or drop to discard on error"]
-#[doc(hidden)]
-pub struct UserHashTableReadScope {
-    previous: Option<Vec<PendingUserHashTable>>,
-    active: bool,
-    _not_send_sync: PhantomData<Rc<()>>,
-}
-
-static_assertions::assert_not_impl_any!(UserHashTableReadScope: Send, Sync);
-
-impl UserHashTableReadScope {
-    #[inline]
-    pub fn enter() -> Self {
-        let previous =
-            PENDING_READ_USER_HASH_TABLES.with(|slot| slot.borrow_mut().replace(Vec::new()));
-        Self {
-            previous,
-            active: true,
-            _not_send_sync: PhantomData,
-        }
-    }
-
-    #[inline]
-    fn restore_and_take(&mut self) -> Vec<PendingUserHashTable> {
-        debug_assert!(self.active);
-        self.active = false;
-        let previous = self.previous.take();
-        PENDING_READ_USER_HASH_TABLES
-            .with(|slot| std::mem::replace(&mut *slot.borrow_mut(), previous))
-            .unwrap_or_default()
-    }
-
-    /// Populate any user-defined `#s(hash-table ...)` literals captured during
-    /// this read by replaying their pairs through `puthash` (matching GNU
-    /// `src/lread.c`), keeping `root` GC-rooted across user callbacks.
-    pub fn finalize(
-        self,
-        eval: &mut crate::emacs_core::eval::Context,
-        root: Value,
-    ) -> Result<(), Flow> {
-        self.finalize_slice(eval, &[root])
-    }
-
-    /// Populate any user-defined `#s(hash-table ...)` literals captured during
-    /// a multi-form read (`read_all`), keeping every value in `roots` GC-rooted
-    /// across user callbacks.
-    pub fn finalize_slice(
-        mut self,
-        eval: &mut crate::emacs_core::eval::Context,
-        roots: &[Value],
-    ) -> Result<(), Flow> {
-        let tables = self.restore_and_take();
-        if tables.is_empty() {
-            return Ok(());
-        }
-        finalize_user_hash_table_literals(eval, roots, tables)
-    }
-}
-
-impl Drop for UserHashTableReadScope {
-    #[inline]
-    fn drop(&mut self) {
-        if self.active {
-            let _ = self.restore_and_take();
-        }
-    }
-}
-
-#[inline]
-fn has_active_user_hash_table_read_scope() -> bool {
-    PENDING_READ_USER_HASH_TABLES.with(|slot| slot.borrow().is_some())
-}
-
-fn record_pending_read_user_hash_table(table: Value, entries: Vec<(Value, Value)>) {
-    // Only called on non-callable reads (`VariableView`) while a
-    // `UserHashTableReadScope` is active, which cannot invoke Lisp or trigger
-    // GC before `UserHashTableReadScope::finalize` runs. Callable reads
-    // finalize immediately via `CallableSource`.
-    PENDING_READ_USER_HASH_TABLES.with(|slot| {
-        if let Some(tables) = slot.borrow_mut().as_mut() {
-            tables.push((table, entries));
-        }
-    });
-}
 
 fn finalize_user_hash_table_literals(
     eval: &mut crate::emacs_core::eval::Context,
@@ -147,9 +40,8 @@ fn finalize_user_hash_table_literals(
     }
     // Root EVERY pending table and EVERY original `(key, val)` pair BEFORE
     // invoking the first user callback, so a GC triggered by an earlier
-    // table's hash/cmp callback cannot weak-sweep an unreachable key from a
-    // later weak literal, and duplicate `eq` pairs still run every callback in
-    // read order (matching GNU `lread.c`).
+    // callback cannot sweep an unreachable key, and duplicate `eq` pairs still
+    // run every callback in read order (matching GNU `lread.c`).
     for (table, entries) in &tables {
         eval.push_specpdl_root(*table);
         for &(key, val) in entries {
@@ -157,21 +49,15 @@ fn finalize_user_hash_table_literals(
             eval.push_specpdl_root(val);
         }
     }
-    // Publish each pending literal's canonical symbols into the global obarray
-    // before callbacks observe them (matching GNU `lread.c`). Deduplicate by
-    // object identity so repeated shared keys/values are walked at most once,
-    // while keeping every original pair in the `puthash` replay loop below.
-    let mut published = rustc_hash::FxHashSet::default();
-    for (_, entries) in &tables {
-        for &(key, val) in entries {
-            if published.insert(key.bits()) {
-                crate::emacs_core::reader::publish_read_symbols(eval, key);
-            }
-            if published.insert(val.bits()) {
-                crate::emacs_core::reader::publish_read_symbols(eval, val);
-            }
-        }
-    }
+    // Publish canonical symbols across all keys and values using ONE shared
+    // visited set so nested shared sub-objects are walked at most once while
+    // keeping every original pair in the `puthash` replay loop below.
+    crate::emacs_core::reader::publish_read_symbols_many(
+        eval,
+        tables
+            .iter()
+            .flat_map(|(_, entries)| entries.iter().flat_map(|&(key, val)| [key, val])),
+    );
     let result = (|| -> Result<(), Flow> {
         for (table, entries) in tables {
             for (key, val) in entries {
@@ -316,6 +202,7 @@ pub(crate) fn read_one_with_source_multibyte(
 ///
 /// This is intentionally separate from the unibyte string API above.  GNU
 /// decodes file input but preserves each byte of unibyte Lisp objects.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn read_one_from_encoded_file_bytes<'a>(
     input: &'a [u8],
@@ -338,7 +225,15 @@ pub(crate) fn read_one_from_encoded_file_bytes<'a>(
 #[path = "callable.rs"]
 mod callable;
 
+#[path = "live_eval.rs"]
+mod live_eval;
+
 pub(crate) use callable::read_from_callable;
+pub(crate) use live_eval::read_one_from_encoded_file_bytes_live;
+#[doc(hidden)]
+pub use live_eval::{
+    LiveReadError, LiveStreamSync, read_one_from_buffer_live, read_one_from_str_live,
+};
 
 mod lazy_doc;
 
@@ -433,6 +328,7 @@ impl<'a> LispReadSource<'a> {
         self.read_one_range(start, self.logical_len(), vars)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn read_one_with_shorthands(
         &self,
@@ -497,6 +393,7 @@ impl<'a> LispReadSource<'a> {
     }
 
     /// Lisp START/END are logical character coordinates, not byte bounds.
+    #[cfg(test)]
     #[doc(hidden)]
     pub(crate) fn read_one_character_range_with_locate_syms_with_symbols(
         &self,
@@ -523,34 +420,6 @@ impl<'a> LispReadSource<'a> {
             .position()
             .ok_or_else(|| reader.ordinary_error("Character cursor unavailable for byte source"))?;
         Ok(Some((value, position)))
-    }
-
-    #[doc(hidden)]
-    pub fn read_one_range_with_locate_syms_with_symbols(
-        &self,
-        start: usize,
-        end: usize,
-        symbol_position_mode: SymbolPositionMode,
-        vars: crate::emacs_core::eval::VariableView<'_>,
-        shorthands: Option<&ReadSymbolShorthands>,
-        mode: SymbolMode,
-    ) -> Result<Option<(Value, usize)>, ReadError> {
-        let mut reader = Reader::new_lisp_string(
-            self.input,
-            LispReaderRange::Bytes(EmacsByteRange::new(
-                EmacsBytePos::new(start),
-                EmacsBytePos::new(end),
-            )),
-            vars,
-        );
-        reader.symbol_position_mode = symbol_position_mode;
-        reader.symbol_mode = mode;
-        reader.shorthands = shorthands.into();
-        if !reader.skip_ws_and_comments() {
-            return Ok(None);
-        }
-        let value = reader.read_form()?;
-        Ok(Some((value, reader.pos)))
     }
 }
 
@@ -749,6 +618,10 @@ enum ReaderSource<'a> {
     FileBytes(&'a [u8]),
     LispString(&'a neovm_value::heap_types::LispString),
     Buffer(&'a Buffer),
+    /// Live evaluator-owned buffer stream read by `BufferId` so user hash-table
+    /// callbacks can borrow `&mut Context`, move point/markers, or edit the
+    /// buffer safely without holding a conflicting `&Buffer` borrow.
+    LiveBuffer(neovm_edit::buffer::BufferId),
     Callable(&'a callable::CallableSource<'a>),
 }
 
@@ -796,6 +669,7 @@ impl ReaderSourceSemantics {
 #[derive(Clone, Copy, Debug)]
 enum ReaderEnvironment<'a> {
     Variables(crate::emacs_core::eval::VariableView<'a>),
+    LiveEval(&'a live_eval::LiveEvalHost<'a>),
     Callable(&'a callable::CallableSource<'a>),
 }
 
@@ -804,6 +678,7 @@ impl ReaderEnvironment<'_> {
     pub fn value(self, name: &str) -> Option<Value> {
         match self {
             Self::Variables(vars) => vars.value_by_name(name),
+            Self::LiveEval(host) => host.variable(name),
             Self::Callable(source) => source.variable(name),
         }
     }
@@ -840,6 +715,7 @@ impl ReaderEnvironment<'_> {
                     }
                 }
             }
+            Self::LiveEval(host) => host.symbol_property(symbol, prop),
             Self::Callable(source) => source.symbol_property(symbol, prop),
         }
     }
@@ -875,6 +751,7 @@ enum ReaderObarrayBinding<'a> {
     Global,
     /// A Lisp obarray value: each token interns into it at read time.
     Custom(Value),
+    LiveEval(&'a live_eval::LiveEvalHost<'a>),
     LiveCallable(&'a callable::CallableSource<'a>),
 }
 
@@ -901,6 +778,11 @@ impl<'a> ReaderObarrayBinding<'a> {
         match self {
             Self::Global => None,
             Self::Custom(value) => Some(value),
+            Self::LiveEval(host) => {
+                let proxy = host.variable("neovm--obarray-object")?;
+                let value = host.variable("obarray")?;
+                (value.bits() != proxy.bits()).then_some(value)
+            }
             Self::LiveCallable(source) => {
                 let proxy = source.variable("neovm--obarray-object")?;
                 let value = source.variable("obarray")?;
@@ -954,14 +836,16 @@ impl ReaderShorthands<'_> {
 #[derive(Debug)]
 enum ReadLabels {
     ByteBacked(std::collections::HashMap<ReadLabel, Value>),
-    Callable(std::collections::HashMap<ReadLabel, neovm_value::error::RetainedLispValue>),
+    Retained(std::collections::HashMap<ReadLabel, neovm_value::error::RetainedLispValue>),
 }
 
 impl ReadLabels {
     #[doc(hidden)]
     pub fn for_source(source: &ReaderSource<'_>) -> Self {
         match source {
-            ReaderSource::Callable(_) => Self::Callable(std::collections::HashMap::new()),
+            ReaderSource::Callable(_) | ReaderSource::LiveBuffer(_) => {
+                Self::Retained(std::collections::HashMap::new())
+            }
             ReaderSource::Runtime(_)
             | ReaderSource::FileBytes(_)
             | ReaderSource::LispString(_)
@@ -975,7 +859,7 @@ impl ReadLabels {
             Self::ByteBacked(labels) => {
                 labels.insert(label, value);
             }
-            Self::Callable(labels) => {
+            Self::Retained(labels) => {
                 labels.insert(label, value.into());
             }
         }
@@ -985,7 +869,7 @@ impl ReadLabels {
     pub fn get(&self, label: &ReadLabel) -> Option<&Value> {
         match self {
             Self::ByteBacked(labels) => labels.get(label),
-            Self::Callable(labels) => labels.get(label).map(AsRef::as_ref),
+            Self::Retained(labels) => labels.get(label).map(AsRef::as_ref),
         }
     }
 }
@@ -1313,6 +1197,45 @@ struct Reader<'a> {
     /// form dispatcher must not invoke READCHARFUN twice to classify that dot.
     /// Reader-local state is never shared across mutators.
     dot_syntax: Cell<Option<(EmacsBytePos, DotSyntax)>>,
+    /// Count of currently open compound delimiters (`(...)`, `[...]`, `#(...)`,
+    /// `#^[...]`, `#s(...)`). Zero when a top-level `#s(hash-table ...)`
+    /// finishes parsing its closing `)`, so live callback failures know whether
+    /// `self.pos` is at a clean top-level form boundary.
+    open_delimiters: usize,
+}
+
+/// RAII scope tracking open compound delimiters while parsing nested forms.
+struct OpenDelimiterGuard<'r, 'a>(&'r mut Reader<'a>);
+
+impl<'r, 'a> OpenDelimiterGuard<'r, 'a> {
+    #[inline]
+    fn enter(reader: &'r mut Reader<'a>) -> Self {
+        reader.open_delimiters += 1;
+        Self(reader)
+    }
+}
+
+impl Drop for OpenDelimiterGuard<'_, '_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.0.open_delimiters -= 1;
+    }
+}
+
+impl<'a> std::ops::Deref for OpenDelimiterGuard<'_, 'a> {
+    type Target = Reader<'a>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for OpenDelimiterGuard<'_, '_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1697,8 +1620,58 @@ impl<'a> Reader<'a> {
     pub fn symbol_mode(&self) -> SymbolMode {
         match self.environment {
             ReaderEnvironment::Variables(_) => self.symbol_mode,
+            ReaderEnvironment::LiveEval(host) => host.symbol_mode(),
             ReaderEnvironment::Callable(source) => source.symbol_mode(),
         }
+    }
+
+    #[inline]
+    fn with_live_buffer<R>(
+        &self,
+        buf_id: neovm_edit::buffer::BufferId,
+        f: impl FnOnce(&Buffer) -> R,
+    ) -> Option<R> {
+        match self.environment {
+            ReaderEnvironment::LiveEval(host) => host.with_buffer(buf_id, f),
+            _ => unreachable!("LiveBuffer source requires LiveEval environment"),
+        }
+    }
+
+    fn lisp_string_range_parts(
+        input: &'a neovm_value::heap_types::LispString,
+        range: LispReaderRange<'a>,
+    ) -> (
+        usize,
+        usize,
+        SourceCharacterCursor,
+        OriginalStringCacheBinding<'a>,
+    ) {
+        let (start, end, character_cursor, original_string) = match range {
+            LispReaderRange::Bytes(bytes) => (
+                bytes.start().get(),
+                bytes.end().get(),
+                SourceCharacterCursor::Bytes,
+                OriginalStringCacheBinding::Uncached,
+            ),
+            LispReaderRange::Characters(range) => {
+                // GNU read_internal_start computes cached START's byte position
+                // but retains END as characters (lread.c:2554-2560).
+                let start = range.start_byte.get();
+                let end = input.sbytes();
+                let cursor = SourceCharacterCursor::for_character_range(
+                    range.characters,
+                    EmacsByteLen::new(end.saturating_sub(start)),
+                );
+                (start, end, cursor, range.original)
+            }
+        };
+        assert!(start <= end, "invalid Lisp reader range: {start}..{end}");
+        assert!(
+            end <= input.sbytes(),
+            "Lisp reader end {end} exceeds logical length {}",
+            input.sbytes()
+        );
+        (start, end, character_cursor, original_string)
     }
 
     #[doc(hidden)]
@@ -1728,6 +1701,7 @@ impl<'a> Reader<'a> {
             shorthands: ReaderShorthands::Unbound,
             step_cache: Cell::new(None),
             dot_syntax: Cell::new(None),
+            open_delimiters: 0,
         }
     }
 
@@ -1735,6 +1709,7 @@ impl<'a> Reader<'a> {
     /// does.  Each byte is its own character, which is exactly what the
     /// Latin-1 envelope used to deliver, so every token, string and escape
     /// path sees the identical code sequence.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn new_file_bytes(
         input: &'a [u8],
@@ -1763,6 +1738,7 @@ impl<'a> Reader<'a> {
             shorthands: ReaderShorthands::Unbound,
             step_cache: Cell::new(None),
             dot_syntax: Cell::new(None),
+            open_delimiters: 0,
         }
     }
 
@@ -1772,31 +1748,8 @@ impl<'a> Reader<'a> {
         range: LispReaderRange<'a>,
         vars: crate::emacs_core::eval::VariableView<'a>,
     ) -> Self {
-        let (start, end, character_cursor, original_string) = match range {
-            LispReaderRange::Bytes(bytes) => (
-                bytes.start().get(),
-                bytes.end().get(),
-                SourceCharacterCursor::Bytes,
-                OriginalStringCacheBinding::Uncached,
-            ),
-            LispReaderRange::Characters(range) => {
-                // GNU read_internal_start computes cached START's byte position
-                // but retains END as characters (lread.c:2554-2560).
-                let start = range.start_byte.get();
-                let end = input.sbytes();
-                let cursor = SourceCharacterCursor::for_character_range(
-                    range.characters,
-                    EmacsByteLen::new(end.saturating_sub(start)),
-                );
-                (start, end, cursor, range.original)
-            }
-        };
-        assert!(start <= end, "invalid Lisp reader range: {start}..{end}");
-        assert!(
-            end <= input.sbytes(),
-            "Lisp reader end {end} exceeds logical length {}",
-            input.sbytes()
-        );
+        let (start, end, character_cursor, original_string) =
+            Self::lisp_string_range_parts(input, range);
         Self {
             source: ReaderSource::LispString(input),
             source_semantics: ReaderSourceSemantics::for_lisp_object(input.is_multibyte()),
@@ -1818,6 +1771,7 @@ impl<'a> Reader<'a> {
             shorthands: ReaderShorthands::Unbound,
             step_cache: Cell::new(None),
             dot_syntax: Cell::new(None),
+            open_delimiters: 0,
         }
     }
 
@@ -1864,6 +1818,7 @@ impl<'a> Reader<'a> {
             shorthands: ReaderShorthands::Unbound,
             step_cache: Cell::new(None),
             dot_syntax: Cell::new(None),
+            open_delimiters: 0,
         }
     }
 
@@ -2069,6 +2024,14 @@ impl<'a> Reader<'a> {
                 ReaderSource::Buffer(buffer) => buffer
                     .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(source_byte))
                     .as_i64() as usize,
+                ReaderSource::LiveBuffer(buf_id) => self
+                    .with_live_buffer(buf_id, |buffer| {
+                        let clamped = source_byte.min(buffer.total_emacs_byte_len().get());
+                        buffer
+                            .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped))
+                            .as_i64() as usize
+                    })
+                    .unwrap_or(0),
                 _ => unreachable!("absolute readchar offsets require a buffer source"),
             },
         }
@@ -2111,6 +2074,21 @@ impl<'a> Reader<'a> {
                         .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
                         .as_i64() as usize
             }
+            ReaderSource::LiveBuffer(buf_id) => self
+                .with_live_buffer(buf_id, |buffer| {
+                    let max_len = buffer.total_emacs_byte_len().get();
+                    let clamped_end = end.min(max_len);
+                    let clamped_start = start.min(clamped_end);
+                    (buffer
+                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_end))
+                        .as_i64() as usize)
+                        .saturating_sub(
+                            buffer
+                                .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_start))
+                                .as_i64() as usize,
+                        )
+                })
+                .unwrap_or(0),
         }
     }
 
@@ -2124,38 +2102,39 @@ impl<'a> Reader<'a> {
     #[doc(hidden)]
     pub fn read_list(&mut self, syntax: ListSyntax) -> Result<Value, ReadError> {
         self.expect('(')?;
+        let mut reader = OpenDelimiterGuard::enter(self);
         let _roots = callable::RootScope::new();
         let mut items = Vec::new();
         loop {
-            self.skip_ws_and_comments();
-            match self.current_code() {
+            reader.skip_ws_and_comments();
+            match reader.current_code() {
                 Some(code) if code == b')' as u32 => {
-                    self.bump();
+                    reader.bump();
                     let result = Value::list(items);
                     return Ok(result);
                 }
-                Some(code) if code == b'.' as u32 && self.is_dot_separator() => {
+                Some(code) if code == b'.' as u32 && reader.is_dot_separator() => {
                     match syntax {
                         ListSyntax::StringProperties => {
-                            self.bump();
-                            return Err(self.error("."));
+                            reader.bump();
+                            return Err(reader.error("."));
                         }
                         ListSyntax::Cons => {
                             if items.is_empty() {
-                                self.bump();
-                                return Err(self.error("."));
+                                reader.bump();
+                                return Err(reader.error("."));
                             }
                         }
                     }
                     // Dotted pair
-                    self.bump(); // consume '.'
-                    let cdr = self.read_form()?;
+                    reader.bump(); // consume '.'
+                    let cdr = reader.read_form()?;
                     push_scratch_gc_root(cdr);
-                    self.skip_ws_and_comments();
-                    self.unread_source_lookahead()?;
-                    match self.current_code() {
+                    reader.skip_ws_and_comments();
+                    reader.unread_source_lookahead()?;
+                    match reader.current_code() {
                         Some(code) if code == b')' as u32 => {
-                            self.bump();
+                            reader.bump();
                             // Build cons chain: (a b c . d)
                             // items = [a, b, c], cdr = d
                             let mut acc = cdr;
@@ -2174,26 +2153,26 @@ impl<'a> Reader<'a> {
                             // is rooted here for the enclosing read.
                             let completed = acc;
                             if let Some(reference) =
-                                LazyDocRef::admit(completed, self.lazy_doc_policy())
+                                LazyDocRef::admit(completed, reader.lazy_doc_policy())
                             {
-                                let converted = self.lazy_doc_string(reference)?;
+                                let converted = reader.lazy_doc_string(reference)?;
                                 push_scratch_gc_root(converted);
                                 return Ok(converted);
                             }
                             return Ok(completed);
                         }
                         _ => {
-                            return Err(self.error_after_current("expected )"));
+                            return Err(reader.error_after_current("expected )"));
                         }
                     }
                 }
                 Some(_) => {
-                    let item = self.read_form()?;
+                    let item = reader.read_form()?;
                     push_scratch_gc_root(item);
                     items.push(item);
                 }
                 None => {
-                    return Err(self.end_of_file_error());
+                    return Err(reader.end_of_file_error());
                 }
             }
         }
@@ -2269,22 +2248,23 @@ impl<'a> Reader<'a> {
     #[doc(hidden)]
     pub fn read_vector_items(&mut self) -> Result<Vec<Value>, ReadError> {
         self.expect('[')?;
+        let mut reader = OpenDelimiterGuard::enter(self);
         let _roots = callable::RootScope::new();
         let mut items = Vec::new();
         loop {
-            self.skip_ws_and_comments();
-            match self.current_code() {
+            reader.skip_ws_and_comments();
+            match reader.current_code() {
                 Some(code) if code == b']' as u32 => {
-                    self.bump();
+                    reader.bump();
                     return Ok(items);
                 }
                 Some(_) => {
-                    let item = self.read_form()?;
+                    let item = reader.read_form()?;
                     push_scratch_gc_root(item);
                     items.push(item);
                 }
                 None => {
-                    return Err(self.end_of_file_error());
+                    return Err(reader.end_of_file_error());
                 }
             }
         }
@@ -3148,6 +3128,11 @@ impl<'a> Reader<'a> {
                 self.lazy_doc_policy.set(policy);
                 policy
             }
+            ReaderEnvironment::LiveEval(host) => {
+                observe(host.variable("load-force-doc-strings"), || {
+                    host.variable("load-file-name")
+                })
+            }
             ReaderEnvironment::Callable(source) => {
                 observe(source.variable("load-force-doc-strings"), || {
                     source.variable("load-file-name")
@@ -3240,7 +3225,10 @@ impl<'a> Reader<'a> {
             ReaderSource::Runtime(_) | ReaderSource::FileBytes(_) => {
                 self.skip_exact_source_bytes(len)?
             }
-            ReaderSource::LispString(_) | ReaderSource::Buffer(_) | ReaderSource::Callable(_) => {
+            ReaderSource::LispString(_)
+            | ReaderSource::Buffer(_)
+            | ReaderSource::LiveBuffer(_)
+            | ReaderSource::Callable(_) => {
                 self.skip_dynamic_doc_string_in_non_file_source();
             }
         }
@@ -3402,7 +3390,10 @@ impl<'a> Reader<'a> {
     }
 
     #[doc(hidden)]
-    pub fn read_hash_table_literal_from_plist(&self, plist: &[Value]) -> Result<Value, ReadError> {
+    pub fn read_hash_table_literal_from_plist(
+        &mut self,
+        plist: &[Value],
+    ) -> Result<Value, ReadError> {
         let mut test = HashTableTest::Eql;
         let mut test_name = None;
         let mut user_cmp_function = None;
@@ -3509,8 +3500,10 @@ impl<'a> Reader<'a> {
                 });
         let has_user_entries = user_test.is_some() && !entries.is_empty();
         let replay_via_puthash = has_user_entries
-            && (matches!(self.environment, ReaderEnvironment::Callable(_))
-                || has_active_user_hash_table_read_scope());
+            && matches!(
+                self.environment,
+                ReaderEnvironment::Callable(_) | ReaderEnvironment::LiveEval(_)
+            );
         let (initial_entries, replay_entries) = if replay_via_puthash {
             (Vec::new(), entries)
         } else {
@@ -3534,8 +3527,34 @@ impl<'a> Reader<'a> {
                     // immediately while it is rooted (matching GNU `lread.c`).
                     source.finalize_user_hash_table_literal(table, replay_entries)?;
                 }
+                ReaderEnvironment::LiveEval(host) => {
+                    // Evaluator-backed reads populate each user-defined literal
+                    // immediately at its parse boundary (matching GNU `lread.c`),
+                    // so callback side effects (e.g. `define-hash-table-test`,
+                    // `obarray` mutation, or `(read)` on the active stream)
+                    // take effect before subsequent tokens are parsed.
+                    if let Some(update) = host.finalize_user_hash_table_literal(
+                        table,
+                        replay_entries,
+                        self.pos,
+                        self.open_delimiters,
+                        &mut self.saved_doc_blocks,
+                    )? {
+                        if let Some(new_limit) = update.limit {
+                            self.limit = new_limit;
+                        }
+                        if let Some(multibyte) = update.multibyte {
+                            self.source_semantics =
+                                ReaderSourceSemantics::for_lisp_object(multibyte);
+                        }
+                        self.pos = update.pos.min(self.limit);
+                        self.step_cache.set(None);
+                        self.dot_syntax.set(None);
+                        self.dot_unread.set(None);
+                    }
+                }
                 ReaderEnvironment::Variables(_) => {
-                    record_pending_read_user_hash_table(table, replay_entries);
+                    unreachable!("Variables environment builds entries directly without replay")
                 }
             }
         }
@@ -4113,9 +4132,10 @@ impl<'a> Reader<'a> {
                     self.advance_decoded_to(next);
                 }
             }
-            ReaderSource::Runtime(_) | ReaderSource::FileBytes(_) | ReaderSource::Buffer(_) => {
-                self.advance_raw_to(EmacsBytePos::new(self.limit))
-            }
+            ReaderSource::Runtime(_)
+            | ReaderSource::FileBytes(_)
+            | ReaderSource::Buffer(_)
+            | ReaderSource::LiveBuffer(_) => self.advance_raw_to(EmacsBytePos::new(self.limit)),
             ReaderSource::LispString(_) => match self.character_cursor {
                 SourceCharacterCursor::Bytes => self.advance_raw_to(EmacsBytePos::new(self.limit)),
                 SourceCharacterCursor::PhysicalEnd { .. }
@@ -4211,7 +4231,7 @@ impl<'a> Reader<'a> {
                 }
                 Ok(())
             }
-            ReaderSource::Buffer(_) => {
+            ReaderSource::Buffer(_) | ReaderSource::LiveBuffer(_) => {
                 let end = self
                     .pos
                     .checked_add(len)
@@ -4260,6 +4280,7 @@ impl<'a> Reader<'a> {
             ReaderSource::Runtime(_)
             | ReaderSource::FileBytes(_)
             | ReaderSource::Buffer(_)
+            | ReaderSource::LiveBuffer(_)
             | ReaderSource::Callable(_) => None,
         }
     }
@@ -4338,6 +4359,10 @@ impl<'a> Reader<'a> {
                 .map(|(code, width)| (code, pos + width)),
             ReaderSource::Buffer(input) => self
                 .buffer_code_step(input, pos)
+                .map(|(code, width)| (code, pos + width)),
+            ReaderSource::LiveBuffer(buf_id) => self
+                .with_live_buffer(buf_id, |input| self.buffer_code_step(input, pos))
+                .flatten()
                 .map(|(code, width)| (code, pos + width)),
         }
     }
@@ -4506,6 +4531,24 @@ impl<'a> Reader<'a> {
                 // lossy rendering is byte-exact and drops the storage scheme.
                 neovm_value::emacs_char::to_utf8_lossy(slice.as_bytes())
             }
+            ReaderSource::LiveBuffer(buf_id) => self
+                .with_live_buffer(buf_id, |input| {
+                    let mut bytes = Vec::with_capacity(end - start);
+                    input.copy_emacs_byte_range_to(
+                        EmacsByteRange::from_start_len(
+                            EmacsBytePos::new(start),
+                            EmacsByteLen::new(end - start),
+                        ),
+                        &mut bytes,
+                    );
+                    let slice = if input.get_multibyte() {
+                        neovm_value::heap_types::LispString::from_emacs_bytes(bytes)
+                    } else {
+                        neovm_value::heap_types::LispString::from_unibyte(bytes)
+                    };
+                    neovm_value::emacs_char::to_utf8_lossy(slice.as_bytes())
+                })
+                .unwrap_or_default(),
         }
     }
 }
