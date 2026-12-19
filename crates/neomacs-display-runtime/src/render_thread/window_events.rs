@@ -158,6 +158,36 @@ impl RenderApp {
             .unwrap_or(0)
     }
 
+    fn keyboard_frame_for_window_event(&self, window_id: WindowId) -> u64 {
+        self.frame_windows
+            .keyboard_frame_for_winit(window_id)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn apply_intra_window_focus_transition(
+        &mut self,
+        transition: super::frame_windows::IntraWindowFocusTransition,
+    ) {
+        {
+            let mut opacity = self
+                .comms
+                .frame_opacity
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            opacity.focus(transition.previous_frame_id, false);
+            opacity.focus(transition.next_frame_id, true);
+        }
+        self.refresh_frame_opacity();
+        self.comms.send_input(InputEvent::WindowFocus {
+            focused: false,
+            emacs_frame_id: transition.previous_frame_id,
+        });
+        self.comms.send_input(InputEvent::WindowFocus {
+            focused: true,
+            emacs_frame_id: transition.next_frame_id,
+        });
+    }
+
     fn record_typing_speed_keypress(&mut self, window_id: WindowId) {
         if !self.effects.typing_speed.enabled {
             return;
@@ -325,7 +355,10 @@ impl RenderApp {
                         neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
                     );
                 }
-                let emacs_fid = self.emacs_frame_for_window_event(window_id);
+                if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
+                    window_state.set_os_focused(focused);
+                }
+                let emacs_fid = self.keyboard_frame_for_window_event(window_id);
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {
                     self.frame_coordinator
                         .set_focused(super::frame_sched::NativeWindowId(sched_id), focused);
@@ -503,7 +536,7 @@ impl RenderApp {
                                 key: FrontendKey::Keysym(control_keysym),
                                 modifiers: ordinary_modifiers,
                                 pressed: true,
-                                emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                             });
                             self.record_idle_dim_activity(window_id);
                             self.record_typing_speed_keypress(window_id);
@@ -527,7 +560,7 @@ impl RenderApp {
                                     key,
                                     modifiers: ordinary_modifiers,
                                     pressed: true,
-                                    emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                    emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                                 });
                                 self.record_idle_dim_activity(window_id);
                                 self.record_typing_speed_keypress(window_id);
@@ -570,7 +603,7 @@ impl RenderApp {
                                     key,
                                     modifiers: key_modifiers,
                                     pressed: state == ElementState::Pressed,
-                                    emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                    emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                                 });
                             if let Some(receipt) = receipt
                                 && let Some(window) = self.frame_windows.get_by_winit_mut(window_id)
@@ -792,7 +825,7 @@ impl RenderApp {
                                 key: FrontendKey::Character(ch),
                                 modifiers: 0,
                                 pressed: true,
-                                emacs_frame_id: self.emacs_frame_for_window_event(window_id),
+                                emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                             });
                             self.record_idle_dim_activity(window_id);
                             self.record_typing_speed_keypress(window_id);

@@ -386,13 +386,20 @@ impl RenderApp {
                     window.request_user_attention(attention);
                 }
             }
-            WindowCommand::FocusWindow { frame } => {
-                let emacs_frame_id = frame.raw_id();
-                if !self.frame_windows.focus(emacs_frame_id) {
-                    tracing::warn!(
-                        "FocusWindow requested for unknown frame_id=0x{:x}",
-                        emacs_frame_id
-                    );
+            WindowCommand::FocusWindow { target, activation } => {
+                match self.frame_windows.focus(target, activation) {
+                    super::frame_windows::FocusWindowOutcome::Unknown => {
+                        tracing::warn!(
+                            "FocusWindow requested for unknown frame_id=0x{:x} (root=0x{:x})",
+                            target.frame_id(),
+                            target.root_frame_id()
+                        );
+                    }
+                    super::frame_windows::FocusWindowOutcome::Applied { transition } => {
+                        if let Some(transition) = transition {
+                            self.apply_intra_window_focus_transition(transition);
+                        }
+                    }
                 }
             }
             WindowCommand::CreateWindow {
@@ -475,18 +482,24 @@ impl RenderApp {
                 if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
                     state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id);
                 }
-                if self
+                let has_focus = self
                     .frame_windows
                     .get(emacs_frame_id)
                     .and_then(|state| state.window())
-                    .is_some_and(|window| window.has_focus())
-                {
-                    self.comms
-                        .frame_opacity
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .focus(emacs_frame_id, true);
-                    self.refresh_frame_opacity();
+                    .is_some_and(|window| window.has_focus());
+                if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
+                    if has_focus {
+                        state.set_os_focused(true);
+                    }
+                    if state.os_focused {
+                        let focused_fid = state.input_focus_frame_id();
+                        self.comms
+                            .frame_opacity
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .focus(focused_fid, true);
+                        self.refresh_frame_opacity();
+                    }
                 }
                 // The window's scheduling identity moves from the pending id
                 // (0) to the adopted Emacs frame id; retire the old entry so
@@ -517,9 +530,13 @@ impl RenderApp {
                         }
                     }
                 });
-                self.frame_windows
+                let (_, focus_transitions) = self
+                    .frame_windows
                     .remove_child_frame_from_top_level_windows(frame_id);
                 self.remove_pending_child_subtree(frame_id);
+                for transition in focus_transitions {
+                    self.apply_intra_window_focus_transition(transition);
+                }
                 for presentation in retirements {
                     self.comms
                         .send_input(InputEvent::PresentationRetired { presentation });

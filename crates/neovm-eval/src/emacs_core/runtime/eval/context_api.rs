@@ -1929,6 +1929,7 @@ impl Context {
     /// when it re-reads an event it left queued behind a switch-frame.
     pub(super) fn select_keyboard_input_kboard(&mut self, emacs_frame_id: u64) {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
+            let frame_id = self.resolve_redirected_input_frame(frame_id);
             self.select_input_frame_kboard(frame_id);
         } else {
             self.select_input_terminal_kboard(
@@ -1964,6 +1965,7 @@ impl Context {
         target: crate::emacs_core::eval::keyboard::TtyInputTarget,
     ) {
         if let Some(frame_id) = self.tty_keyboard_input_frame(target) {
+            let frame_id = self.resolve_redirected_input_frame(frame_id);
             self.select_input_frame_kboard(frame_id);
         }
     }
@@ -1987,6 +1989,25 @@ impl Context {
         }
     }
 
+    /// Follow GNU `FRAME_FOCUS_FRAME` (`redirect-frame-focus`,
+    /// `src/keyboard.c:4358-4363`) one hop when the target frame is live.
+    fn resolve_redirected_input_frame(
+        &self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) -> neovm_value::display_vocab::FrameId {
+        if let Some(redirected) = self
+            .frames
+            .get(frame_id)
+            .and_then(|frame| frame.focus_frame.as_frame_id())
+            .map(neovm_value::display_vocab::FrameId)
+            && self.frames.get(redirected).is_some()
+        {
+            redirected
+        } else {
+            frame_id
+        }
+    }
+
     fn select_input_frame_kboard(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
         if let Some(terminal_id) = self.frames.get(frame_id).map(|frame| frame.terminal_id) {
             self.select_input_terminal_kboard(terminal_id);
@@ -2000,6 +2021,7 @@ impl Context {
     /// selected most recently.
     #[doc(hidden)]
     pub fn observe_keyboard_input_frame(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
+        let frame_id = self.resolve_redirected_input_frame(frame_id);
         // A key event stores a bare id. The queue pins the object while the
         // event is unread. Once the object is gone, recording the id would
         // leave a (D) hold that the next `make_frame` would refuse.

@@ -1406,6 +1406,8 @@ impl RenderApp {
         frame_windows.set_primary_pending(GuiFrameWindowState {
             visibility: crate::thread_comm::WindowVisibility::Visible,
             pending_scale_factor: None,
+            input_focus: super::frame_windows::WindowInputFocus::RootFrame,
+            os_focused: false,
             lifecycle: FrameLifecycle::Pending {
                 width,
                 height,

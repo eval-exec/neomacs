@@ -3241,13 +3241,23 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
         // (`src/w32term.c:7386`). Selection alone leaves the OS focus where it
         // was, which is what broke `other-frame`.
         let no_activate = args.get(1).is_some_and(|value| value.is_truthy());
+        let root_fid = eval.frame_manager().root_frame_id(fid).unwrap_or(fid);
+        let has_child_frames = eval.frame_manager().has_child_frames(fid);
+        let target = if root_fid == fid {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusTarget::TopLevel { frame: fid.0 }
+        } else {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusTarget::Child {
+                root_frame: root_fid.0,
+                child_frame: fid.0,
+            }
+        };
         // GNU `x-focus-frame' also moves the X input focus to the frame's X
         // window. A window manager (EXWM) reparents that window and then
         // relies on this call to route keyboard input to the frame, so a
         // no-op here leaves the frame without key events.
         let x_display = eval
             .frame_manager()
-            .get(fid)
+            .get(root_fid)
             .and_then(|frame| frame.display_identity().x_display())
             .map(str::to_owned);
         // On X11 the host activation sends `_NET_ACTIVE_WINDOW`. NOACTIVATE
@@ -3255,19 +3265,32 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
         // focus. EXWM handles `_NET_ACTIVE_WINDOW' for a workspace frame by
         // calling `(x-focus-frame frame t)', so sending it here would feed
         // straight back into EXWM and loop forever.
-        let host_activation_sends_active_window = x_display.is_some() && no_activate;
-        if !host_activation_sends_active_window {
+        //
+        // When focusing a child frame (or a parent frame that owns child
+        // frames) with NOACTIVATE on X11, still update logical input focus in
+        // the render thread via `LogicalOnly`, which never calls
+        // `Window::focus_window()` / `_NET_ACTIVE_WINDOW`.
+        let activation = if x_display.is_some() && no_activate {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::LogicalOnly
+        } else if no_activate {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::ActivateNoRaise
+        } else {
+            neovm_eval::emacs_core::eval::frame_host::FrameFocusActivation::Activate
+        };
+        let skip_x11_top_level_no_activate =
+            x_display.is_some() && no_activate && root_fid == fid && !has_child_frames;
+        if !skip_x11_top_level_no_activate {
             // Where the display host is: main directly, a hosted worker over
             // the host-service hop (S3b.1 class 2).
             eval.frame_host(
                 neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
-                    frame: fid.0,
-                    no_activate,
+                    target,
+                    activation,
                 },
             )?;
         }
         if let Some(display) = x_display
-            && let Some((window, _)) = eval.native_x11_window_ids_where_hosted(fid)?
+            && let Some((window, _)) = eval.native_x11_window_ids_where_hosted(root_fid)?
             && let Err(error) = x11_compat::focus_window(&display, window as u32)
         {
             return Err(x11_signal(error));

@@ -75,7 +75,13 @@ fn a_worker_changes_native_visibility_fullscreen_and_focus() {
         *host.fullscreen_changes.borrow(),
         vec![(root, FrameFullscreen::Maximized)]
     );
-    assert_eq!(*host.focus_requests.borrow(), vec![(root, true)]);
+    assert_eq!(
+        *host.focus_requests.borrow(),
+        vec![(
+            neovm_eval::emacs_core::eval::GuiFrameFocusTarget::TopLevel(root),
+            neovm_eval::emacs_core::eval::GuiFrameFocusActivation::ActivateNoRaise,
+        )]
+    );
 }
 
 /// The `frame-alpha-lower-limit` store hook is not routed (it runs inside

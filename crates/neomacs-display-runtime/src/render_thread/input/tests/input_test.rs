@@ -2894,6 +2894,8 @@ fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() 
     let secondary = GuiFrameWindowState {
         visibility: WindowVisibility::Visible,
         pending_scale_factor: None,
+        input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
+        os_focused: false,
         lifecycle: FrameLifecycle::Pending {
             width: 640,
             height: 480,

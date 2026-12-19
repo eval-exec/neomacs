@@ -3053,15 +3053,34 @@ impl DisplayHost for PrimaryWindowDisplayHost {
 
     fn focus_gui_frame(
         &mut self,
-        frame_id: neovm_core::window::FrameId,
-        _no_activate: bool,
+        target: neovm_core::emacs_core::GuiFrameFocusTarget,
+        activation: neovm_core::emacs_core::GuiFrameFocusActivation,
     ) -> Result<(), String> {
-        // The native activation request has no non-activating variant on
-        // Windows, where GNU's w32 hook also ignores NOACTIVATE
-        // (`src/w32term.c:7367`).
-        let frame = self.frame_ref_for_gui_frame(frame_id);
+        let target = match target {
+            neovm_core::emacs_core::GuiFrameFocusTarget::TopLevel(frame_id) => {
+                neomacs_display_runtime::thread_comm::WindowFocusTarget::TopLevel {
+                    frame: self.frame_ref_for_gui_frame(frame_id),
+                }
+            }
+            neovm_core::emacs_core::GuiFrameFocusTarget::Child {
+                root_frame,
+                child_frame,
+            } => neomacs_display_runtime::thread_comm::WindowFocusTarget::Child {
+                root_frame: self.frame_ref_for_gui_frame(root_frame),
+                child_frame: self.frame_ref_for_gui_frame(child_frame),
+            },
+        };
+        let activation = match activation {
+            neovm_core::emacs_core::GuiFrameFocusActivation::Activate
+            | neovm_core::emacs_core::GuiFrameFocusActivation::ActivateNoRaise => {
+                neomacs_display_runtime::thread_comm::WindowFocusActivation::ActivateNative
+            }
+            neovm_core::emacs_core::GuiFrameFocusActivation::LogicalOnly => {
+                neomacs_display_runtime::thread_comm::WindowFocusActivation::LogicalOnly
+            }
+        };
         self.send_render_command(
-            RenderCommand::Window(WindowCommand::FocusWindow { frame }),
+            RenderCommand::Window(WindowCommand::FocusWindow { target, activation }),
             "failed to focus GUI frame",
         )
     }
@@ -4980,7 +4999,12 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
                 frame.tool_bar_height,
                 frame.compact_bar_height,
             );
-        geometry_hints = Some((frame.id, frame.gui_geometry_hints(grid), geometry_changed));
+        let is_top_level = frame.parent_frame.as_frame_id().is_none();
+        geometry_hints = Some((
+            frame.id,
+            is_top_level.then(|| frame.gui_geometry_hints(grid)),
+            geometry_changed,
+        ));
     }
 
     if let Some((frame_id, hints, geometry_changed)) = geometry_hints {
@@ -4989,9 +5013,11 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             // chrome sync must not consume a pending unused-font opening.
             neovm_core::emacs_core::window_cmds::adjust_frame_glyph_matrices(eval, frame_id);
         }
-        eval.with_local_display_host(|_ctx, host| {
-            let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
-        });
+        if let Some(hints) = hints {
+            eval.with_local_display_host(|_ctx, host| {
+                let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
+            });
+        }
     }
 
     #[cfg(target_os = "macos")]

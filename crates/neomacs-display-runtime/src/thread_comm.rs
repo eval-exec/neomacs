@@ -379,7 +379,7 @@ pub type PopupAnchorRect = neomacs_display_protocol::Rect;
 /// Replaces raw `u64` `emacs_frame_id` — no sentinel values.
 /// Matches GNU Emacs convention: 0 is never a valid frame ID
 /// (`frame_next_id = 1` in GNU Emacs `frame.c:343`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameRef {
     /// Route to the primary frame (resolved at render-time).
     Primary,
@@ -388,7 +388,7 @@ pub enum FrameRef {
 }
 
 impl FrameRef {
-    pub fn raw_id(&self) -> u64 {
+    pub const fn raw_id(&self) -> u64 {
         match self {
             Self::Primary => 0,
             Self::Frame(id) => *id,
@@ -592,9 +592,51 @@ pub enum WindowCommand {
     RemoveChildFrame { frame_id: u64 },
     /// Request window attention (urgency hint / taskbar flash)
     RequestAttention { urgent: bool },
-    /// Activate a GUI frame's native window (GNU `x-focus-frame`).
+    /// Activate or retarget logical focus for a GUI frame (GNU `x-focus-frame`).
+    FocusWindow {
+        target: WindowFocusTarget,
+        activation: WindowFocusActivation,
+    },
+}
+
+/// Logical target of a [`WindowCommand::FocusWindow`] request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFocusTarget {
+    /// Focus a top-level GUI frame directly.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
-    FocusWindow { frame: FrameRef },
+    TopLevel { frame: FrameRef },
+    /// Focus a child frame composited inside `root_frame`'s native window.
+    Child {
+        root_frame: FrameRef,
+        child_frame: FrameRef,
+    },
+}
+
+impl WindowFocusTarget {
+    pub const fn frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame.raw_id(),
+            Self::Child { child_frame, .. } => child_frame.raw_id(),
+        }
+    }
+
+    pub const fn root_frame_id(self) -> u64 {
+        match self {
+            Self::TopLevel { frame } => frame.raw_id(),
+            Self::Child { root_frame, .. } => root_frame.raw_id(),
+        }
+    }
+}
+
+/// Whether [`WindowCommand::FocusWindow`] should also ask the OS to activate
+/// the owning native window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFocusActivation {
+    /// Request OS-level window activation (`Window::focus_window`).
+    ActivateNative,
+    /// Update logical input focus within the owning native window without
+    /// issuing an OS activation request (X11 `NOACTIVATE`).
+    LogicalOnly,
 }
 
 /// Typed commands for one stable compositor-owned video session.

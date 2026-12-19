@@ -1329,11 +1329,15 @@ fn render_command_request_attention() {
 #[test]
 fn render_command_focus_window() {
     let cmd = RenderCommand::Window(WindowCommand::FocusWindow {
-        frame: FrameRef::Frame(17),
+        target: WindowFocusTarget::TopLevel {
+            frame: FrameRef::Frame(17),
+        },
+        activation: WindowFocusActivation::ActivateNative,
     });
     match cmd {
-        RenderCommand::Window(WindowCommand::FocusWindow { frame }) => {
-            assert_eq!(frame.raw_id(), 17)
+        RenderCommand::Window(WindowCommand::FocusWindow { target, activation }) => {
+            assert_eq!(target.frame_id(), 17);
+            assert_eq!(activation, WindowFocusActivation::ActivateNative);
         }
         other => panic!("Expected FocusWindow, got {:?}", other),
     }
