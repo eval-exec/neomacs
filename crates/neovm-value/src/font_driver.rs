@@ -118,11 +118,20 @@ enum DriverState {
 pub enum FontDriverRequest {
     /// `t`: every driver that no registered driver supersedes.
     Defaults,
-    /// A non-nil list of driver symbols, in the order asked, of which only
-    /// the names of registered drivers matter.  GNU branches on the list
-    /// being non-nil even when no name in it is known.
+    /// A non-nil proper list of driver symbols, in the order asked, of which
+    /// only the registered drivers' symbols matter.  GNU branches on the list
+    /// being non-nil even when no element in it is a driver.
     Listed(Vec<FontDriverKind>),
+    /// A dotted list: PREFIX holds the drivers among its elements before the
+    /// non-nil tail.  GNU's `Fmemq` over it signals once it reaches the tail.
+    Improper { prefix: Vec<FontDriverKind> },
 }
+
+/// `font_update_drivers` walked a dotted list off its end: GNU signals
+/// `(wrong-type-argument listp LIST)`.  Drivers the walk already turned on
+/// stay on, as GNU's do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImproperDriverList;
 
 /// `f->font_driver_list`: the frame's registered drivers, in list order,
 /// each on or off.  A terminal frame has none.
@@ -165,13 +174,13 @@ impl FrameFontDrivers {
 
     /// GNU `font_update_drivers` (`src/font.c:3622-3729`), returning the
     /// drivers that are on.  SUPERSEDED_BY reads each driver's live
-    /// `font-driver-superseded-by` property; a name that is not a registered
+    /// `font-driver-superseded-by` property; a value that is not a registered
     /// driver does not supersede anything.
     pub fn update(
         &mut self,
         request: &FontDriverRequest,
         superseded_by: impl Fn(FontDriverKind) -> Option<FontDriverKind>,
-    ) -> Vec<FontDriverKind> {
+    ) -> Result<Vec<FontDriverKind>, ImproperDriverList> {
         let registered: Vec<FontDriverKind> = self.list_order().collect();
         let defaults: Vec<FontDriverKind> = registered
             .iter()
@@ -181,21 +190,32 @@ impl FrameFontDrivers {
         let requested: &[FontDriverKind] = match request {
             FontDriverRequest::Defaults => &defaults,
             FontDriverRequest::Listed(kinds) => kinds,
+            FontDriverRequest::Improper { prefix } => prefix,
         };
 
-        // Turn off the drivers not requested and turn on the requested ones.
-        // Neomacs's drivers always start, so no `start_for_frame` can fail.
+        // Turn off the drivers not requested and turn on the requested ones,
+        // in list order.  Neomacs's drivers always start, so no
+        // `start_for_frame` can fail.  On a dotted list `Fmemq` signals at the
+        // first driver it does not find before the tail.
         for entry in &mut self.entries {
-            entry.1 = if requested.contains(&entry.0) {
+            let wanted = requested.contains(&entry.0);
+            if !wanted && matches!(request, FontDriverRequest::Improper { .. }) {
+                return Err(ImproperDriverList);
+            }
+            entry.1 = if wanted {
                 DriverState::On
             } else {
                 DriverState::Off
             };
         }
 
-        // `NILP (new_drivers)`: only `t` with no default driver gets here.
-        if matches!(request, FontDriverRequest::Defaults) && defaults.is_empty() {
-            return Vec::new();
+        match request {
+            // `NILP (new_drivers)`: only `t` with no default driver gets here.
+            FontDriverRequest::Defaults if defaults.is_empty() => return Ok(Vec::new()),
+            // Every driver was found before the tail, so the re-order walk
+            // reaches the non-cons tail; GNU's `XCAR` of it is not a list.
+            FontDriverRequest::Improper { .. } => return Err(ImproperDriverList),
+            FontDriverRequest::Defaults | FontDriverRequest::Listed(_) => {}
         }
 
         // Reorder: the requested drivers that are on, in request order, then
@@ -231,7 +251,7 @@ impl FrameFontDrivers {
                 }
             }
         }
-        self.active()
+        Ok(self.active())
     }
 }
 

@@ -8624,13 +8624,17 @@ fn bootstrap_buffers_with_font(
             // nil asks for the defaults, and every port registers a driver
             // nothing supersedes, so GNU's "No font backend available"
             // cannot arise here.
-            if let Err(error) = neovm_core::emacs_core::font::install_frame_font_drivers(
+            match neovm_core::emacs_core::font::FontBackendPlan::prepare(
                 eval,
-                frame_id,
                 port,
                 neovm_core::emacs_core::Value::NIL,
             ) {
-                tracing::error!(?error, "initial frame font-backend");
+                Ok(plan) => {
+                    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                        plan.commit(frame);
+                    }
+                }
+                Err(error) => tracing::error!(?error, "initial frame font-backend"),
             }
         }
         // Bootstrap callers inspect the default face and establish initial

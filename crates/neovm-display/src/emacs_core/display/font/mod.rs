@@ -15,7 +15,7 @@ mod system_fonts;
 #[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 pub(crate) use font_backend::set_frame_font_backend;
-pub use font_backend::{font_driver_port, install_frame_font_drivers};
+pub use font_backend::{FontBackendPlan, font_driver_port};
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) use subrs::SUBRS;

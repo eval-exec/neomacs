@@ -7,7 +7,7 @@ use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::font_driver::{
     FontDriverKind, FontDriverPort, FontDriverRequest, FrameFontDrivers,
 };
-use neovm_value::value::{Value, list_to_vec};
+use neovm_value::value::Value;
 
 /// The GNU port whose drivers a graphical frame on BACKEND registers.
 pub fn font_driver_port(
@@ -23,21 +23,38 @@ pub fn font_driver_port(
     }
 }
 
-/// Register PORT's drivers on a new window-system frame and apply its
-/// `font-backend` parameter, as GNU's frame creation does with
-/// `register_font_driver` and `gui_default_parameter (..., Qfont_backend,
-/// Qnil, ...)` (`src/xfns.c:5130-5150`).  REQUESTED is the creation
-/// parameter, or nil.
-pub fn install_frame_font_drivers(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    frame_id: FrameId,
-    port: FontDriverPort,
-    requested: Value,
-) -> Result<(), Flow> {
-    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-        frame.font_drivers = FrameFontDrivers::registered(port);
+/// A new window-system frame's driver list and `font-backend` value,
+/// resolved before the frame exists.
+///
+/// GNU's frame creation registers the port's drivers and applies the
+/// `font-backend` parameter (`src/xfns.c:5130-5150`); an error there unwinds
+/// the half-made frame (`do_unwind_create_frame`).  Neomacs resolves the
+/// parameter first, so every error it can signal fires before a frame is
+/// registered, and [`FontBackendPlan::commit`] cannot fail.
+#[derive(Debug)]
+pub struct FontBackendPlan {
+    drivers: FrameFontDrivers,
+    stored: Value,
+}
+
+impl FontBackendPlan {
+    /// PORT's registered drivers with REQUESTED (the creation parameter, or
+    /// nil) applied.
+    pub fn prepare(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        port: FontDriverPort,
+        requested: Value,
+    ) -> Result<Self, Flow> {
+        let mut drivers = FrameFontDrivers::registered(port);
+        let stored = resolve_font_backend(eval, &mut drivers, requested, Value::NIL)?;
+        Ok(Self { drivers, stored })
     }
-    apply_font_backend(eval, frame_id, requested, Value::NIL)
+
+    /// Install the drivers and the parameter on the new frame.
+    pub fn commit(self, frame: &mut crate::window::Frame) {
+        frame.font_drivers = self.drivers;
+        frame.set_known_parameter(FrameParam::FontBackend, self.stored);
+    }
 }
 
 /// `(modify-frame-parameters F '((font-backend . VALUE)))`.  A frame with no
@@ -57,54 +74,65 @@ pub(crate) fn set_frame_font_backend(
     let old = frame
         .known_parameter(FrameParam::FontBackend)
         .unwrap_or(Value::NIL);
-    apply_font_backend(eval, frame_id, value, old)
-}
-
-/// GNU `gui_set_font_backend (f, new_value, old_value)`.
-fn apply_font_backend(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    frame_id: FrameId,
-    new_value: Value,
-    old_value: Value,
-) -> Result<(), Flow> {
-    let new_value = parse_font_backend_value(eval, new_value)?;
-    if !old_value.is_nil() && neovm_value::value::equal_value(&old_value, &new_value, 0) {
-        return Ok(());
-    }
-    let request = font_driver_request(new_value);
-    let superseded_by = |kind: FontDriverKind| superseded_by_property(eval, kind);
-    let mut drivers = eval
-        .frame_manager()
-        .get(frame_id)
-        .map(|frame| frame.font_drivers.clone())
-        .unwrap_or_default();
-    let mut active = drivers.update(&request, &superseded_by);
-    let mut failure = None;
-    if active.is_empty() {
-        failure = Some(if old_value.is_nil() {
-            "No font backend available"
-        } else {
-            // Restore the previous drivers before signalling.
-            active = drivers.update(&font_driver_request(old_value), &superseded_by);
-            "None of specified font backends are available"
-        });
-    }
-    let stored = Value::list(
-        active
-            .iter()
-            .map(|kind| Value::symbol(kind.symbol_name()))
-            .collect(),
-    );
+    let mut drivers = frame.font_drivers.clone();
+    let result = resolve_font_backend(eval, &mut drivers, value, old);
+    // GNU edits `f->font_driver_list` in place, so the drivers an erring
+    // update already switched stay switched; only the parameter waits for
+    // success.
     if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
         frame.font_drivers = drivers;
-        if failure.is_none() {
+        if let Ok(stored) = result {
             frame.set_known_parameter(FrameParam::FontBackend, stored);
         }
     }
-    match failure {
-        Some(message) => Err(signal("error", vec![Value::string(message)])),
-        None => Ok(()),
+    result.map(drop)
+}
+
+/// GNU `gui_set_font_backend (f, new_value, old_value)` over DRIVERS,
+/// returning the value to store.  An equal non-nil old value is stored again
+/// unchanged.
+fn resolve_font_backend(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    drivers: &mut FrameFontDrivers,
+    new_value: Value,
+    old_value: Value,
+) -> Result<Value, Flow> {
+    let new_value = parse_font_backend_value(eval, new_value)?;
+    if !old_value.is_nil() && neovm_value::value::equal_value(&old_value, &new_value, 0) {
+        return Ok(old_value);
     }
+    let superseded_by = |kind: FontDriverKind| superseded_by_property(eval, kind);
+    let improper = || {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("listp"), new_value],
+        )
+    };
+    let active = drivers
+        .update(&font_driver_request(new_value)?, &superseded_by)
+        .map_err(|_| improper())?;
+    if !active.is_empty() {
+        return Ok(Value::list(
+            active.iter().map(|&kind| driver_symbol(kind)).collect(),
+        ));
+    }
+    if old_value.is_nil() {
+        return Err(signal(
+            "error",
+            vec![Value::string("No font backend available")],
+        ));
+    }
+    // Restore the previous drivers before signalling.  OLD_VALUE is a list
+    // this handler stored, so it is proper.
+    if let Ok(request) = font_driver_request(old_value) {
+        let _ = drivers.update(&request, &superseded_by);
+    }
+    Err(signal(
+        "error",
+        vec![Value::string(
+            "None of specified font backends are available",
+        )],
+    ))
 }
 
 /// A string names drivers separated by spaces or commas, like
@@ -152,32 +180,64 @@ const fn c_isspace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
+/// The driver's `type` symbol, `Qftcr` and friends: interned in the initial
+/// obarray.
+fn driver_symbol(kind: FontDriverKind) -> Value {
+    Value::symbol(kind.symbol_name())
+}
+
+/// The driver VALUE is, compared as GNU does with `EQ` against each driver's
+/// `type` symbol: an uninterned `x` or one from another obarray is no driver.
+fn driver_of(value: Value) -> Option<FontDriverKind> {
+    let kind = value
+        .as_bare_symbol_name()
+        .and_then(FontDriverKind::from_symbol_name)?;
+    (driver_symbol(kind) == value).then_some(kind)
+}
+
 /// nil asks for the defaults (GNU passes `t`); a list names drivers, of
-/// which `font_update_drivers` only matches registered driver symbols.
-fn font_driver_request(value: Value) -> FontDriverRequest {
+/// which `font_update_drivers` only matches registered driver symbols.  A
+/// dotted list keeps its elements before the tail for GNU's `Fmemq` walk; a
+/// circular one is `Fmemq`'s `circular-list` error.
+fn font_driver_request(value: Value) -> Result<FontDriverRequest, Flow> {
     if value.is_nil() {
-        return FontDriverRequest::Defaults;
+        return Ok(FontDriverRequest::Defaults);
     }
-    let names = list_to_vec(&value).unwrap_or_default();
-    FontDriverRequest::Listed(
-        names
-            .iter()
-            .filter_map(|name| name.as_bare_symbol_name())
-            .filter_map(FontDriverKind::from_symbol_name)
-            .collect(),
-    )
+    let mut kinds = Vec::new();
+    let mut tail = value;
+    // Brent's cycle detection over the spine.
+    let mut checkpoint = value;
+    let mut steps_since_checkpoint = 0_usize;
+    let mut power = 1_usize;
+    while tail.is_cons() {
+        kinds.extend(driver_of(tail.cons_car()));
+        tail = tail.cons_cdr();
+        if tail == checkpoint {
+            return Err(signal(LispCondition::CircularList, vec![value]));
+        }
+        steps_since_checkpoint += 1;
+        if steps_since_checkpoint == power {
+            checkpoint = tail;
+            steps_since_checkpoint = 0;
+            power = power.saturating_mul(2);
+        }
+    }
+    Ok(if tail.is_nil() {
+        FontDriverRequest::Listed(kinds)
+    } else {
+        FontDriverRequest::Improper { prefix: kinds }
+    })
 }
 
 /// The driver's live `font-driver-superseded-by` property
-/// (`src/font.c:3634-3635`), when it names a driver.
+/// (`src/font.c:3634-3635`), when it is a driver's `type` symbol.
 fn superseded_by_property(
     eval: &neovm_eval::emacs_core::eval::Context,
     kind: FontDriverKind,
 ) -> Option<FontDriverKind> {
     eval.obarray()
         .get_property(kind.symbol_name(), "font-driver-superseded-by")
-        .and_then(|value| value.as_bare_symbol_name().map(str::to_owned))
-        .and_then(|name| FontDriverKind::from_symbol_name(&name))
+        .and_then(driver_of)
 }
 
 #[cfg(test)]

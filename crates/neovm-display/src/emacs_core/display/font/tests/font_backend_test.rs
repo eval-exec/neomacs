@@ -12,8 +12,9 @@ fn x11_frame(eval: &mut Context) -> FrameId {
     // Windows build compiles no ftcr driver and leaves it unset.
     eval.eval_str("(put 'ftcr 'font-driver-superseded-by 'ftcrhb)")
         .expect("seed the X build's supersession");
-    install_frame_font_drivers(eval, frame_id, FontDriverPort::X11, Value::NIL)
+    let plan = FontBackendPlan::prepare(eval, FontDriverPort::X11, Value::NIL)
         .expect("default font-backend");
+    plan.commit(eval.frame_manager_mut().get_mut(frame_id).expect("frame"));
     frame_id
 }
 
@@ -101,4 +102,88 @@ fn a_font_backend_string_splits_on_c_isspace_and_commas() {
         ),
         "t"
     );
+}
+
+/// GNU matches driver symbols with `EQ`: an uninterned `x` names no driver,
+/// so the request falls back to every default driver.
+#[test]
+fn an_uninterned_driver_name_is_no_driver() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let _ = x11_frame(&mut eval);
+    eval.eval_str(
+        "(modify-frame-parameters nil (list (cons 'font-backend (list (make-symbol \"x\")))))",
+    )
+    .unwrap();
+    assert_eq!(font_backend(&mut eval), "(ftcrhb x)");
+    // Nor does an uninterned supersession name supersede anything.
+    eval.eval_str("(put 'ftcr 'font-driver-superseded-by (make-symbol \"ftcrhb\"))")
+        .unwrap();
+    eval.eval_str("(modify-frame-parameters nil '((font-backend x)))")
+        .unwrap();
+    eval.eval_str("(modify-frame-parameters nil '((font-backend)))")
+        .unwrap();
+    // Every driver is a default now, in the list's current order.
+    assert_eq!(font_backend(&mut eval), "(x ftcrhb ftcr)");
+}
+
+/// `Fmemq` over a dotted list signals `listp` at the first driver it does
+/// not find; the parameter keeps its old value, and the drivers found before
+/// the error stay on.
+#[test]
+fn a_dotted_font_backend_list_signals_listp() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let frame_id = x11_frame(&mut eval);
+    let value = eval.eval_str("'(ftcrhb . t)").unwrap();
+    match set_frame_font_backend(&mut eval, frame_id, value).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("listp"), value]);
+        }
+        other => panic!("expected listp, got {other:?}"),
+    }
+    assert_eq!(font_backend(&mut eval), "(ftcrhb x)");
+    // The list is ftcrhb, x, ftcr: ftcrhb is found, then the walk signals at
+    // x, which keeps the state it had.
+    {
+        use neovm_value::font_driver::FontDriverKind::{FtCrHb, X};
+        assert_eq!(
+            eval.frame_manager()
+                .get(frame_id)
+                .unwrap()
+                .font_drivers
+                .active(),
+            [FtCrHb, X]
+        );
+    }
+}
+
+#[test]
+fn a_circular_font_backend_list_signals_circular_list() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let frame_id = x11_frame(&mut eval);
+    let value = eval
+        .eval_str("(let ((l (list 'x 'ftcr))) (setcdr (cdr l) l) l)")
+        .unwrap();
+    match set_frame_font_backend(&mut eval, frame_id, value).kinded() {
+        Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "circular-list"),
+        other => panic!("expected circular-list, got {other:?}"),
+    }
+    assert_eq!(font_backend(&mut eval), "(ftcrhb x)");
+}
+
+/// A frame's creation parameter is resolved before the frame exists, so an
+/// invalid one signals without leaving any frame behind.
+#[test]
+fn an_invalid_creation_font_backend_signals_before_any_frame_exists() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    match FontBackendPlan::prepare(&mut eval, FontDriverPort::X11, Value::fixnum(42)).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::fixnum(42)])
+        }
+        other => panic!("expected stringp, got {other:?}"),
+    }
 }

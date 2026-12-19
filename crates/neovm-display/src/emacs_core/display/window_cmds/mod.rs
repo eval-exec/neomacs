@@ -9096,6 +9096,38 @@ pub fn builtin_x_create_frame(
             primary_size,
         } => (None, defaults, primary_size),
     };
+    // GNU registers the port's font drivers and applies `font-backend` while
+    // it builds the frame, and unwinds the frame when that signals
+    // (`src/xfns.c:5070`, `:5130-5150`).  Resolve it before anything is
+    // registered; the commit after creation cannot fail.
+    let font_backend_plan =
+        match creation_display_identity(eval.frame_manager(), parent_id, initial_defaults.as_ref())
+        {
+            crate::window::FrameDisplayIdentity::Graphical(identity) => {
+                super::font::font_driver_port(identity.backend())
+            }
+            crate::window::FrameDisplayIdentity::None => None,
+        }
+        .map(|port| {
+            let font_backend_key = intern("font-backend");
+            let requested = explicit
+                .all
+                .get(&font_backend_key)
+                .or_else(|| defaults.all.get(&font_backend_key))
+                .copied()
+                .unwrap_or(Value::NIL);
+            super::font::FontBackendPlan::prepare(eval, port, requested)
+        })
+        .transpose();
+    let font_backend_plan = match font_backend_plan {
+        Ok(plan) => plan,
+        Err(flow) => {
+            if let Some(token) = opening_claim {
+                let _ = eval.release_opening_gui_frame_claim_where_hosted(token);
+            }
+            return Err(flow);
+        }
+    };
     let has_explicit_icon_type = Value::symbol("icon-type")
         .as_bare_symbol_id()
         .is_some_and(|key| parsed.all.contains_key(&key));
@@ -9139,26 +9171,10 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
-        // GNU registers the port's font drivers, then applies the
-        // `font-backend` parameter (`src/xfns.c:5130-5150`).
-        let port =
-            eval.frame_manager()
-                .get(frame_id)
-                .and_then(|frame| match frame.display_identity() {
-                    crate::window::FrameDisplayIdentity::Graphical(identity) => {
-                        super::font::font_driver_port(identity.backend())
-                    }
-                    crate::window::FrameDisplayIdentity::None => None,
-                });
-        if let Some(port) = port {
-            let font_backend_key = intern("font-backend");
-            let requested = explicit
-                .all
-                .get(&font_backend_key)
-                .or_else(|| defaults.all.get(&font_backend_key))
-                .copied()
-                .unwrap_or(Value::NIL);
-            super::font::install_frame_font_drivers(eval, frame_id, port, requested)?;
+        if let Some(plan) = font_backend_plan
+            && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+        {
+            plan.commit(frame);
         }
         if has_explicit_icon_type {
             super::frame::apply_initial_icon_type(eval, frame_id)?;
@@ -9256,6 +9272,24 @@ fn validate_gui_frame_alpha_params(parsed: &ParsedGuiFrameParams) -> Result<(), 
 /// Pre-parsed parameters and host-arbitrated opening-frame claim carried from
 /// `builtin_x_create_frame` into direct or routed frame creation without
 /// re-parsing, re-validating, or re-querying the host.
+/// The display a new GUI frame lands on: the opening frame's host defaults,
+/// else its parent's display, else the selected frame's.
+fn creation_display_identity(
+    frames: &FrameManager,
+    parent_id: Option<FrameId>,
+    initial_defaults: Option<&crate::emacs_core::display_host::InitialGuiFrameDefaults>,
+) -> crate::window::FrameDisplayIdentity {
+    initial_defaults
+        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
+        .or_else(|| {
+            parent_id
+                .and_then(|parent_id| frames.get(parent_id))
+                .or_else(|| frames.selected_frame())
+                .map(|frame| frame.display_identity().clone())
+        })
+        .unwrap_or_default()
+}
+
 struct PreparedGuiFrameCreation {
     parameters: Value,
     parsed: ParsedGuiFrameParams,
@@ -9660,16 +9694,8 @@ fn x_create_frame_impl_prepared(
                 Some((public_font, frame_font))
             })
     };
-    let inherited_display_identity = initial_defaults
-        .as_ref()
-        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
-        .or_else(|| {
-            parent_id
-                .and_then(|parent_id| frames.get(parent_id))
-                .or_else(|| frames.selected_frame())
-                .map(|frame| frame.display_identity().clone())
-        })
-        .unwrap_or_default();
+    let inherited_display_identity =
+        creation_display_identity(frames, parent_id, initial_defaults.as_ref());
     let frame_window_system_symbol = match &inherited_display_identity {
         crate::window::FrameDisplayIdentity::Graphical(identity) => {
             crate::emacs_core::display::window_system_symbol_for_backend(identity.backend())
