@@ -15,7 +15,8 @@ use crate::{
 };
 
 use super::definitions::{
-    ORG_EDITING_GUARD_SCENARIOS, SCROLLING_LONG_LINES_GUARD_SCENARIOS, STANDARD_SCENARIOS,
+    ORG_EDITING_GUARD_SCENARIOS, SCROLLING_LONG_LINES_GUARD_SCENARIOS,
+    SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS, STANDARD_SCENARIOS,
 };
 
 pub(crate) const SUITE_ARTIFACT_SCHEMA_VERSION: u32 = 1;
@@ -43,6 +44,10 @@ pub enum SuiteId {
     /// scrolling band (`scrolling-long-lines`, mean 179.3 chars, 55% > 200
     /// cols, 30-col right margin, `hl-line-mode`, 200x50 TUI).
     ScrollingLongLinesGuard,
+    /// Instruction-gated regression guard for Issue #702's lazy `jit-lock`
+    /// long-line truncated scrolling band (`scrolling-long-lines-jitlock`,
+    /// 10,000 lines/overlays, byte-compiled `jit-lock`, 200x50 TUI).
+    ScrollingLongLinesJitlockGuard,
 }
 
 impl SuiteId {
@@ -55,12 +60,15 @@ impl SuiteId {
             Self::Standard => STANDARD_SCENARIOS,
             Self::OrgEditingGuard => ORG_EDITING_GUARD_SCENARIOS,
             Self::ScrollingLongLinesGuard => SCROLLING_LONG_LINES_GUARD_SCENARIOS,
+            Self::ScrollingLongLinesJitlockGuard => SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS,
         }
     }
 
     pub const fn requires_baseline_manifest(self) -> bool {
         match self {
-            Self::Standard | Self::ScrollingLongLinesGuard => false,
+            Self::Standard
+            | Self::ScrollingLongLinesGuard
+            | Self::ScrollingLongLinesJitlockGuard => false,
             Self::OrgEditingGuard => true,
         }
     }
@@ -72,15 +80,18 @@ impl SuiteId {
     pub const fn uses_guard_hardening(self) -> bool {
         match self {
             Self::Standard => false,
-            Self::OrgEditingGuard | Self::ScrollingLongLinesGuard => true,
+            Self::OrgEditingGuard
+            | Self::ScrollingLongLinesGuard
+            | Self::ScrollingLongLinesJitlockGuard => true,
         }
     }
 
     pub const fn required_counter_scope(self) -> Option<CounterScope> {
         match self {
-            Self::Standard | Self::OrgEditingGuard | Self::ScrollingLongLinesGuard => {
-                Some(CounterScope::EditLoop)
-            }
+            Self::Standard
+            | Self::OrgEditingGuard
+            | Self::ScrollingLongLinesGuard
+            | Self::ScrollingLongLinesJitlockGuard => Some(CounterScope::EditLoop),
         }
     }
 }
@@ -439,7 +450,9 @@ impl SuiteRequest {
                         CounterScope::EditLoop | CounterScope::EditLoopMainThread
                     )
                 }
-                SuiteId::OrgEditingGuard | SuiteId::ScrollingLongLinesGuard => actual == expected,
+                SuiteId::OrgEditingGuard
+                | SuiteId::ScrollingLongLinesGuard
+                | SuiteId::ScrollingLongLinesJitlockGuard => actual == expected,
             };
             if !allowed {
                 return Err(PerfError::CounterScopeMismatch {

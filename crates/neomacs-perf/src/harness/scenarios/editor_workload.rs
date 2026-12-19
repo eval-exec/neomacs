@@ -608,6 +608,7 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::MxTabCompletionSteady
         | ScenarioId::Scrolling
         | ScenarioId::ScrollingLongLines
+        | ScenarioId::ScrollingLongLinesJitlock
         | ScenarioId::BytecodeCallLoop
         | ScenarioId::GreenThreadYieldPingPong
         | ScenarioId::GreenThreadMutexHandoffPingPong

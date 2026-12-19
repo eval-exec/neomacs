@@ -1817,6 +1817,53 @@ fn scrolling_long_lines_guard_requires_edit_loop_instructions_and_gates_at_two_p
 }
 
 #[test]
+fn scrolling_long_lines_jitlock_guard_requires_edit_loop_instructions_and_gates_at_two_percent() {
+    let rows = SuiteId::ScrollingLongLinesJitlockGuard.scenarios();
+    assert_eq!(rows.len(), 1);
+    let row = rows[0];
+    assert_eq!(row.scenario, ScenarioId::ScrollingLongLinesJitlock);
+    assert_eq!(row.gate_metric, SuiteGateMetric::Instructions);
+    assert_eq!(row.maximum_regression_percent, 2.0);
+    assert_eq!(row.maximum_drift_percent, None);
+    assert!(!SuiteId::ScrollingLongLinesJitlockGuard.requires_baseline_manifest());
+    assert!(SuiteId::ScrollingLongLinesJitlockGuard.uses_guard_hardening());
+    assert_eq!(
+        SuiteId::ScrollingLongLinesJitlockGuard.required_counter_scope(),
+        Some(CounterScope::EditLoop)
+    );
+
+    let samples = ComparisonSampleCount::new(3).expect("valid sample count");
+    let missing_counters = SuiteRequest::new(
+        SuiteId::ScrollingLongLinesJitlockGuard,
+        "/baseline/emacs",
+        "/candidate/neomacs",
+        samples,
+    );
+    assert!(matches!(
+        missing_counters.validate(),
+        Err(PerfError::HardwareCountersRequired {
+            suite: SuiteId::ScrollingLongLinesJitlockGuard,
+            ..
+        })
+    ));
+
+    let wrong_scope = missing_counters
+        .clone()
+        .with_counters(Some(CounterScope::WholeProcess));
+    assert!(matches!(
+        wrong_scope.validate(),
+        Err(PerfError::CounterScopeMismatch {
+            suite: SuiteId::ScrollingLongLinesJitlockGuard,
+            expected: CounterScope::EditLoop,
+            actual: CounterScope::WholeProcess,
+        })
+    ));
+
+    let valid = missing_counters.with_counters(Some(CounterScope::EditLoop));
+    assert!(valid.validate().is_ok());
+}
+
+#[test]
 fn standard_suite_instruction_gates_all_convertible_rows_and_argues_every_exception() {
     let rows = SuiteId::Standard.scenarios();
     assert_eq!(rows.len(), 23);

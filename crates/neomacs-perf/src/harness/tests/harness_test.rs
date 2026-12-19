@@ -1754,6 +1754,145 @@ fn scrolling_long_lines_row_validates_scrolling_contract_and_provenance() {
         ),
         verdict => panic!("wrong scenario id was accepted: {verdict:?}"),
     }
+
+    // Pre-propertized scrolling-long-lines must reject unexpected jit-lock counters.
+    let stray_fontify = result_json.replace(
+        "\"warm_scroll_commands\": 208,",
+        "\"warm_scroll_commands\": 208, \"fontify_calls\": 10, \"fontify_chars\": 5000,",
+    );
+    let workspace3 = tempfile::Builder::new()
+        .prefix("neomacs-perf-scrolling-long-lines-stray-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let report = PerfHarness::new(workspace3.path())
+        .record_fixture_result(&request, &stray_fontify)
+        .expect("record fixture result");
+    match report.artifact.verdict {
+        RunVerdict::CorrectnessMismatch { mismatches } => assert!(
+            mismatches
+                .iter()
+                .any(|mismatch| mismatch.invariant == "jit-lock-fontification")
+        ),
+        verdict => panic!("stray fontification fields were accepted: {verdict:?}"),
+    }
+
+    // Explicit `null` for a fontification counter must fail deserialization
+    // rather than masquerading as an omitted field.
+    for null_payload in [
+        result_json.replace(
+            "\"warm_scroll_commands\": 208,",
+            "\"warm_scroll_commands\": 208, \"fontify_calls\": null,",
+        ),
+        result_json.replace(
+            "\"warm_scroll_commands\": 208,",
+            "\"warm_scroll_commands\": 208, \"fontify_calls\": null, \"fontify_chars\": null,",
+        ),
+    ] {
+        let workspace_null = tempfile::Builder::new()
+            .prefix("neomacs-perf-scrolling-long-lines-null-")
+            .tempdir_in(&workspace_tmp)
+            .expect("create workspace-local test directory");
+        let err = PerfHarness::new(workspace_null.path())
+            .record_fixture_result(&request, &null_payload)
+            .expect_err("explicit null fontification field must fail deserialization");
+        assert!(
+            matches!(err, crate::PerfError::InvalidScenarioResult { .. }),
+            "expected InvalidScenarioResult for explicit null fontification counter, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn scrolling_long_lines_jitlock_requires_positive_fontification_work() {
+    let workspace_tmp = crate::workspace_root().join("tmp");
+    fs::create_dir_all(&workspace_tmp).expect("create workspace-local test scratch root");
+    let workspace = tempfile::Builder::new()
+        .prefix("neomacs-perf-scrolling-long-lines-jitlock-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let harness = PerfHarness::new(workspace.path());
+    let request = RunRequest::new(
+        ScenarioId::ScrollingLongLinesJitlock,
+        workspace.path().join("fake-neomacs"),
+        NonZeroU32::new(1).expect("non-zero iterations"),
+    )
+    .with_frontend(Frontend::Tui {
+        rows: 50,
+        columns: 200,
+    });
+    let result_json = r##"{
+              "schema_version": 1,
+              "scenario": "scrolling-long-lines-jitlock",
+              "status": "ok",
+              "iterations": 1,
+              "elapsed_us": 3200000,
+              "elapsed_wall_us": 3300000,
+              "operation_count": 630,
+              "cold_scroll_us": 1800000,
+              "warm_scroll_us": 1400000,
+              "cold_scroll_commands": 210,
+              "warm_scroll_commands": 420,
+              "fontify_calls": 1082,
+              "fontify_chars": 1623000,
+              "initial_checksum": "deadbeef",
+              "final_checksum": "deadbeef",
+              "point_restored": true,
+              "window_start_restored": true,
+              "expected_major_mode": "fundamental-mode",
+              "actual_major_mode": "fundamental-mode",
+              "error": null
+            }"##;
+
+    let report = harness
+        .record_fixture_result(&request, result_json)
+        .expect("record fixture result");
+    let RunVerdict::Valid { measurements } = report.artifact.verdict else {
+        panic!("correct scrolling-long-lines-jitlock run was rejected")
+    };
+    assert!(
+        measurements
+            .iter()
+            .any(|m| m.name == crate::MetricName::PerOperationWallTime)
+    );
+
+    // Zero fontify_calls must fail closed so a broken jit-lock hook cannot
+    // masquerade as a speedup.
+    let zero_fontify = result_json.replace("\"fontify_calls\": 1082,", "\"fontify_calls\": 0,");
+    let workspace_zero = tempfile::Builder::new()
+        .prefix("neomacs-perf-scrolling-jitlock-zero-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let report = PerfHarness::new(workspace_zero.path())
+        .record_fixture_result(&request, &zero_fontify)
+        .expect("record fixture result");
+    match report.artifact.verdict {
+        RunVerdict::CorrectnessMismatch { mismatches } => assert!(
+            mismatches
+                .iter()
+                .any(|mismatch| mismatch.invariant == "jit-lock-fontify-calls")
+        ),
+        verdict => panic!("zero fontify_calls was accepted: {verdict:?}"),
+    }
+
+    // Missing fontification fields must also fail closed.
+    let missing_fontify = result_json
+        .replace("\"fontify_calls\": 1082,\n", "")
+        .replace("\"fontify_chars\": 1623000,\n", "");
+    let workspace_missing = tempfile::Builder::new()
+        .prefix("neomacs-perf-scrolling-jitlock-missing-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let report = PerfHarness::new(workspace_missing.path())
+        .record_fixture_result(&request, &missing_fontify)
+        .expect("record fixture result");
+    match report.artifact.verdict {
+        RunVerdict::CorrectnessMismatch { mismatches } => assert!(
+            mismatches
+                .iter()
+                .any(|mismatch| mismatch.invariant == "jit-lock-fontification")
+        ),
+        verdict => panic!("missing fontification fields were accepted: {verdict:?}"),
+    }
 }
 
 #[test]

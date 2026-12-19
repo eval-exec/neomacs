@@ -832,11 +832,9 @@ restoration, and command counts.
 pre-propertized lines so it cleanly isolates and guards the Issue #702
 layout / truncation / horizon-exhaustion / right-edge-marker / overlay-route
 slice (`84.60%` of instructions and `52.08%` of cycles on `C-v 65536`). It
-intentionally does **not** run `jit-lock` fontification during scrolling and
-therefore does **not** guard the `RowsFontificationDemand::ensure` CoW-clone /
-`IntervalTree` reallocation hotspot (`58.99%` of cache misses / `31.67%` of
-cycles on 71k-line Magit logs), which requires a large-buffer lazy-fontification
-/ cache-miss check or the 71k-line Magit matrix.
+intentionally does **not** run `jit-lock` fontification during scrolling;
+lazy fontification under dense overlays is covered separately by
+`scrolling-long-lines-jitlock` / `scrolling-long-lines-jitlock-guard` below.
 
 **Cohort load gate & guard hardening:** `scrolling-long-lines` and
 `scrolling-long-lines-guard` enforce the calibrated-cohort rule: `neomacs-perf`
@@ -865,6 +863,31 @@ regressions without generating flakes.
 See [`docs/performance/2026-11-26-issue-702-long-line-scroll-attribution.md`](../../docs/performance/2026-11-26-issue-702-long-line-scroll-attribution.md)
 for the full per-symbol cycles/instructions/cache-miss attribution and
 baseline evidence.
+
+## `scrolling-long-lines-jitlock` and `scrolling-long-lines-jitlock-guard`
+
+Complements `scrolling-long-lines` by covering Issue #702's live `jit-lock`
+lazy-fontification path under dense overlays on a 200x50 TUI.
+
+Before the timed window opens, the fixture constructs a deterministic
+10,000-line buffer (500 repetitions of the same 20-line Issue #702 length
+profile: mean 179.30 chars, 55.0% > 200 columns, max 319 chars) with plain
+unpropertized text, `truncate-lines = t`, `word-wrap = nil`, `hl-line-mode = 1`,
+a 30-column right margin, and 10,000 `before-string` overlays (`evaporate = t`),
+then registers a byte-compiled `jit-lock-register` fontifier applying
+`put-text-property` for commit hashes and alternating 2-char `| ` graph-lane
+faces. After settling the initial viewport, resetting fontification counters,
+and running `(garbage-collect)`, the timed window runs one cold pass
+(top-to-bottom across all 10,000 unfontified lines, driving live `jit-lock`
+fontification on every screen) followed by `iterations` (default 1) warm
+down/up passes. Validation requires positive `fontify_calls` and
+`fontify_chars` so a broken `jit-lock` hook cannot pass as a false speedup.
+
+Like `scrolling-long-lines`, this row enforces the calibrated-cohort load gate,
+stays out of `SuiteId::Standard`, and uses dedicated guard suite
+`SuiteId::ScrollingLongLinesJitlockGuard`
+(`cargo xtask perf suite scrolling-long-lines-jitlock-guard --hardware-counters --counter-scope edit-loop`,
++2.0% retired-instruction budget with guard provenance hardening).
 
 ## Adding a workload
 
