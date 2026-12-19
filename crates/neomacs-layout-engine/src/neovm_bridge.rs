@@ -172,6 +172,9 @@ pub(crate) enum OverlayViewUnusable {
     Exhausted,
     /// A query read below a window-range overlay view's captured start floor.
     Underflow,
+    /// A bounded category-plist capture encountered a category symbol outside
+    /// its captured span and must retry with whole-buffer category capture.
+    CategoryCaptureMissed,
     /// A live overlay view's generation stamp no longer matches the buffer's
     /// live index (Lisp mutated overlays mid-attempt).
     Stale,
@@ -587,6 +590,11 @@ pub(crate) trait LayoutBufferView {
     fn layout_overlay_view_start_underflow(&self) -> bool {
         false
     }
+    /// True when a bounded category-plist capture missed a category symbol
+    /// outside its captured span.
+    fn layout_category_capture_missed(&self) -> bool {
+        false
+    }
     /// True when a live overlay view detected a generation mismatch against
     /// the owning buffer's overlay index.
     fn layout_overlay_view_stale(&self) -> bool {
@@ -604,6 +612,9 @@ pub(crate) trait LayoutBufferView {
         }
         if self.layout_overlay_view_start_underflow() {
             return Some(OverlayViewUnusable::Underflow);
+        }
+        if self.layout_category_capture_missed() {
+            return Some(OverlayViewUnusable::CategoryCaptureMissed);
         }
         if self
             .layout_overlay_view_end_char()

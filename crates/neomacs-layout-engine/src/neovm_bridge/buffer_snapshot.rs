@@ -64,6 +64,35 @@ enum SnapshotOverlays {
     Live(LiveOverlayView),
 }
 
+/// Coverage of [`LayoutBufferSnapshot::category_symbol_plists`].
+///
+/// Kept distinct from `overlay_view_span`: under [`OverlaySourceMode::Live`],
+/// the live overlay index itself covers the entire buffer while category-plist
+/// capture stays bounded to the window's expected span (`O(log N + K_visible)`
+/// instead of scanning every overlay in the buffer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CategoryCaptureCoverage {
+    /// Whole-buffer capture (or buffer text and overlays carry no category or
+    /// string-bearing display properties at all).
+    Complete,
+    /// Category plists were captured only for a bounded window span; looking up
+    /// a bare category symbol absent from `category_symbol_plists` sets
+    /// `category_capture_missed` so the attempt retries with full coverage.
+    Bounded,
+}
+
+/// How [`capture_layout_category_symbol_plists_from_overlays`] enumerates
+/// overlays for category discovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayCategoryScanScope {
+    /// Enumerate every overlay present in `overlays` (used for whole-buffer
+    /// capture and for already-bounded `Captured` overlay snapshots).
+    AllInView,
+    /// Query only overlays overlapping the bounded Emacs byte range via the
+    /// index's B+ tree (`O(log N + K_visible)`).
+    BoundedByteRange(EmacsByteRange),
+}
+
 /// Immutable view for a walk on the evaluator thread.
 ///
 /// Captured properties and composition rules still contain live Lisp values.
@@ -102,6 +131,12 @@ pub(crate) struct LayoutBufferSnapshot {
     /// buffer's text and overlays. Capturing this sparse set keeps layout
     /// immutable without cloning the evaluator's complete obarray.
     category_symbol_plists: FxHashMap<SymId, Value>,
+    /// Whether `category_symbol_plists` covers the whole buffer or only a
+    /// bounded window span.
+    category_capture_coverage: CategoryCaptureCoverage,
+    /// Set when a walk under [`CategoryCaptureCoverage::Bounded`] looked up a
+    /// bare category symbol that was absent from `category_symbol_plists`.
+    category_capture_missed: std::cell::Cell<bool>,
     /// Every [`LayoutVar`] resolved once at snapshot construction, indexed by
     /// variant. GNU redisplay reads display variables as one memory load
     /// (BVAR fields, or V-globals the buffer-local machinery keeps swapped
@@ -218,6 +253,8 @@ impl LayoutBufferSnapshot {
             _display_when_roots: None,
             overlay_view_span,
             category_symbol_plists: FxHashMap::default(),
+            category_capture_coverage: CategoryCaptureCoverage::Complete,
+            category_capture_missed: std::cell::Cell::new(false),
             automatic_composition_spans: Vec::new(),
             automatic_composition_capture_end: None,
             automatic_composition_advances: FxHashMap::default(),
@@ -370,28 +407,60 @@ impl LayoutBufferSnapshot {
                     snapshot.layout_buffer_local_value(LayoutVar::CharPropertyAliasAlist);
                 let default_text_properties =
                     snapshot.layout_buffer_local_value(LayoutVar::DefaultTextProperties);
-                snapshot.category_symbol_plists = match &snapshot.overlays {
+                let (plists, coverage) = match &snapshot.overlays {
                     SnapshotOverlays::Captured(overlays) => {
                         capture_layout_category_symbol_plists_from_overlays(
                             buffer,
                             &**overlays,
                             obarray,
                             snapshot.overlay_view_span,
+                            OverlayCategoryScanScope::AllInView,
                             char_property_alias_alist,
                             default_text_properties,
                         )
                     }
                     SnapshotOverlays::Live(live) => {
+                        // Even though `LiveOverlayView` itself covers the whole
+                        // buffer (`snapshot.overlay_view_span == None`), bound
+                        // category capture to the caller's window `overlay_span`
+                        // so we scan `O(log N + K_visible)` overlays instead of
+                        // every overlay in the buffer.
+                        let category_span = match overlay_span {
+                            Some((first, end)) => {
+                                let total = buffer.total_char_end_pos().get();
+                                let end = end.min(total);
+                                if first == 0 && end >= total {
+                                    None
+                                } else {
+                                    Some((CharPos0::new(first.min(end)), CharPos0::new(end)))
+                                }
+                            }
+                            None => None,
+                        };
+                        let scan_scope = match category_span {
+                            Some((start_char, end_char)) => {
+                                let start_byte =
+                                    buffer.layout_char_pos_to_emacs_byte_pos(start_char);
+                                let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end_char);
+                                OverlayCategoryScanScope::BoundedByteRange(EmacsByteRange::new(
+                                    start_byte, end_byte,
+                                ))
+                            }
+                            None => OverlayCategoryScanScope::AllInView,
+                        };
                         capture_layout_category_symbol_plists_from_overlays(
                             buffer,
                             live,
                             obarray,
-                            snapshot.overlay_view_span,
+                            category_span,
+                            scan_scope,
                             char_property_alias_alist,
                             default_text_properties,
                         )
                     }
                 };
+                snapshot.category_symbol_plists = plists;
+                snapshot.category_capture_coverage = coverage;
                 let (spans, capture_end) = capture_automatic_composition_spans(
                     buffer,
                     vars,
@@ -431,6 +500,7 @@ impl LayoutBufferSnapshot {
                         )
                     }
                 };
+                snapshot.category_capture_coverage = CategoryCaptureCoverage::Bounded;
             }
         }
         // Capture helpers above do not call Lisp or collect. Register the
@@ -458,8 +528,46 @@ impl LayoutBufferSnapshot {
         snapshot
     }
 
+    /// Look up a captured category symbol's plist, marking
+    /// `category_capture_missed` if a bare category symbol is absent under
+    /// [`CategoryCaptureCoverage::Bounded`].
+    #[inline]
+    fn lookup_category_symbol_plist(&self, category: Value) -> Option<Value> {
+        let category_id = category.as_bare_symbol_id()?;
+        if let Some(&plist) = self.category_symbol_plists.get(&category_id) {
+            Some(plist)
+        } else {
+            if self.category_capture_coverage == CategoryCaptureCoverage::Bounded {
+                self.category_capture_missed.set(true);
+            }
+            None
+        }
+    }
+
+    /// Consume this snapshot, releasing its `BufferTextSnapshot`,
+    /// text-property root lease, overlays, and captured layout metadata while
+    /// preserving only the `(when FORM . SPEC)` state and its GC roots for
+    /// post-walk settlement.
+    pub(crate) fn into_post_walk_display_when(self) -> PostWalkDisplayWhen {
+        let visit_roots = if self.display_when.has_recorded_visits() {
+            self.root_retainer.as_ref().map(|retainer| {
+                retainer
+                    .retain(self.display_when.recorded_visit_gc_roots())
+                    .expect("post-walk display-when visits require live evaluator root registry")
+            })
+        } else {
+            None
+        };
+        PostWalkDisplayWhen {
+            conditions: self.display_when,
+            _roots: self._display_when_roots,
+            _visit_roots: visit_roots,
+        }
+    }
+
     /// Attach the `(when FORM . SPEC)` results evaluated for this walk.
     /// The walk's `when` conditions, borrowed (the trait accessor clones).
+    #[cfg(test)]
     pub(crate) fn display_when_conditions(&self) -> &crate::display_when::DisplayWhenConditions {
         &self.display_when
     }
@@ -481,6 +589,28 @@ impl LayoutBufferSnapshot {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+}
+
+/// Post-walk `(when FORM . SPEC)` settlement state extracted by consuming a
+/// [`LayoutBufferSnapshot`].
+///
+/// Consuming the snapshot releases its [`BufferTextSnapshot`] (`Rc<TextBackend>`
+/// and `Rc<TextPropertyTable>`) and [`OwnedTextPropertyRoots`] lease before
+/// post-walk fontification (`RowsFontificationDemand::ensure`) mutates the
+/// buffer, so `Rc::make_mut` mutates in place with zero copy-on-write clones
+/// while retaining the GC root leases needed for post-walk `display (when ...)`
+/// settlement.
+pub(crate) struct PostWalkDisplayWhen {
+    conditions: crate::display_when::DisplayWhenConditions,
+    _roots: Option<OwnedRoots>,
+    _visit_roots: Option<OwnedRoots>,
+}
+
+impl PostWalkDisplayWhen {
+    #[inline]
+    pub(crate) fn conditions(&self) -> &crate::display_when::DisplayWhenConditions {
+        &self.conditions
     }
 }
 
@@ -584,9 +714,11 @@ fn capture_layout_category_symbol_plists(
         buffer.overlays(),
         obarray,
         None,
+        OverlayCategoryScanScope::AllInView,
         None,
         None,
     )
+    .0
 }
 
 #[cfg(test)]
@@ -614,8 +746,15 @@ struct CategoryCaptureWalkState<'a> {
     display_props: Vec<Value>,
     budget: usize,
     /// Maps each visited string/cons/vector `Value::bits()` to the shallowest
-    /// `depth` at which it was already expanded, preventing exponential DAG
-    /// blowups while still allowing a shallower path to explore deeper children.
+    /// `depth` at which it was already expanded during a root walk that
+    /// finished with budget remaining. Persisted across root walks so shared
+    /// overlay/display strings are not re-walked for every overlay.
+    completed_containers: FxHashMap<usize, usize>,
+    /// Maps each visited string/cons/vector `Value::bits()` to the shallowest
+    /// `depth` at which it was already expanded during the current root walk,
+    /// preventing exponential DAG blowups while still allowing a shallower path
+    /// to explore deeper children. Promoted to `completed_containers` only when
+    /// the root walk finishes with `budget > 0`.
     visited_containers: FxHashMap<usize, usize>,
 }
 
@@ -628,6 +767,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
             walk_category_depth: FxHashMap::default(),
             display_props,
             budget: MAX_STRING_CATEGORY_CAPTURE_NODES,
+            completed_containers: FxHashMap::default(),
             visited_containers: FxHashMap::default(),
         }
     }
@@ -641,6 +781,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
     fn commit_completed_categories(&mut self) {
         if self.budget == 0 {
             self.walk_category_depth.clear();
+            self.visited_containers.clear();
             return;
         }
         for (category_id, depth) in self.walk_category_depth.drain() {
@@ -649,6 +790,23 @@ impl<'a> CategoryCaptureWalkState<'a> {
                 .and_modify(|prev| *prev = (*prev).min(depth))
                 .or_insert(depth);
         }
+        for (bits, depth) in self.visited_containers.drain() {
+            self.completed_containers
+                .entry(bits)
+                .and_modify(|prev| *prev = (*prev).min(depth))
+                .or_insert(depth);
+        }
+    }
+
+    #[inline]
+    fn container_already_expanded(&self, bits: usize, depth: usize) -> bool {
+        self.completed_containers
+            .get(&bits)
+            .is_some_and(|&prev_depth| prev_depth <= depth)
+            || self
+                .visited_containers
+                .get(&bits)
+                .is_some_and(|&prev_depth| prev_depth <= depth)
     }
 
     fn remember_root_category_symbol(&mut self, category: Value) {
@@ -710,11 +868,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
         self.budget -= 1;
         if value.is_string() {
             let bits = value.bits();
-            if self
-                .visited_containers
-                .get(&bits)
-                .is_some_and(|&prev_depth| prev_depth <= depth)
-            {
+            if self.container_already_expanded(bits, depth) {
                 return;
             }
             self.visited_containers.insert(bits, depth);
@@ -781,11 +935,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
         }
         if value.is_cons() {
             let bits = value.bits();
-            if self
-                .visited_containers
-                .get(&bits)
-                .is_some_and(|&prev_depth| prev_depth <= depth)
-            {
+            if self.container_already_expanded(bits, depth) {
                 return;
             }
             self.visited_containers.insert(bits, depth);
@@ -813,11 +963,7 @@ impl<'a> CategoryCaptureWalkState<'a> {
         }
         if value.is_vector() {
             let bits = value.bits();
-            if self
-                .visited_containers
-                .get(&bits)
-                .is_some_and(|&prev_depth| prev_depth <= depth)
-            {
+            if self.container_already_expanded(bits, depth) {
                 return;
             }
             self.visited_containers.insert(bits, depth);
@@ -863,17 +1009,19 @@ fn expand_with_property_aliases(
     props
 }
 
-/// Capture the category plists a layout walk can read. `overlays` is the
-/// walk's own view, so a window snapshot only visits the overlays it copied
-/// rather than every overlay in the buffer.
+/// Capture the category plists a layout walk can read. `span` bounds the
+/// buffer text scan and `overlay_scan_scope` bounds overlay enumeration so
+/// `LiveOverlayView` visits only `O(log N + K_visible)` overlays in the window
+/// span rather than every overlay in the buffer.
 fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
     buffer: &Buffer,
     overlays: &O,
     obarray: &Obarray,
     span: Option<(CharPos0, CharPos0)>,
+    overlay_scan_scope: OverlayCategoryScanScope,
     char_property_alias_alist: Option<Value>,
     default_text_properties: Option<Value>,
-) -> FxHashMap<SymId, Value> {
+) -> (FxHashMap<SymId, Value>, CategoryCaptureCoverage) {
     #[cfg(test)]
     CATEGORY_PLIST_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
@@ -889,11 +1037,13 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
     let start_char = span
         .map(|(start, _)| start.min(end_char))
         .unwrap_or(CharPos0::ZERO);
+    let mut buffer_may_have_uncaptured_categories = false;
     // The syntax index also stops at syntax-table runs. Skip that work
     // when the text property index proves that no category can contribute.
     if buffer.text_props_property_name_presence(category_property)
         != PropertyNamePresence::DefinitelyAbsent
     {
+        buffer_may_have_uncaptured_categories = true;
         // Only the span the walk can consume can contribute a category to the
         // layout. Bounding the text scan turns a whole-buffer walk into a
         // window-sized one; an unbounded view keeps the old behavior.
@@ -935,6 +1085,7 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         {
             continue;
         }
+        buffer_may_have_uncaptured_categories = true;
         let mut byte_pos = start_byte;
         while byte_pos < end_byte {
             if let Some(value) = buffer.text_props_get_property_at_emacs_byte_pos(byte_pos, prop) {
@@ -975,20 +1126,37 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         char_property_alias_alist,
     );
     let overlays_have_category = overlays.may_contain_property(category_property);
-    let overlays_have_strings = overlay_string_props
-        .iter()
-        .any(|&prop| overlays.may_contain_property(prop));
+    let active_overlay_string_props: Vec<Value> = overlay_string_props
+        .into_iter()
+        .filter(|&prop| overlays.may_contain_property(prop))
+        .collect();
+    let overlays_have_strings = !active_overlay_string_props.is_empty();
+    let coverage = if span.is_none()
+        || (!buffer_may_have_uncaptured_categories
+            && !overlays_have_category
+            && !overlays_have_strings)
+    {
+        CategoryCaptureCoverage::Complete
+    } else {
+        CategoryCaptureCoverage::Bounded
+    };
     if !overlays_have_category && !overlays_have_strings {
-        return walk.plists;
+        return (walk.plists, coverage);
     }
-    for overlay in overlays.overlays_in_gnu_lists_order() {
+    let candidate_overlays = match overlay_scan_scope {
+        OverlayCategoryScanScope::AllInView => overlays.overlays_in_gnu_lists_order(),
+        OverlayCategoryScanScope::BoundedByteRange(byte_range) => {
+            overlays.overlays_in_emacs_byte_range(byte_range)
+        }
+    };
+    for overlay in candidate_overlays {
         if overlays_have_category
             && let Some(category) = overlays.overlay_get_named(overlay, category_property)
         {
             walk.remember_root_category_symbol(category);
         }
         if overlays_have_strings {
-            for &prop in &overlay_string_props {
+            for &prop in &active_overlay_string_props {
                 if let Some(value) = overlays.overlay_get_named(overlay, prop) {
                     walk.remember_categories_in_root_value(value);
                 }
@@ -996,7 +1164,7 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         }
     }
 
-    walk.plists
+    (walk.plists, coverage)
 }
 
 /// O(1) category-plist capture at a single buffer position (`window_start`),
@@ -1457,14 +1625,16 @@ mod category_capture_tests {
             "the whole-buffer capture sees both categories"
         );
         let view = buffer.overlay_snapshot_in_char_span(0, 100);
-        let bounded = capture_layout_category_symbol_plists_from_overlays(
+        let (bounded, coverage) = capture_layout_category_symbol_plists_from_overlays(
             buffer,
             &*view,
             eval.obarray(),
             Some((CharPos0::ZERO, CharPos0::new(100))),
+            OverlayCategoryScanScope::AllInView,
             None,
             None,
         );
+        assert_eq!(coverage, CategoryCaptureCoverage::Bounded);
         assert_eq!(bounded.len(), 1, "only the in-span category is captured");
         assert!(bounded.contains_key(&Value::symbol("near-category").as_bare_symbol_id().unwrap()));
     }
@@ -1771,14 +1941,12 @@ impl LayoutBufferView for LayoutBufferSnapshot {
     }
 
     fn layout_category_symbol_property(&self, category: Value, property: Value) -> Option<Value> {
-        let category_id = category.as_bare_symbol_id()?;
-        let plist = self.category_symbol_plists.get(&category_id).copied()?;
+        let plist = self.lookup_category_symbol_plist(category)?;
         plist_get(plist, &property)
     }
 
     fn layout_category_symbol_plist(&self, category: Value) -> Option<Value> {
-        let category_id = category.as_bare_symbol_id()?;
-        self.category_symbol_plists.get(&category_id).copied()
+        self.lookup_category_symbol_plist(category)
     }
 
     #[cfg(test)]
@@ -1885,6 +2053,10 @@ impl LayoutBufferView for LayoutBufferSnapshot {
             SnapshotOverlays::Captured(overlays) => overlays.overlay_view_query_underflowed(),
             SnapshotOverlays::Live(_) => false,
         }
+    }
+
+    fn layout_category_capture_missed(&self) -> bool {
+        self.category_capture_missed.get()
     }
 
     fn layout_overlay_view_stale(&self) -> bool {

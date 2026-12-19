@@ -41,6 +41,11 @@ static TEXT_SNAPSHOT_MODE: AtomicU8 = AtomicU8::new(MODE_UNREAD);
 /// reads and resets it once per accepted frame (`LayoutStats`).
 static BUFFER_TEXT_COW_COPIES: AtomicUsize = AtomicUsize::new(0);
 
+/// Copies `Rc::make_mut` made because a snapshot still held the live
+/// buffer's `TextPropertyTable` when text properties mutated. Process-wide:
+/// the layout engine reads and resets it once per accepted frame (`LayoutStats`).
+static BUFFER_TEXT_PROPS_COW_COPIES: AtomicUsize = AtomicUsize::new(0);
+
 /// The mode a value of `NEOMACS_TEXT_SNAPSHOT` selects.
 pub(crate) fn parse_text_snapshot_knob(value: Option<&str>) -> TextSnapshotMode {
     let Some(value) = value.map(str::trim) else {
@@ -116,4 +121,26 @@ pub fn buffer_text_cow_copies() -> usize {
 /// Take and reset the copy-on-write copy count.
 pub fn take_buffer_text_cow_copies() -> usize {
     BUFFER_TEXT_COW_COPIES.swap(0, Ordering::Relaxed)
+}
+
+/// Record one copy-on-write copy of a buffer's `TextPropertyTable`.
+#[cold]
+#[inline(never)]
+pub(crate) fn note_buffer_text_props_cow_copy() {
+    BUFFER_TEXT_PROPS_COW_COPIES.fetch_add(1, Ordering::Relaxed);
+    tracing::debug!(
+        target: "neovm::buffer_text_cow",
+        "buffer text_props copied on write: a snapshot still held the interval table"
+    );
+}
+
+/// Copy-on-write copies of buffer text-property tables since the last
+/// [`take_buffer_text_props_cow_copies`].
+pub fn buffer_text_props_cow_copies() -> usize {
+    BUFFER_TEXT_PROPS_COW_COPIES.load(Ordering::Relaxed)
+}
+
+/// Take and reset the text-property table copy-on-write copy count.
+pub fn take_buffer_text_props_cow_copies() -> usize {
+    BUFFER_TEXT_PROPS_COW_COPIES.swap(0, Ordering::Relaxed)
 }

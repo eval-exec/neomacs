@@ -114,3 +114,67 @@ fn shared_and_copied_snapshots_lay_out_identical_frames() {
         "the snapshot's representation must not change what is displayed"
     );
 }
+
+#[test]
+fn visible_walk_fontification_copies_no_text_property_table() {
+    let _mode = ModeGuard::force(TextSnapshotMode::Share);
+    // Build a buffer with a large invisible fold starting right after line 1 so
+    // the visible walk reaches past the initial prepass window budget and
+    // triggers `VisibleFontificationCoverage::Requires` ->
+    // `RowsFontificationDemand::ensure` -> `put-text-property`.
+    let (mut eval, frame_id, buf_id, _window) = incr_editing_frame("", 800, 600);
+    eval.eval_str(
+        r#"(progn
+             (insert "header line\n")
+             (let ((fold-start (point))
+                   (i 0))
+               (while (< i 1200)
+                 (insert "hidden-folded-line-01234567890123456789\n")
+                 (setq i (1+ i)))
+               (put-text-property fold-start (point) 'invisible t)
+               (put-text-property (point-min) (point) 'fontified t))
+             (let ((tail-start (point))
+                   (i 0))
+               (while (< i 20)
+                 (insert (format "visible tail line %02d\n" i))
+                 (setq i (1+ i)))
+               (put-text-property tail-start (point) 'fontified nil))
+             (goto-char (point-min))
+             (setq visible-walk-cow-calls 0)
+             (make-local-variable 'fontification-functions)
+             (setq fontification-functions
+                   (list (lambda (pos)
+                           (setq visible-walk-cow-calls (1+ visible-walk-cow-calls))
+                           (let ((end (min (point-max) (+ pos 500))))
+                             (put-text-property pos end 'face 'bold)
+                             (put-text-property pos end 'fontified t))))))"#,
+    )
+    .unwrap();
+    let _ = neovm_core::buffer::text_snapshot::take_buffer_text_props_cow_copies();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let calls = eval
+        .eval_str("visible-walk-cow-calls")
+        .unwrap()
+        .as_int()
+        .unwrap();
+    assert!(
+        calls > 0,
+        "test must exercise visible-walk fontification callbacks: calls={calls}"
+    );
+    let tail_face = eval
+        .eval_str("(save-excursion (goto-char (point-max)) (forward-line -1) (get-text-property (point) 'face))")
+        .unwrap();
+    assert_eq!(
+        tail_face,
+        neovm_core::emacs_core::Value::symbol("bold"),
+        "visible-walk fontifier must have applied face to visible tail"
+    );
+    let _ = buf_id;
+    assert_eq!(
+        engine.last_layout_stats().buffer_text_props_cow_copies,
+        0,
+        "dropping LayoutBufferSnapshot before RowsFontificationDemand::ensure must avoid TextPropertyTable CoW clones"
+    );
+}

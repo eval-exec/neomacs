@@ -328,3 +328,95 @@ fn live_overlay_view_survives_fontification_delete_and_gc_without_deref() {
     assert_eq!(view.overlay_start_emacs_byte_pos(pre[0]), None);
     assert_eq!(view.overlay_end_emacs_byte_pos(pre[0]), None);
 }
+
+#[test]
+fn live_overlay_snapshot_bounds_category_scan_for_before_string_overlays() {
+    let dir = ScopedTempDir::new("neomacs-live-bounded-category-scan");
+    // SAFETY: nextest runs each test in its own process, before OnceLocks initialize.
+    unsafe {
+        std::env::set_var("NEOMACS_LAYOUT_STATS_FILE", dir.path().join("stats"));
+        std::env::remove_var("NEOMACS_LAYOUT_OVERLAY_SOURCE");
+    }
+    assert_eq!(overlay_source_mode(), OverlaySourceMode::Live);
+    neovm_core::buffer::overlay::reset_overlay_layout_stats();
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(
+        r#"(progn
+             (put 'near-margin-cat 'face 'bold)
+             (put 'far-margin-cat 'face 'italic)
+             (let ((i 0))
+               (while (< i 1000)
+                 (let ((start (point)))
+                   (insert (format "line-%04d\n" i))
+                   (let ((ov (make-overlay start (point))))
+                     (overlay-put
+                      ov 'before-string
+                      (cond
+                       ((= i 2)
+                        (propertize "o" 'display
+                                    (list '(margin right-margin)
+                                          (propertize "near" 'category 'near-margin-cat))))
+                       ((= i 900)
+                        (propertize "o" 'display
+                                    (list '(margin right-margin)
+                                          (propertize "far" 'category 'far-margin-cat))))
+                       (t
+                        (propertize "o" 'display
+                                    (list '(margin right-margin)
+                                          (propertize "plain" 'face 'default))))))))
+                 (setq i (1+ i)))))"#,
+    )
+    .unwrap();
+    let buffer = eval.buffer_manager().current_buffer().unwrap();
+    let before = neovm_core::buffer::overlay::overlay_layout_stats();
+    let snapshot = LayoutBufferSnapshot::from_buffer_for_window_with_symbols_and_source(
+        buffer,
+        eval.variables(),
+        Some((0, 200)),
+        Some((0, 200)),
+        crate::display_property::DisplayPropertyTarget::Terminal,
+        eval.symbol_mode(),
+        &eval.owned_root_retainer(),
+        OverlaySourceMode::Live,
+    );
+    let after = neovm_core::buffer::overlay::overlay_layout_stats();
+    let visited = after.live_records - before.live_records;
+    assert!(
+        visited <= 30,
+        "live bounded category capture must visit O(visible) overlays inside [0, 200), not all 1000 overlays: visited={visited}"
+    );
+    assert_eq!(
+        snapshot.layout_overlay_view_end_char(),
+        None,
+        "live overlay index itself remains whole-buffer"
+    );
+    assert_eq!(
+        snapshot.layout_category_symbol_property(
+            Value::symbol("near-margin-cat"),
+            Value::symbol("face"),
+        ),
+        Some(Value::symbol("bold")),
+        "in-span category inside overlay before-string display must be captured"
+    );
+    assert_eq!(
+        snapshot.layout_overlay_view_unusable(CharPos0::new(150)),
+        None,
+        "hitting only captured categories must keep the attempt usable"
+    );
+    // Looking up an out-of-span category symbol must flag the attempt unusable
+    // so the layout engine retries with full-buffer category capture.
+    assert_eq!(
+        snapshot.layout_category_symbol_property(
+            Value::symbol("far-margin-cat"),
+            Value::symbol("face"),
+        ),
+        None
+    );
+    assert!(
+        snapshot
+            .layout_overlay_view_unusable(CharPos0::new(150))
+            .is_some(),
+        "missing a category symbol under bounded capture must invalidate the attempt for full retry"
+    );
+}

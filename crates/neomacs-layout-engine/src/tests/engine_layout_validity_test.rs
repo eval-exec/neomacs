@@ -1859,3 +1859,74 @@ fn bounded_overlay_view_does_not_certify_source_line_estimate_below_floor() {
         "lower-bound query must also have latched layout_overlay_view_start_underflow"
     );
 }
+
+/// Regression test for Issue #702 RC1: under `OverlaySourceMode::Live`,
+/// category-plist capture is bounded to the window's expected span. When a
+/// large invisible fold pushes the walk past that initial span to a visible
+/// overlay carrying an uncaptured `category` symbol, `CategoryCaptureMissed`
+/// must discard the first attempt, retry with whole-buffer category capture,
+/// and render the category's `before-string` identically.
+#[test]
+fn live_bounded_category_capture_retries_to_render_category_past_invisible_fold() {
+    let mut text = String::from("head\n");
+    let fold_start_1 = text.len() + 1;
+    for i in 0..1500 {
+        text.push_str(&format!("hidden-{i:04}-012345678901234567890123456789\n"));
+    }
+    let fold_end_1 = text.len() + 1;
+    let tail_start_1 = fold_end_1;
+    text.push_str("tail");
+    let tail_end_1 = text.len() + 1;
+    text.push('\n');
+    let tail2_start_1 = text.len() + 1;
+    text.push_str("tail2\n");
+    let tail2_end_1 = text.len() + 1;
+
+    let (mut eval, frame_id, _buf, _win) =
+        crate::engine::tests::incr_editing_frame(&text, 640, 384);
+    eval.eval_str(&format!(
+        r##"(progn
+             (put 'far-tail-cat 'display "CAT_VISIBLE:")
+             (put 'far-str-cat 'face '(:foreground "#112233"))
+             (let ((fold (make-overlay {fold_start_1} {fold_end_1})))
+               (overlay-put fold 'invisible t))
+             (let ((tail (make-overlay {tail_start_1} {tail_end_1})))
+               (overlay-put tail 'category 'far-tail-cat))
+             (let ((tail2 (make-overlay {tail2_start_1} {tail2_end_1})))
+               (overlay-put tail2 'before-string
+                            (propertize "S" 'category 'far-str-cat)))
+             (goto-char (point-min)))"##
+    ))
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let trace = crate::engine::tests::selected_window_layout_trace(&eval, &engine, frame_id);
+    assert!(
+        trace
+            .display_string_glyphs
+            .iter()
+            .any(|entry| entry.4.as_deref() == Some("CAT_VISIBLE:")),
+        "bounded live category capture must retry with full coverage and render overlay category display past fold; got display_string_glyphs={:?}",
+        trace.display_string_glyphs
+    );
+    let expected_fg = format!(
+        "{:?}",
+        neomacs_display_protocol::Color::from_pixel(0x112233)
+    );
+    let has_far_str_cat_fg = trace.matrix_rows.iter().any(|row| {
+        row.glyph_areas[1]
+            .iter()
+            .any(|glyph| glyph.face.contains(&expected_fg))
+    });
+    assert!(
+        has_far_str_cat_fg,
+        "bounded live category capture must retry with full coverage and resolve nested before-string category face past fold (expected {expected_fg})"
+    );
+    assert!(
+        engine.last_layout_stats().buffer_snapshots_built >= 2,
+        "initial bounded live snapshot should retry once on CategoryCaptureMissed: snapshots={}",
+        engine.last_layout_stats().buffer_snapshots_built
+    );
+}

@@ -5849,14 +5849,15 @@ impl LayoutEngine {
                         }
                         LeafLayoutAttempt::OverlayViewUnusable(reason) => match reason {
                             crate::neovm_bridge::OverlayViewUnusable::Exhausted
-                            | crate::neovm_bridge::OverlayViewUnusable::Underflow => {
+                            | crate::neovm_bridge::OverlayViewUnusable::Underflow
+                            | crate::neovm_bridge::OverlayViewUnusable::CategoryCaptureMissed => {
                                 // The attempt read a subset of the buffer's
-                                // overlays outside the range view's span. It is
-                                // discarded; one more attempt uses the
-                                // whole-buffer view, which cannot exhaust.
+                                // overlays or bounded category plists outside
+                                // its captured span. Discard it and retry once
+                                // with the whole-buffer span, which cannot miss.
                                 debug_assert!(
                                     !overlay_view_full,
-                                    "whole-buffer overlay view reported exhaustion/underflow"
+                                    "whole-buffer overlay view reported exhaustion/underflow/category-miss"
                                 );
                                 overlay_view_full = true;
                                 continue;
@@ -7551,6 +7552,8 @@ impl LayoutEngine {
         self.layout_stats.composition_bytes_scanned = composition_bytes;
         self.layout_stats.buffer_text_cow_copies =
             neovm_core::buffer::text_snapshot::take_buffer_text_cow_copies();
+        self.layout_stats.buffer_text_props_cow_copies =
+            neovm_core::buffer::text_snapshot::take_buffer_text_props_cow_copies();
         self.layout_stats.reused_chrome_rows = reused_chrome;
         self.layout_stats.chrome_memo_hits =
             crate::incremental_layout::chrome_memo::take_chrome_memo_hits();
@@ -11103,7 +11106,7 @@ impl LayoutEngine {
         > = None;
         let pending_sync_image_retry =
             lisp_ledger.query_pass_will_retry_for_pending_images(&self.pending_sync_images);
-        if attempt_mode == FrameAttemptMode::Converging
+        let visible_fontification_plan = if attempt_mode == FrameAttemptMode::Converging
             && !pending_sync_image_retry
             && let Some((window_end, skip_probe)) = finished_walk
         {
@@ -11160,102 +11163,114 @@ impl LayoutEngine {
                     }
                 })
                 .unwrap_or(VisibleFontificationCoverage::Complete);
-
-            if let VisibleFontificationCoverage::Requires(plan) = coverage {
-                // Every span here comes from the same certified walk. Fontify
-                // all of them before replaying: a successful fontification
-                // necessarily changes the buffer's property ticks, so testing
-                // freshness inside the loop would replay after the first span
-                // and leave the rest of the plan unfontified. A folded Org
-                // buffer yields dozens of sparse visible runs -- more than the
-                // retry budget -- so that shape could never converge.
-                let mut requires_replay = false;
-                let spans: Vec<_> = plan.spans().collect();
-                let last_span = spans.len().checked_sub(1);
-                for (index, span) in spans.iter().enumerate() {
-                    let span_probe = if Some(index) == last_span {
-                        probe
-                    } else {
-                        neovm_core::emacs_core::xdisp::ProbeRow::None
-                    };
-                    let outcome = lisp_ledger.rows_fontification.ensure(
-                        evaluator,
-                        buf_id,
-                        span.start(),
-                        span.end(),
-                        params.point_charpos().get() as i64 + 1,
-                        neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
-                        span_probe,
-                    );
-                    if evaluator.redisplay_hook_flow_pending() {
-                        if let Some(attempt) = window_end_attempt.take() {
-                            evaluator.reject_redisplay_window_end_attempt(attempt);
-                        }
-                        return LeafLayoutAttempt::AbortedByFlow;
+            match coverage {
+                VisibleFontificationCoverage::Requires(plan) => Some((probe, plan)),
+                VisibleFontificationCoverage::Complete => None,
+            }
+        } else {
+            None
+        };
+        // Pre-resolve the optional fringe background color before dropping
+        // `layout_buffer` so post-walk fontification never keeps the buffer
+        // snapshot (`Rc<TextPropertyTable>`) alive on the stack.
+        let fringe_bg_color =
+            Self::resolve_window_fringe_background_color(buffer, face_resolver, layout_box);
+        // Consume `layout_buffer` BEFORE running visible-walk fontification or
+        // post-walk `display (when ...)` Lisp so `BufferTextSnapshot` (`Rc<TextBackend>`
+        // and `Rc<TextPropertyTable>`) and `OwnedTextPropertyRoots` are dropped
+        // first: fontification's `put-text-property` then mutates the live
+        // `TextPropertyTable` in place with zero copy-on-write clones.
+        let post_walk_display_when = layout_buffer.into_post_walk_display_when();
+        if let Some((probe, plan)) = visible_fontification_plan {
+            // Every span here comes from the same certified walk. Fontify
+            // all of them before replaying: a successful fontification
+            // necessarily changes the buffer's property ticks, so testing
+            // freshness inside the loop would replay after the first span
+            // and leave the rest of the plan unfontified. A folded Org
+            // buffer yields dozens of sparse visible runs -- more than the
+            // retry budget -- so that shape could never converge.
+            let mut requires_replay = false;
+            let spans: Vec<_> = plan.spans().collect();
+            let last_span = spans.len().checked_sub(1);
+            for (index, span) in spans.iter().enumerate() {
+                let span_probe = if Some(index) == last_span {
+                    probe
+                } else {
+                    neovm_core::emacs_core::xdisp::ProbeRow::None
+                };
+                let outcome = lisp_ledger.rows_fontification.ensure(
+                    evaluator,
+                    buf_id,
+                    span.start(),
+                    span.end(),
+                    params.point_charpos().get() as i64 + 1,
+                    neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
+                    span_probe,
+                );
+                if evaluator.redisplay_hook_flow_pending() {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
                     }
-                    requires_replay |= outcome.requires_layout_retry();
-                    if evaluator.frame_manager().window_topology_generation() != topology_generation
-                    {
-                        if let Some(attempt) = window_end_attempt.take() {
-                            evaluator.reject_redisplay_window_end_attempt(attempt);
-                        }
-                        return LeafLayoutAttempt::LogicalInputsChanged;
-                    }
+                    return LeafLayoutAttempt::AbortedByFlow;
                 }
-                // Check freshness once, after the whole plan ran. The property
-                // ticks it changed were produced by the fontification this
-                // attempt itself requested.
-                let freshness_after_visible_fontification =
-                    evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id);
-                if requires_replay
-                    || freshness_after_visible_fontification.as_ref()
-                        != freshness_after_leaf.as_deref()
-                {
-                    let seals_completed_body = matches!(
-                        position_publication,
-                        WindowPositionPublication::Redisplay
-                            | WindowPositionPublication::RedisplayResumedScrollHook
-                            | WindowPositionPublication::RedisplayMiniEobFallback
-                    );
-                    let source_only = match (
-                        freshness_after_leaf.as_ref(),
-                        freshness_after_visible_fontification.as_ref(),
-                    ) {
-                        (Some(before), Some(after)) => before.remains_valid_across(
-                            after,
-                            neovm_core::window::WindowLayoutLispBoundary::WindowChrome,
-                        ),
-                        _ => false,
-                    };
-                    // A finished body may keep its rows across a source edit
-                    // this fontification itself performed. Finish the siblings
-                    // and seal; the frame loop retries, and publishes this
-                    // attempt when the budget is spent. Owner, physical, and
-                    // topology changes stay on the discard path above.
-                    if seals_completed_body && source_only {
-                        fontification_source_baseline = freshness_after_visible_fontification;
-                        let (first_window, mut stops_fingerprint) =
-                            lisp_ledger.source_only_retry.unwrap_or((
-                                DisplayWindowId::new(params.window_id),
-                                0xcbf29ce484222325,
-                            ));
-                        for word in [params.window_id as u64, spans.len() as u64] {
+                requires_replay |= outcome.requires_layout_retry();
+                if evaluator.frame_manager().window_topology_generation() != topology_generation {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    return LeafLayoutAttempt::LogicalInputsChanged;
+                }
+            }
+            // Check freshness once, after the whole plan ran. The property
+            // ticks it changed were produced by the fontification this
+            // attempt itself requested.
+            let freshness_after_visible_fontification =
+                evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id);
+            if requires_replay
+                || freshness_after_visible_fontification.as_ref() != freshness_after_leaf.as_deref()
+            {
+                let seals_completed_body = matches!(
+                    position_publication,
+                    WindowPositionPublication::Redisplay
+                        | WindowPositionPublication::RedisplayResumedScrollHook
+                        | WindowPositionPublication::RedisplayMiniEobFallback
+                );
+                let source_only = match (
+                    freshness_after_leaf.as_ref(),
+                    freshness_after_visible_fontification.as_ref(),
+                ) {
+                    (Some(before), Some(after)) => before.remains_valid_across(
+                        after,
+                        neovm_core::window::WindowLayoutLispBoundary::WindowChrome,
+                    ),
+                    _ => false,
+                };
+                // A finished body may keep its rows across a source edit
+                // this fontification itself performed. Finish the siblings
+                // and seal; the frame loop retries, and publishes this
+                // attempt when the budget is spent. Owner, physical, and
+                // topology changes stay on the discard path above.
+                if seals_completed_body && source_only {
+                    fontification_source_baseline = freshness_after_visible_fontification;
+                    let (first_window, mut stops_fingerprint) = lisp_ledger
+                        .source_only_retry
+                        .unwrap_or((DisplayWindowId::new(params.window_id), 0xcbf29ce484222325));
+                    for word in [params.window_id as u64, spans.len() as u64] {
+                        stops_fingerprint ^= word;
+                        stops_fingerprint = stops_fingerprint.wrapping_mul(0x100000001b3);
+                    }
+                    for span in &spans {
+                        for word in [span.start() as u64, span.end() as u64] {
                             stops_fingerprint ^= word;
                             stops_fingerprint = stops_fingerprint.wrapping_mul(0x100000001b3);
                         }
-                        for span in &spans {
-                            for word in [span.start() as u64, span.end() as u64] {
-                                stops_fingerprint ^= word;
-                                stops_fingerprint = stops_fingerprint.wrapping_mul(0x100000001b3);
-                            }
-                        }
-                        lisp_ledger.source_only_retry = Some((first_window, stops_fingerprint));
-                    } else {
-                        if let Some(attempt) = window_end_attempt.take() {
-                            evaluator.reject_redisplay_window_end_attempt(attempt);
-                        }
-                        return LeafLayoutAttempt::LogicalInputsChanged;
                     }
+                    lisp_ledger.source_only_retry = Some((first_window, stops_fingerprint));
+                } else {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    return LeafLayoutAttempt::LogicalInputsChanged;
                 }
             }
         }
@@ -11275,7 +11290,7 @@ impl LayoutEngine {
                     .display_when
                     .settle_window(window_id, crate::display_when::DisplayWhenRecord::Unknown);
             } else {
-                let conditions = layout_buffer.display_when_conditions();
+                let conditions = post_walk_display_when.conditions();
                 let evaluates_lisp = conditions.has_recorded_visits();
                 let settlement = crate::display_when::settle_display_when_visits_with_mode(
                     evaluator,
@@ -11491,7 +11506,7 @@ impl LayoutEngine {
                         // produced and there is no field on screen to report.
                         None,
                     ));
-                self.publish_window_fringe_backgrounds(buffer, face_resolver, layout_box);
+                self.publish_window_fringe_background_color(fringe_bg_color, layout_box);
                 window_snapshot = Some(WindowPresentationSnapshot::live(WindowDisplaySnapshot {
                     window_id,
                     cell_origin: neovm_core::window::geometry::CellOrigin::new(
@@ -11855,7 +11870,7 @@ impl LayoutEngine {
                 live_window_frame_metadata(evaluator, buf_id),
                 line_number_field,
             ));
-        self.publish_window_fringe_backgrounds(buffer, face_resolver, layout_box);
+        self.publish_window_fringe_background_color(fringe_bg_color, layout_box);
 
         tracing::debug!(
             "  layout_window_rust: window_start={} window_end={}",
@@ -11926,23 +11941,30 @@ impl LayoutEngine {
     /// `face-remapping-alist`, matching GNU `draw_window_fringes` in
     /// `src/fringe.c`). Runs for accepted and empty/minibuffer windows; TTY
     /// frames have no fringe regions and emit nothing.
-    fn publish_window_fringe_backgrounds(
-        &mut self,
+    fn resolve_window_fringe_background_color(
         buffer: &impl super::neovm_bridge::LayoutBufferView,
         face_resolver: &super::neovm_bridge::FaceResolver,
         layout_box: &crate::window_layout::WindowLayoutBox,
-    ) {
+    ) -> Option<Color> {
         let regions = layout_box.regions();
         if regions.left_fringe.is_none() && regions.right_fringe.is_none() {
-            return;
+            return None;
         }
         let fringe_face = crate::display_row::face_environment::FrameFaces::new(face_resolver)
             .for_window(buffer)
             .resolve_fixed_face(neovm_core::emacs_core::intern::WellKnown::Fringe);
-        if fringe_face.use_default_background {
+        (!fringe_face.use_default_background).then(|| Color::from_pixel(fringe_face.bg))
+    }
+
+    fn publish_window_fringe_background_color(
+        &mut self,
+        color: Option<Color>,
+        layout_box: &crate::window_layout::WindowLayoutBox,
+    ) {
+        let Some(color) = color else {
             return;
-        }
-        let color = Color::from_pixel(fringe_face.bg);
+        };
+        let regions = layout_box.regions();
         for rect in [regions.left_fringe, regions.right_fringe]
             .into_iter()
             .flatten()
@@ -11951,6 +11973,16 @@ impl LayoutEngine {
                 self.frame_output.add_fringe_background(rect, color);
             }
         }
+    }
+
+    fn publish_window_fringe_backgrounds(
+        &mut self,
+        buffer: &impl super::neovm_bridge::LayoutBufferView,
+        face_resolver: &super::neovm_bridge::FaceResolver,
+        layout_box: &crate::window_layout::WindowLayoutBox,
+    ) {
+        let color = Self::resolve_window_fringe_background_color(buffer, face_resolver, layout_box);
+        self.publish_window_fringe_background_color(color, layout_box);
     }
 
     /// Trigger fontification for a buffer region via the Rust Context.
