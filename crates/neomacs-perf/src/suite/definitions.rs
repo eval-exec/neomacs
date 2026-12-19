@@ -320,6 +320,18 @@ pub(super) const ORG_EDITING_GUARD_SCENARIOS: &[SuiteScenario] = &[
 pub(super) const SCROLLING_LONG_LINES_GUARD_SCENARIOS: &[SuiteScenario] =
     &[instruction_gated(ScenarioId::ScrollingLongLines, 2.0)];
 
+/// Issue #702 long-line truncated scroll + lazy `jit-lock` regression guard.
+///
+/// Complements `SCROLLING_LONG_LINES_GUARD_SCENARIOS` by gating the live
+/// `jit-lock` `put-text-property` + 10,000-overlay B+ tree + `IntervalTree`
+/// fontification path on retired user-space instructions
+/// (`MetricName::Instructions`, `CounterScope::EditLoop`, +2.0% budget).
+pub(super) const SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS: &[SuiteScenario] =
+    &[instruction_gated(
+        ScenarioId::ScrollingLongLinesJitlock,
+        2.0,
+    )];
+
 /// A standalone guard row gated directly on retired user-space instructions
 /// with an explicit fixed regression budget.
 const fn instruction_gated(scenario: ScenarioId, maximum_regression_percent: f64) -> SuiteScenario {

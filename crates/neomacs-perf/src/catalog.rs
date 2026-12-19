@@ -254,6 +254,20 @@ pub enum ScenarioId {
     /// standard board's geometric mean; gated via `SuiteId::ScrollingLongLinesGuard`
     /// on retired user-space instructions (+2.0% budget, `CounterScope::EditLoop`).
     ScrollingLongLines,
+    /// Issue #702 long-line truncated scrolling with live byte-compiled
+    /// `jit-lock` fontification over 10,000 lines and 10,000 right-margin
+    /// `before-string` overlays on a 200x50 TUI.
+    ///
+    /// Complements `ScrollingLongLines` (pre-propertized `fundamental-mode`)
+    /// by exercising `put-text-property` bursts under dense overlays
+    /// (`signal_after_change_with_reported_chars`, `IntervalTree`,
+    /// `RowsFontificationDemand`, and `LineOverlayWindow` boundary scans).
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` so it does not shift the
+    /// standard board's geometric mean; gated via
+    /// `SuiteId::ScrollingLongLinesJitlockGuard` on retired user-space
+    /// instructions (+2.0% budget, `CounterScope::EditLoop`).
+    ScrollingLongLinesJitlock,
     /// Font-locked CJK buffer on a GUI frame, then one pulse of face writes.
     ///
     /// Each step writes `pulse-highlight-face`'s background and calls
@@ -375,7 +389,9 @@ impl ScenarioId {
                 ScenarioFamily::OrgJournalOpen
             }
             Self::RustLspTyping | Self::RustLspTypingHeavy => ScenarioFamily::RustLsp,
-            Self::Scrolling | Self::ScrollingLongLines => ScenarioFamily::Scrolling,
+            Self::Scrolling | Self::ScrollingLongLines | Self::ScrollingLongLinesJitlock => {
+                ScenarioFamily::Scrolling
+            }
             Self::SearchLiteralForward
             | Self::SearchLiteralBackward
             | Self::SearchRegexpForward
@@ -500,7 +516,10 @@ impl ScenarioId {
     /// refusal gate (`loadavg_1m >= LOCAL_HIGH_LOAD_THRESHOLD` refuses unless
     /// `--allow-local` is passed, stamping `provenance = local-UNTRUSTED`).
     pub const fn enforces_cohort_load_gate(self) -> bool {
-        matches!(self, Self::ScrollingLongLines)
+        matches!(
+            self,
+            Self::ScrollingLongLines | Self::ScrollingLongLinesJitlock
+        )
     }
 }
 
@@ -1227,6 +1246,20 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                         columns: 200,
                     },
                     2,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScrollingLongLinesJitlock => {
+            &const {
+                spec(
+                    ScenarioId::ScrollingLongLinesJitlock,
+                    "Truncated page scrolling with live byte-compiled jit-lock fontification over a 10,000-line deterministic Issue #702 long-line band (mean 179.3 chars, 55% > 200 cols, max 319) with 10,000 30-col right-margin overlays and hl-line-mode",
+                    Frontend::Tui {
+                        rows: 50,
+                        columns: 200,
+                    },
+                    1,
                     MetricName::PerOperationWallTime,
                 )
             }

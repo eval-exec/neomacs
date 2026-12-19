@@ -455,6 +455,39 @@ fn suite_command_parses_scrolling_long_lines_guard() {
         panic!("expected compare command");
     };
     assert!(machine.allow_local);
+
+    let PerfCommand::Suite { suite, .. } = parse(&[
+        "suite",
+        "scrolling-long-lines-jitlock-guard",
+        "--baseline-editor",
+        "/tmp/baseline/emacs",
+        "--candidate-editor",
+        "target/release/neomacs",
+        "--samples",
+        "3",
+        "--allow-local",
+        "--hardware-counters",
+        "--counter-scope",
+        "edit-loop",
+    ])
+    .expect("parse scrolling-long-lines-jitlock-guard suite") else {
+        panic!("expected suite command");
+    };
+    assert_eq!(suite, SuiteId::ScrollingLongLinesJitlockGuard);
+
+    let PerfCommand::Compare { scenario, .. } = parse(&[
+        "compare",
+        "scrolling-long-lines-jitlock",
+        "--baseline-editor",
+        "/tmp/baseline/emacs",
+        "--candidate-editor",
+        "target/release/neomacs",
+        "--allow-local",
+    ])
+    .expect("parse compare scrolling-long-lines-jitlock with --allow-local") else {
+        panic!("expected compare command");
+    };
+    assert_eq!(scenario, ScenarioId::ScrollingLongLinesJitlock);
 }
 
 #[test]

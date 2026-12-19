@@ -781,6 +781,81 @@ fn scrolling_long_lines_pins_issue_702_band_and_stays_out_of_standard_mean() {
 }
 
 #[test]
+fn scrolling_long_lines_jitlock_pins_issue_702_band_and_stays_out_of_standard_mean() {
+    let id = ScenarioId::ScrollingLongLinesJitlock;
+    assert_eq!(ScenarioId::from_str("scrolling-long-lines-jitlock"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Tui {
+            rows: 50,
+            columns: 200,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 1);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(spec.description.contains("jit-lock"));
+    assert!(spec.description.contains("179.3"));
+    assert!(spec.description.contains("55%"));
+    assert!(spec.description.contains("319"));
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "scrolling-long-lines-jitlock must stay out of the standard suite geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture = std::fs::read_to_string(
+        root.join("crates/neomacs-perf/fixtures/scrolling-long-lines-jitlock.el"),
+    )
+    .expect("scrolling-long-lines-jitlock fixture");
+    let marker = "(defconst neomacs-perf-jitlock--band-lengths\n  [";
+    let start = fixture.find(marker).expect("band-lengths vector") + marker.len();
+    let end = start + fixture[start..].find(']').expect("band-lengths close");
+    let lengths: Vec<usize> = fixture[start..end]
+        .split_whitespace()
+        .map(|tok| tok.parse::<usize>().expect("integer line length"))
+        .collect();
+    assert_eq!(lengths.len(), 20);
+    let sum: usize = lengths.iter().sum();
+    assert_eq!(sum, 3586, "mean must be exactly 3586 / 20 = 179.30");
+    let over_200 = lengths.iter().filter(|&&len| len > 200).count();
+    assert_eq!(over_200, 11, "11/20 = 55.0% must exceed 200 columns");
+    assert_eq!(lengths.iter().copied().max(), Some(319));
+    assert!(fixture.contains("(setq-local truncate-lines t)"));
+    assert!(fixture.contains("(hl-line-mode 1)"));
+    assert!(fixture.contains("(margin right-margin)"));
+    assert!(fixture.contains("(jit-lock-register #'neomacs-perf-jitlock--fontify-region)"));
+    assert!(fixture.contains("(byte-compile 'neomacs-perf-jitlock--fontify-region)"));
+    assert!(fixture.contains("(scenario . \"scrolling-long-lines-jitlock\")"));
+    let gc_at = fixture
+        .find("(garbage-collect)")
+        .expect("pre-timing garbage-collect");
+    let wall_start_at = fixture
+        .find("(setq started-wall (float-time))")
+        .expect("post-setup started-wall capture");
+    let cold_at = fixture.find(";; COLD pass:").expect("cold pass comment");
+    let wall_end_at = fixture
+        .find("(setq elapsed-wall-us")
+        .expect("post-warm elapsed-wall-us computation");
+    let checksum_at = fixture
+        .find("(final-checksum")
+        .expect("post-loop final-checksum");
+    assert!(
+        gc_at < wall_start_at && wall_start_at < cold_at,
+        "started-wall must be captured after setup/GC and before the cold scroll pass"
+    );
+    assert!(
+        cold_at < wall_end_at && wall_end_at < checksum_at,
+        "elapsed-wall-us must be computed after the warm scroll pass and before post-loop checksums"
+    );
+    assert!(id.enforces_cohort_load_gate());
+}
+
+#[test]
 fn image_preview_is_an_opt_in_gui_workload_over_generated_images() {
     let id = ScenarioId::ImagePreview;
     assert_eq!(ScenarioId::from_str("image-preview"), Ok(id));
