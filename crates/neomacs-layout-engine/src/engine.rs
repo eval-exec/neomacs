@@ -3934,6 +3934,7 @@ impl LayoutEngine {
             None => FrameFaceArena::default(),
         };
         let mut frame_window_end_attempts = FrameWindowEndAttempts::default();
+        let mut category_capture_retries = 0usize;
         let layout_walk_purpose = match purpose {
             LayoutPurpose::MiniPreparation { .. } => WindowLayoutWalkPurpose::MiniPreparation,
             LayoutPurpose::SynchronousQuery { scope, .. } => {
@@ -5859,6 +5860,12 @@ impl LayoutEngine {
                                     !overlay_view_full,
                                     "whole-buffer overlay view reported exhaustion/underflow/category-miss"
                                 );
+                                if matches!(
+                                    reason,
+                                    crate::neovm_bridge::OverlayViewUnusable::CategoryCaptureMissed
+                                ) {
+                                    category_capture_retries += 1;
+                                }
                                 cursor_only_replay = None;
                                 overlay_view_full = true;
                                 continue;
@@ -7550,6 +7557,7 @@ impl LayoutEngine {
         let (snapshots, composition_bytes, reused_chrome) =
             crate::neovm_bridge::take_snapshot_work();
         self.layout_stats.buffer_snapshots_built = snapshots;
+        self.layout_stats.category_capture_retries = category_capture_retries;
         self.layout_stats.composition_bytes_scanned = composition_bytes;
         self.layout_stats.buffer_text_cow_copies =
             neovm_core::buffer::text_snapshot::take_buffer_text_cow_copies();

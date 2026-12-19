@@ -190,9 +190,15 @@ impl<'a> BorrowedIntervalPlist<'a> {
     }
 
     /// Pairs in plist order. An incomplete final pair has no value.
+    ///
+    /// Uses Floyd's tortoise-and-hare cycle detection so circular plists
+    /// (possible when Lisp mutates a plist returned by `text-properties-at`)
+    /// terminate without looping indefinitely.
     #[inline]
     pub fn entries(self) -> impl Iterator<Item = (Value, Option<Value>)> + use<'a> {
         let mut tail = self.plist;
+        let mut slow = self.plist;
+        let mut advance_slow = false;
         std::iter::from_fn(move || {
             if !tail.is_cons() {
                 return None;
@@ -205,6 +211,20 @@ impl<'a> BorrowedIntervalPlist<'a> {
             }
             let value = rest.cons_car();
             tail = rest.cons_cdr();
+            if advance_slow {
+                if slow.is_cons() {
+                    let slow_rest = slow.cons_cdr();
+                    slow = if slow_rest.is_cons() {
+                        slow_rest.cons_cdr()
+                    } else {
+                        Value::NIL
+                    };
+                }
+                if tail.is_cons() && tail.bits() == slow.bits() {
+                    tail = Value::NIL;
+                }
+            }
+            advance_slow = !advance_slow;
             Some((name, Some(value)))
         })
     }
