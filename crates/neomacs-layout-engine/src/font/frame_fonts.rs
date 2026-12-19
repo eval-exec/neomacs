@@ -97,7 +97,7 @@ impl FontServiceSlot {
         }
     }
 
-    /// The fonts visible to layout right now, for read-only questions.
+    /// The fonts visible to layout right now, for frame-scoped read-only queries.
     pub(crate) fn visible(&self) -> Option<&FontMetricsService> {
         match self {
             Self::Active(service) => Some(service),
@@ -105,13 +105,31 @@ impl FontServiceSlot {
         }
     }
 
+    /// Whether layout currently sees concrete fonts.
     pub(crate) fn is_visible(&self) -> bool {
         matches!(self, Self::Active(_))
     }
 
-    /// The service regardless of the frame being laid out: process-wide
-    /// configuration (display identity, DPI, font sizing) applies to it
-    /// whether or not a terminal frame is holding it back.
+    /// Whether FRAME is a window-system frame and concrete fonts are currently
+    /// visible to layout (single canonical gate shared by scroll and auxiliary
+    /// coverage producers).
+    pub(crate) fn has_concrete_fonts_for(&self, frame: &neovm_core::window::Frame) -> bool {
+        DisplayRowMeasurementMode::of_frame(frame) == DisplayRowMeasurementMode::ConcreteFont
+            && self.is_visible()
+    }
+
+    /// The process-wide service regardless of whether a terminal frame is
+    /// currently withholding it from layout: used for configuration, cache
+    /// pruning, and process-level font queries.
+    pub(crate) fn owned(&self) -> Option<&FontMetricsService> {
+        match self {
+            Self::Active(service) | Self::Withheld(service) => Some(service),
+            Self::Absent => None,
+        }
+    }
+
+    /// Mutable access to the process-wide service regardless of the frame
+    /// being laid out (symmetric with [`Self::owned`]).
     pub(crate) fn owned_mut(&mut self) -> Option<&mut FontMetricsService> {
         match self {
             Self::Active(service) | Self::Withheld(service) => Some(service),

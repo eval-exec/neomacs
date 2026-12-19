@@ -2449,7 +2449,7 @@ impl LayoutEngine {
     /// The process's font service, for configuration and font queries that
     /// do not lay out a frame.
     pub fn font_metrics_service(&self) -> Option<&FontMetricsService> {
-        self.fonts.visible()
+        self.fonts.owned()
     }
 
     pub fn font_metrics_service_mut(&mut self) -> Option<&mut FontMetricsService> {
