@@ -285,24 +285,32 @@ pub fn builtin_read_impl(
             }
         }
         ResolvedReadStream::Marker(stream) => {
-            let Some((Some(buf_id), Some(position), _)) =
-                crate::emacs_core::marker::marker_logical_fields(&stream)
-            else {
-                return Err(ReadSourceObject::Anonymous.end_of_file_error());
-            };
-
-            let (start, end) = {
-                let buf = ctx
-                    .edit
-                    .buffers
-                    .get(buf_id)
-                    .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
-                let start = buf.char_pos_to_emacs_byte_pos_clamped(position.to_char_pos());
+            let (buf_id, start, end) = {
+                let marker_data = stream.as_marker_data().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf_id = marker_data.buffer_id().ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
+                    signal(
+                        LispCondition::Error,
+                        vec![Value::string("Marker does not point anywhere")],
+                    )
+                })?;
+                let max_pos = crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
+                let start = marker_data.bytepos.min(max_pos);
                 let end = buf.accessible_emacs_byte_region().end();
                 if start >= end {
                     return Err(ReadSourceObject::Anonymous.end_of_file_error());
                 }
-                (start, end)
+                (buf_id, start, end)
             };
 
             let marker_roots = ctx.save_specpdl_roots();
@@ -319,62 +327,13 @@ pub fn builtin_read_impl(
             ctx.restore_specpdl_roots(marker_roots);
 
             match live_result {
-                Ok((maybe_value, new_byte_position)) => {
-                    // Follow the marker's current attached buffer (which may
-                    // have changed if a hash callback called `set-marker` to a
-                    // different buffer, or been detached). Clamp only to the
-                    // buffer's full byte length — not its narrowed accessible
-                    // end — so a marker moved past `point-max` by a callback
-                    // does not move backward when no further characters are read.
-                    if let Some((Some(current_buf), current_pos, _)) =
-                        crate::emacs_core::marker::marker_logical_fields(&stream)
-                        && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
-                            let max_pos =
-                                crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
-                            buf.emacs_byte_pos_to_lisp_char_pos(new_byte_position.min(max_pos))
-                        })
-                        && current_pos != Some(new_position)
-                    {
-                        crate::emacs_core::marker::builtin_set_marker_in_buffers(
-                            &mut ctx.edit.buffers,
-                            &[
-                                stream,
-                                Value::fixnum(new_position.as_i64()),
-                                Value::make_buffer(current_buf),
-                            ],
-                        )?;
-                    }
+                Ok((maybe_value, _)) => {
                     let value = maybe_value
                         .ok_or_else(|| ReadSourceObject::Anonymous.end_of_file_error())?;
                     crate::emacs_core::reader::publish_read_symbols(ctx, value);
                     Ok(value)
                 }
                 Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
-                    // GNU's source_marker_get/unget updates the marker as
-                    // each character is consumed, including on a reader
-                    // error. Advance within whichever live buffer the marker is
-                    // currently attached to, leaving detached markers detached
-                    // and preserving positions beyond a narrowed `point-max`.
-                    if let Some((Some(current_buf), current_pos, _)) =
-                        crate::emacs_core::marker::marker_logical_fields(&stream)
-                        && let Some(new_position) = ctx.edit.buffers.get(current_buf).map(|buf| {
-                            let max_pos =
-                                crate::buffer::EmacsBytePos::new(buf.total_emacs_byte_len().get());
-                            let clamped =
-                                crate::buffer::EmacsBytePos::new(error.position).min(max_pos);
-                            buf.emacs_byte_pos_to_lisp_char_pos(clamped)
-                        })
-                        && current_pos != Some(new_position)
-                    {
-                        let _ = crate::emacs_core::marker::builtin_set_marker_in_buffers(
-                            &mut ctx.edit.buffers,
-                            &[
-                                stream,
-                                Value::fixnum(new_position.as_i64()),
-                                Value::make_buffer(current_buf),
-                            ],
-                        );
-                    }
                     crate::emacs_core::reader::reset_obarray_after_reader_error(ctx, &error);
                     Err(signal_reader_error_from_string(error))
                 }

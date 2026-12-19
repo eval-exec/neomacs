@@ -458,3 +458,140 @@ fn oracle_print_number_table_equal_overflow_signals_590() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_hash_table_user_literal_live_marker_and_buffer_hops_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r##"
+(let ((results nil))
+  ;; 1a. Narrowed-buffer hop (top-level): marker stays at 9 in narrowed buf-b (1..5)
+  (let* ((a (generate-new-buffer " *m1a*"))
+         (b (generate-new-buffer " *m1b*"))
+         (m (with-current-buffer a
+              (insert "#s(hash-table test m590-n1 data (0 0))")
+              (copy-marker (point-min)))))
+    (with-current-buffer b
+      (insert "1234567890")
+      (narrow-to-region 1 5))
+    (define-hash-table-test 'm590-n1 #'equal
+      (lambda (x) (set-marker m 9 b) (sxhash x)))
+    (let ((res (read m)))
+      (push (list :n1 (hash-table-p res) (eq (marker-buffer m) b) (marker-position m)) results)))
+
+  ;; 1b. Narrowed-buffer hop (mid-vector EOF): marker stays at 9
+  (let* ((a (generate-new-buffer " *m2a*"))
+         (b (generate-new-buffer " *m2b*"))
+         (m (with-current-buffer a
+              (insert "[#s(hash-table test m590-n2 data (0 0)) 1]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b
+      (insert "1234567890")
+      (narrow-to-region 1 5))
+    (define-hash-table-test 'm590-n2 #'equal
+      (lambda (x) (set-marker m 9 b) (sxhash x)))
+    (let ((res (condition-case err (list :ok (read m)) (error err))))
+      (push (list :n2 res (eq (marker-buffer m) b) (marker-position m)) results)))
+
+  ;; 2a & 2b. Mid-read marker detach (top-level ok, mid-vector marker error)
+  (let* ((a (generate-new-buffer " *m3a*"))
+         (m (with-current-buffer a
+              (insert "#s(hash-table test m590-d1 data (0 0))")
+              (copy-marker (point-min)))))
+    (define-hash-table-test 'm590-d1 #'equal
+      (lambda (x) (set-marker m nil) (sxhash x)))
+    (push (list :d1 (hash-table-p (read m)) (marker-buffer m)) results))
+
+  (let* ((a (generate-new-buffer " *m3b*"))
+         (m (with-current-buffer a
+              (insert "[#s(hash-table test m590-d2 data (0 0)) 1]")
+              (copy-marker (point-min)))))
+    (define-hash-table-test 'm590-d2 #'equal
+      (lambda (x) (set-marker m nil) (sxhash x)))
+    (push (list :d2 (condition-case err (read m) (error err))) results))
+
+  ;; 3a & 3b. read-positioning-symbols across cross-buffer and same-buffer hops
+  (let* ((a (generate-new-buffer " *m4a*"))
+         (b (generate-new-buffer " *m4b*"))
+         (m (with-current-buffer a
+              (insert "[foo #s(hash-table test m590-p1 data (0 0)) x]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b (insert "   bar]"))
+    (define-hash-table-test 'm590-p1 #'equal
+      (lambda (x) (set-marker m 1 b) (sxhash x)))
+    (let ((res (read-positioning-symbols m)))
+      (push (list :p1 (symbol-with-pos-pos (aref res 0))
+                  (symbol-with-pos-pos (aref res 2))) results)))
+
+  (let* ((a (generate-new-buffer " *m4c*"))
+         (m (with-current-buffer a
+              (insert "bar] [foo #s(hash-table test m590-p2 data (0 0)) x]")
+              (copy-marker 6)))
+         (jumped nil))
+    (define-hash-table-test 'm590-p2 #'equal
+      (lambda (x) (unless jumped (setq jumped t) (set-marker m 1 a)) (sxhash x)))
+    (let ((res (read-positioning-symbols m)))
+      (push (list :p2 (symbol-with-pos-pos (aref res 0))
+                  (symbol-with-pos-pos (aref res 2))) results)))
+
+  ;; 4a, 4b, 4c. Cross-encoding marker hops preserve initial encoding and both marker coords
+  (let* ((a (generate-new-buffer " *m5a*"))
+         (b (generate-new-buffer " *m5b*"))
+         (m (with-current-buffer a
+              (set-buffer-multibyte nil)
+              (insert "[#s(hash-table test m590-u1 data (0 0)) x]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b (set-buffer-multibyte t) (insert "\"λ\"] pad"))
+    (define-hash-table-test 'm590-u1 #'equal
+      (lambda (x) (set-marker m 1 b) (sxhash x)))
+    (let* ((res (read m)) (s (aref res 1)))
+      (push (list :u1 (multibyte-string-p s) (length s) (marker-position m)) results)))
+
+  (let* ((a (generate-new-buffer " *m5c*"))
+         (b (generate-new-buffer " *m5d*"))
+         (m (with-current-buffer a
+              (set-buffer-multibyte nil)
+              (insert "[#s(hash-table test m590-u2 data (0 0)) x]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b (set-buffer-multibyte t) (insert "\"λ\") pad"))
+    (define-hash-table-test 'm590-u2 #'equal
+      (lambda (x) (set-marker m 1 b) (sxhash x)))
+    (let ((res (condition-case err (read m) (error err))))
+      (push (list :u2 res (marker-position m)) results)))
+
+  (let* ((a (generate-new-buffer " *m5e*"))
+         (b (generate-new-buffer " *m5f*"))
+         (m (with-current-buffer a
+              (set-buffer-multibyte t)
+              (insert "[#s(hash-table test m590-m1 data (0 0)) x]")
+              (copy-marker (point-min)))))
+    (with-current-buffer b
+      (set-buffer-multibyte nil)
+      (insert (unibyte-string ?\" #xce #xbb ?\" ?\] ?\s ?p ?a ?d)))
+    (define-hash-table-test 'm590-m1 #'equal
+      (lambda (x) (set-marker m 1 b) (sxhash x)))
+    (let* ((res (read m)) (s (aref res 1)))
+      (push (list :m1 (multibyte-string-p s) (length s) (marker-position m)) results)))
+
+  ;; 5. Buffer read keeps initial decoding mode across set-buffer-multibyte
+  (let ((buf (generate-new-buffer " *m6*")))
+    (with-current-buffer buf
+      (set-buffer-multibyte t)
+      (insert "[#s(hash-table test m590-b1 data (0 0)) \"é\"]")
+      (goto-char (point-min)))
+    (define-hash-table-test 'm590-b1 #'equal
+      (lambda (x)
+        (with-current-buffer buf
+          (let ((p (point))) (set-buffer-multibyte nil) (goto-char p)))
+        (sxhash x)))
+    (let* ((res (read buf)) (s (aref res 1)))
+      (push (list :b1 (multibyte-string-p s) (length s)) results)))
+
+  (nreverse results))
+"##;
+
+    let expect = expect_test::expect![[
+        r#""OK ((:n1 t t 9) (:n2 (end-of-file) t 9) (:d1 t nil) (:d2 (error \"Marker does not point anywhere\")) (:p1 1 46) (:p2 1 43) (:u1 nil 2 6) (:u2 (invalid-read-syntax \")\") 6) (:m1 t 1 5) (:b1 t 1))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

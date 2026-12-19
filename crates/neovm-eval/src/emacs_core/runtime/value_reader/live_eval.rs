@@ -25,7 +25,6 @@ use super::{
 use crate::emacs_core::doc::DocBytePosition;
 use crate::emacs_core::eval::{Context, LoadReadCursorSource, push_scratch_gc_root};
 use neovm_edit::buffer::{Buffer, BufferId, CharPos0, EmacsBytePos, EmacsByteRange};
-use neovm_edit::emacs_core::marker::{builtin_set_marker_in_buffers, marker_logical_fields};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
@@ -100,13 +99,14 @@ pub enum LiveReadError {
 pub(super) enum LiveCursorUpdate {
     /// Shared `Context::load_read_cursors` top entry repositioned by callback.
     ActiveLoadCursor { pos: usize },
-    /// Live buffer stream (`(read buf)`) refreshed from buffer point,
-    /// accessible limit, and current buffer encoding.
-    BufferPoint {
-        pos: usize,
-        limit: usize,
-        multibyte: bool,
-    },
+    /// Live buffer stream (`(read buf)`) refreshed from buffer point and
+    /// accessible limit.
+    ///
+    /// GNU `source_buffer_get` captures `src->multibyte` at initialization and
+    /// retains that decoding mode even if a callback calls
+    /// `set-buffer-multibyte`, so `source_semantics` is intentionally left
+    /// unchanged.
+    BufferPoint { pos: usize, limit: usize },
     /// Live buffer stream whose buffer was killed during a callback.
     KilledBuffer { pos: usize },
     /// Live marker stream (`(read marker)`) refreshed from its attached buffer.
@@ -132,10 +132,24 @@ struct LiveCallbackFailure {
     resumable_pos: Option<usize>,
 }
 
+/// Active attached-marker coordinate anchor for the current contiguous read
+/// segment (from read start or from the last callback hop).
+///
+/// Mirrors GNU `source_marker_get` (`src/lread.c:371-408`), which advances a
+/// marker's `bytepos` by decoded byte width and its `charpos` by 1 per stream
+/// character independently, even across unibyte/multibyte buffer hops.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MarkerSegmentAnchor {
+    buffer_id: BufferId,
+    start_byte: EmacsBytePos,
+    start_char: CharPos0,
+}
+
 /// Mutator-local live evaluator host for non-callable reader sources.
 pub(super) struct LiveEvalHost<'a> {
     ctx: RefCell<&'a mut Context>,
     stream_sync: LiveStreamSync,
+    marker_anchor: Cell<Option<MarkerSegmentAnchor>>,
     failed: RefCell<Option<LiveCallbackFailure>>,
     _not_send_sync: PhantomData<*const ()>,
 }
@@ -146,6 +160,7 @@ impl std::fmt::Debug for LiveEvalHost<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LiveEvalHost")
             .field("stream_sync", &self.stream_sync)
+            .field("marker_anchor", &self.marker_anchor.get())
             .field("failed", &self.failed.borrow().is_some())
             .finish_non_exhaustive()
     }
@@ -153,12 +168,78 @@ impl std::fmt::Debug for LiveEvalHost<'_> {
 
 impl<'a> LiveEvalHost<'a> {
     fn new(ctx: &'a mut Context, stream_sync: LiveStreamSync) -> Self {
+        let marker_anchor = match stream_sync {
+            LiveStreamSync::Marker { marker } => marker.as_marker_data().and_then(|data| {
+                let buffer_id = data.buffer_id()?;
+                let buf = ctx.edit.buffers.get(buffer_id)?;
+                let start_byte = data
+                    .bytepos
+                    .min(EmacsBytePos::new(buf.total_emacs_byte_len().get()));
+                Some(MarkerSegmentAnchor {
+                    buffer_id,
+                    start_byte,
+                    start_char: data.charpos,
+                })
+            }),
+            LiveStreamSync::None
+            | LiveStreamSync::ActiveLoadCursor
+            | LiveStreamSync::BufferPoint(_) => None,
+        };
         Self {
             ctx: RefCell::new(ctx),
             stream_sync,
+            marker_anchor: Cell::new(marker_anchor),
             failed: RefCell::new(None),
             _not_send_sync: PhantomData,
         }
+    }
+
+    #[inline]
+    pub(super) fn can_reposition_stream(&self) -> bool {
+        !matches!(self.stream_sync, LiveStreamSync::None)
+    }
+
+    #[inline]
+    pub(super) fn marker_segment_start(&self) -> Option<(BufferId, EmacsBytePos)> {
+        self.marker_anchor
+            .get()
+            .map(|anchor| (anchor.buffer_id, anchor.start_byte))
+    }
+
+    pub(super) fn sync_marker_to(&self, current_pos: usize, consumed_stream_chars: usize) {
+        let LiveStreamSync::Marker { marker } = self.stream_sync else {
+            return;
+        };
+        let Some(anchor) = self.marker_anchor.get() else {
+            return;
+        };
+        if current_pos <= anchor.start_byte.get() && consumed_stream_chars == 0 {
+            return;
+        }
+        let guard = self.ctx.borrow();
+        let Some(buf) = guard.edit.buffers.get(anchor.buffer_id) else {
+            return;
+        };
+        let max_byte = buf.total_emacs_byte_len().get();
+        let new_byte = EmacsBytePos::new(current_pos.min(max_byte));
+        let new_char = CharPos0::new(
+            anchor
+                .start_char
+                .get()
+                .saturating_add(consumed_stream_chars),
+        );
+        let _ = marker.with_marker_data_mut(|data| {
+            if data.buffer_id() == Some(anchor.buffer_id) {
+                data.bytepos = new_byte;
+                data.charpos = new_char;
+                data.set_last_position_valid(true);
+            }
+        });
+        self.marker_anchor.set(Some(MarkerSegmentAnchor {
+            buffer_id: anchor.buffer_id,
+            start_byte: new_byte,
+            start_char: new_char,
+        }));
     }
 
     #[inline]
@@ -263,22 +344,9 @@ impl<'a> LiveEvalHost<'a> {
                     .goto_buffer_emacs_byte_pos(buf_id, EmacsBytePos::new(current_pos));
                 None
             }
-            LiveStreamSync::Marker { marker } => {
-                if let Some((Some(current_buf_id), _, _)) = marker_logical_fields(&marker)
-                    && let Some(lisp_pos) = guard.edit.buffers.get(current_buf_id).map(|buf| {
-                        let clamped = current_pos.min(buf.total_emacs_byte_len().get());
-                        buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped))
-                    })
-                {
-                    let _ = builtin_set_marker_in_buffers(
-                        &mut guard.edit.buffers,
-                        &[
-                            marker,
-                            Value::fixnum(lisp_pos.as_i64()),
-                            Value::make_buffer(current_buf_id),
-                        ],
-                    );
-                }
+            LiveStreamSync::Marker { .. } => {
+                // Marker `(bytepos, charpos)` was already synchronized via
+                // `sync_marker_to` before entering `finalize_user_hash_table_literal`.
                 None
             }
         };
@@ -336,31 +404,46 @@ impl<'a> LiveEvalHost<'a> {
                 Some(buf) => LiveCursorUpdate::BufferPoint {
                     pos: buf.point_emacs_byte_pos().get(),
                     limit: buf.accessible_emacs_byte_region().end().get(),
-                    multibyte: buf.get_multibyte(),
                 },
                 None => LiveCursorUpdate::KilledBuffer { pos: current_pos },
             }),
             LiveStreamSync::Marker { marker } => {
                 // GNU `source_marker_get` reads from `XMARKER(m)->buffer` on
                 // every character, retains the marker stream's initial
-                // encoding across buffer hops, and signals
+                // encoding across buffer hops, carries both `(bytepos,
+                // charpos)` independently, and signals
                 // `(error "Marker does not point anywhere")` on the next
                 // character fetch if the marker was detached or its buffer was
                 // killed.
-                let updated = match marker_logical_fields(&marker) {
-                    Some((Some(new_buf_id), Some(pos), _)) => {
-                        match guard.edit.buffers.get(new_buf_id) {
-                            Some(buf) => LiveCursorUpdate::MarkerAttached {
-                                buffer_id: new_buf_id,
-                                pos: buf
-                                    .char_pos_to_emacs_byte_pos_clamped(pos.to_char_pos())
-                                    .get(),
-                                limit: buf.accessible_emacs_byte_region().end().get(),
-                            },
-                            None => LiveCursorUpdate::DetachedMarker,
+                let updated = match marker.as_marker_data().and_then(|data| {
+                    let new_buf_id = data.buffer_id()?;
+                    let buf = guard.edit.buffers.get(new_buf_id)?;
+                    let byte_pos = data
+                        .bytepos
+                        .min(EmacsBytePos::new(buf.total_emacs_byte_len().get()));
+                    Some((
+                        new_buf_id,
+                        byte_pos,
+                        data.charpos,
+                        buf.accessible_emacs_byte_region().end().get(),
+                    ))
+                }) {
+                    Some((new_buf_id, byte_pos, char_pos, limit)) => {
+                        self.marker_anchor.set(Some(MarkerSegmentAnchor {
+                            buffer_id: new_buf_id,
+                            start_byte: byte_pos,
+                            start_char: char_pos,
+                        }));
+                        LiveCursorUpdate::MarkerAttached {
+                            buffer_id: new_buf_id,
+                            pos: byte_pos.get(),
+                            limit,
                         }
                     }
-                    _ => LiveCursorUpdate::DetachedMarker,
+                    None => {
+                        self.marker_anchor.set(None);
+                        LiveCursorUpdate::DetachedMarker
+                    }
                 };
                 Some(updated)
             }
@@ -527,12 +610,26 @@ pub fn read_one_from_buffer_live(
         if let Some(failure) = host.take_failure() {
             return Err(failure);
         }
+        let consumed = reader.marker_segment_consumed_chars(&host, reader.pos);
+        host.sync_marker_to(reader.pos, consumed);
         return Ok((None, EmacsBytePos::new(reader.pos)));
     }
-    let value = reader.read_form().map_err(|e| host.map_error(e))?;
+    let value = match reader.read_form() {
+        Ok(value) => value,
+        Err(err) => match host.map_error(err) {
+            LiveReadError::Read(error) => {
+                let consumed = reader.marker_segment_consumed_chars(&host, error.position);
+                host.sync_marker_to(error.position, consumed);
+                return Err(LiveReadError::Read(error));
+            }
+            callback_err @ LiveReadError::CallbackFlow { .. } => return Err(callback_err),
+        },
+    };
     if let Some(failure) = host.take_failure() {
         return Err(failure);
     }
+    let consumed = reader.marker_segment_consumed_chars(&host, reader.pos);
+    host.sync_marker_to(reader.pos, consumed);
     push_scratch_gc_root(value);
     Ok((Some(value), EmacsBytePos::new(reader.pos)))
 }

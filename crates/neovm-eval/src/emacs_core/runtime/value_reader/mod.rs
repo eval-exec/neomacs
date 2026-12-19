@@ -2202,42 +2202,68 @@ impl<'a> Reader<'a> {
                     }
                 })
             }
-            ReaderSource::Buffer(buffer) => {
-                if !self.source_semantics.is_multibyte() {
-                    end.saturating_sub(start)
-                } else {
-                    buffer
-                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(end))
-                        .as_i64() as usize
-                        - buffer
-                            .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
-                            .as_i64() as usize
-                }
-            }
+            ReaderSource::Buffer(buffer) => self.stream_chars_in_buffer(buffer, start, end),
             ReaderSource::LiveBuffer(LiveBufferSource::Attached(buf_id)) => {
-                if !self.source_semantics.is_multibyte() {
-                    end.saturating_sub(start)
-                } else {
-                    self.with_live_buffer(buf_id, |buffer| {
-                        let max_len = buffer.total_emacs_byte_len().get();
-                        let clamped_end = end.min(max_len);
-                        let clamped_start = start.min(clamped_end);
-                        (buffer
-                            .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_end))
-                            .as_i64() as usize)
-                            .saturating_sub(
-                                buffer
-                                    .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(
-                                        clamped_start,
-                                    ))
-                                    .as_i64() as usize,
-                            )
-                    })
-                    .unwrap_or(0)
-                }
+                self.stream_chars_in_live_buffer(buf_id, start, end)
             }
             ReaderSource::LiveBuffer(LiveBufferSource::DetachedMarker) => 0,
         }
+    }
+
+    fn stream_chars_in_buffer(&self, buffer: &Buffer, start: usize, end: usize) -> usize {
+        if end <= start {
+            return 0;
+        }
+        if !self.source_semantics.is_multibyte() {
+            return end - start;
+        }
+        let max_len = buffer.total_emacs_byte_len().get();
+        let clamped_end = end.min(max_len);
+        let clamped_start = start.min(clamped_end);
+        if clamped_start == clamped_end {
+            return 0;
+        }
+        if buffer.get_multibyte() {
+            (buffer
+                .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_end))
+                .as_i64() as usize)
+                .saturating_sub(
+                    buffer
+                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(clamped_start))
+                        .as_i64() as usize,
+                )
+        } else {
+            count_multibyte_stream_chars_in_buffer(buffer, clamped_start, clamped_end)
+        }
+    }
+
+    fn stream_chars_in_live_buffer(
+        &self,
+        buf_id: neovm_edit::buffer::BufferId,
+        start: usize,
+        end: usize,
+    ) -> usize {
+        if end <= start {
+            return 0;
+        }
+        if !self.source_semantics.is_multibyte() {
+            return end - start;
+        }
+        self.with_live_buffer(buf_id, |buffer| {
+            self.stream_chars_in_buffer(buffer, start, end)
+        })
+        .unwrap_or(0)
+    }
+
+    pub(super) fn marker_segment_consumed_chars(
+        &self,
+        host: &live_eval::LiveEvalHost<'_>,
+        target_byte: usize,
+    ) -> usize {
+        let Some((buf_id, start_byte)) = host.marker_segment_start() else {
+            return 0;
+        };
+        self.stream_chars_in_live_buffer(buf_id, start_byte.get(), target_byte)
     }
 
     // -- Lists and dotted pairs ----------------------------------------------
@@ -3673,19 +3699,34 @@ impl<'a> Reader<'a> {
                     source.finalize_user_hash_table_literal(table, replay_entries)?;
                 }
                 ReaderEnvironment::LiveEval(host) => {
-                    // Capture accumulated readchar count BEFORE running user
-                    // callbacks so cross-buffer or same-buffer marker hops
-                    // (and buffer/string edits) preserve GNU's monotonic
-                    // `readchar_count` for `read-positioning-symbols`.
-                    let pre_callback_readchar_count = match self.readchar_offset_origin {
-                        ReadcharOffsetOrigin::RelativeToSourceByte {
-                            origin_byte,
-                            base_chars,
-                        } => {
-                            Some(base_chars + self.source_character_distance(origin_byte, self.pos))
-                        }
-                        ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
-                    };
+                    // Sync attached marker `(bytepos, charpos)` before running
+                    // user callbacks, advancing both coordinates independently
+                    // according to the stream's initial encoding.
+                    let marker_consumed = self.marker_segment_consumed_chars(host, self.pos);
+                    host.sync_marker_to(self.pos, marker_consumed);
+
+                    // Only scan for accumulated readchar count when symbol
+                    // positions are requested AND the source can reposition or
+                    // mutate across callbacks (avoiding O(prefix) scans for
+                    // `SymbolPositionMode::Bare` and immutable inputs).
+                    let pre_callback_readchar_count =
+                        if matches!(self.symbol_position_mode, SymbolPositionMode::Positioned)
+                            && (host.can_reposition_stream()
+                                || matches!(self.source, ReaderSource::LiveLispString(_)))
+                        {
+                            match self.readchar_offset_origin {
+                                ReadcharOffsetOrigin::RelativeToSourceByte {
+                                    origin_byte,
+                                    base_chars,
+                                } => Some(
+                                    base_chars
+                                        + self.source_character_distance(origin_byte, self.pos),
+                                ),
+                                ReadcharOffsetOrigin::AbsoluteBufferPosition => None,
+                            }
+                        } else {
+                            None
+                        };
                     // Evaluator-backed reads populate each user-defined literal
                     // immediately at its parse boundary (matching GNU `lread.c`),
                     // so callback side effects (e.g. `define-hash-table-test`,
@@ -3762,13 +3803,10 @@ impl<'a> Reader<'a> {
                 self.pos = pos.min(self.limit);
                 self.rebase_relative_readchar_origin(pre_callback_readchar_count);
             }
-            live_eval::LiveCursorUpdate::BufferPoint {
-                pos,
-                limit,
-                multibyte,
-            } => {
+            live_eval::LiveCursorUpdate::BufferPoint { pos, limit } => {
                 self.limit = limit;
-                self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
+                // Keep initial `source_semantics` captured at read start
+                // (matching GNU `source_buffer_get`).
                 self.pos = pos.min(self.limit);
                 self.rebase_relative_readchar_origin(pre_callback_readchar_count);
             }
@@ -4860,6 +4898,47 @@ impl<'a> Reader<'a> {
 // ---------------------------------------------------------------------------
 // Free functions (copied from parser.rs)
 // ---------------------------------------------------------------------------
+
+/// Count multibyte-decoded stream characters across `start..end` in a buffer
+/// whose own storage is unibyte (e.g. a multibyte marker hopped into a unibyte
+/// buffer, or a multibyte buffer switched to unibyte mid-read).
+fn count_multibyte_stream_chars_in_buffer(buf: &Buffer, start: usize, end: usize) -> usize {
+    let mut pos = start;
+    let mut chars = 0usize;
+    while pos < end {
+        let available = (end - pos).min(emacs_char::MAX_MULTIBYTE_LENGTH);
+        let range =
+            EmacsByteRange::from_start_len(EmacsBytePos::new(pos), EmacsByteLen::new(available));
+        let width = match buf.with_contiguous_emacs_byte_range(range, emacs_char::string_char) {
+            Some((_, n)) => n,
+            None => {
+                let mut tmp = [0u8; emacs_char::MAX_MULTIBYTE_LENGTH];
+                let range_start = range.start();
+                let mut len = 0;
+                for slot in &mut tmp[..available] {
+                    let Some(byte) =
+                        buf.emacs_byte_at_pos(range_start.add_len(EmacsByteLen::new(len)))
+                    else {
+                        break;
+                    };
+                    *slot = byte;
+                    len += 1;
+                }
+                if len == 0 {
+                    break;
+                }
+                emacs_char::string_char(&tmp[..len]).1
+            }
+        };
+        let step = width.max(1);
+        if pos + step > end {
+            break;
+        }
+        pos += step;
+        chars += 1;
+    }
+    chars
+}
 
 /// GNU read_char_escape (lread.c:2604-2864) for an ASCII character after a
 /// backslash, when the escape reads nothing further: the named control
