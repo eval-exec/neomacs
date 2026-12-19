@@ -8,6 +8,10 @@ fn x11_frame(eval: &mut Context) -> FrameId {
         .get_mut(frame_id)
         .expect("frame")
         .set_window_system(Some(Value::symbol("x")));
+    // The X build's boot defines this (`src/ftcrfont.c:769`); a macOS or
+    // Windows build compiles no ftcr driver and leaves it unset.
+    eval.eval_str("(put 'ftcr 'font-driver-superseded-by 'ftcrhb)")
+        .expect("seed the X build's supersession");
     install_frame_font_drivers(eval, frame_id, FontDriverPort::X11, Value::NIL)
         .expect("default font-backend");
     frame_id
