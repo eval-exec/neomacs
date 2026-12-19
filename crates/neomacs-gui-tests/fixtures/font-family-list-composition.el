@@ -14,8 +14,15 @@
              (families (font-family-list)))
          (with-temp-buffer
            (insert (format "FAMILY-LIST count %d\n" (length families)))
+           ;; Each name is its interned family symbol's `symbol-name'
+           ;; (src/font.c:4460): the same object every call, left in the
+           ;; obarray, and multibyte only by `make_string''s rule or an
+           ;; existing symbol's name.
+           (insert (format "FAMILY-LIST identity %S %S\n"
+                           (eq (car families) (car (font-family-list)))
+                           (and (intern-soft (car families)) t)))
            (dolist (family families)
-             (insert (format "FAMILY-LIST %S\n" family)))
+             (insert (format "FAMILY-LIST %S %S\n" family (multibyte-string-p family))))
            (write-region nil nil (getenv "NEOMACS_COMMIT_RESULT_FILE") 'append 'silent))
          (kill-emacs 0))
      (error

@@ -221,7 +221,7 @@ pub(crate) fn list_families(
     fontset
         .patterns()
         .filter_map(|pattern| raw_pattern_string(pattern, fontconfig::FC_FAMILY))
-        .filter_map(FontFamilyName::new)
+        .filter_map(FontFamilyName::listed)
         .collect()
 }
 

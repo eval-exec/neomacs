@@ -21,8 +21,6 @@
 //!   each server font name from `XListFonts`, skipping a name whose family
 //!   repeats the previous one.
 
-use super::super::FontFamilyName;
-
 /// A font driver GNU registers on a Linux GUI frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinuxFontDriver {
@@ -77,10 +75,10 @@ impl LinuxFontDriver {
 /// reverse; `Ffont_family_list` conses those onto its result in turn.  The
 /// result is therefore the drivers' lists in enumeration order, last driver
 /// first, with no duplicate removed across drivers.
-pub fn compose_frame_family_list(
+pub fn compose_frame_family_list<Name>(
     order: &[LinuxFontDriver],
-    mut enumerated: impl FnMut(LinuxFamilyEnumeration) -> Vec<FontFamilyName>,
-) -> Vec<FontFamilyName> {
+    mut enumerated: impl FnMut(LinuxFamilyEnumeration) -> Vec<Name>,
+) -> Vec<Name> {
     order
         .iter()
         .rev()
@@ -88,42 +86,54 @@ pub fn compose_frame_family_list(
         .collect()
 }
 
-/// `xfont_list_family`'s family field of each XLFD name in server order.
+/// The bytes GNU interns for one X core family: Emacs bytes that become a
+/// string by `make_string`'s rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XCoreFamilyBytes(pub Vec<u8>);
+
+/// `xfont_list_family`'s family of each XLFD name, in server order.
 ///
-/// The field after the foundry is decoded from ISO 8859-1
-/// (`xfont_decode_coding_xlfd`).  A name with no family field, or whose
-/// family is the same bytes as the previous name's, is skipped.  GNU's
-/// further `assq_no_quit` test looks for a cons in a list of symbols and never
-/// matches, so later repeats stay.
+/// A name with no family field, or whose family field is the same bytes as
+/// the previous name's, is skipped.  GNU's further `assq_no_quit` test looks
+/// for a cons in a list of symbols and never matches, so later repeats stay.
+///
+/// GNU decodes the field from ISO 8859-1 into a scratch buffer, but interns
+/// `font_intern_prop (p0, decoded_len, 1)` (`src/xfont.c:638-639`): the
+/// *undecoded* name bytes, for the decoded length.  An ASCII family is
+/// unchanged; each non-ASCII byte lengthens the read by one byte past the
+/// field, and the raw bytes become a unibyte string.
 pub fn x_core_families_from_names<'a>(
     names: impl IntoIterator<Item = &'a [u8]>,
-) -> Vec<FontFamilyName> {
+) -> Vec<XCoreFamilyBytes> {
     let mut families = Vec::new();
     let mut last: Option<&[u8]> = None;
     for name in names {
-        let Some(family) = xlfd_family_field(name) else {
+        let Some((start, family)) = xlfd_family_field(name) else {
             continue;
         };
         if last == Some(family) {
             continue;
         }
         last = Some(family);
-        let decoded: String = family.iter().map(|&byte| char::from(byte)).collect();
-        if let Some(family) = FontFamilyName::new(decoded) {
-            families.push(family);
-        }
+        let decoded_len: usize = family
+            .iter()
+            .map(|&byte| if byte.is_ascii() { 1 } else { 2 })
+            .sum();
+        let end = (start + decoded_len).min(name.len());
+        families.push(XCoreFamilyBytes(name[start..end].to_vec()));
     }
     families
 }
 
-/// The bytes between the second and third `-` of an XLFD name, which must
-/// both exist and enclose at least one byte (`src/xfont.c:624-631`).
-fn xlfd_family_field(name: &[u8]) -> Option<&[u8]> {
+/// The family field of an XLFD name and its offset: the bytes between the
+/// second and third `-`, which must both exist and enclose at least one byte
+/// (`src/xfont.c:624-631`).
+fn xlfd_family_field(name: &[u8]) -> Option<(usize, &[u8])> {
     let rest = name.get(1..)?;
-    let after_foundry = rest.iter().position(|&byte| byte == b'-')? + 1;
-    let family_and_rest = &rest[after_foundry..];
+    let start = 1 + rest.iter().position(|&byte| byte == b'-')? + 1;
+    let family_and_rest = &name[start..];
     let end = family_and_rest.iter().position(|&byte| byte == b'-')?;
-    (end > 0).then(|| &family_and_rest[..end])
+    (end > 0).then(|| (start, &family_and_rest[..end]))
 }
 
 #[cfg(test)]

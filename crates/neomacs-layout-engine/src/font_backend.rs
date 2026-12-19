@@ -60,6 +60,13 @@ impl FontFamilyName {
         (!name.is_empty()).then(|| Self(name.to_owned()))
     }
 
+    /// A family name exactly as a platform enumeration reported it.  GNU's
+    /// `list_family` drivers keep surrounding spaces; only an empty name is
+    /// not a name.  Lookup inputs use [`Self::new`], which trims.
+    pub fn listed(name: String) -> Option<Self> {
+        (!name.is_empty()).then_some(Self(name))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

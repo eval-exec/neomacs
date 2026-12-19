@@ -1926,7 +1926,13 @@ impl PrimaryWindowDisplayHost {
     /// GNU `Ffont_family_list` for a frame on this host's display.  On Linux
     /// the frame's drivers depend on its display (`linux_family_list`); the
     /// other platforms' backends already list their whole frame.
-    fn frame_font_families(&mut self) -> Vec<neomacs_layout_engine::font_backend::FontFamilyName> {
+    fn frame_font_families(&mut self) -> Vec<AvailableFontFamilyName> {
+        let listed = |families: Vec<neomacs_layout_engine::font_backend::FontFamilyName>| {
+            families
+                .into_iter()
+                .filter_map(|family| AvailableFontFamilyName::from_utf8(family.as_str()))
+                .collect::<Vec<_>>()
+        };
         #[cfg(target_os = "linux")]
         {
             use neomacs_layout_engine::font_backend::linux_family_list::{
@@ -1940,18 +1946,23 @@ impl PrimaryWindowDisplayHost {
                 Some(_) => LinuxFrameDisplay::X11,
                 None => LinuxFrameDisplay::Wayland,
             };
-            let fontconfig = self.synchronized_font_metrics().list_font_families();
+            let fontconfig = listed(self.synchronized_font_metrics().list_font_families());
             compose_frame_family_list(display.driver_order(), |enumeration| match enumeration {
                 LinuxFamilyEnumeration::Fontconfig => fontconfig.clone(),
                 LinuxFamilyEnumeration::XCore => x_display
                     .as_deref()
                     .map(neomacs_display_runtime::x11_core_fonts::x11_core_font_families)
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|family| {
+                        AvailableFontFamilyName::new(LispString::from_auto_emacs_bytes(family.0))
+                    })
+                    .collect(),
             })
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.synchronized_font_metrics().list_font_families()
+            listed(self.synchronized_font_metrics().list_font_families())
         }
     }
 
@@ -2536,11 +2547,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         _frame_id: FrameId,
     ) -> Result<Vec<AvailableFontFamilyName>, String> {
-        Ok(self
-            .frame_font_families()
-            .into_iter()
-            .filter_map(|family| AvailableFontFamilyName::from_utf8(family.as_str()))
-            .collect())
+        Ok(self.frame_font_families())
     }
 
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {

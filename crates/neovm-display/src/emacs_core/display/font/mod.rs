@@ -3884,18 +3884,19 @@ pub(crate) fn font_family_list(
             return Ok(Value::NIL);
         }
     };
-    Ok(Value::list(
-        families
-            .into_iter()
-            .map(|(bytes, multibyte)| {
-                Value::heap_string(if multibyte {
-                    neovm_value::heap_types::LispString::from_emacs_bytes(bytes)
-                } else {
-                    neovm_value::heap_types::LispString::from_unibyte(bytes)
-                })
-            })
-            .collect(),
-    ))
+    // GNU `Ffont_family_list` returns `SYMBOL_NAME` of each family symbol a
+    // driver interned (`src/font.c:4460`): `intern`/`font_intern_prop` build
+    // the name with `make_string`'s multibyte rule, an existing symbol keeps
+    // its own name object, and the symbol is left in the obarray.
+    let mut names = Vec::with_capacity(families.len());
+    for (bytes, _multibyte) in families {
+        let name = Value::heap_string(neovm_value::heap_types::LispString::from_auto_emacs_bytes(
+            bytes,
+        ));
+        let symbol = eval.obarray_mut().intern_member_lisp_value(name);
+        names.push(neovm_value::intern::materialize_symbol_name_value(symbol));
+    }
+    Ok(Value::list(names))
 }
 
 /// XLFD GNU `fontset_from_font` registers: the font's spec fields, with

@@ -328,10 +328,10 @@ pub enum OpeningGuiFrameClaim {
 pub struct AvailableFontFamilyName(LispString);
 
 impl AvailableFontFamilyName {
+    /// Any non-empty name.  GNU keeps a driver's family bytes as they are,
+    /// including surrounding spaces and raw (unibyte) bytes from an X server.
     pub fn new(name: LispString) -> Option<Self> {
-        name.as_utf8_str()
-            .is_some_and(|name| !name.trim().is_empty())
-            .then_some(Self(name))
+        (!name.as_bytes().is_empty()).then_some(Self(name))
     }
 
     pub fn from_utf8(name: &str) -> Option<Self> {

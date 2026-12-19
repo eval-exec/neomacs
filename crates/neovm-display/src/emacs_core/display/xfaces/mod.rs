@@ -400,7 +400,7 @@ use super::font::{
     is_font_spec, live_frame_designator_in_state, live_frame_font_attribute_fallback,
     opened_font_from_resolved_match, publish_face_attribute_to_frame_parameter,
     replace_alternative_font_family_alist, replace_alternative_font_registry_alist,
-    resolve_font_match, sync_live_default_face_font_state, sync_live_frame_font_state,
+    resolve_font_match, sync_live_default_face_font_state,
 };
 use neovm_value::error::{Flow, LispCondition, signal, signal_error_with_arg};
 

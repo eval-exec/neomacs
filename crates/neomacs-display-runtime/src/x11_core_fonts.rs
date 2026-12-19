@@ -6,14 +6,14 @@
 //! lives with the frame composition in
 //! `neomacs_layout_engine::font_backend::linux_family_list`.
 
-use neomacs_layout_engine::font_backend::{FontFamilyName, linux_family_list};
+use neomacs_layout_engine::font_backend::linux_family_list::{self, XCoreFamilyBytes};
 use x11rb::protocol::xproto::ConnectionExt as _;
 
 const ALL_FONTS_PATTERN: &[u8] = b"-*-*-*-*-*-*-*-*-*-*-*-*-*-*";
 const MAX_NAMES: u16 = 0x8000;
 
 /// The core-font families of the X display named DISPLAY, in server order.
-pub fn x11_core_font_families(display: &str) -> Vec<FontFamilyName> {
+pub fn x11_core_font_families(display: &str) -> Vec<XCoreFamilyBytes> {
     let Ok((connection, _screen)) = x11rb::connect(Some(display)) else {
         return Vec::new();
     };
