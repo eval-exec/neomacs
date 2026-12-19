@@ -8288,3 +8288,53 @@ fn a_minibuffer_only_frame_root_shows_the_minibuffer_at_its_point() {
         other => panic!("expected the minibuffer root leaf, got {other:?}"),
     }
 }
+
+/// GNU `make_frame` (`src/frame.c:1274-1281`) does not show a hidden current
+/// buffer (one whose name starts with a space) in the new frame unless
+/// `expose-hidden-buffer` is non-nil; it shows `other_buffer_safely`'s choice.
+#[test]
+fn a_new_frame_avoids_a_hidden_current_buffer_unless_exposed() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let hidden = ev.edit.buffers.create_buffer(" hidden");
+    ev.edit.buffers.set_current(hidden);
+    let root_buffer = |ev: &mut Context, policy| {
+        let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+        let root = crate::emacs_core::window_cmds::NewFrameRootBuffer::choose(&mut buffers, policy);
+        let frame = crate::emacs_core::window_cmds::make_frame_plain_on_terminal(
+            frames,
+            &mut buffers,
+            vec![Value::NIL],
+            root,
+            0,
+            800,
+            600,
+        )
+        .expect("make-frame");
+        let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
+        let frame = ev.frame_manager().get(frame_id).unwrap();
+        frame
+            .find_window(frame.selected_window)
+            .and_then(|window| window.buffer_id())
+    };
+    use crate::emacs_core::window_cmds::HiddenBufferPolicy;
+    assert_eq!(
+        HiddenBufferPolicy::current(&ev),
+        HiddenBufferPolicy::Avoid,
+        "expose-hidden-buffer defaults to nil"
+    );
+    assert_eq!(
+        root_buffer(&mut ev, HiddenBufferPolicy::Avoid),
+        Some(scratch)
+    );
+    assert_eq!(
+        root_buffer(&mut ev, HiddenBufferPolicy::Expose),
+        Some(hidden)
+    );
+    // The current buffer stays the hidden one either way.
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(hidden));
+}
