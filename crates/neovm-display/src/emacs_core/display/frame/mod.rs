@@ -4316,7 +4316,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             text_width_px.saturating_add(non_text_width).max(1),
             text_height_px.saturating_add(non_text_height).max(1),
             frame.host_title_lisp_string(),
-            frame.gui_geometry_hints(),
+            frame.gui_geometry_hints(host.grid()),
             frame.visibility,
             frame
                 .known_parameter(FrameParam::Undecorated)

@@ -2852,14 +2852,17 @@ pub struct GuiFrameHostRequest {
 impl GuiFrameHostRequest {
     /// Snapshot final frame parameters without transferring evaluator-owned
     /// values to the native thread. Callers retain their creation guards.
-    pub fn for_frame(frame: &crate::emacs_core::eval::data::window_state::Frame) -> Self {
+    pub fn for_frame(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        grid: crate::emacs_core::eval::data::window_state::ResizeGrid,
+    ) -> Self {
         Self {
             frame_id: frame.id,
             resize_request_id: None,
             width: frame.width,
             height: frame.height,
             title: frame.host_title_lisp_string(),
-            geometry_hints: frame.gui_geometry_hints(),
+            geometry_hints: frame.gui_geometry_hints(grid),
             visibility: frame.visibility,
             decorated: frame
                 .known_parameter(neovm_value::display_vocab::FrameParam::Undecorated)
@@ -8581,6 +8584,21 @@ impl Context {
     }
 
     #[doc(hidden)]
+    /// GNU `frame_resize_pixelwise` as it stands now (a `DEFVAR_BOOL`).
+    pub fn resize_grid(&self) -> crate::emacs_core::eval::data::window_state::ResizeGrid {
+        use crate::emacs_core::eval::data::window_state::ResizeGrid;
+        let pixelwise = self
+            .visible_runtime_variable_value_by_id(intern("frame-resize-pixelwise"))
+            .ok()
+            .flatten()
+            .is_some_and(|value| value.is_truthy());
+        if pixelwise {
+            ResizeGrid::Pixels
+        } else {
+            ResizeGrid::Characters
+        }
+    }
+
     pub fn visible_variable_value_or_nil(&self, name: &str) -> Value {
         self.visible_variable_value_or_nil_by_id(intern(name))
     }

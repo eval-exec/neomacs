@@ -445,7 +445,7 @@ pub enum WindowOldBuffer {
 }
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    FreshWindowDisplay, Window, WindowTree,
+    FreshWindowDisplay, ResizeGrid, Window, WindowTree,
 };
 
 fn collect_leaf_window_paths(

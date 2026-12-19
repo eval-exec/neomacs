@@ -2413,6 +2413,19 @@ pub struct TtyPosnCurrentOwner {
     pub authority: HashMap<WindowId, TtyCurrentMatrixAuthority>,
 }
 
+/// GNU `frame_resize_pixelwise` (`src/frame.c:7623`): whether frames resize
+/// by whole canonical cells or by single pixels.  It sets the WM resize
+/// increments (`src/gtkutil.c:2032-2033`, `src/xterm.c:30217-30218`) and
+/// NS's live-resize snapping (`src/nsterm.m:8300`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResizeGrid {
+    /// nil: whole columns and lines.
+    #[default]
+    Characters,
+    /// Non-nil: single pixels.
+    Pixels,
+}
+
 /// What GNU `set_window_buffer` installs in a window that newly shows a
 /// buffer (`src/window.c:4375-4381`): its point and old point at the
 /// buffer's PT, its start at the buffer's `last_window_start`.
@@ -6355,7 +6368,8 @@ mod gui_geometry_hints_tests {
             (7, true, (55, 102)),
             (0, false, (41, 20)),
         ] {
-            let hints = gnu_x_frame(internal_border, bars).gui_geometry_hints();
+            let hints =
+                gnu_x_frame(internal_border, bars).gui_geometry_hints(ResizeGrid::Characters);
             assert_eq!(
                 (hints.base_width, hints.base_height),
                 base,
@@ -6386,6 +6400,31 @@ mod gui_geometry_hints_tests {
         );
     }
 
+    /// Under `frame-resize-pixelwise` GNU advertises one-pixel increments
+    /// (`src/gtkutil.c:2032-2033`); the base and minimum sizes do not change.
+    #[test]
+    fn a_pixelwise_grid_has_one_pixel_increments() {
+        crate::test_utils::init_test_tracing();
+        let frame = gnu_x_frame(0, true);
+        let cells = frame.gui_geometry_hints(ResizeGrid::Characters);
+        let pixels = frame.gui_geometry_hints(ResizeGrid::Pixels);
+        assert_eq!((pixels.width_inc, pixels.height_inc), (1, 1));
+        assert_eq!(
+            (
+                pixels.base_width,
+                pixels.base_height,
+                pixels.min_width,
+                pixels.min_height
+            ),
+            (
+                cells.base_width,
+                cells.base_height,
+                cells.min_width,
+                cells.min_height
+            )
+        );
+    }
+
     /// GNU `gui_set_left_fringe` takes the absolute value of the parameter, so
     /// a `-8` fringe is 8 pixels wide in the hints as it is in layout.
     #[test]
@@ -6394,7 +6433,10 @@ mod gui_geometry_hints_tests {
         let mut frame = gnu_x_frame(0, false);
         frame.set_parameter(FrameParam::LeftFringe.symbol(), Value::fixnum(-8));
         assert_eq!(frame.default_left_fringe_width(), 8);
-        assert_eq!(frame.gui_geometry_hints().base_width, 41);
+        assert_eq!(
+            frame.gui_geometry_hints(ResizeGrid::Characters).base_width,
+            41
+        );
         // A value that is not a fixnum is the default 8.
         frame.set_parameter(FrameParam::RightFringe.symbol(), Value::symbol("wide"));
         assert_eq!(frame.default_right_fringe_width(), 8);
@@ -6410,7 +6452,7 @@ mod gui_geometry_hints_tests {
         frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
         frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
         frame.compact_bar_height = 24;
-        let hints = frame.gui_geometry_hints();
+        let hints = frame.gui_geometry_hints(ResizeGrid::Characters);
         assert_eq!(hints.base_height, 20 + 24 + 12 + 4);
         for lines in [1, 2, 36, 100] {
             let height = frame.text_lines_to_pixel_height(TextLines(lines));
@@ -7539,10 +7581,11 @@ impl Frame {
     }
 
     /// GNU `xg_wm_set_size_hint` (`src/gtkutil.c:2032-2046`): the resize
-    /// increments are the canonical cell, and the base and minimum sizes are
-    /// the frame with one text column and one text line, "so base_height/width
-    /// does not become zero".
-    pub fn gui_geometry_hints(&self) -> GuiFrameGeometryHints {
+    /// increments are the canonical cell, or one pixel when GRID says the
+    /// frame resizes pixelwise, and the base and minimum sizes are the frame
+    /// with one text column and one text line, "so base_height/width does not
+    /// become zero".
+    pub fn gui_geometry_hints(&self, grid: ResizeGrid) -> GuiFrameGeometryHints {
         let base_width = self.text_cols_to_pixel_width(TextColumns(1));
         let base_height = self.text_lines_to_pixel_height(TextLines(1));
         GuiFrameGeometryHints {
@@ -7550,8 +7593,14 @@ impl Frame {
             base_height,
             min_width: base_width,
             min_height: base_height,
-            width_inc: saturating_pixels(self.column_width().px()),
-            height_inc: saturating_pixels(self.line_height().px()),
+            width_inc: match grid {
+                ResizeGrid::Characters => saturating_pixels(self.column_width().px()),
+                ResizeGrid::Pixels => 1,
+            },
+            height_inc: match grid {
+                ResizeGrid::Characters => saturating_pixels(self.line_height().px()),
+                ResizeGrid::Pixels => 1,
+            },
         }
     }
 

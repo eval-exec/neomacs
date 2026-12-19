@@ -5616,7 +5616,7 @@ fn modify_frame_parameters_width_height_resizes_live_gui_frame() {
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
     );
 
     // GNU Emacs 31.1 (`src/frame.c:929-999, 4135-4148`, `src/xterm.c:28565-28593`,
@@ -5777,7 +5777,7 @@ fn modify_frame_parameters_resize_ignores_window_local_fringes_for_gui_frames() 
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
     );
 }
 
@@ -6093,7 +6093,7 @@ fn set_frame_size_builtins_resize_live_gui_frames_and_notify_host() {
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
     );
 
     drop(requests);

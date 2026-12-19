@@ -4693,10 +4693,11 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
         .and_then(|frame| frame.known_parameter(FrameParam::Fullscreen))
         .and_then(|value| FrameFullscreen::from_symbol_value(&value));
     let title = frame_host_title(eval, frame_id);
+    let grid = eval.resize_grid();
     let geometry_hints = eval
         .frame_manager()
         .get(frame_id)
-        .map(|frame| frame.gui_geometry_hints())
+        .map(|frame| frame.gui_geometry_hints(grid))
         .ok_or_else(|| "selected GUI frame disappeared before adoption".to_string())?;
     let alpha = eval
         .frame_manager()
@@ -4943,6 +4944,7 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
         compact_bar_mode_enabled(eval) && (!menu_items.is_empty() || !tool_items.is_empty());
 
     let mut geometry_hints = None;
+    let grid = eval.resize_grid();
     if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
         if frame.effective_window_system().is_none() {
             return;
@@ -4978,7 +4980,7 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
                 frame.tool_bar_height,
                 frame.compact_bar_height,
             );
-        geometry_hints = Some((frame.id, frame.gui_geometry_hints(), geometry_changed));
+        geometry_hints = Some((frame.id, frame.gui_geometry_hints(grid), geometry_changed));
     }
 
     if let Some((frame_id, hints, geometry_changed)) = geometry_hints {
