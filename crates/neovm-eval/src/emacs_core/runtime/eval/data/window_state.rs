@@ -6294,6 +6294,43 @@ mod gui_geometry_hints_tests {
             36 * 20 + 6 + 12
         );
     }
+
+    /// GNU `gui_set_left_fringe` takes the absolute value of the parameter, so
+    /// a `-8` fringe is 8 pixels wide in the hints as it is in layout.
+    #[test]
+    fn a_negative_fringe_counts_its_absolute_width() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(0, false);
+        frame.set_parameter(FrameParam::LeftFringe.symbol(), Value::fixnum(-8));
+        assert_eq!(frame.default_left_fringe_width(), 8);
+        assert_eq!(frame.gui_geometry_hints().base_width, 41);
+        // A value that is not a fixnum is the default 8.
+        frame.set_parameter(FrameParam::RightFringe.symbol(), Value::symbol("wide"));
+        assert_eq!(frame.default_right_fringe_width(), 8);
+    }
+
+    /// The hints and the resize conversion read the same non-text height, so
+    /// every text size lands on the hint grid: base + k * increment.  The
+    /// horizontal scroll bar and the compact bar count in both.
+    #[test]
+    fn every_text_size_lands_on_the_hint_grid() {
+        crate::test_utils::init_test_tracing();
+        let mut frame = gnu_x_frame(2, false);
+        frame.set_parameter(FrameParam::HorizontalScrollBars.symbol(), Value::T);
+        frame.set_parameter(FrameParam::ScrollBarHeight.symbol(), Value::fixnum(12));
+        frame.compact_bar_height = 24;
+        let hints = frame.gui_geometry_hints();
+        assert_eq!(hints.base_height, 20 + 24 + 12 + 4);
+        for lines in [1, 2, 36, 100] {
+            let height = frame.text_lines_to_pixel_height(TextLines(lines));
+            assert_eq!(height, frame.non_text_height() + lines * 20);
+            assert_eq!((height - hints.base_height) % hints.height_inc, 0);
+        }
+        for columns in [1, 80, 200] {
+            let width = frame.text_cols_to_pixel_width(TextColumns(columns));
+            assert_eq!((width - hints.base_width) % hints.width_inc, 0);
+        }
+    }
 }
 
 impl TtyFrameNameOrdinal {
@@ -7367,39 +7404,46 @@ impl Frame {
         FrameLineHeight::from_cell_size(WindowBodyCellSize::new(self.char_width, self.char_height))
     }
 
-    /// GNU `FRAME_TEXT_COLS_TO_PIXEL_WIDTH (f, cols)` (`src/frame.h:1742-1746`):
-    /// COLUMNS canonical columns plus the vertical scroll-bar area, both
-    /// fringes and both internal borders.
-    pub fn text_cols_to_pixel_width(&self, columns: TextColumns) -> u32 {
-        let non_text = self
-            .horizontal_non_text_width()
-            .saturating_add(self.internal_border_width().saturating_mul(2));
+    /// GNU `FRAME_TEXT_TO_PIXEL_WIDTH (f, 0)` (`src/frame.h:1790-1794`): the
+    /// vertical scroll-bar area, both fringes and both internal borders.  The
+    /// one owner of the frame's non-text width: the WM hints and every
+    /// text-to-native resize conversion read it.
+    pub fn non_text_width(&self) -> u32 {
         saturating_pixels(
-            self.column_width()
-                .span(columns)
-                .saturating_add(non_text.max(0)),
+            self.horizontal_non_text_width()
+                .saturating_add(self.internal_border_width().saturating_mul(2)),
         )
     }
 
-    /// GNU `FRAME_TEXT_LINES_TO_PIXEL_HEIGHT (f, lines)` plus the GTK menu and
-    /// tool bars (`src/frame.h:1748-1752`, `src/gtkutil.c:2040-2041`): LINES
-    /// canonical lines, the bars above the text, the horizontal scroll-bar
-    /// area and both internal borders.  Neomacs draws every bar inside the
-    /// frame's surface, so they all count, as GNU's outer widget does.
+    /// GNU `FRAME_TEXT_TO_PIXEL_HEIGHT (f, 0)` (`src/frame.h:1796-1800`) plus
+    /// the GTK menu and tool bars (`src/gtkutil.c:2040-2041`): every bar above
+    /// the text, the horizontal scroll-bar area and both internal borders.
+    /// Neomacs draws the menu, tool, compact and tab bars inside the frame's
+    /// surface, so all of them count, as GNU's outer widget does.
+    pub fn non_text_height(&self) -> u32 {
+        saturating_pixels(
+            i64::from(self.chrome_top_height_px())
+                .saturating_add(self.horizontal_scroll_bar_area_height())
+                .saturating_add(self.internal_border_width().saturating_mul(2)),
+        )
+    }
+
+    /// GNU `FRAME_TEXT_COLS_TO_PIXEL_WIDTH (f, cols)` (`src/frame.h:1742-1746`).
+    pub fn text_cols_to_pixel_width(&self, columns: TextColumns) -> u32 {
+        saturating_pixels(
+            self.column_width()
+                .span(columns)
+                .saturating_add(i64::from(self.non_text_width())),
+        )
+    }
+
+    /// GNU `FRAME_TEXT_LINES_TO_PIXEL_HEIGHT (f, lines)` plus the outer bars
+    /// (see [`Frame::non_text_height`]).
     pub fn text_lines_to_pixel_height(&self, lines: TextLines) -> u32 {
-        let bars = i64::from(
-            self.menu_bar_height
-                .saturating_add(self.reserved_tool_bar_height())
-                .saturating_add(self.compact_bar_height)
-                .saturating_add(self.tab_bar_height),
-        );
-        let non_text = bars
-            .saturating_add(self.horizontal_scroll_bar_area_height())
-            .saturating_add(self.internal_border_width().saturating_mul(2));
         saturating_pixels(
             self.line_height()
                 .span(lines)
-                .saturating_add(non_text.max(0)),
+                .saturating_add(i64::from(self.non_text_height())),
         )
     }
 
@@ -9046,17 +9090,11 @@ impl Frame {
     }
 
     pub(crate) fn default_left_fringe_width(&self) -> i64 {
-        self.known_parameter(FrameParam::LeftFringe)
-            .and_then(|v| v.as_int())
-            .unwrap_or(8)
-            .max(0)
+        gnu_fringe_width(self.known_parameter(FrameParam::LeftFringe))
     }
 
     pub(crate) fn default_right_fringe_width(&self) -> i64 {
-        self.known_parameter(FrameParam::RightFringe)
-            .and_then(|v| v.as_int())
-            .unwrap_or(8)
-            .max(0)
+        gnu_fringe_width(self.known_parameter(FrameParam::RightFringe))
     }
 
     pub fn vertical_scroll_bar_area_width(&self) -> i64 {
@@ -9147,13 +9185,8 @@ impl Frame {
     /// Committed logical/pixel text dimensions derived from the frame's
     /// current native pixel allocation and chrome heights.
     pub fn committed_text_geometry_snapshot(&self) -> (i64, i64, u32, u32) {
-        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
-        let non_text_h = self
-            .menu_bar_height
-            .saturating_add(self.reserved_tool_bar_height())
-            .saturating_add(self.tab_bar_height)
-            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let non_text_w = self.non_text_width();
+        let non_text_h = self.non_text_height();
         let committed_text_width = self.width.saturating_sub(non_text_w).max(1);
         let committed_text_height = self.height.saturating_sub(non_text_h).max(1);
         let cw = self.char_width.max(1.0);
@@ -9946,10 +9979,16 @@ impl Frame {
     }
 
     pub fn chrome_top_height(&self) -> f32 {
+        self.chrome_top_height_px() as f32
+    }
+
+    /// Every bar Neomacs draws above the text: menu, reserved tool, compact
+    /// and tab bars.
+    pub fn chrome_top_height_px(&self) -> u32 {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())
             .saturating_add(self.compact_bar_height)
-            .saturating_add(self.tab_bar_height) as f32
+            .saturating_add(self.tab_bar_height)
     }
 
     /// Height of the menu and tool bar band Neomacs paints at the top of its
@@ -10227,4 +10266,15 @@ impl From<FrameParam> for FrameParamKey {
 /// A non-negative pixel count as `u32`, saturating at both ends.
 fn saturating_pixels(px: i64) -> u32 {
     u32::try_from(px.max(0)).unwrap_or(u32::MAX)
+}
+
+/// GNU `gui_set_left_fringe` / `gui_set_right_fringe` (`src/frame.c:5805-5806`,
+/// `:5829-5830`): the absolute value of a fixnum in `-INT_MAX..=INT_MAX`,
+/// else the default 8.
+fn gnu_fringe_width(value: Option<Value>) -> i64 {
+    const INT_MAX: i64 = i32::MAX as i64;
+    value
+        .and_then(|value| value.as_fixnum())
+        .filter(|width| (-INT_MAX..=INT_MAX).contains(width))
+        .map_or(8, i64::abs)
 }
