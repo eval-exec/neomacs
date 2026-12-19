@@ -1207,21 +1207,31 @@ fn execute_elisp(evaluator: &mut Context, form: &LispValue) -> Result<LispValue,
                 data: Some(err.message),
             })
         })?;
-    user_ht_scope
-        .finalize_slice(evaluator, &forms)
-        .map_err(|flow| eval_error_to_task_error(emacs_core::print::map_flow(flow)))?;
-    let mut last = LispValue::default();
-    for form in forms {
-        match evaluator.eval_form(form) {
-            Ok(value) => {
-                last = LispValue {
-                    bytes: emacs_core::print_value_bytes_with_eval(evaluator, &value),
-                };
-            }
-            Err(err) => return Err(eval_error_to_task_error(err)),
-        }
+    let specpdl_roots = evaluator.save_specpdl_roots();
+    for &form in &forms {
+        evaluator.push_specpdl_root(form);
     }
-    Ok(last)
+    let result = (|| -> Result<LispValue, TaskError> {
+        user_ht_scope
+            .finalize_slice(evaluator, &forms)
+            .map_err(|flow| eval_error_to_task_error(emacs_core::print::map_flow(flow)))?;
+        let mut last = LispValue::default();
+        for form in forms {
+            match evaluator.eval_form(form) {
+                Ok(value) => {
+                    let value_roots = evaluator.save_specpdl_roots();
+                    evaluator.push_specpdl_root(value);
+                    let bytes = emacs_core::print_value_bytes_with_eval(evaluator, &value);
+                    evaluator.restore_specpdl_roots(value_roots);
+                    last = LispValue { bytes };
+                }
+                Err(err) => return Err(eval_error_to_task_error(err)),
+            }
+        }
+        Ok(last)
+    })();
+    evaluator.restore_specpdl_roots(specpdl_roots);
+    result
 }
 
 fn enqueue_error_to_signal(err: EnqueueError) -> Signal {

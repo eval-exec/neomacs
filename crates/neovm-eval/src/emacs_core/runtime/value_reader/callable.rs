@@ -204,10 +204,11 @@ impl CallableSource<'_> {
     pub(super) fn finalize_user_hash_table_literal(
         &self,
         table: Value,
+        entries: Vec<(Value, Value)>,
     ) -> Result<(), super::ReadError> {
         let mut guard = self.ctx.borrow_mut();
         if let Err(flow) =
-            super::finalize_user_hash_table_literals(&mut guard, &[table], vec![table])
+            super::finalize_user_hash_table_literals(&mut guard, &[table], vec![(table, entries)])
         {
             *self.state.borrow_mut() = InputState::Failed(flow);
             return Err(super::ReadError {

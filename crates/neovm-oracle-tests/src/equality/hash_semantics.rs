@@ -305,13 +305,20 @@ fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
 
     let form = r##"
 (progn
-  (let ((calls 0))
+  (let ((calls 0)
+        (sym-calls 0))
     (define-hash-table-test
      'neovm-oracle-lit-590
      (lambda (a b) (equal a b))
      (lambda (_x) (setq calls (1+ calls)) 77))
+    (define-hash-table-test
+     'neovm-oracle-sym-lit-590
+     (lambda (a b) (eq a b))
+     (lambda (_x) (setq sym-calls (1+ sym-calls)) 55))
     (let* ((lit (read "#s(hash-table test neovm-oracle-lit-590 data (\"a\" 1 \"b\" 2 \"a\" 3))"))
            (read-calls calls)
+           (sym-lit (read "#s(hash-table test neovm-oracle-sym-lit-590 data (a 1 b 2 a 3))"))
+           (sym-read-calls sym-calls)
            (lit-buckets-before
             (mapcar (lambda (b)
                       (sort (copy-sequence b) (lambda (x y) (string< (car x) (car y)))))
@@ -325,11 +332,11 @@ fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
       (let ((b1 (internal--hash-table-buckets he)))
         (aset k 0 ?b)
         (let ((b2 (internal--hash-table-buckets he)))
-          (list read-calls lit-buckets-before before after b1 b2))))))
+          (list read-calls sym-read-calls (gethash 'a sym-lit) lit-buckets-before before after b1 b2))))))
 "##;
 
     let expect = expect_test::expect![[
-        r#""OK (3 (((\"a\" . 77) (\"b\" . 77))) (3 2 2) (gone 2 1) (((\"b\" . 113))) (((\"b\" . 113))))""#
+        r#""OK (3 3 3 (((\"a\" . 77) (\"b\" . 77))) (3 2 2) (gone 2 1) (((\"b\" . 113))) (((\"b\" . 113))))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

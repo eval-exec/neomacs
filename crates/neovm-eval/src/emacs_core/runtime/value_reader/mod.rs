@@ -29,15 +29,18 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+type PendingUserHashTable = (Value, Vec<(Value, Value)>);
+
 thread_local! {
     /// Active evaluator-backed read scope collecting `#s(hash-table ...)`
-    /// literals with a `define-hash-table-test` test so they can be populated
-    /// through `puthash` (running the user's hash and comparison functions,
-    /// matching GNU `lread.c`) right after parsing completes.
+    /// literals with a `define-hash-table-test` test together with their
+    /// original ordered `(key, value)` data pairs so they can be populated
+    /// through `puthash` (running the user's hash and comparison functions on
+    /// every pair, matching GNU `lread.c`) right after parsing completes.
     ///
     /// `None` outside an active [`UserHashTableReadScope`], so standalone
     /// evaluator-less readers never accumulate entries.
-    static PENDING_READ_USER_HASH_TABLES: RefCell<Option<Vec<Value>>> =
+    static PENDING_READ_USER_HASH_TABLES: RefCell<Option<Vec<PendingUserHashTable>>> =
         const { RefCell::new(None) };
 }
 
@@ -51,7 +54,7 @@ thread_local! {
 #[must_use = "call finalize(ctx, root) on read success or drop to discard on error"]
 #[doc(hidden)]
 pub struct UserHashTableReadScope {
-    previous: Option<Vec<Value>>,
+    previous: Option<Vec<PendingUserHashTable>>,
     active: bool,
     _not_send_sync: PhantomData<Rc<()>>,
 }
@@ -71,7 +74,7 @@ impl UserHashTableReadScope {
     }
 
     #[inline]
-    fn restore_and_take(&mut self) -> Vec<Value> {
+    fn restore_and_take(&mut self) -> Vec<PendingUserHashTable> {
         debug_assert!(self.active);
         self.active = false;
         let previous = self.previous.take();
@@ -116,13 +119,19 @@ impl Drop for UserHashTableReadScope {
     }
 }
 
-fn record_pending_read_user_hash_table(table: Value) {
-    // Only called on non-callable reads (`VariableView`), which cannot invoke
-    // Lisp or trigger GC before `UserHashTableReadScope::finalize` runs.
-    // Callable reads finalize immediately via `CallableSource`.
+#[inline]
+fn has_active_user_hash_table_read_scope() -> bool {
+    PENDING_READ_USER_HASH_TABLES.with(|slot| slot.borrow().is_some())
+}
+
+fn record_pending_read_user_hash_table(table: Value, entries: Vec<(Value, Value)>) {
+    // Only called on non-callable reads (`VariableView`) while a
+    // `UserHashTableReadScope` is active, which cannot invoke Lisp or trigger
+    // GC before `UserHashTableReadScope::finalize` runs. Callable reads
+    // finalize immediately via `CallableSource`.
     PENDING_READ_USER_HASH_TABLES.with(|slot| {
         if let Some(tables) = slot.borrow_mut().as_mut() {
-            tables.push(table);
+            tables.push((table, entries));
         }
     });
 }
@@ -130,48 +139,34 @@ fn record_pending_read_user_hash_table(table: Value) {
 fn finalize_user_hash_table_literals(
     eval: &mut crate::emacs_core::eval::Context,
     extra_roots: &[Value],
-    tables: Vec<Value>,
+    tables: Vec<PendingUserHashTable>,
 ) -> Result<(), Flow> {
     let roots = eval.save_specpdl_roots();
     for &root in extra_roots {
         eval.push_specpdl_root(root);
     }
-    for &table in &tables {
-        eval.push_specpdl_root(table);
-    }
-    // Drain and root EVERY pending table's entries BEFORE invoking the first
-    // user callback, so a GC triggered by an earlier table's hash/cmp callback
-    // cannot weak-sweep an unreachable key from a later weak literal. Also
-    // publish each table's canonical symbols into the global obarray before
-    // callbacks observe them (matching GNU `lread.c`).
-    let mut drained_tables: Vec<(Value, Vec<(Value, Value)>)> = Vec::with_capacity(tables.len());
-    for table in tables {
-        let entries: Vec<(Value, Value)> = table
-            .with_hash_table_mut(|ht| {
-                let drained: Vec<(Value, Value)> = ht
-                    .entries_in_slot_order()
-                    .map(|entry| (entry.key, entry.value))
-                    .collect();
-                ht.data.clear();
-                drained
-            })
-            .unwrap_or_default();
-        if !entries.is_empty() {
-            for &(key, val) in &entries {
-                eval.push_specpdl_root(key);
-                eval.push_specpdl_root(val);
-            }
-            drained_tables.push((table, entries));
+    // Root EVERY pending table and EVERY original `(key, val)` pair BEFORE
+    // invoking the first user callback, so a GC triggered by an earlier
+    // table's hash/cmp callback cannot weak-sweep an unreachable key from a
+    // later weak literal, and duplicate `eq` pairs still run every callback in
+    // read order (matching GNU `lread.c`).
+    for (table, entries) in &tables {
+        eval.push_specpdl_root(*table);
+        for &(key, val) in entries {
+            eval.push_specpdl_root(key);
+            eval.push_specpdl_root(val);
         }
     }
-    for &(_, ref entries) in &drained_tables {
+    // Publish each pending literal's canonical symbols into the global obarray
+    // before callbacks observe them (matching GNU `lread.c`).
+    for (_, entries) in &tables {
         for &(key, val) in entries {
             crate::emacs_core::reader::publish_read_symbols(eval, key);
             crate::emacs_core::reader::publish_read_symbols(eval, val);
         }
     }
     let result = (|| -> Result<(), Flow> {
-        for (table, entries) in drained_tables {
+        for (table, entries) in tables {
             for (key, val) in entries {
                 super::builtins::collections::builtin_puthash_3(eval, key, val, table)?;
             }
@@ -3506,6 +3501,14 @@ impl<'a> Reader<'a> {
                     hash_function,
                 });
         let has_user_entries = user_test.is_some() && !entries.is_empty();
+        let replay_via_puthash = has_user_entries
+            && (matches!(self.environment, ReaderEnvironment::Callable(_))
+                || has_active_user_hash_table_read_scope());
+        let (initial_entries, replay_entries) = if replay_via_puthash {
+            (Vec::new(), entries)
+        } else {
+            (entries, Vec::new())
+        };
         let table = build_hash_table_literal_value(
             test,
             test_name,
@@ -3514,18 +3517,18 @@ impl<'a> Reader<'a> {
             weakness,
             1.5,
             0.8125,
-            entries,
+            initial_entries,
         );
-        if has_user_entries {
+        if !replay_entries.is_empty() {
             match self.environment {
                 ReaderEnvironment::Callable(source) => {
                     // Callable reads can invoke Lisp and trigger GC before the
                     // enclosing form finishes parsing, so populate the table
                     // immediately while it is rooted (matching GNU `lread.c`).
-                    source.finalize_user_hash_table_literal(table)?;
+                    source.finalize_user_hash_table_literal(table, replay_entries)?;
                 }
                 ReaderEnvironment::Variables(_) => {
-                    record_pending_read_user_hash_table(table);
+                    record_pending_read_user_hash_table(table, replay_entries);
                 }
             }
         }
