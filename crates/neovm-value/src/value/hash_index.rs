@@ -1,28 +1,34 @@
-//! The hash index of a Lisp hash table, and the `equal` hash it files keys
-//! under.
+//! The hash index of a Lisp hash table, and the value-native hashes it files
+//! keys under.
 //!
-//! GNU keeps, per entry, the key object and the hash computed when the entry
-//! was made (`h->hash[i]`, src/fns.c), and finds a key by
+//! GNU keeps, per entry, the live key object and the hash computed when the
+//! entry was made (`h->hash[i]`, `src/fns.c`), and finds a key by
 //! `EQ (key, HASH_KEY (h, i)) || (hash == HASH_HASH (h, i) && cmpfn (...))`
 //! (`hash_find_with_hash`). The `equal` hash (`sxhash_obj`) looks at no more
 //! than `SXHASH_MAX_DEPTH` levels and `SXHASH_MAX_LEN` elements per level, so
-//! a lookup costs a bounded hash, and a hit on the very key object costs no
-//! comparison at all.
+//! both insertion and lookup cost a bounded hash with zero heap allocation,
+//! and a hit on the very key object costs no structural comparison at all.
 //!
-//! This index mirrors that: every entry stores its hash, and an `equal`
-//! table's lookup hashes the Lisp value in place with [`equal_value_hash`]
-//! (GNU's bounds) and compares candidates as GNU does -- identity first,
-//! then the stored hash, then `equal` on the LIVE key object. The previous
-//! index hashed and compared a full materialized [`HashKey`] tree, so a key
-//! holding a 100,000-element vector cost 17.8M instructions per `gethash`
-//! against GNU's 4.3K, a list longer than 200 elements was never found by
-//! an equal copy, and a key mutated after insertion answered as the old
-//! structure rather than the object GNU compares.
-//!
-//! The materialized [`HashKey`] is still stored beside each entry: the
-//! iteration, dump and user-defined-test consumers read it. It no longer
-//! decides `equal`-table membership.
+//! This index mirrors GNU directly: every [`IndexEntry`] is a 16-byte `Copy`
+//! `{ hash: u64, slot: HashSlot }` pointing into `HashTableStorage::slots`,
+//! where `HashTableEntry { key: Value, value: Value }` stores the live key and
+//! value objects. No structural [`HashKey`] tree is ever materialized per
+//! entry.
 use super::*;
+
+/// Stable index into [`HashTableStorage::slots`].
+///
+/// A dedicated newtype prevents mixing slot indices with hashes, counts, or
+/// user-defined hash codes at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HashSlot(pub(crate) usize);
+
+impl HashSlot {
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
 
 /// GNU `SXHASH_MAX_DEPTH` (src/fns.c): the deepest level `sxhash_obj`
 /// examines.
@@ -31,18 +37,23 @@ const SXHASH_MAX_DEPTH: u32 = 3;
 /// level.
 const SXHASH_MAX_LEN: usize = 7;
 
-/// Hash-stream tags the walker writes for shapes that have no [`HashKey`]
-/// leaf of their own. Leaves write exactly what `HashKey::hash` writes for
-/// the leaf key, so a leaf key is filed under the same hash whether it was
-/// hashed from the key or from the value.
+/// Hash-stream tags for value-native hashing.
 #[derive(Clone, Copy)]
 #[repr(u8)]
 enum EqualHashTag {
+    Nil = 0,
+    True = 1,
+    Fixnum = 2,
+    Float = 3,
+    Symbol = 5,
+    Identity = 10,
+    Bignum = 11,
     List = 12,
     Vector = 13,
     Marker = 18,
     Overlay = 19,
     ByteCode = 22,
+    String = 23,
     Record = 24,
     CharTable = 25,
     SubCharTable = 26,
@@ -59,20 +70,20 @@ impl EqualHashTag {
     }
 }
 
-/// One entry of a table's hash index.
-#[derive(Clone, Debug)]
+/// One entry of a table's hash index (16 bytes, `Copy`, zero heap allocations).
+#[derive(Clone, Copy, Debug)]
 pub(super) struct IndexEntry {
     /// The key's hash, computed once when the entry was made (GNU
     /// `h->hash[i]`): a resize never re-hashes, and a key mutated after
     /// insertion stays where it was filed.
     pub(super) hash: u64,
-    /// The key as materialized when the entry was made.
-    pub(super) key: HashKey,
     /// The entry's slot in the storage's slot vector.
-    pub(super) slot: usize,
+    pub(super) slot: HashSlot,
 }
 
-/// The index of a Lisp hash table: stored hash + materialized key -> slot.
+static_assertions::assert_eq_size!(IndexEntry, [usize; 2]);
+
+/// The index of a Lisp hash table: stored hash -> slot.
 #[derive(Clone, Debug, Default)]
 pub(super) struct HashIndex {
     table: hashbrown::HashTable<IndexEntry>,
@@ -147,8 +158,8 @@ impl HashIndex {
     }
 
     /// File a NEW entry; the caller has established that no entry matches.
-    pub(super) fn insert_new(&mut self, hash: u64, key: HashKey, slot: usize) {
-        self.insert_new_with_growth(hash, key, slot, &mut |_| {});
+    pub(super) fn insert_new(&mut self, hash: u64, slot: HashSlot) {
+        self.insert_new_with_growth(hash, slot, &mut |_| {});
     }
 
     /// Only an absent-key insertion can grow the index. Keep its capacity
@@ -160,13 +171,12 @@ impl HashIndex {
     pub(super) fn insert_new_with_growth(
         &mut self,
         hash: u64,
-        key: HashKey,
-        slot: usize,
+        slot: HashSlot,
         report: &mut impl FnMut(usize),
     ) {
         let before = self.table.capacity();
         self.table
-            .insert_unique(hash, IndexEntry { hash, key, slot }, |entry| entry.hash);
+            .insert_unique(hash, IndexEntry { hash, slot }, |entry| entry.hash);
         let after = self.table.capacity();
         // Byte scaling is needed only when usable capacity increases. This
         // includes tombstone reuse: capacity is items plus growth_left, so
@@ -181,125 +191,51 @@ impl HashIndex {
         }
     }
 
-    /// The entry whose materialized key is `key`, when only the key is at
-    /// hand. A key whose hash its materialized form decides is found by
-    /// hash; any other (a structural `equal` key) by a scan, which is why
-    /// the storage's own callers look structural keys up by VALUE.
-    pub(super) fn find_key(&self, key: &HashKey) -> Option<&IndexEntry> {
-        match key_index_hash(key) {
-            Some(hash) => self.table.find(hash, |entry| entry.key == *key),
-            None => self.scan_for_key(key),
-        }
-    }
-
-    /// [`Self::find_key`], unlinking the entry.
-    pub(super) fn remove_key(&mut self, key: &HashKey) -> Option<IndexEntry> {
-        let hash = match key_index_hash(key) {
-            Some(hash) => hash,
-            None => self.scan_for_key(key)?.hash,
-        };
-        self.remove_matching(hash, |entry| entry.key == *key)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn scan_for_key(&self, key: &HashKey) -> Option<&IndexEntry> {
-        self.table.iter().find(|entry| entry.key == *key)
-    }
-
     /// Keep the entries `keep` accepts, in iteration order.
     pub(super) fn retain(&mut self, keep: impl FnMut(&mut IndexEntry) -> bool) {
         self.table.retain(keep);
     }
-}
 
-/// `FxHasher` over a [`HashKey`]'s own `Hash` stream.
-#[inline]
-pub(super) fn fx_hash_key(key: &HashKey) -> u64 {
-    let mut hasher = FxHasher::default();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
-impl HashKey {
-    /// Whether an `equal` table files this key under the hash of the key
-    /// OBJECT ([`equal_value_hash`]) rather than of this materialized form.
-    ///
-    /// These are the keys `to_equal_key` builds from structure; every other
-    /// key is a leaf whose `Hash` stream the value walker reproduces.
-    #[inline]
-    pub(super) fn is_structural(&self) -> bool {
-        matches!(
-            self,
-            HashKey::EqualCons(..)
-                | HashKey::EqualVec(_)
-                | HashKey::ByteCode(_)
-                | HashKey::Marker(_)
-                | HashKey::Overlay(_)
-                | HashKey::BoolVector(_)
-                | HashKey::SymbolWithPos(..)
-                | HashKey::Cycle(_)
-        )
-    }
-
-    /// Whether this key stopped at [`super::TRUNCATED_KEY_CYCLE`] anywhere.
-    ///
-    /// A budgeted structural key (see
-    /// [`crate::value::TaggedValue::to_equal_key_bounded`]) uses that
-    /// sentinel where its node budget ran out.  Such a key still identifies
-    /// the entry for membership, but it no longer describes the key object
-    /// completely, so exact-key consumers must decline it.
-    pub(crate) fn contains_truncation(&self) -> bool {
-        match self {
-            HashKey::Cycle(index) => *index == super::TRUNCATED_KEY_CYCLE,
-            HashKey::EqualCons(car, cdr) => {
-                if car.contains_truncation() {
-                    return true;
-                }
-                let mut node = cdr.as_ref();
-                while let HashKey::EqualCons(next_car, next_cdr) = node {
-                    if next_car.contains_truncation() {
-                        return true;
-                    }
-                    node = next_cdr.as_ref();
-                }
-                node.contains_truncation()
+    /// Unlink the entry pointing to `slot` regardless of what hash it was filed
+    /// under (fallback for user-defined tables hydrated under a different hash).
+    pub(super) fn remove_slot_linear(&mut self, slot: HashSlot) -> bool {
+        let mut removed = false;
+        self.table.retain(|entry| {
+            if !removed && entry.slot == slot {
+                removed = true;
+                false
+            } else {
+                true
             }
-            HashKey::EqualVec(keys) => keys.iter().any(HashKey::contains_truncation),
-            HashKey::SymbolWithPos(sym, pos) => {
-                sym.contains_truncation() || pos.contains_truncation()
-            }
-            HashKey::Overlay(parts) => parts.3.contains_truncation(),
-            _ => false,
-        }
+        });
+        removed
     }
 }
 
-/// The hash an entry for `key` (whose key object is `key_value`) is filed
-/// under.
-#[inline]
-pub(super) fn stored_hash(key: &HashKey, key_value: Value) -> u64 {
-    if key.is_structural() {
-        equal_value_hash(key_value)
+/// Strip `symbol-with-pos` wrapper to its bare symbol when present, matching
+/// GNU `maybe_remove_pos_from_symbol` so hashes never depend on the dynamic
+/// value of `symbols-with-pos-enabled`.
+#[inline(always)]
+fn strip_symbol_pos(value: Value) -> Value {
+    if value.is_symbol_with_pos() {
+        value.as_symbol_with_pos_sym().unwrap_or(value)
     } else {
-        fx_hash_key(key)
+        value
     }
 }
 
-/// The hash `key` is filed under, when the materialized key alone decides it:
-/// every leaf, and the structural keys whose object the key describes
-/// completely (a marker's logical fields, a packed bool-vector's bits).
-pub(super) fn key_index_hash(key: &HashKey) -> Option<u64> {
-    match key {
-        HashKey::Marker(parts) => {
-            let mut hasher = FxHasher::default();
-            EqualHashTag::Marker.write(&mut hasher);
-            parts.hash(&mut hasher);
-            Some(hasher.finish())
+/// Hash a bignum by sign and machine limbs with zero heap allocation.
+#[inline]
+fn write_bignum_hash(value: Value, hasher: &mut FxHasher) {
+    if let Some(bignum) = value.as_bignum() {
+        EqualHashTag::Bignum.write(hasher);
+        (*bignum < 0).hash(hasher);
+        for limb in bignum.unsigned_abs_ref().limbs() {
+            limb.hash(hasher);
         }
-        HashKey::BoolVector(parts) => Some(packed_bool_vector_hash(parts.0, &parts.1)),
-        key if key.is_structural() => None,
-        key => Some(fx_hash_key(key)),
+    } else {
+        EqualHashTag::Identity.write(hasher);
+        value.bits().hash(hasher);
     }
 }
 
@@ -315,34 +251,156 @@ fn write_packed_bool_vector(hasher: &mut FxHasher, nbits: usize, words: &[u64]) 
     }
 }
 
-/// [`equal_value_hash`] of a packed bool-vector, from its key.
-fn packed_bool_vector_hash(nbits: usize, words: &[u64]) -> u64 {
+/// Write the hash stream for any non-cons, non-veclike leaf value.
+#[inline(always)]
+fn write_leaf_value(value: Value, test: HashTableTest, hasher: &mut FxHasher) {
+    match value.kind() {
+        ValueKind::Nil => EqualHashTag::Nil.write(hasher),
+        ValueKind::T => EqualHashTag::True.write(hasher),
+        ValueKind::Fixnum(n) => {
+            EqualHashTag::Fixnum.write(hasher);
+            n.hash(hasher);
+        }
+        ValueKind::Symbol(id) => {
+            EqualHashTag::Symbol.write(hasher);
+            id.hash(hasher);
+        }
+        ValueKind::Float => match test {
+            HashTableTest::Eq => {
+                EqualHashTag::Identity.write(hasher);
+                value.bits().hash(hasher);
+            }
+            HashTableTest::Eql | HashTableTest::Equal => {
+                EqualHashTag::Float.write(hasher);
+                value.xfloat().to_bits().hash(hasher);
+            }
+        },
+        ValueKind::String => match test {
+            HashTableTest::Equal => {
+                if let Some(string) = value.as_lisp_string() {
+                    EqualHashTag::String.write(hasher);
+                    hash_char_array(string.as_bytes(), hasher);
+                    string.schars().hash(hasher);
+                } else {
+                    EqualHashTag::Identity.write(hasher);
+                    value.bits().hash(hasher);
+                }
+            }
+            HashTableTest::Eq | HashTableTest::Eql => {
+                EqualHashTag::Identity.write(hasher);
+                value.bits().hash(hasher);
+            }
+        },
+        _ => {
+            EqualHashTag::Identity.write(hasher);
+            value.bits().hash(hasher);
+        }
+    }
+}
+
+/// The hash an `eq` table files `value` under (zero allocation, invariant
+/// under `symbols-with-pos-enabled`).
+#[inline(always)]
+pub(crate) fn eq_value_hash(value: Value) -> u64 {
+    let key = strip_symbol_pos(value);
     let mut hasher = FxHasher::default();
-    write_packed_bool_vector(&mut hasher, nbits, words);
+    key.bits().hash(&mut hasher);
     hasher.finish()
+}
+
+/// The hash an `eql` table files `value` under (zero allocation, invariant
+/// under `symbols-with-pos-enabled`).
+#[inline(always)]
+pub(crate) fn eql_value_hash(value: Value) -> u64 {
+    let mut hasher = FxHasher::default();
+    match value.kind() {
+        ValueKind::Float => {
+            EqualHashTag::Float.write(&mut hasher);
+            value.xfloat().to_bits().hash(&mut hasher);
+            hasher.finish()
+        }
+        ValueKind::Veclike(VecLikeType::Bignum) => {
+            write_bignum_hash(value, &mut hasher);
+            hasher.finish()
+        }
+        ValueKind::Veclike(VecLikeType::SymbolWithPos) => {
+            let key = strip_symbol_pos(value);
+            key.bits().hash(&mut hasher);
+            hasher.finish()
+        }
+        _ => {
+            value.bits().hash(&mut hasher);
+            hasher.finish()
+        }
+    }
+}
+
+/// The hash a table with built-in test `test` files `value` under.
+///
+/// Always O(1) bounded and allocation-free, and independent of the dynamic
+/// `symbols-with-pos-enabled` flag.
+#[inline(always)]
+pub(crate) fn value_hash_for_test(value: Value, test: HashTableTest) -> u64 {
+    match test {
+        HashTableTest::Eq => eq_value_hash(value),
+        HashTableTest::Eql => eql_value_hash(value),
+        HashTableTest::Equal => equal_value_hash(value),
+    }
+}
+
+/// Whether `wanted` matches `stored` under `Eq` or `Eql`, honoring
+/// `symbols-with-pos-enabled`.
+#[inline(always)]
+pub(crate) fn identity_value_matches(
+    wanted: Value,
+    stored: Value,
+    test: HashTableTest,
+    symbols_with_pos_enabled: bool,
+) -> bool {
+    if wanted.bits() == stored.bits() {
+        return true;
+    }
+    if symbols_with_pos_enabled && (wanted.is_symbol_with_pos() || stored.is_symbol_with_pos()) {
+        return strip_symbol_pos(wanted).bits() == strip_symbol_pos(stored).bits();
+    }
+    if matches!(test, HashTableTest::Eql) {
+        if wanted.is_float() && stored.is_float() {
+            return wanted.xfloat().to_bits() == stored.xfloat().to_bits();
+        }
+        if let (Some(a), Some(b)) = (wanted.as_bignum(), stored.as_bignum()) {
+            return a == b;
+        }
+    }
+    false
 }
 
 /// The hash an `equal` table files `value` under: GNU `sxhash_obj`
 /// (src/fns.c), bounded to [`SXHASH_MAX_DEPTH`] levels and
-/// [`SXHASH_MAX_LEN`] elements per level, hashing the object in place.
+/// [`SXHASH_MAX_LEN`] elements per level, hashing the object in place with
+/// zero heap allocation.
 ///
 /// Two `equal` objects always hash alike -- every arm hashes only what
 /// `equal` compares, or less -- and a position-carrying symbol hashes as its
 /// bare symbol, so the hash does not depend on `symbols-with-pos-enabled`.
-/// For a value whose `equal` key is a leaf (a number, symbol, string, or an
-/// object keyed by identity) the hash is exactly `FxHasher` over that leaf
-/// [`HashKey`]; see [`stored_hash`].
 #[inline]
 pub(crate) fn equal_value_hash(value: Value) -> u64 {
     // A symbol, fixnum or string -- what most `equal` tables are keyed by --
     // is one leaf write, without the walker's call.
-    if !value.is_cons()
-        && !value.is_veclike()
-        && let Some(hasher) = probe_leaf(value, HashTableTest::Equal, false, FxHasher::default())
-    {
+    if !value.is_cons() && !value.is_veclike() {
+        let mut hasher = FxHasher::default();
+        write_leaf_value(value, HashTableTest::Equal, &mut hasher);
         return hasher.finish();
     }
     equal_hash_obj(value, 0, FxHasher::default()).finish()
+}
+
+/// Hash a packed bool-vector's `(nbits, words)` identically to
+/// [`equal_value_hash`] without allocating a heap `BoolVectorObj`.
+#[inline]
+pub(crate) fn equal_bool_vector_hash(nbits: usize, words: &[u64]) -> u64 {
+    let mut hasher = FxHasher::default();
+    write_packed_bool_vector(&mut hasher, nbits, words);
+    hasher.finish()
 }
 
 fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
@@ -351,7 +409,7 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
         return hasher;
     }
     let identity = |mut hasher: FxHasher| {
-        10u8.hash(&mut hasher);
+        EqualHashTag::Identity.write(&mut hasher);
         value.bits().hash(&mut hasher);
         hasher
     };
@@ -409,7 +467,7 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
                 None => identity(hasher),
             },
             VecLikeType::Bignum => {
-                value.bignum_hash_key().hash(&mut hasher);
+                write_bignum_hash(value, &mut hasher);
                 hasher
             }
             VecLikeType::BoolVector => match value.as_bool_vector_obj() {
@@ -459,9 +517,9 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
         },
         // nil, t, fixnums, symbols, floats, strings, subrs: the leaf key's
         // own stream.
-        _ => match probe_leaf(value, HashTableTest::Equal, false, hasher) {
-            Some(hasher) => hasher,
-            None => unreachable!("every non-cons, non-veclike value is an equal leaf"),
-        },
+        _ => {
+            write_leaf_value(value, HashTableTest::Equal, &mut hasher);
+            hasher
+        }
     }
 }

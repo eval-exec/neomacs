@@ -26,7 +26,7 @@ use neovm_value::heap_registry::HeapRegistrySlot;
 use neovm_value::intern::resolve_sym;
 use neovm_value::symbol::CanonicalAccess;
 use neovm_value::symbol::Obarray;
-use neovm_value::value::{HashKey, HashTableTest, Value, ValueKind, list_to_vec};
+use neovm_value::value::{HashTableTest, Value, ValueKind, list_to_vec};
 
 /// Register bootstrap variables owned by the face subsystem.
 pub fn register_bootstrap_vars(obarray: &mut Obarray) {
@@ -346,15 +346,11 @@ pub(crate) fn lookup_face_new_frame_defaults_vector(
 }
 
 pub(crate) fn lookup_frame_face_hash_entry(table: Value, key: Value) -> Option<Value> {
-    if !table.is_hash_table() {
+    if !table.is_hash_table() || !matches!(key.kind(), ValueKind::Symbol(_)) {
         return None;
     }
     let hash_table = table.as_hash_table()?;
-    let hash_key = match key.kind() {
-        ValueKind::Symbol(id) => HashKey::Symbol(id),
-        _ => return None,
-    };
-    hash_table.data.get(&hash_key).copied()
+    hash_table.get_value(key).copied()
 }
 
 fn insert_frame_face_hash_entry_if_absent(table: Value, key: Value, value: Value) {
@@ -362,11 +358,11 @@ fn insert_frame_face_hash_entry_if_absent(table: Value, key: Value, value: Value
         upsert_frame_face_hash_entry(table, key, value);
     } else {
         let _ = table.with_hash_table_mut(|hash_table| {
-            let hash_key = match key.kind() {
-                ValueKind::Symbol(id) => HashKey::Symbol(id),
-                _ => unreachable!("face hash keys are symbols"),
-            };
-            hash_table.replace_key_snapshot(&hash_key, key);
+            debug_assert!(
+                matches!(key.kind(), ValueKind::Symbol(_)),
+                "face hash keys are symbols"
+            );
+            hash_table.replace_key_by_value(key);
         });
     }
 }
@@ -376,13 +372,13 @@ pub(crate) fn upsert_frame_face_hash_entry(table: Value, key: Value, value: Valu
         unreachable!("frame face hash table must be a hash table");
     };
     let _ = table.with_hash_table_mut(|hash_table| {
-        let hash_key = match key.kind() {
-            ValueKind::Symbol(id) => HashKey::Symbol(id),
-            _ => unreachable!("face hash keys are symbols"),
-        };
+        assert!(
+            matches!(key.kind(), ValueKind::Symbol(_)),
+            "face hash keys are symbols"
+        );
         // Use the O(1) puthash-style upsert; `ensure_hash_key_iterable`'s
         // duplicate scan is O(n) and made face realisation O(n^2).
-        hash_table.upsert_iterable(hash_key, key, value);
+        hash_table.upsert_value_replacing_key(key, value);
     });
 }
 
@@ -2084,19 +2080,19 @@ fn frame_lisp_face_table_entries(
     hash_table
         .data
         .iter()
-        .filter_map(|(key, entry)| match key {
-            HashKey::Symbol(symbol) => face_hash_entry_lisp_vector(*entry).map(|vector| {
+        .filter_map(|(key, entry)| match key.kind() {
+            ValueKind::Symbol(symbol) => face_hash_entry_lisp_vector(*entry).map(|vector| {
                 let lisp_face_id = entry
                     .is_cons()
                     .then(|| entry.cons_car().as_fixnum())
                     .flatten()
                     .or_else(|| {
                         eval.obarray()
-                            .get_property_id(*symbol, intern("face"))
+                            .get_property_id(symbol, intern("face"))
                             .and_then(|value| value.as_fixnum())
                     })
                     .and_then(crate::face::LispFaceId::new);
-                (resolve_sym(*symbol).to_string(), lisp_face_id, vector)
+                (resolve_sym(symbol).to_string(), lisp_face_id, vector)
             }),
             _ => None,
         })
@@ -2706,14 +2702,14 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
         return table;
     };
     for (key, entry) in &hash_table.data {
-        let HashKey::Symbol(symbol) = key else {
+        let ValueKind::Symbol(symbol) = key.kind() else {
             continue;
         };
         let Some(vector) = face_hash_entry_lisp_vector(*entry) else {
             continue;
         };
-        let face_name = resolve_sym(*symbol);
-        let sym_val = Value::from_sym_id(*symbol);
+        let face_name = resolve_sym(symbol);
+        let sym_val = Value::from_sym_id(symbol);
         if face_name != "default"
             && !dirty.contains(face_name)
             && previous.faces.map.contains_key(&sym_val)
@@ -2726,7 +2722,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
             .flatten()
             .or_else(|| {
                 eval.obarray()
-                    .get_property_id(*symbol, intern("face"))
+                    .get_property_id(symbol, intern("face"))
                     .and_then(|value| value.as_fixnum())
             })
             .and_then(crate::face::LispFaceId::new);

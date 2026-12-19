@@ -65,7 +65,7 @@ use neovm_edit::buffer::EmacsBytePos;
 use neovm_text::emacs_core::chartable::{bool_vector_length, char_table_external_slots};
 use neovm_value::intern::{SymId, intern, resolve_sym, symbol_name_confusing};
 use neovm_value::value::{
-    HashKey, HashTableTest, LispHashTable, StringTextPropertyRun, Value,
+    HashTableTest, LispHashTable, StringTextPropertyRun, Value,
     get_string_text_properties_for_value, list_to_vec,
 };
 use neovm_value::value::{ValueKind, VecLikeType};
@@ -1307,28 +1307,14 @@ pub(crate) fn enter_print_call(options: &PrintOptions) -> PrintNumberingGuard {
     }
 }
 
-fn print_number_table_key(table_value: Value, value: &Value) -> Option<HashKey> {
+fn get_print_number_table_entry(table_value: Value, value: &Value) -> Option<Value> {
     let table = table_value.as_hash_table()?;
-    Some(value.to_hash_key(&table.test))
+    Some(table.get_value(*value).copied().unwrap_or(Value::NIL))
 }
 
-fn get_print_number_table_entry(table_value: Value, value: &Value) -> Option<(HashKey, Value)> {
-    let key = print_number_table_key(table_value, value)?;
-    let entry = {
-        let table = table_value.as_hash_table()?;
-        table.data.get(&key).copied().unwrap_or(Value::NIL)
-    };
-    Some((key, entry))
-}
-
-fn put_print_number_table_entry(
-    table_value: Value,
-    key: HashKey,
-    key_value: Value,
-    entry_value: Value,
-) {
+fn put_print_number_table_entry(table_value: Value, key_value: Value, entry_value: Value) {
     let _ = table_value.with_hash_table_mut(|table| {
-        table.insert(key, key_value, entry_value);
+        table.insert_value_unchecked(key_value, entry_value);
     });
 }
 
@@ -1366,7 +1352,7 @@ fn write_print_number_table_entry(
     }
 
     let table_value = active_print_number_table(options)?;
-    let (key, entry) = get_print_number_table_entry(table_value, value)?;
+    let entry = get_print_number_table_entry(table_value, value)?;
 
     match entry.kind() {
         ValueKind::String => {
@@ -1376,7 +1362,7 @@ fn write_print_number_table_entry(
         }
         ValueKind::Fixnum(n) if n < 0 => {
             write!(out, "#{}=", -n).unwrap();
-            put_print_number_table_entry(table_value, key, *value, Value::fixnum(-n));
+            put_print_number_table_entry(table_value, *value, Value::fixnum(-n));
             Some(PrintNumberTableAction::PrintedPrefix)
         }
         ValueKind::Fixnum(n) if n > 0 => {
@@ -1460,8 +1446,8 @@ fn print_preprocess(
                 }
             }
             ValueKind::Veclike(VecLikeType::HashTable) => {
-                let table = obj.as_hash_table().unwrap().clone();
-                for (_, entry) in table.data.keyed_entries_in_slot_order().into_iter().rev() {
+                let table = obj.as_hash_table().unwrap();
+                for entry in table.data.entries_in_slot_order().rev() {
                     stack.push(entry.value);
                     stack.push(entry.key);
                 }
@@ -1526,19 +1512,19 @@ fn print_preprocess_external_with_t_removal(
         if !is_print_circle_candidate(&obj, options.print_gensym) {
             continue;
         }
-        let Some((key, entry)) = get_print_number_table_entry(table_value, &obj) else {
+        let Some(entry) = get_print_number_table_entry(table_value, &obj) else {
             continue;
         };
         if !entry.is_nil() || (options.print_continuous_numbering && is_uninterned_symbol(&obj)) {
             if print_number_entry_is_symbol(entry) {
                 let label =
                     crate::emacs_core::eval::print_buffer::next_print_number_index(number_index);
-                put_print_number_table_entry(table_value, key, obj, Value::fixnum(-label));
+                put_print_number_table_entry(table_value, obj, Value::fixnum(-label));
             }
             continue;
         }
 
-        put_print_number_table_entry(table_value, key, obj, Value::T);
+        put_print_number_table_entry(table_value, obj, Value::T);
         match obj.kind() {
             ValueKind::Cons => {
                 let pair_car = obj.cons_car();
@@ -1573,8 +1559,8 @@ fn print_preprocess_external_with_t_removal(
                 }
             }
             ValueKind::Veclike(VecLikeType::HashTable) => {
-                let table = obj.as_hash_table().unwrap().clone();
-                for (_, entry) in table.data.keyed_entries_in_slot_order().into_iter().rev() {
+                let table = obj.as_hash_table().unwrap();
+                for entry in table.data.entries_in_slot_order().rev() {
                     stack.push(entry.value);
                     stack.push(entry.key);
                 }
@@ -3103,8 +3089,7 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
                         return;
                     }
                     if let Some(table_value) = active_print_number_table(&state.options) {
-                        if let Some((_key, entry)) =
-                            get_print_number_table_entry(table_value, &cursor)
+                        if let Some(entry) = get_print_number_table_entry(table_value, &cursor)
                             && print_number_entry_is_cdr_label(entry)
                         {
                             out.push_str(" . ");
@@ -4343,7 +4328,7 @@ fn append_hash_table_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptio
     if !table.data.is_empty() {
         out.extend_from_slice(b" data (");
         let mut first = true;
-        for (_, entry) in table.data.keyed_entries_in_slot_order() {
+        for entry in table.data.entries_in_slot_order() {
             if !first {
                 out.push(b' ');
             }

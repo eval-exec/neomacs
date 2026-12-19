@@ -2,13 +2,6 @@
 //! [`HashKey`] finds: same hash stream, same equivalence relation.
 use super::super::*;
 use crate::intern::intern;
-use std::hash::{Hash, Hasher};
-
-fn fx_hash<T: Hash + ?Sized>(t: &T) -> u64 {
-    let mut hasher = rustc_hash::FxHasher::default();
-    t.hash(&mut hasher);
-    hasher.finish()
-}
 
 fn list(items: &[Value]) -> Value {
     items
@@ -62,55 +55,46 @@ fn corpus() -> Vec<Value> {
 const TESTS: [HashTableTest; 3] = [HashTableTest::Eq, HashTableTest::Eql, HashTableTest::Equal];
 
 #[test]
-fn probe_hash_and_equivalence_match_the_materialized_key() {
+fn probe_hash_and_equivalence_match_the_value_relation() {
     let values = corpus();
     for test in [HashTableTest::Eq, HashTableTest::Eql] {
-        let keys: Vec<HashKey> = values
-            .iter()
-            .map(|v| v.to_hash_key_swp(&test, false))
-            .collect();
-        for (i, value) in values.iter().enumerate() {
-            let Some(hasher) = probe_hasher(*value, test, false) else {
-                continue;
-            };
-            assert_eq!(
-                hasher.finish(),
-                fx_hash(&keys[i]),
-                "hash stream differs for {value:?} under {test:?}"
-            );
-            for (j, key) in keys.iter().enumerate() {
+        for (i, &left) in values.iter().enumerate() {
+            let left_hash = value_hash_for_test(left, test);
+            for (j, &right) in values.iter().enumerate() {
+                let expected = match test {
+                    HashTableTest::Eq => eq_value(&left, &right),
+                    HashTableTest::Eql => eql_value(&left, &right),
+                    HashTableTest::Equal => unreachable!(),
+                };
                 assert_eq!(
-                    value_matches(*value, test, key),
-                    keys[i] == *key,
-                    "equivalence differs for {value:?} vs {:?} under {test:?}",
-                    values[j]
+                    hash_index::identity_value_matches(left, right, test, false),
+                    expected,
+                    "equivalence differs for {left:?} (#{i}) vs {right:?} (#{j}) under {test:?}",
                 );
+                if expected {
+                    assert_eq!(
+                        left_hash,
+                        value_hash_for_test(right, test),
+                        "matching values hash apart under {test:?}: {left:?} vs {right:?}"
+                    );
+                }
             }
         }
     }
 }
 
-/// An `equal` table files every key under [`equal_value_hash`] of its key
-/// object, and a leaf key under exactly its materialized key's hash, so a
-/// lookup by key and a lookup by value agree on the leaves; and two `equal`
-/// objects hash alike, so a lookup finds every `equal` key.
+/// Two `equal` objects always hash alike under [`equal_value_hash`], so an
+/// `equal` table lookup always finds every `equal` key.
 #[test]
-fn equal_hash_files_leaves_as_their_keys_and_equal_objects_alike() {
+fn equal_hash_files_equal_objects_alike() {
     let values = corpus();
     for value in &values {
-        let key = value.to_hash_key_swp(&HashTableTest::Equal, false);
-        assert_eq!(
-            stored_hash(&key, *value),
-            equal_value_hash(*value),
-            "{value:?} is filed under a hash its lookup does not compute"
-        );
-        if !key.is_structural() {
-            assert_eq!(equal_value_hash(*value), fx_hash(&key), "{value:?}");
-        }
+        let h = equal_value_hash(*value);
+        assert_eq!(value_hash_for_test(*value, HashTableTest::Equal), h);
         for other in &values {
             if equal_value(value, other, 0) {
                 assert_eq!(
-                    equal_value_hash(*value),
+                    h,
                     equal_value_hash(*other),
                     "{value:?} and {other:?} are equal but hash apart"
                 );
@@ -166,7 +150,9 @@ fn a_long_list_lookup_does_not_recurse_per_cdr() {
     let copy = list(&items);
     let test = HashTableTest::Equal;
     let mut storage = HashTableStorage::default();
-    storage.insert(stored.to_hash_key_swp(&test, false), stored, Value::T);
+    storage
+        .insert_by_value(stored, Value::T, test, false)
+        .unwrap();
     // Raw values stay on their mutator. This mutator lends its table and key
     // to one helper thread only to get a small stack, and blocks in `join`
     // for the helper's whole life, so exactly one thread touches the heap.
@@ -197,22 +183,37 @@ fn a_long_list_lookup_does_not_recurse_per_cdr() {
 }
 
 #[test]
-fn storage_lookups_by_value_agree_with_lookups_by_key() {
+fn storage_lookups_by_value_agree_with_reference_map() {
     let values = corpus();
     for test in TESTS {
         let mut storage = HashTableStorage::default();
-        for (i, value) in values.iter().enumerate() {
-            storage.insert(
-                value.to_hash_key_swp(&test, false),
-                *value,
-                Value::fixnum(i as i64),
-            );
+        let mut reference: Vec<(Value, Value)> = Vec::new();
+        for (i, &value) in values.iter().enumerate() {
+            let val = Value::fixnum(i as i64);
+            storage.insert_by_value(value, val, test, false).unwrap();
+            let pred = |a: &Value, b: &Value| match test {
+                HashTableTest::Eq => eq_value(a, b),
+                HashTableTest::Eql => eql_value(a, b),
+                HashTableTest::Equal => equal_value(a, b, 0),
+            };
+            if let Some(entry) = reference.iter_mut().find(|(k, _)| pred(k, &value)) {
+                entry.1 = val;
+            } else {
+                reference.push((value, val));
+            }
         }
-        for value in &values {
-            let by_key = storage.get(&value.to_hash_key_swp(&test, false)).copied();
+        for &value in &values {
+            let expected = reference
+                .iter()
+                .find(|(k, _)| match test {
+                    HashTableTest::Eq => eq_value(k, &value),
+                    HashTableTest::Eql => eql_value(k, &value),
+                    HashTableTest::Equal => equal_value(k, &value, 0),
+                })
+                .map(|(_, v)| *v);
             assert_eq!(
-                storage.lookup(*value, test, false).copied(),
-                by_key,
+                storage.lookup(value, test, false).copied(),
+                expected,
                 "{value:?} under {test:?}"
             );
         }
@@ -224,12 +225,9 @@ fn storage_lookups_by_value_agree_with_lookups_by_key() {
         );
         if expect_hit {
             *storage.get_mut_by_value(fresh, test, false).unwrap() = Value::T;
-            assert_eq!(
-                storage.get(&fresh.to_hash_key_swp(&test, false)).copied(),
-                Some(Value::T)
-            );
+            assert_eq!(storage.lookup(fresh, test, false).copied(), Some(Value::T));
             assert_eq!(storage.remove_by_value(fresh, test, false), Some(Value::T));
-            assert!(storage.get(&fresh.to_hash_key_swp(&test, false)).is_none());
+            assert!(storage.lookup(fresh, test, false).is_none());
         }
     }
 }
@@ -266,27 +264,43 @@ fn small_table_identity_scans_agree_with_hashed_lookups() {
     for test in [HashTableTest::Eq, HashTableTest::Eql] {
         for size in 0..40 {
             let mut storage = HashTableStorage::default();
+            let mut reference: Vec<(Value, Value)> = Vec::new();
             for i in 0..size {
                 let key = pool(&mut rng);
-                storage.insert(
-                    key.to_hash_key_swp(&test, false),
-                    key,
-                    Value::fixnum(i as i64),
-                );
+                let val = Value::fixnum(i as i64);
+                storage.insert_by_value(key, val, test, false).unwrap();
+                let matches = |a: &Value, b: &Value| match test {
+                    HashTableTest::Eq => eq_value(a, b),
+                    HashTableTest::Eql => eql_value(a, b),
+                    HashTableTest::Equal => unreachable!(),
+                };
+                if let Some(entry) = reference.iter_mut().find(|(k, _)| matches(k, &key)) {
+                    entry.1 = val;
+                } else {
+                    reference.push((key, val));
+                }
                 if rng.below(5) == 0 {
                     let gone = pool(&mut rng);
-                    storage.remove(&gone.to_hash_key_swp(&test, false));
+                    storage.remove_by_value(gone, test, false);
+                    reference.retain(|(k, _)| !matches(k, &gone));
                 }
             }
             for _ in 0..60 {
                 let probe = pool(&mut rng);
-                let by_key = storage.get(&probe.to_hash_key_swp(&test, false)).copied();
+                let expected = reference
+                    .iter()
+                    .find(|(k, _)| match test {
+                        HashTableTest::Eq => eq_value(k, &probe),
+                        HashTableTest::Eql => eql_value(k, &probe),
+                        HashTableTest::Equal => unreachable!(),
+                    })
+                    .map(|(_, v)| v.bits());
                 assert_eq!(
                     storage
                         .lookup(probe, test, false)
                         .copied()
                         .map(|v| v.bits()),
-                    by_key.map(|v| v.bits()),
+                    expected,
                     "{probe:?} under {test:?} in a {size}-entry table"
                 );
                 checked += 1;
@@ -297,7 +311,7 @@ fn small_table_identity_scans_agree_with_hashed_lookups() {
 }
 
 /// `retain_entries` (the weak-table sweep) leaves exactly what removing each
-/// rejected entry by key in `iter` order left: the same survivors in the same
+/// rejected entry by value in `iter` order left: the same survivors in the same
 /// slots, and the freed slots reused in the same order, so `maphash` order
 /// after later insertions is unchanged.
 #[test]
@@ -305,31 +319,26 @@ fn retain_entries_matches_removal_by_key_in_iteration_order() {
     let values = corpus();
     for test in TESTS {
         let mut storage = HashTableStorage::default();
-        for (i, value) in values.iter().enumerate() {
-            storage.insert(
-                value.to_hash_key_swp(&test, false),
-                *value,
-                Value::fixnum(i as i64),
-            );
+        for (i, &value) in values.iter().enumerate() {
+            storage
+                .insert_by_value(value, Value::fixnum(i as i64), test, false)
+                .unwrap();
         }
         let keep = |_key: Value, value: Value| value.as_fixnum().is_some_and(|i| i % 3 != 1);
         let mut by_key = storage.clone();
-        let dead: Vec<HashKey> = by_key
+        let dead: Vec<Value> = by_key
             .iter()
-            .filter(|&(hk, &value)| {
-                let key = *by_key.key_snapshot(hk).expect("a live key");
-                !keep(key, value)
-            })
-            .map(|(hk, _)| hk.clone())
+            .filter(|&(&key, &value)| !keep(key, value))
+            .map(|(&key, _)| key)
             .collect();
-        for hk in dead {
-            by_key.remove(&hk);
+        for key in dead {
+            by_key.remove_by_value(key, test, false);
         }
         storage.retain_entries(keep);
         let fresh = |storage: &mut HashTableStorage| {
             for i in 0..values.len() {
                 let key = Value::fixnum(1_000_000 + i as i64);
-                storage.insert(key.to_hash_key_swp(&test, false), key, key);
+                storage.insert_by_value(key, key, test, false).unwrap();
             }
             storage
                 .entries_in_slot_order()
@@ -342,7 +351,7 @@ fn retain_entries_matches_removal_by_key_in_iteration_order() {
 
 /// `user_hash_incomplete` derives "some live key has no remembered hash" from
 /// `index.len() != user_hashes.len()`, which is exact only while neither memo
-/// map holds a key that is no longer in the index.
+/// map holds a slot that is no longer in the index.
 ///
 /// A stale memo is not merely wasted space: it would cancel against a live
 /// unhashed key, making the comparison read "complete" when it is not, and a
@@ -352,33 +361,34 @@ fn retain_entries_matches_removal_by_key_in_iteration_order() {
 /// and is the one that would otherwise be missed.
 #[test]
 fn every_removal_path_drops_the_user_hash_memo() {
-    let test = HashTableTest::Equal;
-    let key_of = |i: i64| Value::fixnum(i).to_hash_key_swp(&test, false);
+    let test = HashTableTest::Eq;
 
     let mut storage = HashTableStorage::with_capacity(8);
+    let mut slots = Vec::new();
     for i in 0..6 {
         let key = Value::fixnum(i);
-        storage.insert(key_of(i), key, key);
-        storage.set_user_hash(key_of(i), i % 2);
+        let slot = storage.insert_user_entry(key, key);
+        storage.set_user_hash(slot, i % 2);
+        slots.push(slot);
     }
     assert!(!storage.user_hash_incomplete(), "all six were remembered");
 
-    // remove
-    storage.remove(&key_of(0));
+    // remove_user_slot
+    storage.remove_user_slot(slots[0], Value::fixnum(0));
     // remove_by_value
     storage.remove_by_value(Value::fixnum(1), test, false);
     // retain_entries: the weak sweep. Drop 2 and 3, keep the rest.
     storage.retain_entries(|key, _| !matches!(key.as_fixnum(), Some(2 | 3)));
 
     let live: Vec<_> = (0..6)
-        .filter(|i| storage.contains_key(&key_of(*i)))
+        .filter(|&i| storage.contains_value(Value::fixnum(i), test, false))
         .collect();
     assert_eq!(live, vec![4, 5], "only 4 and 5 should survive");
 
-    for key in storage.remembered_user_hash_keys() {
+    for slot in storage.remembered_user_hash_slots() {
         assert!(
-            storage.contains_key(&key),
-            "a removal path left a memo for a key no longer in the table"
+            storage.slot_entry(slot).is_some(),
+            "a removal path left a memo for a slot no longer in the table"
         );
     }
     assert!(
@@ -387,44 +397,42 @@ fn every_removal_path_drops_the_user_hash_memo() {
     );
     // The buckets must have been pruned too, not just `user_hashes`.
     for hash in [0, 1] {
-        for key in storage.user_candidates(hash) {
+        for &slot in storage.user_candidates(hash) {
             assert!(
-                storage.contains_key(key),
-                "a bucket still names a removed key"
+                storage.slot_entry(slot).is_some(),
+                "a bucket still names a removed slot"
             );
         }
     }
 
     storage.clear();
-    assert!(storage.remembered_user_hash_keys().is_empty());
+    assert!(storage.remembered_user_hash_slots().is_empty());
     assert!(storage.user_candidates(0).is_empty());
     assert!(storage.user_candidates(1).is_empty());
 }
 
 /// A Lisp hash function is free to answer differently for the same key on two
 /// calls -- GNU never sees this because it hashes once, at insertion -- so
-/// re-remembering a key must move it between buckets rather than leave it in
+/// re-remembering a slot must move it between buckets rather than leave it in
 /// both.
 #[test]
 fn re_remembering_a_key_moves_it_between_buckets() {
-    let test = HashTableTest::Equal;
     let key = Value::fixnum(7);
-    let hash_key = key.to_hash_key_swp(&test, false);
 
     let mut storage = HashTableStorage::with_capacity(4);
-    storage.insert(hash_key.clone(), key, key);
-    storage.set_user_hash(hash_key.clone(), 100);
+    let slot = storage.insert_user_entry(key, key);
+    storage.set_user_hash(slot, 100);
     assert_eq!(storage.user_candidates(100).len(), 1);
 
-    storage.set_user_hash(hash_key.clone(), 200);
+    storage.set_user_hash(slot, 200);
     assert!(
         storage.user_candidates(100).is_empty(),
-        "the key was left behind in its old bucket"
+        "the slot was left behind in its old bucket"
     );
     assert_eq!(storage.user_candidates(200).len(), 1);
 
-    // Re-recording the SAME hash must not duplicate the key in its bucket.
-    storage.set_user_hash(hash_key, 200);
+    // Re-recording the SAME hash must not duplicate the slot in its bucket.
+    storage.set_user_hash(slot, 200);
     assert_eq!(storage.user_candidates(200).len(), 1);
 }
 

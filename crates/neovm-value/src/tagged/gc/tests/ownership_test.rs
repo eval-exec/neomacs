@@ -2813,10 +2813,9 @@ fn satb_barrier_on_growing_hash_table_is_linear_not_quadratic() {
         // Each value is a fresh heap cons (a brand-new key => an INSERT, no
         // prior value at that key for SATB to log).
         let value = heap.alloc_cons(TaggedValue::fixnum(i), TaggedValue::fixnum(0));
-        let key = crate::value::HashKey::Int(i);
         let key_snapshot = TaggedValue::fixnum(i);
         crate::tagged::mutate::with_hash_table_mut(table, |ht| {
-            ht.insert(key, key_snapshot, value);
+            ht.insert_value_unchecked(key_snapshot, value);
         });
     }
 
@@ -2855,7 +2854,7 @@ fn satb_barrier_on_growing_hash_table_is_linear_not_quadratic() {
 ///     but exercises the deduped multi-child (hash-table) owner path specifically.
 #[test]
 fn concurrent_mark_dedup_retains_hash_table_live_set() {
-    use crate::value::{HashKey, HashTableTest, LispHashTable};
+    use crate::value::{HashTableTest, LispHashTable};
 
     crate::test_utils::init_test_tracing();
     let mut heap = TaggedHeap::new();
@@ -2867,9 +2866,8 @@ fn concurrent_mark_dedup_retains_hash_table_live_set() {
     const PRE: i64 = 2_000;
     for i in 0..PRE {
         let value = heap.alloc_cons(TaggedValue::fixnum(i), TaggedValue::fixnum(0));
-        let key = HashKey::Int(i);
         crate::tagged::mutate::with_hash_table_mut(table, |ht| {
-            ht.insert(key, TaggedValue::fixnum(i), value);
+            ht.insert_value_unchecked(TaggedValue::fixnum(i), value);
         });
     }
     // Pre-mark garbage: reachable from nothing.
@@ -2884,19 +2882,19 @@ fn concurrent_mark_dedup_retains_hash_table_live_set() {
     // OLD cons leaves the table and must be retained via the SATB pre-image;
     // (b) GROW the table with many new keys (insert + resize/rehash), whose
     // values are born-black; (c) churn-allocate dropped garbage.
-    let key0 = HashKey::Int(0);
+    let key0 = TaggedValue::fixnum(0);
     let old_value0 =
-        crate::tagged::mutate::with_hash_table_mut(table, |ht| ht.data[&key0]).unwrap();
+        crate::tagged::mutate::with_hash_table_mut(table, |ht| *ht.get_value(key0).unwrap())
+            .unwrap();
     let new_value0 = heap.alloc_cons(TaggedValue::fixnum(123_456), TaggedValue::fixnum(0));
     crate::tagged::mutate::with_hash_table_mut(table, |ht| {
-        *ht.data.get_mut(&key0).unwrap() = new_value0;
+        *ht.data.get_mut_by_value(key0, ht.test, false).unwrap() = new_value0;
     });
     for i in PRE..(PRE + 3_000) {
         let value = heap.alloc_cons(TaggedValue::fixnum(i), TaggedValue::fixnum(0));
-        let key = HashKey::Int(i);
         crate::tagged::mutate::with_hash_table_mut(table, |ht| {
             maybe_resize_for_test(ht);
-            ht.insert(key, TaggedValue::fixnum(i), value);
+            ht.insert_value_unchecked(TaggedValue::fixnum(i), value);
         });
     }
     for _ in 0..5_000 {
@@ -2938,10 +2936,10 @@ fn concurrent_mark_dedup_retains_hash_table_live_set() {
             "table value {key:?} is not a cons (swept?)"
         );
         let car = unsafe { (*value.xcons_ptr()).load_car() }.0;
-        let expected = match key {
-            HashKey::Int(0) => TaggedValue::fixnum(123_456).0, // the updated value
-            HashKey::Int(n) => TaggedValue::fixnum(n).0,
-            other => panic!("unexpected key {other:?}"),
+        let expected = match key.as_fixnum() {
+            Some(0) => TaggedValue::fixnum(123_456).0, // the updated value
+            Some(n) => TaggedValue::fixnum(n).0,
+            None => panic!("unexpected key {key:?}"),
         };
         assert_eq!(car, expected, "table value {key:?} corrupted/swept");
     }
@@ -3366,11 +3364,10 @@ fn concurrent_first_cycle_keeps_weak_entries_keyed_by_live_image_objects() {
             1.5,
             0.8,
         );
-        table.data.insert(
-            key.to_hash_key(&HashTableTest::Eq),
-            key,
-            TaggedValue::fixnum(42),
-        );
+        table
+            .data
+            .insert_by_value(key, TaggedValue::fixnum(42), HashTableTest::Eq, false)
+            .unwrap();
         let weak = heap.alloc_hash_table(table);
         let entries = |weak: TaggedValue| unsafe {
             (*(weak.as_veclike_ptr().unwrap() as *const crate::tagged::header::HashTableObj))

@@ -22,11 +22,10 @@
 //!   hashed lookup.
 //!
 //! The answer is, by construction, exactly [`HashTableStorage::lookup`]'s:
-//! the plan is compiled from the index's own [`HashKey`] snapshots, planned
-//! only while every key object still materializes to its snapshot (an
-//! `equal` lookup compares the live key object), and declines, to the hashed
-//! lookup, every key shape and table it cannot reproduce. A jump table's keys
-//! are byte-code constants; a key object mutated in place AFTER the plan is
+//! the plan is compiled directly from each live key `Value` in the table
+//! (declining any key whose live hash already diverged from its stored index
+//! hash, or whose shape the plan cannot reproduce). A jump table's keys are
+//! byte-code constants; a key object mutated in place AFTER the plan is
 //! built is the one case the plan does not follow. Debug builds check the
 //! answer on every dispatch.
 //!
@@ -41,7 +40,8 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{HashKey, HashTableTest, LispHashTable, Value, ValueKind};
+use super::hash_index;
+use super::{HashTableTest, LispHashTable, Value, ValueKind, VecLikeType};
 use crate::tagged::value::{FIXNUM_SHIFT, TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING, TAG_SYMBOL};
 
 /// Keys a bit-identity scan may hold; larger all-immediate tables prefilter
@@ -239,7 +239,7 @@ enum PlanKeys {
     },
 }
 
-/// One node of a key program: a pre-order walk of the key's `HashKey`.
+/// One node of a key program: a pre-order walk of the live key [`Value`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyNode {
     /// `v.bits() == b`: nil, t, a fixnum or a bare symbol under any test, or
@@ -266,8 +266,8 @@ impl KeyNode {
     }
 }
 
-/// A copy of `HashKey::StringContent`: the bytes and SCHARS, which is what
-/// `equal` compares (text properties are ignored).
+/// A copy of a Lisp string's bytes and SCHARS, which is what `equal` compares
+/// (text properties are ignored).
 struct StringKey {
     schars: usize,
     bytes: Box<[u8]>,
@@ -351,19 +351,23 @@ impl LispHashTable {
     /// `equal` lookup from the live objects (the module doc's one exception).
     #[cfg(debug_assertions)]
     fn a_planned_key_was_mutated(&self) -> bool {
-        self.data.switch_plan.shape().is_some()
-            && self
-                .data
-                .index
-                .iter()
-                .filter_map(|entry| Some((entry, self.data.entry_at(entry.slot)?)))
-                .any(|(entry, stored)| {
-                    // A truncated key does not describe its key object, and
-                    // walking that object again is the very expansion the
-                    // budget exists to prevent.
-                    !entry.key.contains_truncation()
-                        && stored.key.to_hash_key(&self.test) != entry.key
-                })
+        let Some(slot) = self.data.switch_plan.slot.get() else {
+            return false;
+        };
+        self.data
+            .index
+            .iter()
+            .filter_map(|entry| Some((entry, self.data.slot_entry(entry.slot)?)))
+            .any(|(entry, stored)| {
+                if hash_index::value_hash_for_test(stored.key, self.test) != entry.hash {
+                    return true;
+                }
+                if let PlanSlot::Plan { body, .. } = slot {
+                    return body.lookup_plain(stored.key).map(Value::bits)
+                        != Some(stored.value.bits());
+                }
+                false
+            })
     }
 
     /// The table has no plan yet: the first dispatch only notes that it
@@ -531,11 +535,10 @@ impl PlanSlot {
         let mut keys: Vec<CompiledKey> = Vec::with_capacity(data.len());
         let mut nodes: Vec<KeyNode> = Vec::new();
         let mut strings: Vec<StringKey> = Vec::new();
-        // Compile the INDEX's key snapshots, not the key objects: the
-        // snapshots are what the hashed lookup compares against.
+        // Compile directly from each live key `Value`, verifying that its
+        // current hash still matches the index hash stored at insertion time.
         for index_entry in data.index.iter() {
-            let hash_key = &index_entry.key;
-            let Some(entry) = data.slots.get(index_entry.slot).and_then(Option::as_ref) else {
+            let Some(entry) = data.slot_entry(index_entry.slot) else {
                 return PlanSlot::Generic;
             };
             // Anything but a byte offset keeps each tier's own handling of
@@ -543,24 +546,15 @@ impl PlanSlot {
             if !entry.value.as_fixnum().is_some_and(|target| target >= 0) {
                 return PlanSlot::Generic;
             }
-            // Small `eq`/`eql` tables answer a fixnum or symbol by comparing
-            // the stored key OBJECT's bits (`small_identity_scan`), not the
-            // index key. The two agree only while the object is the one the
-            // index key was made from; a table whose key objects were swapped
-            // or positioned under `symbols-with-pos-enabled` is not planned.
-            //
-            // An `equal` table compares the LIVE key object (GNU
-            // `hash_find_with_hash`), so a key object mutated since it was
-            // stored no longer matches its snapshot either: not planned.
-            if hash_key.contains_truncation() {
-                return PlanSlot::Generic;
-            }
-            if entry.key.to_hash_key(&test) != *hash_key {
+            // If a key object was mutated in place since it was inserted, its
+            // hash may no longer match the index hash under which it is filed:
+            // decline to the hashed lookup.
+            if hash_index::value_hash_for_test(entry.key, test) != index_entry.hash {
                 return PlanSlot::Generic;
             }
             let start = nodes.len();
             let limit = start + MAX_KEY_NODES;
-            if flatten(hash_key, test, &mut nodes, &mut strings, 0, limit).is_none() {
+            if flatten_value(entry.key, test, &mut nodes, &mut strings, 0, limit).is_none() {
                 return PlanSlot::Generic;
             }
             keys.push(CompiledKey {
@@ -679,69 +673,63 @@ fn dense_fixnums(keys: &[CompiledKey], nodes: &[KeyNode]) -> Option<PlanBody> {
     })
 }
 
-/// Append `hash_key`'s program to `out`, or `None` for a key the plan cannot
+/// Append `value`'s key program to `out`, or `None` for a key the plan cannot
 /// reproduce exactly under `test` (the table then answers with the hashed
 /// lookup) or whose program would grow `out` past `limit` nodes.
 /// `car_depth` counts the conses whose CAR encloses this key.
-fn flatten(
-    hash_key: &HashKey,
+fn flatten_value(
+    value: Value,
     test: HashTableTest,
     out: &mut Vec<KeyNode>,
     strings: &mut Vec<StringKey>,
     car_depth: usize,
     limit: usize,
 ) -> Option<()> {
-    match (hash_key, test) {
-        (HashKey::Nil, _) => out.push(KeyNode::Bits(Value::NIL.bits())),
-        (HashKey::True, _) => out.push(KeyNode::Bits(Value::T.bits())),
-        (HashKey::Int(n), _) => {
-            let v = Value::fixnum(*n);
-            if v.as_fixnum() != Some(*n) {
-                return None;
-            }
-            out.push(KeyNode::Bits(v.bits()));
+    if out.len() >= limit {
+        return None;
+    }
+    match (value.kind(), test) {
+        (ValueKind::Nil | ValueKind::T | ValueKind::Fixnum(_) | ValueKind::Symbol(_), _) => {
+            out.push(KeyNode::Bits(value.bits()));
         }
-        (HashKey::Symbol(id), _) => {
-            // nil and t key as `Nil`/`True`; a `Symbol` naming either (or
-            // the unbound marker) is not a key any value materializes to.
-            let v = Value::from_sym_id(*id);
-            if !matches!(v.kind(), ValueKind::Symbol(_)) {
-                return None;
-            }
-            out.push(KeyNode::Bits(v.bits()));
+        // Positioned symbols unwrap under `symbols-with-pos-enabled`; decline
+        // so `lookup_swp` never disagrees with the hashed lookup.
+        (ValueKind::Veclike(VecLikeType::SymbolWithPos), _) => return None,
+        // Floats compare by IEEE bits under `eql` and `equal`, and by pointer
+        // identity under `eq`.
+        (ValueKind::Float, HashTableTest::Eql | HashTableTest::Equal) => {
+            out.push(KeyNode::Float(value.xfloat().to_bits()));
         }
-        // Identity keys only under `eq`/`eql`, where `compile` has checked
-        // that the slot's object keys this way. Under `equal` a `Ptr` may
-        // name an object `equal` keys structurally (a table whose test
-        // changed after insertion): bit identity would then hit where the
-        // hashed lookup misses.
-        (HashKey::Ptr(bits), HashTableTest::Eq | HashTableTest::Eql) => {
-            out.push(KeyNode::Bits(*bits))
+        // Bignums compare by numeric value under `eql` and `equal`; decline to
+        // the hashed lookup.
+        (ValueKind::Veclike(VecLikeType::Bignum), HashTableTest::Eql | HashTableTest::Equal) => {
+            return None;
         }
-        (HashKey::Float(bits), HashTableTest::Eql | HashTableTest::Equal) => {
-            out.push(KeyNode::Float(*bits))
+        // Any other heap object under `eq`/`eql` compares by pointer identity.
+        (_, HashTableTest::Eq | HashTableTest::Eql) => {
+            out.push(KeyNode::Bits(value.bits()));
         }
-        (HashKey::StringContent(content), HashTableTest::Equal) => {
+        (ValueKind::String, HashTableTest::Equal) => {
+            let string = value.as_lisp_string()?;
             let index = u32::try_from(strings.len()).ok()?;
             strings.push(StringKey {
-                schars: content.1,
-                bytes: content.0.clone(),
+                schars: string.schars(),
+                bytes: string.as_bytes().into(),
             });
             out.push(KeyNode::String(index));
         }
-        (HashKey::EqualCons(car, cdr), HashTableTest::Equal) => {
+        (ValueKind::Cons, HashTableTest::Equal) => {
             if car_depth + 1 >= MAX_CAR_DEPTH {
                 return None;
             }
             out.push(KeyNode::Cons);
-            flatten(car, test, out, strings, car_depth + 1, limit)?;
+            flatten_value(value.cons_car(), test, out, strings, car_depth + 1, limit)?;
             // A cdr takes its enclosing cons's place on the pending stack.
-            flatten(cdr, test, out, strings, car_depth, limit)?;
+            flatten_value(value.cons_cdr(), test, out, strings, car_depth, limit)?;
         }
-        // Bignum, EqualVec, Marker, Overlay, BoolVec, SymbolWithPos,
-        // ByteCode, Cycle, Text, Keyword, Char, Window, Frame, FloatEq, and
-        // an identity key under `equal`.
-        _ => return None,
+        // Vectors, records, markers, overlays, bool-vectors, closures, etc.
+        // under `equal`: decline to the hashed lookup.
+        (_, HashTableTest::Equal) => return None,
     }
     (out.len() <= limit).then_some(())
 }

@@ -519,11 +519,7 @@ fn concurrent_leaf_claims_preserve_weak_symbol_liveness_and_reclaim_dead_objects
             let dead: Vec<_> = Leaf::ALL.map(|kind| kind.allocate(&mut heap)).into();
             let mut table = LispHashTable::new(HashTableTest::Eq);
             table.weakness = Some(crate::value::HashTableWeakness::Key);
-            table.insert(
-                key.to_hash_key(&HashTableTest::Eq),
-                key,
-                TaggedValue::fixnum(53),
-            );
+            table.insert_value_unchecked(key, TaggedValue::fixnum(53));
             let weak = heap.alloc_hash_table(table);
             let roots = [position, marker, bignum, weak];
             for _ in 0..2 {

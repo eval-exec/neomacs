@@ -193,7 +193,9 @@ use neovm_value::value;
 //   mark round-trip. `DumpBufferManager::next_marker_id` is gone.
 // v62: charset section carries GNU emacs_mule_charset/emacs_mule_bytes tables.
 // v63: charset IDs are sequential physical slots; allocator state is validated.
-const FORMAT_VERSION: u32 = 63;
+// v64: hash-table entries are serialized as `(key, value)` `DumpValue` pairs;
+//   `DumpHashKey` is removed because `HashTableStorage` indexes live `Value`s.
+const FORMAT_VERSION: u32 = 64;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

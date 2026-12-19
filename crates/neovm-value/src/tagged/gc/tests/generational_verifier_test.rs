@@ -96,11 +96,7 @@ fn missed_barrier_is_detected_before_sweep(class: OwnerClass) {
             }
             OwnerClass::BoxHashTable => {
                 let ptr = owner.as_veclike_ptr().unwrap() as *mut HashTableObj;
-                (*ptr).table.insert(
-                    TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-                    TaggedValue::T,
-                    child,
-                );
+                (*ptr).table.insert_value_unchecked(TaggedValue::T, child);
             }
         }
     }
@@ -174,11 +170,7 @@ fn generational_verifier_accepts_barriered_old_cons_arena_and_box_edges() {
     {
         let child = heap.alloc_cons(TaggedValue::fixnum(227), TaggedValue::NIL);
         crate::tagged::mutate::with_hash_table_mut(table, |table| {
-            table.insert(
-                TaggedValue::T.to_hash_key(&HashTableTest::Eq),
-                TaggedValue::T,
-                child,
-            );
+            table.insert_value_unchecked(TaggedValue::T, child);
         })
         .expect("the old Box owner is a hash table");
     }

@@ -61,65 +61,6 @@ const LISP_TYPE_INT0: u64 = 2;
 const LISP_TYPE_INT1: u64 = 6;
 const KNUTH_ALPHA: u32 = 2_654_435_769;
 
-/// Convert a `HashKey` back into a `Value`.
-pub(crate) fn hash_key_to_value(key: &HashKey) -> Value {
-    match key {
-        HashKey::Nil => Value::NIL,
-        HashKey::True => Value::T,
-        HashKey::Int(n) => Value::fixnum(*n),
-        HashKey::Bignum(limbs) => Value::make_integer(
-            malachite::integer::Integer::from_twos_complement_limbs_asc(limbs),
-        ),
-        HashKey::Float(bits) => Value::make_float(f64::from_bits(*bits)),
-        HashKey::FloatEq(bits, _id) => Value::make_float(f64::from_bits(*bits)),
-        HashKey::Symbol(id) => Value::from_sym_id(*id),
-        HashKey::Keyword(id) => Value::keyword_id(*id),
-        HashKey::Text(text) => Value::string(text.to_string()),
-        HashKey::StringContent(content) => Value::heap_string(
-            crate::heap_types::LispString::from_bytes_with_schars(&content.0, content.1),
-        ),
-        HashKey::Char(c) => Value::char(*c),
-        HashKey::Window(id) => Value::make_window(*id),
-        HashKey::Frame(id) => Value::make_frame(*id),
-        HashKey::Ptr(_) => Value::NIL, // can't reconstruct from pointer
-        HashKey::EqualCons(_, _) => {
-            let mut cars = Vec::new();
-            let mut node = key;
-            let tail = loop {
-                match node {
-                    HashKey::EqualCons(car, cdr) => {
-                        cars.push(hash_key_to_value(car));
-                        node = cdr.as_ref();
-                    }
-                    other => break hash_key_to_value(other),
-                }
-            };
-            let mut value = tail;
-            while let Some(car) = cars.pop() {
-                value = Value::cons(car, value);
-            }
-            value
-        }
-        HashKey::EqualVec(items) => {
-            let vals: Vec<Value> = items.iter().map(hash_key_to_value).collect();
-            Value::vector(vals)
-        }
-        HashKey::ByteCode(_) => Value::NIL,
-        HashKey::Marker(_) | HashKey::Overlay(_) => Value::NIL,
-        HashKey::BoolVector(parts) => Value::make_bool_vector_from_slice(parts.0, &parts.1),
-        HashKey::SymbolWithPos(_, _) => Value::NIL,
-        HashKey::Cycle(index) => Value::string(format!("#{}", index)),
-    }
-}
-
-#[doc(hidden)]
-pub fn hash_key_to_visible_value(table: &LispHashTable, key: &HashKey) -> Value {
-    table
-        .key_snapshot(key)
-        .cloned()
-        .unwrap_or_else(|| hash_key_to_value(key))
-}
-
 #[doc(hidden)]
 pub fn sxhash_combine(x: u64, y: u64) -> u64 {
     x.rotate_left(4).wrapping_add(y)
@@ -629,49 +570,36 @@ fn internal_hash_table_index_size(table: &LispHashTable) -> usize {
     }
 }
 
-fn internal_hash_table_diagnostic_hash(key: &HashKey, test: HashTableTest) -> u32 {
+fn internal_hash_table_diagnostic_hash(key: Value, test: HashTableTest) -> u32 {
     match test {
-        HashTableTest::Eq => match key {
-            // Eq tables carry pointer-identity keys; preserve that identity in
-            // diagnostic hash output instead of collapsing through `nil`.
-            HashKey::Ptr(ptr) => reduce_emacs_uint_to_hash_hash(*ptr as u64),
-            _ => {
-                let value = hash_key_to_value(key);
+        HashTableTest::Eq => match key.kind() {
+            ValueKind::Nil | ValueKind::T | ValueKind::Fixnum(_) | ValueKind::Symbol(_) => {
                 reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-                    &value,
+                    &key,
                     HashTableTest::Eq,
                     SymbolMode::Bare,
                 ))
             }
+            // Eq tables carry pointer-identity keys; preserve that identity in
+            // diagnostic hash output.
+            _ => reduce_emacs_uint_to_hash_hash(key.bits() as u64),
         },
-        HashTableTest::Eql => match key {
-            HashKey::Ptr(ptr) => reduce_emacs_uint_to_hash_hash(*ptr as u64),
-            _ => {
-                let value = hash_key_to_value(key);
-                reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-                    &value,
-                    HashTableTest::Eql,
-                    SymbolMode::Bare,
-                ))
-            }
+        HashTableTest::Eql => match key.kind() {
+            ValueKind::Nil
+            | ValueKind::T
+            | ValueKind::Fixnum(_)
+            | ValueKind::Symbol(_)
+            | ValueKind::Float
+            | ValueKind::Veclike(VecLikeType::Bignum) => reduce_emacs_uint_to_hash_hash(
+                sxhash_emacs_uint_for(&key, HashTableTest::Eql, SymbolMode::Bare),
+            ),
+            _ => reduce_emacs_uint_to_hash_hash(key.bits() as u64),
         },
-        HashTableTest::Equal => match key {
-            HashKey::Float(bits) => reduce_emacs_uint_to_hash_hash(*bits),
-            HashKey::Int(n) => reduce_emacs_uint_to_hash_hash(*n as u64),
-            HashKey::Char(c) => reduce_emacs_uint_to_hash_hash((*c as u32) as u64),
-            HashKey::Text(text) => {
-                let hash = emacs_hash_char_array(text.as_bytes());
-                reduce_emacs_uint_to_hash_hash(hash)
-            }
-            _ => {
-                let value = hash_key_to_value(key);
-                reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-                    &value,
-                    HashTableTest::Equal,
-                    SymbolMode::Bare,
-                ))
-            }
-        },
+        HashTableTest::Equal => reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
+            &key,
+            HashTableTest::Equal,
+            SymbolMode::Bare,
+        )),
     }
 }
 
@@ -689,8 +617,8 @@ where
     let index_bits = bucket_count.trailing_zeros();
     let test = table.test;
     let mut buckets: Vec<Vec<(Value, i64)>> = vec![Vec::new(); bucket_count];
-    for (key, entry) in table.data.keyed_entries_in_slot_order() {
-        let hash = internal_hash_table_diagnostic_hash(key, test);
+    for entry in table.data.entries_in_slot_order() {
+        let hash = internal_hash_table_diagnostic_hash(entry.key, test);
         let index = knuth_hash_index(hash, index_bits);
         buckets[index].push((entry.key, hash as i64));
     }
@@ -824,12 +752,11 @@ pub(crate) fn builtin_hash_table_keys(args: Vec<Value>) -> EvalResult {
     expect_args("hash-table-keys", &args, 1)?;
     match args[0].kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            let table = args[0].as_hash_table().unwrap().clone();
+            let table = args[0].as_hash_table().unwrap();
             let keys: Vec<Value> = table
                 .data
-                .keyed_entries_in_slot_order()
-                .into_iter()
-                .map(|(_, entry)| entry.key)
+                .entries_in_slot_order()
+                .map(|entry| entry.key)
                 .collect();
             Ok(Value::list(keys))
         }
@@ -847,12 +774,11 @@ pub(crate) fn builtin_hash_table_values(args: Vec<Value>) -> EvalResult {
     expect_args("hash-table-values", &args, 1)?;
     match args[0].kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            let table = args[0].as_hash_table().unwrap().clone();
+            let table = args[0].as_hash_table().unwrap();
             let values: Vec<Value> = table
                 .data
-                .keyed_entries_in_slot_order()
-                .into_iter()
-                .map(|(_, entry)| entry.value)
+                .entries_in_slot_order()
+                .map(|entry| entry.value)
                 .collect();
             Ok(Value::list(values))
         }

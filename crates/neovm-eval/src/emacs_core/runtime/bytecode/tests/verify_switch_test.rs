@@ -18,7 +18,7 @@ fn jump_table(entries: &[(&str, Value)]) -> Value {
     let _ = table.with_hash_table_mut(|ht| {
         for (name, target) in entries {
             let key = Value::from_sym_id(intern((name).as_ref()));
-            ht.insert(key.to_hash_key(&ht.test), key, *target);
+            ht.insert_value_unchecked(key, *target);
         }
     });
     table

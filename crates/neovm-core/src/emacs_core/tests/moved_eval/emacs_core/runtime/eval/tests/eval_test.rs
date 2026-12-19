@@ -17866,8 +17866,7 @@ fn jit_switch_through_funcall_seam() {
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (name, target) in [("jit-sw-a", 5), ("jit-sw-b", 7)] {
-            let key = Value::from_sym_id(intern(name)).to_hash_key(&ht.test);
-            ht.insert(key, Value::from_sym_id(intern(name)), Value::fixnum(target));
+            ht.insert_value_unchecked(Value::from_sym_id(intern(name)), Value::fixnum(target));
         }
     });
     // (lambda (x) (pcase x ('jit-sw-a 1) ('jit-sw-b 2) (_ 0)))

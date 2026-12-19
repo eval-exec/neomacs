@@ -33,9 +33,7 @@ use crate::emacs_core::fontset::{
 use crate::emacs_core::format_eval_result;
 use crate::test_utils::load_minimal_gnu_help_runtime;
 use neovm_value::intern::{intern, resolve_sym};
-use neovm_value::value::{
-    HashKey, HashTableTest, Value, ValueKind, VecLikeType, equal_value, list_to_vec,
-};
+use neovm_value::value::{HashTableTest, Value, ValueKind, VecLikeType, equal_value, list_to_vec};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -10938,8 +10936,12 @@ fn ensure_startup_compat_variables_backfills_xfaces_bootstrap_state() {
         .as_hash_table()
         .expect("face--new-frame-defaults must be a hash table");
     assert_eq!(ht.test, HashTableTest::Eq);
-    let has_seeded_faces = ht.data.contains_key(&HashKey::Symbol(intern("default")))
-        && ht.data.contains_key(&HashKey::Symbol(intern("mode-line")));
+    let has_seeded_faces = ht
+        .get_value(Value::from_sym_id(intern("default")))
+        .is_some()
+        && ht
+            .get_value(Value::from_sym_id(intern("mode-line")))
+            .is_some();
     assert!(
         has_seeded_faces,
         "face--new-frame-defaults should be preseeded with GNU face entries"

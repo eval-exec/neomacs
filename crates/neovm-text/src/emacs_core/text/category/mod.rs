@@ -171,10 +171,8 @@ fn intern_category_set(table: Value, category_set: Value) -> EvalResult {
     {
         return Ok(*existing);
     }
-    let key = category_set.to_hash_key(&hash_ref.test);
-
     let _ = hash.with_hash_table_mut(|hash_table| {
-        hash_table.insert(key, category_set, Value::NIL);
+        hash_table.insert_value_unchecked(category_set, Value::NIL);
     });
     Ok(category_set)
 }
@@ -212,14 +210,14 @@ fn intern_category_set_bits(table: Value, bits: u128) -> EvalResult {
             vec![Value::symbol("hash-table-p"), hash],
         ));
     };
-    let key = boolvec::bool_vector_equal_key_u128(128, bits);
-    if let Some(existing) = hash_ref.key_snapshot(&key) {
+    let words = [bits as u64, (bits >> 64) as u64];
+    if let Some(existing) = hash_ref.key_by_bool_vector_words(128, &words) {
         return Ok(*existing);
     }
 
     let category_set = make_category_set_from_bits(bits);
     let _ = hash.with_hash_table_mut(|hash_table| {
-        hash_table.insert(key, category_set, Value::NIL);
+        hash_table.insert_value_unchecked(category_set, Value::NIL);
     });
     Ok(category_set)
 }

@@ -451,11 +451,11 @@ fn ensure_startup_compat_variables_backfills_missing_xfaces_state() {
     let has_seeded_faces = {
         let hash_table = table.as_hash_table().unwrap();
         hash_table
-            .data
-            .contains_key(&HashKey::Symbol(neovm_value::intern::intern("default")))
+            .get_value(Value::from_sym_id(neovm_value::intern::intern("default")))
+            .is_some()
             && hash_table
-                .data
-                .contains_key(&HashKey::Symbol(neovm_value::intern::intern("mode-line")))
+                .get_value(Value::from_sym_id(neovm_value::intern::intern("mode-line")))
+                .is_some()
     };
     assert!(
         has_seeded_faces,
@@ -481,8 +481,8 @@ fn ensure_startup_compat_variables_reseeds_existing_face_defaults_table() {
         .expect("face--new-frame-defaults must remain a hash table");
     assert!(
         hash_table
-            .data
-            .contains_key(&HashKey::Symbol(neovm_value::intern::intern("mode-line",))),
+            .get_value(Value::from_sym_id(neovm_value::intern::intern("mode-line")))
+            .is_some(),
         "existing face--new-frame-defaults tables must be reseeded after dump load"
     );
 }

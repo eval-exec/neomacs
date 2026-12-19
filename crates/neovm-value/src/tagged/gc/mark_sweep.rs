@@ -1691,11 +1691,9 @@ impl TaggedHeap {
                     tables.inspect(ptr.cast(), |ht| {
                         if let Some(pending) = ht.data.pending_entries() {
                             // Un-hydrated dump table (see `trace_veclike`).
-                            for (_, value, snapshot) in pending {
+                            for (key, value) in pending {
                                 sink.child(*value);
-                                if let Some(snapshot) = snapshot {
-                                    sink.child(*snapshot);
-                                }
+                                sink.child(*key);
                             }
                         }
                         sink.children(ht.data.values().copied());

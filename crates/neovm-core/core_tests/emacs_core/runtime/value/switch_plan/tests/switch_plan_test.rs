@@ -20,11 +20,7 @@ fn bits(v: Option<Value>) -> Option<usize> {
 fn table_of(test: HashTableTest, keys: &[Value]) -> LispHashTable {
     let mut table = LispHashTable::new(test);
     for (i, key) in keys.iter().enumerate() {
-        table.insert(
-            key.to_hash_key_swp(&test, false),
-            *key,
-            Value::fixnum(8 * (i as i64 + 1)),
-        );
+        table.insert_value_unchecked(*key, Value::fixnum(8 * (i as i64 + 1)));
     }
     table
 }
@@ -84,11 +80,7 @@ fn plan_answers_exactly_what_the_hashed_lookup_answers() {
         .copied()
         .filter(|key| {
             let mut probe = LispHashTable::new(HashTableTest::Equal);
-            probe.insert(
-                key.to_hash_key(&HashTableTest::Equal),
-                *key,
-                Value::fixnum(0),
-            );
+            probe.insert_value_unchecked(*key, Value::fixnum(0));
             planned(&probe) != Some(PlanShape::Generic)
         })
         .collect();
@@ -133,11 +125,17 @@ fn plan_answers_exactly_what_the_hashed_lookup_answers() {
     for test in TESTS {
         for filler in [0usize, 40] {
             let mut table = LispHashTable::new(test);
-            table.insert(pa.to_hash_key_swp(&test, true), pa, Value::fixnum(8));
-            table.insert(b.to_hash_key_swp(&test, true), b, Value::fixnum(16));
+            table
+                .data
+                .insert_by_value(pa, Value::fixnum(8), test, true)
+                .unwrap();
+            table
+                .data
+                .insert_by_value(b, Value::fixnum(16), test, true)
+                .unwrap();
             for i in 0..filler {
                 let key = sym(&format!("switch-plan-filler-{i}"));
-                table.insert(key.to_hash_key(&test), key, Value::fixnum(24));
+                table.insert_value_unchecked(key, Value::fixnum(24));
             }
             checked += assert_answers_like_lookup(&table, &probes, "positioned keys");
         }
@@ -174,16 +172,8 @@ fn plan_answers_exactly_what_the_hashed_lookup_answers() {
     user.user_cmp_function = Some(sym("switch-plan-user-cmp"));
     user.user_hash_function = Some(sym("switch-plan-user-hash"));
     for (i, key) in keys.iter().take(20).enumerate() {
-        weak.insert(
-            key.to_hash_key(&HashTableTest::Eq),
-            *key,
-            Value::fixnum(i as i64),
-        );
-        user.insert(
-            key.to_hash_key(&HashTableTest::Equal),
-            *key,
-            Value::fixnum(i as i64),
-        );
+        weak.insert_value_unchecked(*key, Value::fixnum(i as i64));
+        user.insert_value_unchecked(*key, Value::fixnum(i as i64));
     }
     checked += assert_answers_like_lookup(&weak, &probes, "weak table");
     checked += assert_answers_like_lookup(&user, &probes, "user-test table");
@@ -305,7 +295,7 @@ fn plan_shapes_follow_the_key_set() {
         Value::cons(Value::fixnum(8), Value::NIL),
     ] {
         let mut table = table_of(HashTableTest::Eq, &[a, b]);
-        table.insert(c.to_hash_key(&HashTableTest::Eq), c, odd);
+        table.insert_value_unchecked(c, odd);
         assert_eq!(planned(&table), Some(PlanShape::Generic), "target {odd:?}");
         assert_eq!(bits(table.switch_target(c, false)), Some(odd.bits()));
     }
@@ -321,7 +311,7 @@ fn plan_shapes_follow_the_key_set() {
         1.5,
         0.8125,
     );
-    weak.insert(a.to_hash_key(&HashTableTest::Eq), a, Value::fixnum(8));
+    weak.insert_value_unchecked(a, Value::fixnum(8));
     for _ in 0..5 {
         assert_eq!(
             bits(weak.switch_target(a, false)),
@@ -424,7 +414,7 @@ fn every_table_mutation_drops_the_plan() {
     let table = Value::hash_table(eq);
     let _ = table.with_hash_table_mut(|ht| {
         for (key, target) in [(a, 8), (b, 16)] {
-            ht.insert(key.to_hash_key(&eq), key, Value::fixnum(target));
+            ht.insert_value_unchecked(key, Value::fixnum(target));
         }
     });
     let ht = || table.as_hash_table().expect("a hash table");
@@ -438,12 +428,12 @@ fn every_table_mutation_drops_the_plan() {
     replan();
     assert_eq!(target(c), None);
     // puthash of a new key.
-    let _ = table.with_hash_table_mut(|ht| ht.insert(c.to_hash_key(&eq), c, Value::fixnum(8)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(c, Value::fixnum(8)));
     assert_eq!(ht().shape(), None, "puthash drops the plan");
     assert_eq!(target(c), Some(8));
     replan();
     // puthash of an existing key with a new target.
-    let _ = table.with_hash_table_mut(|ht| ht.insert(a.to_hash_key(&eq), a, Value::fixnum(24)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(a, Value::fixnum(24)));
     assert_eq!(target(a), Some(24));
     replan();
     // remhash.
@@ -456,7 +446,7 @@ fn every_table_mutation_drops_the_plan() {
     replan();
     // A wholesale replacement.
     let mut other = LispHashTable::new(eq);
-    other.insert(b.to_hash_key(&eq), b, Value::fixnum(40));
+    other.insert_value_unchecked(b, Value::fixnum(40));
     assert!(table.replace_hash_table(other));
     assert_eq!(ht().shape(), None);
     assert_eq!(target(b), Some(40));
@@ -501,7 +491,7 @@ fn a_table_mutated_between_dispatches_stops_replanning() {
     let (a, b) = (sym("a"), sym("b"));
     let eq = HashTableTest::Eq;
     let table = Value::hash_table(eq);
-    let _ = table.with_hash_table_mut(|ht| ht.insert(a.to_hash_key(&eq), a, Value::fixnum(8)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(a, Value::fixnum(8)));
     let ht = || table.as_hash_table().expect("a hash table");
     for round in 0..(MAX_REBUILDS as i64 + 3) {
         ht().switch_target(a, false);
@@ -512,9 +502,8 @@ fn a_table_mutated_between_dispatches_stops_replanning() {
         } else {
             assert_eq!(shape, Some(PlanShape::Generic), "round {round}");
         }
-        let _ = table.with_hash_table_mut(|ht| {
-            ht.insert(b.to_hash_key(&eq), b, Value::fixnum(8 * (round + 2)))
-        });
+        let _ = table
+            .with_hash_table_mut(|ht| ht.insert_value_unchecked(b, Value::fixnum(8 * (round + 2))));
         assert_eq!(
             bits(ht().switch_target(b, false)),
             Some(Value::fixnum(8 * (round + 2)).bits())
@@ -639,11 +628,11 @@ fn every_table_mutation_raises_the_epoch() {
         assert!(now > last.get(), "{what}: epoch {now} after {}", last.get());
         last.set(now);
     };
-    let _ = table.with_hash_table_mut(|ht| ht.insert(a.to_hash_key(&eq), a, Value::fixnum(8)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(a, Value::fixnum(8)));
     raised("puthash of a new key");
-    let _ = table.with_hash_table_mut(|ht| ht.insert(a.to_hash_key(&eq), a, Value::fixnum(16)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(a, Value::fixnum(16)));
     raised("puthash of an existing key");
-    let _ = table.with_hash_table_mut(|ht| ht.insert(b.to_hash_key(&eq), b, Value::fixnum(8)));
+    let _ = table.with_hash_table_mut(|ht| ht.insert_value_unchecked(b, Value::fixnum(8)));
     raised("another puthash");
     let _ = table.with_hash_table_mut(|ht| ht.data.remove_by_value(b, eq, false));
     raised("remhash");
@@ -677,7 +666,7 @@ fn every_table_mutation_raises_the_epoch() {
         ht.switch_target(a, true);
     }
     assert!(ht.shape().is_some(), "planned");
-    assert!(ht.data.get(&c.to_hash_key(&eq)).is_some());
+    assert!(ht.get_value(c).is_some());
     assert_eq!(epoch(), last.get(), "reads do not move the epoch");
 }
 

@@ -2145,9 +2145,8 @@ fn aot_switch_bodies_stay_jit_only() {
     use neovm_value::value::HashTableTest;
     let table = Value::hash_table(HashTableTest::Eq);
     let _ = table.with_hash_table_mut(|ht| {
-        let key = Value::symbol("jit-aot-sw").to_hash_key(&ht.test);
         // Byte offset 8: past the end if read as an instruction index.
-        ht.insert(key, Value::symbol("jit-aot-sw"), Value::fixnum(8));
+        ht.insert_value_unchecked(Value::symbol("jit-aot-sw"), Value::fixnum(8));
     });
     let ops = vec![
         Op::StackRef(0),

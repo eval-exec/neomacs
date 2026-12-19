@@ -350,7 +350,7 @@ fn born_black_weak_table_registers_before_weak_decisions() {
         0.8,
     );
     table.user_cmp_function = Some(strong);
-    table.insert(key.to_hash_key(&HashTableTest::Eq), key, value);
+    table.insert_value_unchecked(key, value);
     let owner = roots.keep(phase.alloc_hash_table(table));
     phase.stop();
     // SAFETY: serial fixture; the stimulus is the helper alone, as before.

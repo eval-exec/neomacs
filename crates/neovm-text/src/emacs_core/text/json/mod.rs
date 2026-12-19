@@ -380,15 +380,14 @@ fn serialize_into(
 
         ValueKind::Veclike(VecLikeType::HashTable) => {
             check_container_depth(depth)?;
-            let table = value.as_hash_table().unwrap().clone();
+            let table = value.as_hash_table().unwrap();
             // GNU's `json_out_object_hash` walks the table with `DOHASH`
             // (src/json.c), i.e. the slot order `maphash` visits.  The
             // storage's hash index is in hash order, and iterating it made a
             // two-member object serialize "s" before "k" where GNU preserved
             // the parse order (`json_roundtrip` in the oracle suite).
-            let entries = table.data.keyed_entries_in_slot_order();
             out.push('{');
-            for (index, (_, entry)) in entries.iter().enumerate() {
+            for (index, entry) in table.data.entries_in_slot_order().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
@@ -695,14 +694,9 @@ fn json_utf8_decode_error(start: usize, end: usize) -> Flow {
 // Keep guarded mutation out of the inactive insertion clone.
 #[cold]
 #[inline(never)]
-fn insert_json_hash_member_concurrent(
-    table_value: Value,
-    hash_key: HashKey,
-    key_value: Value,
-    value: Value,
-) {
+fn insert_json_hash_member_concurrent(table_value: Value, key_value: Value, value: Value) {
     let _ = table_value.with_hash_table_mut_concurrent(|table| {
-        table.insert(hash_key, key_value, value);
+        table.insert_value_unchecked(key_value, value);
     });
 }
 
@@ -1279,16 +1273,12 @@ impl<'a> JsonParser<'a> {
 
             {
                 let key_val = Value::string(&key);
-                // A JSON member name becomes a Lisp STRING key, so it must
-                // be keyed the way any Lisp string is -- `HashKey::Text` is a
-                // runtime tag and a `gethash` probe would never match it.
-                let hash_key = HashKey::from_str(key);
                 // SAFETY: the entry dispatch selected inactive Tier-H, and
                 // the entire parser extent above has no callback or GC safe
                 // point that could change that selection.
                 let _ = unsafe {
                     ht.with_hash_table_mut_inactive(|table| {
-                        table.insert(hash_key, key_val, val);
+                        table.insert_value_unchecked(key_val, val);
                     })
                 };
             }
@@ -1325,11 +1315,7 @@ impl<'a> JsonParser<'a> {
 
             {
                 let key_val = Value::string(&key);
-                // A JSON member name becomes a Lisp STRING key, so it must
-                // be keyed the way any Lisp string is -- `HashKey::Text` is a
-                // runtime tag and a `gethash` probe would never match it.
-                let hash_key = HashKey::from_str(key);
-                insert_json_hash_member_concurrent(ht, hash_key, key_val, val);
+                insert_json_hash_member_concurrent(ht, key_val, val);
             }
 
             c = self.skip_ws_consume()?;

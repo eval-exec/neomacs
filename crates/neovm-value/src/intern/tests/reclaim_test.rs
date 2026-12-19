@@ -441,11 +441,7 @@ fn contended_condemn_sweeps_weak_hash_table_reached_only_through_rescued_gensym_
         0.8,
     ));
     crate::tagged::mutate::with_hash_table_mut(weak_ht, |ht| {
-        ht.insert(
-            dead_key.to_hash_key(&crate::value::HashTableTest::Eq),
-            dead_key,
-            TaggedValue::fixnum(99),
-        );
+        ht.insert_value_unchecked(dead_key, TaggedValue::fixnum(99));
     })
     .expect("insert dead key into weak hash table");
     obarray.set_symbol_value_id(sym, weak_ht);

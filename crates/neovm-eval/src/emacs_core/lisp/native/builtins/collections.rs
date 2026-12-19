@@ -6,10 +6,9 @@ use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 pub use neovm_value::error::{
     expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
 };
-use neovm_value::hashtab::hash_key_to_visible_value;
 use neovm_value::tagged::header::HashTableObj;
 use neovm_value::tagged::value::SymbolMode;
-use neovm_value::value::{HashProbe, HashTableMakeKeyword, ValueKind, VecLikeType};
+use neovm_value::value::{HashProbe, HashSlot, HashTableMakeKeyword, ValueKind, VecLikeType};
 use std::sync::atomic::Ordering;
 
 /// Canonical production/unit descriptor; retain the original Core closure and metadata.
@@ -992,32 +991,36 @@ fn hash_table_stored_user_hash(
     eval: &mut super::eval::Context,
     table: Value,
     hash_function: Value,
-    stored_key: &HashKey,
+    slot: HashSlot,
     candidate: Value,
 ) -> Result<Value, Flow> {
-    if let Some(cached) = table
-        .as_hash_table()
-        .and_then(|ht| ht.data.user_hash(stored_key))
-    {
+    if let Some(cached) = table.as_hash_table().and_then(|ht| ht.data.user_hash(slot)) {
         return Ok(Value::fixnum(cached));
     }
     let hash = hash_table_user_hash(eval, table, hash_function, candidate)?;
     if let Some(bits) = hash.as_fixnum() {
-        let key = stored_key.clone();
-        let _ = table.with_hash_table_mut(|ht| ht.data.set_user_hash(key, bits));
+        let _ = table.with_hash_table_mut(|ht| {
+            if ht
+                .data
+                .slot_entry(slot)
+                .is_some_and(|entry| entry.key.bits() == candidate.bits())
+            {
+                ht.data.set_user_hash(slot, bits);
+            }
+        });
     }
     Ok(hash)
 }
 
-/// The stored keys whose remembered hash equals WANTED, or `None` when some
-/// live key has never been hashed.
+/// The stored keys whose remembered hash equals WANTED, paired with whether
+/// some live key has never been hashed.
 ///
 /// With every hash remembered, a lookup needs no snapshot of the table and no
 /// clone of it: the keys that could match are found by comparing integers, and
 /// only those few are handed to the user's equality function. The first
 /// lookup after a key is stored still takes the slow path below, which is what
 /// fills this in.
-fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashKey, Value)>, bool) {
+fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashSlot, Value)>, bool) {
     let Some(ht) = table.as_hash_table() else {
         return (Vec::new(), true);
     };
@@ -1026,16 +1029,15 @@ fn user_test_candidates_by_hash(table: Value, wanted: i64) -> (Vec<(HashKey, Val
     // walking the table, which is why its lookup is flat in the table size.
     // `user_candidates' is that bucket.
     //
-    // The `contains_key' filter is deliberate belt-and-braces: every removal
-    // path drops the memo, so a bucket should never name a dead key, but if
-    // one ever did this turns the bug into a slower answer rather than a
-    // wrong one.
+    // Filtering through `slot_entry' is deliberate belt-and-braces: every
+    // removal path drops the memo, so a bucket should never name a dead slot,
+    // but if one ever did this turns the bug into a slower answer rather than
+    // a wrong one.
     let candidates = ht
         .data
         .user_candidates(wanted)
         .iter()
-        .filter(|key| ht.data.contains_key(key))
-        .map(|key| (key.clone(), hash_key_to_visible_value(ht, key)))
+        .filter_map(|&slot| Some((slot, ht.data.slot_entry(slot)?.key)))
         .collect();
     (candidates, ht.data.user_hash_incomplete())
 }
@@ -1063,17 +1065,20 @@ fn builtin_gethash_user_defined(
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         if !candidates.is_empty() {
             let root_scope = eval.save_specpdl_roots();
-            for (_, candidate) in &candidates {
-                eval.push_specpdl_root(*candidate);
+            for &(_, candidate) in &candidates {
+                eval.push_specpdl_root(candidate);
             }
             let matched = (|| -> Result<Option<Value>, Flow> {
-                for (key, candidate) in &candidates {
-                    if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+                for &(slot, candidate) in &candidates {
+                    if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                         .is_truthy()
                     {
-                        return Ok(table
-                            .as_hash_table()
-                            .and_then(|ht| ht.data.get(key).copied()));
+                        return Ok(table.as_hash_table().and_then(|ht| {
+                            ht.data
+                                .slot_entry(slot)
+                                .filter(|entry| entry.key.bits() == candidate.bits())
+                                .map(|entry| entry.value)
+                        }));
                     }
                 }
                 Ok(None)
@@ -1093,12 +1098,9 @@ fn builtin_gethash_user_defined(
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht));
     let result = (|| -> Result<Option<Value>, Flow> {
         let wanted_hash = wanted;
-        for key in ht.live_hash_keys_in_slot_order() {
-            if !ht.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        for (slot, entry) in ht.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1106,7 +1108,7 @@ fn builtin_gethash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                return Ok(Some(ht.data.get(key).copied().unwrap_or(default)));
+                return Ok(Some(entry.value));
             }
         }
         Ok(Some(default))
@@ -1122,13 +1124,8 @@ fn builtin_gethash_user_defined(
 /// unreachable and a GC would free them mid-iteration.
 fn hash_snapshot_root_holder(ht: &LispHashTable) -> Value {
     let mut holder = Value::NIL;
-    for key in ht.live_hash_keys_in_slot_order() {
-        if let Some(value) = ht.data.get(key) {
-            holder = Value::cons(
-                hash_key_to_visible_value(ht, key),
-                Value::cons(*value, holder),
-            );
-        }
+    for entry in ht.data.entries_in_slot_order() {
+        holder = Value::cons(entry.key, Value::cons(entry.value, holder));
     }
     holder
 }
@@ -1203,15 +1200,15 @@ fn builtin_puthash_user_defined(
     if let Some(wanted_bits) = wanted.as_fixnum() {
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         let root_scope = eval.save_specpdl_roots();
-        for (_, candidate) in &candidates {
-            eval.push_specpdl_root(*candidate);
+        for &(_, candidate) in &candidates {
+            eval.push_specpdl_root(candidate);
         }
-        let matched = (|| -> Result<Option<HashKey>, Flow> {
-            for (key, candidate) in &candidates {
-                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+        let matched = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
+            for &(slot, candidate) in &candidates {
+                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                     .is_truthy()
                 {
-                    return Ok(Some(key.clone()));
+                    return Ok(Some((slot, candidate)));
                 }
             }
             Ok(None)
@@ -1219,17 +1216,20 @@ fn builtin_puthash_user_defined(
         eval.restore_specpdl_roots(root_scope);
         let matched = matched?;
         if matched.is_some() || !unknown {
-            let storage_key = matched.unwrap_or_else(|| key_value.to_hash_key(&HashTableTest::Eq));
             let _ = table.with_hash_table_mut(|ht| {
-                if let Some(slot) = ht.data.get_mut(&storage_key) {
-                    *slot = value;
+                let slot = if let Some((existing_slot, candidate)) = matched
+                    && let Some(entry) = ht.data.slot_entry_mut(existing_slot)
+                    && entry.key.bits() == candidate.bits()
+                {
+                    entry.value = value;
+                    existing_slot
                 } else {
                     maybe_resize_hash_table_for_insert(ht, true);
-                    ht.insert(storage_key.clone(), key_value, value);
-                }
+                    ht.data.insert_user_entry(key_value, value)
+                };
                 // Remember the new key's hash, so a later lookup finds it
                 // without asking the user's function again.
-                ht.data.set_user_hash(storage_key, wanted_bits);
+                ht.data.set_user_hash(slot, wanted_bits);
             });
             return Ok(Some(()));
         }
@@ -1238,14 +1238,11 @@ fn builtin_puthash_user_defined(
     let ht_snapshot = table.as_hash_table().unwrap().clone();
     let root_scope = eval.save_specpdl_roots();
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht_snapshot));
-    let existing_key = (|| -> Result<Option<HashKey>, Flow> {
+    let existing_slot = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
         let wanted_hash = wanted;
-        for key in ht_snapshot.live_hash_keys_in_slot_order() {
-            if !ht_snapshot.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht_snapshot, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        for (slot, entry) in ht_snapshot.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1253,28 +1250,31 @@ fn builtin_puthash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                return Ok(Some(key.clone()));
+                return Ok(Some((slot, candidate)));
             }
         }
         Ok(None)
     })();
     eval.restore_specpdl_roots(root_scope);
-    let existing_key = existing_key?;
+    let existing_slot = existing_slot?;
 
-    let storage_key = existing_key.unwrap_or_else(|| key_value.to_hash_key(&HashTableTest::Eq));
     let _ = table.with_hash_table_mut(|ht| {
-        if let Some(slot) = ht.data.get_mut(&storage_key) {
-            *slot = value;
+        let slot = if let Some((existing, candidate)) = existing_slot
+            && let Some(entry) = ht.data.slot_entry_mut(existing)
+            && entry.key.bits() == candidate.bits()
+        {
+            entry.value = value;
+            existing
         } else {
             maybe_resize_hash_table_for_insert(ht, true);
-            ht.insert(storage_key.clone(), key_value, value);
-        }
+            ht.data.insert_user_entry(key_value, value)
+        };
         // Record here too, not only on the fast arm above. `unknown' is
         // derived from "every live key has a remembered hash", so a single
         // insert that skipped this would make every later lookup take the
         // full walk for the rest of the table's life.
         if let Some(wanted_bits) = wanted.as_fixnum() {
-            ht.data.set_user_hash(storage_key, wanted_bits);
+            ht.data.set_user_hash(slot, wanted_bits);
         }
     });
     Ok(Some(()))
@@ -1341,9 +1341,7 @@ fn builtin_puthash_values_concurrent(
                         }
                         HashProbe::Absent(hash) => {
                             maybe_resize_hash_table_for_insert(ht, true);
-                            let key =
-                                key_value.to_hash_key_for_insert(test, symbols_with_pos_enabled);
-                            ht.data.insert_absent(hash, key, key_value, value);
+                            ht.data.insert_absent(hash, key_value, value);
                         }
                     }
                     Ok(())
@@ -1407,23 +1405,23 @@ fn builtin_remhash_user_defined(
     if let Some(wanted_bits) = wanted.as_fixnum() {
         let (candidates, unknown) = user_test_candidates_by_hash(table, wanted_bits);
         let root_scope = eval.save_specpdl_roots();
-        for (_, candidate) in &candidates {
-            eval.push_specpdl_root(*candidate);
+        for &(_, candidate) in &candidates {
+            eval.push_specpdl_root(candidate);
         }
-        let matched = (|| -> Result<Option<HashKey>, Flow> {
-            for (key, candidate) in &candidates {
-                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, *candidate)?
+        let matched = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
+            for &(slot, candidate) in &candidates {
+                if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                     .is_truthy()
                 {
-                    return Ok(Some(key.clone()));
+                    return Ok(Some((slot, candidate)));
                 }
             }
             Ok(None)
         })();
         eval.restore_specpdl_roots(root_scope);
-        if let Some(storage_key) = matched? {
+        if let Some((slot, candidate)) = matched? {
             let _ = table.with_hash_table_mut(|ht| {
-                let _ = ht.data.remove(&storage_key);
+                let _ = ht.data.remove_user_slot(slot, candidate);
             });
             return Ok(Some(()));
         }
@@ -1435,15 +1433,12 @@ fn builtin_remhash_user_defined(
     let ht_snapshot = table.as_hash_table().unwrap().clone();
     let root_scope = eval.save_specpdl_roots();
     eval.push_specpdl_root(hash_snapshot_root_holder(&ht_snapshot));
-    let existing_key = (|| -> Result<Option<HashKey>, Flow> {
+    let existing_slot = (|| -> Result<Option<(HashSlot, Value)>, Flow> {
         let wanted_hash = wanted;
-        let mut existing_key = None;
-        for key in ht_snapshot.live_hash_keys_in_slot_order() {
-            if !ht_snapshot.data.contains_key(key) {
-                continue;
-            }
-            let candidate = hash_key_to_visible_value(&ht_snapshot, key);
-            if hash_table_stored_user_hash(eval, table, hash_function, key, candidate)?
+        let mut existing = None;
+        for (slot, entry) in ht_snapshot.slotted_entries_in_slot_order() {
+            let candidate = entry.key;
+            if hash_table_stored_user_hash(eval, table, hash_function, slot, candidate)?
                 != wanted_hash
             {
                 continue;
@@ -1451,18 +1446,18 @@ fn builtin_remhash_user_defined(
             if hash_table_user_keys_equal(eval, table, cmp_function, key_value, candidate)?
                 .is_truthy()
             {
-                existing_key = Some(key.clone());
+                existing = Some((slot, candidate));
                 break;
             }
         }
-        Ok(existing_key)
+        Ok(existing)
     })();
     eval.restore_specpdl_roots(root_scope);
-    let existing_key = existing_key?;
+    let existing_slot = existing_slot?;
 
-    if let Some(storage_key) = existing_key {
+    if let Some((slot, candidate)) = existing_slot {
         let _ = table.with_hash_table_mut(|ht| {
-            let _ = ht.data.remove(&storage_key);
+            let _ = ht.data.remove_user_slot(slot, candidate);
         });
     }
     Ok(Some(()))

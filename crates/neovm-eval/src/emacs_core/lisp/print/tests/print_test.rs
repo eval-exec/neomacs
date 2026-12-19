@@ -523,18 +523,15 @@ fn print_number_table_cleanup_preserves_only_labeled_entries() {
     crate::test_utils::init_test_tracing();
     let table = Value::hash_table(HashTableTest::Eq);
     let retained = Value::cons(Value::symbol("shared"), Value::NIL);
-    let retained_key = print_number_table_key(table, &retained).unwrap();
     let alias = Value::string("#$");
     let alias_key_value = Value::string("alias-key");
-    let alias_key = print_number_table_key(table, &alias_key_value).unwrap();
 
     for i in 0..64 {
         let seen_once = Value::cons(Value::fixnum(i), Value::NIL);
-        let key = print_number_table_key(table, &seen_once).unwrap();
-        put_print_number_table_entry(table, key, seen_once, Value::T);
+        put_print_number_table_entry(table, seen_once, Value::T);
     }
-    put_print_number_table_entry(table, retained_key.clone(), retained, Value::fixnum(7));
-    put_print_number_table_entry(table, alias_key.clone(), alias_key_value, alias);
+    put_print_number_table_entry(table, retained, Value::fixnum(7));
+    put_print_number_table_entry(table, alias_key_value, alias);
 
     remove_print_number_table_t_entries(table);
 
@@ -542,11 +539,14 @@ fn print_number_table_cleanup_preserves_only_labeled_entries() {
     assert_eq!(hash_table.data.len(), 2);
     assert_eq!(hash_table.key_snapshots().count(), 2);
     assert_eq!(
-        hash_table.live_hash_keys_in_slot_order(),
-        vec![&retained_key, &alias_key]
+        hash_table
+            .entries_in_slot_order()
+            .map(|entry| entry.key)
+            .collect::<Vec<_>>(),
+        vec![retained, alias_key_value]
     );
-    assert_eq!(hash_table.data.get(&retained_key), Some(&Value::fixnum(7)));
-    assert_eq!(hash_table.data.get(&alias_key), Some(&alias));
+    assert_eq!(hash_table.get_value(retained), Some(&Value::fixnum(7)));
+    assert_eq!(hash_table.get_value(alias_key_value), Some(&alias));
     assert!(hash_table.data.values().all(|value| *value != Value::T));
 }
 

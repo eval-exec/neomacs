@@ -159,8 +159,8 @@ fn opt_admits_switch_with_raw_gnu_targets_and_equal_keys() {
     let _roots = Roots::new(&[list, table]);
     table
         .with_hash_table_mut(|ht| {
-            ht.insert(symbol.to_hash_key(&ht.test), symbol, Value::make_int(50));
-            ht.insert(list.to_hash_key(&ht.test), list, Value::make_int(70));
+            ht.insert_value_unchecked(symbol, Value::make_int(50));
+            ht.insert_value_unchecked(list, Value::make_int(70));
         })
         .unwrap();
     let mut f = function(
