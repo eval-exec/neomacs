@@ -441,6 +441,54 @@ impl OrderedTreeQuery<EndpointRecord> for DirectEndpointRangeQuery {
     }
 }
 
+/// Property-filtered endpoint range query for `[start, end)`: includes
+/// endpoints at `start` (including byte 0) while excluding `end`. Used by
+/// backward property-change scans (`previous_before_filtered`).
+#[derive(Clone, Copy)]
+struct InclusiveStartEndpointRangeQuery {
+    bounds: EmacsByteRange,
+    property_filter: OverlayPropertyFilter,
+}
+
+impl OrderedTreeQuery<EndpointRecord> for InclusiveStartEndpointRangeQuery {
+    #[inline]
+    fn subtree_may_match(
+        self,
+        minimum: EmacsBytePos,
+        maximum: EmacsBytePos,
+        _maximum_end: EmacsBytePos,
+    ) -> bool {
+        minimum < self.bounds.end() && maximum >= self.bounds.start()
+    }
+
+    #[inline]
+    fn record_matches(self, record: EndpointRecord) -> bool {
+        self.bounds.start() <= record.key.position
+            && record.key.position < self.bounds.end()
+            && self.property_filter.record_may_match(record.property_mask)
+    }
+
+    #[inline]
+    fn subtree_filter_may_match(self, filter_mask: OrderedFilterMask) -> bool {
+        self.property_filter.subtree_may_match(filter_mask)
+    }
+
+    #[inline]
+    fn maximum_end_is_too_small(self, maximum_end: EmacsBytePos) -> bool {
+        maximum_end < self.bounds.start()
+    }
+
+    #[inline]
+    fn minimum_start_is_too_large(self, minimum_start: EmacsBytePos) -> bool {
+        minimum_start >= self.bounds.end()
+    }
+
+    #[cfg(test)]
+    fn record_subtree_visit(self) {
+        super::overlay::record_endpoint_search_node_visit();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LiveEndpointRangeQuery {
     bounds: EmacsByteRange,
@@ -819,6 +867,25 @@ impl EndpointBPlusTree {
 
     fn previous_before(&self, position: EmacsBytePos, limit: EmacsBytePos) -> Option<EmacsBytePos> {
         self.records.previous_position_before(position, limit)
+    }
+
+    fn previous_before_filtered(
+        &self,
+        position: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        if position <= limit {
+            return None;
+        }
+        let bounds = EmacsByteRange::new(limit, position);
+        self.records
+            .matches_reverse(InclusiveStartEndpointRangeQuery {
+                bounds,
+                property_filter,
+            })
+            .next()
+            .map(|record| record.key.position)
     }
 
     fn shift_at_or_after(
@@ -1200,6 +1267,28 @@ impl LiveOverlayIndex {
         overlays
     }
 
+    pub(super) fn overlays_with_ranges_in_region(
+        &self,
+        range: EmacsByteRange,
+        accessible_end: EmacsBytePos,
+        stale: &Cell<bool>,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        let Some(intervals) = self.lock_intervals_if_fresh(stale) else {
+            return Vec::new();
+        };
+        let mut overlays = Vec::new();
+        intervals.records().for_each_match(
+            IntervalBPlusQuery::Region {
+                range,
+                accessible_end,
+            },
+            |record| overlays.push((record.overlay(), record.range())),
+        );
+        drop(intervals);
+        super::overlay::note_overlay_live_records_visited(overlays.len());
+        overlays
+    }
+
     pub(super) fn overlays_in_region_small(
         &self,
         range: EmacsByteRange,
@@ -1391,6 +1480,76 @@ pub(super) struct OverlayIndex {
     direct_property_key_bloom: u64,
     direct_property_keys_inline: [usize; DIRECT_PROPERTY_KEYS_INLINE_CAP],
     direct_property_keys_inline_len: u8,
+}
+
+/// Search direction for filtered overlay boundary queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoundarySearchDirection {
+    /// Find the smallest matching boundary in `(pos, limit]`.
+    Forward,
+    /// Find the largest matching boundary in `[limit, pos)`.
+    Backward,
+}
+
+impl BoundarySearchDirection {
+    #[inline]
+    fn is_empty_span(self, pos: EmacsBytePos, limit: EmacsBytePos) -> bool {
+        match self {
+            Self::Forward => pos >= limit,
+            Self::Backward => pos <= limit,
+        }
+    }
+
+    #[inline]
+    fn span_bytes(self, pos: EmacsBytePos, limit: EmacsBytePos) -> usize {
+        match self {
+            Self::Forward => limit.get().saturating_sub(pos.get()),
+            Self::Backward => pos.get().saturating_sub(limit.get()),
+        }
+    }
+
+    #[inline]
+    fn query_range(self, pos: EmacsBytePos, limit: EmacsBytePos) -> EmacsByteRange {
+        match self {
+            Self::Forward => EmacsByteRange::new(pos, limit),
+            Self::Backward => EmacsByteRange::new(limit, pos),
+        }
+    }
+
+    #[inline]
+    fn search_endpoints(
+        self,
+        endpoints: &EndpointBPlusTree,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        match self {
+            Self::Forward => endpoints.next_after_filtered(pos, limit, property_filter),
+            Self::Backward => endpoints.previous_before_filtered(pos, limit, property_filter),
+        }
+    }
+
+    #[inline]
+    fn accepts_candidate(
+        self,
+        endpoint: EmacsBytePos,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+    ) -> bool {
+        match self {
+            Self::Forward => endpoint > pos && endpoint <= limit,
+            Self::Backward => endpoint >= limit && endpoint < pos,
+        }
+    }
+
+    #[inline]
+    fn is_better(self, candidate: EmacsBytePos, current: EmacsBytePos) -> bool {
+        match self {
+            Self::Forward => candidate < current,
+            Self::Backward => candidate > current,
+        }
+    }
 }
 
 impl OverlayIndex {
@@ -2537,6 +2696,23 @@ impl OverlayIndex {
         overlays
     }
 
+    pub(super) fn overlays_with_ranges_in_region(
+        &self,
+        range: EmacsByteRange,
+        accessible_end: EmacsBytePos,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        let intervals = self.intervals.read();
+        let mut overlays = Vec::new();
+        intervals.records().for_each_match(
+            IntervalBPlusQuery::Region {
+                range,
+                accessible_end,
+            },
+            |record| overlays.push((record.overlay(), record.range())),
+        );
+        overlays
+    }
+
     pub(super) fn all_ascending(&self) -> Vec<Value> {
         let mut overlays = Vec::with_capacity(self.len());
         self.intervals.read().all_ascending(&mut overlays);
@@ -2713,6 +2889,123 @@ impl OverlayIndex {
             }
         }
         self.next_boundary_after_no_alloc(pos, limit)
+    }
+
+    /// Minimum byte span for a cold filtered boundary query to justify
+    /// publishing the whole-buffer endpoint tree; narrower or small-buffer
+    /// queries stay on the existing interval tree without allocating.
+    const COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES: usize = 256;
+    const COLD_FILTERED_PUBLISH_MIN_OVERLAYS: usize = 64;
+
+    /// Find the next overlay boundary in `(pos, limit]` whose property mask
+    /// may match `property_filter`. Uses the warm endpoint tree in O(log N),
+    /// scans the cold interval tree with the same `property_filter` for
+    /// narrow/small queries without allocating an endpoint tree, and publishes
+    /// the endpoint tree once for wide queries on overlay-heavy buffers.
+    pub(super) fn next_boundary_after_matching_published(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        self.boundary_matching_published(
+            BoundarySearchDirection::Forward,
+            pos,
+            limit,
+            property_filter,
+        )
+    }
+
+    /// Find the previous overlay boundary in `[limit, pos)` whose property
+    /// mask may match `property_filter`. Uses the warm endpoint tree in
+    /// O(log N), scans the cold interval tree with the same `property_filter`
+    /// for narrow/small queries without allocating an endpoint tree, and
+    /// publishes the endpoint tree once for wide queries on overlay-heavy
+    /// buffers.
+    pub(super) fn previous_boundary_before_matching_published(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        self.boundary_matching_published(
+            BoundarySearchDirection::Backward,
+            pos,
+            limit,
+            property_filter,
+        )
+    }
+
+    fn boundary_matching_published(
+        &self,
+        direction: BoundarySearchDirection,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        if direction.is_empty_span(pos, limit) {
+            return None;
+        }
+        {
+            let core = self.core.read();
+            if let Some(endpoints) = core.endpoints.get() {
+                return direction.search_endpoints(endpoints, pos, limit, property_filter);
+            }
+        }
+        if direction.span_bytes(pos, limit) <= Self::COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES
+            || self.len() <= Self::COLD_FILTERED_PUBLISH_MIN_OVERLAYS
+        {
+            return self.boundary_matching_cold(direction, pos, limit, property_filter);
+        }
+        publish_endpoints_for(
+            &self.intervals,
+            &self.core,
+            None,
+            #[cfg(test)]
+            Some(&self.cold_intervals_probe),
+        );
+        let core = self.core.read();
+        core.endpoints.get().and_then(|endpoints| {
+            direction.search_endpoints(endpoints, pos, limit, property_filter)
+        })
+    }
+
+    fn boundary_matching_cold(
+        &self,
+        direction: BoundarySearchDirection,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        property_filter: OverlayPropertyFilter,
+    ) -> Option<EmacsBytePos> {
+        #[cfg(test)]
+        self.cold_intervals_probe.record_intervals_read(&self.core);
+        // Lock `intervals` before `core` to match writer lock order.
+        let intervals = self.intervals.read();
+        let core = self.core.read();
+        if let Some(endpoints) = core.endpoints.get() {
+            return direction.search_endpoints(endpoints, pos, limit, property_filter);
+        }
+        let mut best: Option<EmacsBytePos> = None;
+        let query = IntervalDeletionQuery::new(direction.query_range(pos, limit));
+        intervals.records().for_each_match(query, |record| {
+            let mask = core
+                .property_masks
+                .get(&record.identity())
+                .copied()
+                .unwrap_or(OrderedFilterMask::EMPTY);
+            if !property_filter.record_may_match(mask) {
+                return;
+            }
+            let range = record.range();
+            for endpoint in [range.start(), range.end()] {
+                if direction.accepts_candidate(endpoint, pos, limit)
+                    && best.is_none_or(|cur| direction.is_better(endpoint, cur))
+                {
+                    best = Some(endpoint);
+                }
+            }
+        });
+        best
     }
 
     pub(super) fn next_boundary_after(

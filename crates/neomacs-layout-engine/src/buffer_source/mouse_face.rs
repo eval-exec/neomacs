@@ -211,6 +211,11 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
         }
     }
 
+    #[inline]
+    pub(super) fn may_exist_at(&self, bytepos: EmacsBytePos) -> bool {
+        self.property.may_exist_at(self.buffer, bytepos)
+    }
+
     pub(super) fn resolve(
         &mut self,
         bytepos: EmacsBytePos,

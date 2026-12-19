@@ -966,6 +966,10 @@ pub trait OverlayRead {
     fn overlay_end_emacs_byte_pos(&self, overlay: Value) -> Option<EmacsBytePos>;
     fn overlays_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Vec<Value>;
     fn overlays_in_emacs_byte_range(&self, range: EmacsByteRange) -> Vec<Value>;
+    fn overlays_with_ranges_in_emacs_byte_range(
+        &self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)>;
     fn overlays_in_gnu_lists_order(&self) -> Vec<Value>;
     fn next_boundary_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<EmacsBytePos>;
     fn next_property_boundary_after_until_emacs_byte_pos(
@@ -1092,6 +1096,14 @@ impl LiveOverlayView {
     pub fn overlays_in_emacs_byte_range(&self, range: EmacsByteRange) -> Vec<Value> {
         self.index
             .overlays_in_region(range, range.end(), &self.stale)
+    }
+
+    pub fn overlays_with_ranges_in_emacs_byte_range(
+        &self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        self.index
+            .overlays_with_ranges_in_region(range, range.end(), &self.stale)
     }
 
     pub fn overlays_in_gnu_lists_order(&self) -> Vec<Value> {
@@ -1238,6 +1250,12 @@ impl OverlayRead for OverlayList {
     fn overlays_in_emacs_byte_range(&self, range: EmacsByteRange) -> Vec<Value> {
         OverlayList::overlays_in_emacs_byte_range(self, range)
     }
+    fn overlays_with_ranges_in_emacs_byte_range(
+        &self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        OverlayList::overlays_with_ranges_in_emacs_byte_range(self, range)
+    }
     fn overlays_in_gnu_lists_order(&self) -> Vec<Value> {
         OverlayList::overlays_in_gnu_lists_order(self)
     }
@@ -1331,6 +1349,12 @@ impl OverlayRead for LiveOverlayView {
     }
     fn overlays_in_emacs_byte_range(&self, range: EmacsByteRange) -> Vec<Value> {
         LiveOverlayView::overlays_in_emacs_byte_range(self, range)
+    }
+    fn overlays_with_ranges_in_emacs_byte_range(
+        &self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        LiveOverlayView::overlays_with_ranges_in_emacs_byte_range(self, range)
     }
     fn overlays_in_gnu_lists_order(&self) -> Vec<Value> {
         LiveOverlayView::overlays_in_gnu_lists_order(self)
@@ -2376,6 +2400,15 @@ impl OverlayList {
         self.overlays_in_accessible_emacs_byte_range(range, range.end())
     }
 
+    pub fn overlays_with_ranges_in_emacs_byte_range(
+        &self,
+        range: EmacsByteRange,
+    ) -> Vec<(Value, EmacsByteRange)> {
+        self.note_overlay_view_query(range.start());
+        self.index
+            .overlays_with_ranges_in_region(range, range.end())
+    }
+
     /// GNU overlay-lists intersects the full BEG..Z interval, irrespective
     /// of narrowing (buffer.c:4012; itree.c:1200-1205). Empty intervals at Z
     /// are therefore omitted when BEG differs from Z.
@@ -3017,6 +3050,56 @@ impl OverlayList {
         )
     }
 
+    /// Next overlay boundary in `(pos, limit]` that may affect any direct key
+    /// in `properties`, publishing the lazy endpoint index on first hit so
+    /// repeated single-property scans skip unrelated overlay subtrees in
+    /// O(log N).
+    pub(crate) fn next_property_boundary_after_until_emacs_byte_pos_indexed(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        properties: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.note_overlay_view_query(pos);
+        if pos >= limit
+            || !properties
+                .iter()
+                .any(|&property| self.may_contain_property(property))
+        {
+            return None;
+        }
+        self.index.next_boundary_after_matching_published(
+            pos,
+            limit,
+            OverlayPropertyFilter::for_properties(properties.iter().copied()),
+        )
+    }
+
+    /// Previous overlay boundary in `[limit, pos)` that may affect any direct
+    /// key in `properties`, publishing the lazy endpoint index on first hit so
+    /// repeated single-property scans skip unrelated overlay subtrees in
+    /// O(log N).
+    pub(crate) fn previous_property_boundary_before_since_emacs_byte_pos_indexed(
+        &self,
+        pos: EmacsBytePos,
+        limit: EmacsBytePos,
+        properties: &[Value],
+    ) -> Option<EmacsBytePos> {
+        self.note_overlay_view_query(pos);
+        if pos <= limit
+            || !properties
+                .iter()
+                .any(|&property| self.may_contain_property(property))
+        {
+            return None;
+        }
+        self.index.previous_boundary_before_matching_published(
+            pos,
+            limit,
+            OverlayPropertyFilter::for_properties(properties.iter().copied()),
+        )
+    }
+
     /// Return the next endpoint without allocating or publishing a lazy index.
     /// Until the endpoint index exists, this combines the next interval start
     /// with ends of intervals containing `pos`; later queries reuse the tree.
@@ -3030,6 +3113,7 @@ impl OverlayList {
         self.index.next_boundary_after_no_alloc(pos, limit)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn previous_boundary_before_emacs_byte_pos(
         &self,

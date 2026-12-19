@@ -4731,6 +4731,17 @@ impl TextPropertyTable {
     }
 }
 
+/// Stopping rule for backward watched-property scans in [`TextPropertyTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviousBoundaryFloor {
+    /// Unbounded scan down to buffer start (`0`, inclusive of a synthetic change
+    /// against implicit `NIL` before `0`).
+    StartOfBuffer,
+    /// Bounded scan returning only state changes strictly after `floor`
+    /// (symmetric for both `floor == 0` and `floor > 0`).
+    Exclusive(CharPos0),
+}
+
 impl TextPropertyTable {
     pub fn new() -> Self {
         Self {
@@ -5840,7 +5851,7 @@ impl TextPropertyTable {
         cap: CharPos0,
         keys: &[Value],
     ) -> CharPos0 {
-        if cap <= pos {
+        if cap <= pos || self.property_names_are_absent(keys) {
             return cap;
         }
         let mut cursor = self.intervals.cursor_at(pos);
@@ -7015,6 +7026,41 @@ impl TextPropertyTable {
         pos: CharPos0,
         keys: &[Value],
     ) -> Option<CharPos0> {
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
+            pos,
+            PreviousBoundaryFloor::StartOfBuffer,
+            keys,
+        )
+    }
+
+    /// Bounded variant of
+    /// [`Self::previous_watched_property_state_change_before_char_pos`] that
+    /// preserves the inclusive-at-`pos` starting contract (`find_id(pos)`) and
+    /// stops once the scan reaches or passes `floor`, returning only state
+    /// changes strictly after `floor` (symmetric for both `floor == 0` and
+    /// `floor > 0`).
+    pub fn previous_watched_property_state_change_before_char_pos_bounded(
+        &self,
+        pos: CharPos0,
+        floor: CharPos0,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
+            pos,
+            PreviousBoundaryFloor::Exclusive(floor),
+            keys,
+        )
+    }
+
+    fn previous_watched_property_state_change_before_char_pos_with_floor(
+        &self,
+        pos: CharPos0,
+        floor: PreviousBoundaryFloor,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        if self.property_names_are_absent(keys) {
+            return None;
+        }
         let (current_plist, mut boundary, seat) = match self.intervals.find_id(pos) {
             Some((start, id)) => {
                 let current = self.intervals.nodes[id].plist;
@@ -7033,9 +7079,17 @@ impl TextPropertyTable {
         };
         let mut cursor = self.intervals.reverse_cursor_from(seat);
         loop {
-            if boundary == CharPos0::ZERO {
-                return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
-                    .then_some(CharPos0::ZERO);
+            match floor {
+                PreviousBoundaryFloor::Exclusive(exclusive_floor)
+                    if boundary <= exclusive_floor =>
+                {
+                    return None;
+                }
+                PreviousBoundaryFloor::StartOfBuffer if boundary == CharPos0::ZERO => {
+                    return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
+                        .then_some(CharPos0::ZERO);
+                }
+                _ => {}
             }
             match cursor.next() {
                 Some((start, _, node)) => {
@@ -7044,10 +7098,17 @@ impl TextPropertyTable {
                     }
                     boundary = start;
                 }
-                None => {
-                    return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
+                None => match floor {
+                    PreviousBoundaryFloor::StartOfBuffer => {
+                        return (!watched_keys_state_equal_eq_plist(
+                            current_plist,
+                            Value::NIL,
+                            keys,
+                        ))
                         .then_some(CharPos0::ZERO);
-                }
+                    }
+                    PreviousBoundaryFloor::Exclusive(_) => return None,
+                },
             }
         }
     }

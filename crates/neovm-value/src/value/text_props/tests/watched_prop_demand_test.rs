@@ -473,3 +473,122 @@ fn syntax_backward_run_start_preserves_pruned_tail_boundary() {
         }
     }
 }
+
+#[test]
+fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
+    let face = Value::symbol("face");
+    let sensor = Value::symbol("cursor-sensor-functions");
+    let category = Value::symbol("category");
+    let keys = [sensor, category];
+
+    // Dense unrelated face runs with watched properties absent: O(1) short-circuit.
+    let mut table = TextPropertyTable::new();
+    for i in 0..50 {
+        let start = i * 4;
+        table.put_property_in_char_range(
+            char_range(start, start + 3),
+            face,
+            Value::fixnum(i as i64),
+        );
+    }
+    assert_eq!(
+        table.next_watched_property_state_change(char_pos(0), char_pos(200), &keys),
+        char_pos(200)
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(200),
+            char_pos(0),
+            &keys,
+        ),
+        None
+    );
+
+    // Insert sparse watched property runs and check inclusive-at-`pos`
+    // backward stepping + floor clamping (matching
+    // `previous_watched_property_state_change_before_char_pos`).
+    table.put_property_in_char_range(char_range(10, 20), sensor, Value::symbol("s1"));
+    table.put_property_in_char_range(char_range(60, 75), category, Value::symbol("c1"));
+
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(200),
+            char_pos(0),
+            &keys,
+        ),
+        Some(char_pos(75))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(75),
+            char_pos(0),
+            &keys,
+        ),
+        Some(char_pos(75))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(74),
+            char_pos(0),
+            &keys,
+        ),
+        Some(char_pos(60))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(59),
+            char_pos(30),
+            &keys,
+        ),
+        None
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(59),
+            char_pos(0),
+            &keys,
+        ),
+        Some(char_pos(20))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(19),
+            char_pos(0),
+            &keys,
+        ),
+        Some(char_pos(10))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(9),
+            char_pos(0),
+            &keys,
+        ),
+        None
+    );
+
+    // Symmetry at `floor == 0`: a watched property starting at 0 is reported by
+    // the unbounded scan (`StartOfBuffer`), while `_bounded(..., floor=0)` is
+    // strictly `> floor` just like `floor > 0`.
+    table.put_property_in_char_range(char_range(0, 5), sensor, Value::symbol("s0"));
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos(char_pos(3), &keys),
+        Some(char_pos(0))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(3),
+            char_pos(0),
+            &keys,
+        ),
+        None
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(15),
+            char_pos(10),
+            &keys,
+        ),
+        None
+    );
+}

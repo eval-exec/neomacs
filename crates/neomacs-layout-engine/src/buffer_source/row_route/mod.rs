@@ -403,10 +403,12 @@ pub(crate) struct RowRouteFit<'a> {
 pub(crate) struct PlainRowPlan {
     line_byte_len: usize,
     line_char_len: usize,
+    routed_end_byte: EmacsBytePos,
     has_tab: bool,
     has_wide: bool,
     has_overlay: bool,
     face_boundaries: Vec<usize>,
+    line_overlays: Vec<crate::neovm_bridge::LineOverlay>,
     elided: Vec<(usize, usize)>,
     composed: Vec<usize>,
     replacements: Vec<RoutedRowReplacement>,
@@ -508,6 +510,10 @@ impl PlainRowPlan {
 
     pub(crate) fn line_char_len(&self) -> usize {
         self.line_char_len
+    }
+
+    pub(crate) fn line_overlay_window(&self) -> crate::neovm_bridge::LineOverlayWindow<'_> {
+        crate::neovm_bridge::LineOverlayWindow::new(&self.line_overlays, self.routed_end_byte)
     }
 
     #[cfg(test)]
