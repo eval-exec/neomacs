@@ -1930,3 +1930,54 @@ fn live_bounded_category_capture_retries_to_render_category_past_invisible_fold(
         engine.last_layout_stats().buffer_snapshots_built
     );
 }
+
+/// Regression test: bounded live snapshots defer eager `display` /
+/// `line-prefix` / `wrap-prefix` text-property scans to avoid walking dense
+/// non-string display specs (such as `tabulated-list-mode`'s `(space :align-to N)`).
+/// When a visible buffer `display` string actually carries a `category` symbol,
+/// `CategoryCaptureMissed` must retry once with full coverage and render the
+/// category's face identically.
+#[test]
+fn live_bounded_category_capture_retries_for_buffer_display_string_category() {
+    let (mut eval, frame_id, _buf, _win) =
+        crate::engine::tests::incr_editing_frame("hello world\n", 640, 384);
+    eval.eval_str(
+        r##"(progn
+             (put 'disp-str-cat 'face '(:foreground "#445566"))
+             (put-text-property 1 6 'display
+                                (propertize "REPLACED" 'category 'disp-str-cat))
+             (goto-char (point-min)))"##,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let trace = crate::engine::tests::selected_window_layout_trace(&eval, &engine, frame_id);
+    assert!(
+        trace
+            .display_string_glyphs
+            .iter()
+            .any(|entry| entry.4.as_deref() == Some("REPLACED")),
+        "bounded live category capture must render buffer display string; got display_string_glyphs={:?}",
+        trace.display_string_glyphs
+    );
+    let expected_fg = format!(
+        "{:?}",
+        neomacs_display_protocol::Color::from_pixel(0x445566)
+    );
+    let has_cat_fg = trace.matrix_rows.iter().any(|row| {
+        row.glyph_areas[1]
+            .iter()
+            .any(|glyph| glyph.face.contains(&expected_fg))
+    });
+    assert!(
+        has_cat_fg,
+        "bounded live category capture must retry on CategoryCaptureMissed and resolve buffer display string category face (expected {expected_fg})"
+    );
+    assert!(
+        engine.last_layout_stats().buffer_snapshots_built >= 2,
+        "initial bounded live snapshot should retry once on CategoryCaptureMissed: snapshots={}",
+        engine.last_layout_stats().buffer_snapshots_built
+    );
+}
