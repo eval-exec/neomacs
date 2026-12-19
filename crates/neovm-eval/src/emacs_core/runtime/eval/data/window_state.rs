@@ -10203,6 +10203,73 @@ impl Frame {
     }
 }
 
+/// What frame deletion does with one child frame of the frame being deleted
+/// (GNU `delete_frame`, `src/frame.c:2646-2672`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildFrameDisposal {
+    /// Delete the child first.
+    Delete,
+    /// The child owns the parent's minibuffer window: make it a top-level
+    /// frame instead, so deleting it cannot strand the parent.
+    Unparent,
+}
+
+// GNU's surrogate minibuffer relation: which frame's minibuffer window a
+// frame uses (`FRAME_MINIBUF_WINDOW`).
+impl FrameManager {
+    /// The frame that FID's minibuffer window lives on:
+    /// `WINDOW_FRAME (XWINDOW (FRAME_MINIBUF_WINDOW (f)))`.
+    pub fn minibuffer_window_frame(&self, fid: FrameId) -> Option<FrameId> {
+        self.get(fid)?
+            .minibuffer_window
+            .and_then(|window| self.find_window_frame_id(window))
+    }
+
+    /// GNU `FRAME_HAS_MINIBUF_P`: FID's minibuffer window is its own.
+    pub fn has_own_minibuffer(&self, fid: FrameId) -> bool {
+        self.minibuffer_window_frame(fid) == Some(fid)
+    }
+
+    /// GNU `frame_subsumes_p (ancestor, frame)`: FRAME is ANCESTOR or one of
+    /// its descendants.
+    pub fn frame_subsumes(&self, ancestor: FrameId, frame: FrameId) -> bool {
+        frame == ancestor || self.frame_ancestor_p(ancestor, frame)
+    }
+
+    /// The live frames other than FID whose minibuffer window is on FID:
+    /// FID is their surrogate minibuffer frame.
+    pub fn minibuffer_dependents(&self, fid: FrameId) -> Vec<FrameId> {
+        self.frame_list()
+            .into_iter()
+            .filter(|&other| other != fid && self.minibuffer_window_frame(other) == Some(fid))
+            .collect()
+    }
+
+    /// Whether deleting the tty frame FID would take away a minibuffer
+    /// window that a frame outside FID's subtree uses
+    /// (`src/frame.c:2633-2644`).
+    pub fn subtree_strands_a_minibuffer(&self, fid: FrameId) -> bool {
+        self.frame_list().into_iter().any(|other| {
+            self.minibuffer_window_frame(other)
+                .is_some_and(|owner| self.frame_subsumes(fid, owner))
+                && !self.frame_subsumes(fid, other)
+        })
+    }
+
+    /// GNU's choice for CHILD when its parent PARENT is deleted.
+    pub fn child_frame_disposal(&self, parent: FrameId, child: FrameId) -> ChildFrameDisposal {
+        let minibuffer_window = |fid| self.get(fid).and_then(|frame| frame.minibuffer_window);
+        if self.has_own_minibuffer(child)
+            && !self.has_own_minibuffer(parent)
+            && minibuffer_window(parent) == minibuffer_window(child)
+        {
+            ChildFrameDisposal::Unparent
+        } else {
+            ChildFrameDisposal::Delete
+        }
+    }
+}
+
 impl FrameManager {
     /// Return true when ANCESTOR is in DESCENDANT's parent-frame chain.
     pub fn frame_ancestor_p(&self, ancestor: FrameId, descendant: FrameId) -> bool {
