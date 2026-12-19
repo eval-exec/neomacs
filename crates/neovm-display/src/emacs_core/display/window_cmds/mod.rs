@@ -13,6 +13,7 @@ pub(crate) use split_request::SiblingResize;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerCrateExt;
 use crate::window::DisplayFrameManagerExt;
+use crate::window::FreshWindowDisplay;
 use crate::window::WindowChromeLine;
 use crate::window::body::{WindowBodyAxis, WindowBodyCellSize, WindowBodyUnit};
 
@@ -6201,17 +6202,11 @@ pub fn builtin_set_window_buffer(
                 })
                 .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
         } else {
-            buffers
+            let display = buffers
                 .get(buf_id)
-                .map(|buf| {
-                    (
-                        buf.last_window_start().max(LispCharPos1::ONE),
-                        lisp_char_pos_from_one_based_usize(
-                            buf.point_char_pos().get().saturating_add(1).max(1),
-                        ),
-                    )
-                })
-                .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
+                .map(FreshWindowDisplay::of_buffer)
+                .unwrap_or(FreshWindowDisplay::at_buffer_start(buf_id));
+            (display.window_start(), display.point())
         };
         // GNU `set_window_buffer` order: install, bookkeeping (display
         // count/time, markers, last-selected), then the FALLIBLE chrome
@@ -8646,12 +8641,12 @@ pub(crate) fn make_frame_plain_on_terminal(
             }
             width = width.max(1);
             height = height.max(1);
-            let buf_id = buffers
+            let display = buffers
                 .current_buffer()
-                .map(|b| b.id())
-                .unwrap_or(BufferId(0));
+                .map(FreshWindowDisplay::of_buffer)
+                .unwrap_or(FreshWindowDisplay::at_buffer_start(BufferId(0)));
             let fid =
-                frames.create_frame_value_on_terminal(name, terminal_id, width, height, buf_id);
+                frames.create_frame_value_on_terminal(name, terminal_id, width, height, display);
             let child_minibuffer =
                 resolve_child_shared_minibuffer(frames, parent_id, minibuffer_param)?;
             let minibuffer_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
@@ -8746,12 +8741,12 @@ pub(crate) fn make_frame_plain_on_terminal(
     if let Some(size) = requested_height {
         height = frame_size_param_to_cells(size, 1.0).max(1) as u32;
     }
-    let buf_id = buffers
+    let display = buffers
         .current_buffer()
-        .map(|b| b.id())
-        .unwrap_or(BufferId(0));
+        .map(FreshWindowDisplay::of_buffer)
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(BufferId(0)));
     let minibuffer_buffer_id = buffers.find_buffer_by_name(" *Minibuf-0*");
-    let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, buf_id);
+    let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, display);
     if let Some(frame) = frames.get_mut(fid) {
         // This constructor is exclusively for termcap frames.  Their geometry
         // is already expressed in character cells, and GNU initializes both
@@ -9740,7 +9735,11 @@ fn x_create_frame_impl_prepared(
     } else {
         buffers.find_buffer_by_name(" *Minibuf-0*")
     };
-    let fid = frames.create_frame_value(name, width_px, height_px, current_buffer_id);
+    let display = buffers
+        .get(current_buffer_id)
+        .map(FreshWindowDisplay::of_buffer)
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(current_buffer_id));
+    let fid = frames.create_frame_value(name, width_px, height_px, display);
     {
         let frame = frames
             .get_mut(fid)
