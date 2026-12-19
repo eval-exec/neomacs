@@ -454,14 +454,26 @@ fn on_worker(form: &str) -> String {
     )
 }
 
-const QUERIES: &str = "(list (font-family-list) (font-get-system-font) \
-                             (font-get-system-normal-font))";
+/// `font-get-system-font` and `font-get-system-normal-font` exist only where
+/// GNU builds `xsettings.c` (X and pgtk), so the catalog row is narrower
+/// elsewhere.
+const QUERIES: &str = if cfg!(target_os = "linux") {
+    "(list (font-family-list) (font-get-system-font) \
+           (font-get-system-normal-font))"
+} else {
+    "(list (font-family-list))"
+};
 
 #[test]
 fn a_worker_reads_the_font_catalog_like_main() {
     let (mut ev, _state) = hosted();
     let on_main = eval(&mut ev, QUERIES);
-    assert_eq!(on_main, "((\"Neo Mono\" \"Neo Sans\") \"Neo Mono 11\" nil)");
+    let expected = if cfg!(target_os = "linux") {
+        "((\"Neo Mono\" \"Neo Sans\") \"Neo Mono 11\" nil)"
+    } else {
+        "((\"Neo Mono\" \"Neo Sans\"))"
+    };
+    assert_eq!(on_main, expected);
     assert_eq!(eval(&mut ev, &on_worker(QUERIES)), on_main);
 }
 

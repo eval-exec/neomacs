@@ -4388,7 +4388,11 @@ impl FramePixelwiseResizePlan {
 
         let char_width = frame.char_width.max(1.0).round();
         let char_height = frame.char_height.max(1.0).round();
-        let text_width = (i64::from(width) - frame.horizontal_non_text_width()).max(1) as f32;
+        // GNU `FRAME_PIXEL_TO_TEXT_WIDTH` (`src/frame.h`): the native width
+        // less the scroll-bar area, the fringes and both internal borders.
+        let internal_borders = 2 * i64::from(frame.internal_border_width().max(0));
+        let text_width =
+            (i64::from(width) - frame.horizontal_non_text_width() - internal_borders).max(1) as f32;
         let cols = (text_width / char_width).floor().max(1.0) as i64;
         let params = if frame.effective_window_system().is_none()
             && frame.parent_frame.as_frame_id().is_none()

@@ -1,6 +1,10 @@
 use super::*;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 
+/// Both internal borders at the platform's GUI default: GNU NS seeds 2 px
+/// (`nsfns.m:1348`), GTK 0 (`xfns.c:5181-5183`).
+const DEFAULT_INTERNAL_BORDERS: u32 = 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH;
+
 #[test]
 fn font_resize_propagates_nonlocal_exits_from_window_minimum_policy() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
@@ -181,6 +185,30 @@ fn clearing_fullscreen_requests_native_window_restoration() {
     );
 }
 
+/// GNU `FRAME_PIXEL_TO_TEXT_WIDTH` (`src/frame.h`) subtracts both internal
+/// borders as well as the fringes and scroll-bar area, so a native resize
+/// counts only the columns that fit inside the borders.
+#[test]
+fn native_resize_counts_columns_inside_the_internal_borders() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let buffer = eval.edit.buffers.create_buffer("*resize*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 745, 688, buffer);
+    let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+    frame.set_window_system(Some(Value::symbol("x")));
+    frame.install_gnu_gui_default_parameters();
+    frame.set_known_parameter(FrameParam::InternalBorderWidth, Value::fixnum(4));
+    frame.char_width = 9.0;
+    frame.char_height = 18.0;
+    // 745 - 16 (fringes) - 16 (scroll bar) - 8 (borders) = 705 = 78 columns.
+    frame.resize_pixelwise(745, 688);
+    assert_eq!(
+        eval.eval_str("(frame-text-cols)").unwrap().as_int(),
+        Some(78)
+    );
+}
+
 #[test]
 fn width_only_gui_resize_keeps_exact_native_height_with_chrome_and_partial_row() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
@@ -206,7 +234,10 @@ fn width_only_gui_resize_keeps_exact_native_height_with_chrome_and_partial_row()
     // preserving both chrome and any fractional character-row remainder.
     // 91 columns at 9px plus 16px of fringes and the GNU 16px scroll-bar
     // default (x_set_scroll_bar_default_width, src/xfns.c:2393-2403).
-    assert_eq!((request.width, request.height), (851, 688));
+    assert_eq!(
+        (request.width, request.height),
+        (851 + DEFAULT_INTERNAL_BORDERS, 688)
+    );
     eval.apply_resize_input_event(request.width, request.height, 1.0, frame_id.0, false)
         .expect("resize redisplay");
     assert_eq!(
@@ -246,16 +277,27 @@ fn rejected_and_duplicate_native_resize_completions_preserve_actual_geometry() {
 
     eval.eval_str("(set-frame-width nil 91)").unwrap();
     // 91 columns at 9px + 16px fringes + the GNU 16px scroll-bar default.
-    assert_eq!(requests.borrow().last().unwrap().width, 851);
+    assert_eq!(
+        requests.borrow().last().unwrap().width,
+        851 + DEFAULT_INTERNAL_BORDERS
+    );
     // A compositor can refuse the request and return the old size immediately;
     // a later configure event may repeat that same completion.
     for _ in 0..2 {
         eval.apply_resize_input_event(745, 688, 2.0, frame_id.0, false)
             .expect("resize redisplay");
         let actual = eval.eval_str("(list (frame-native-width) (frame-native-height) (frame-text-cols) (frame-text-lines))").unwrap();
-        assert!(neovm_value::value::equal_value(&actual, &original, 0));
+        assert!(
+            neovm_value::value::equal_value(&actual, &original, 0),
+            "{} != {}",
+            neovm_eval::emacs_core::print::print_value(&actual),
+            neovm_eval::emacs_core::print::print_value(&original)
+        );
     }
     eval.eval_str("(set-frame-width nil 101)").unwrap();
     let request = requests.borrow().last().unwrap().clone();
-    assert_eq!((request.width, request.height), (941, 688));
+    assert_eq!(
+        (request.width, request.height),
+        (941 + DEFAULT_INTERNAL_BORDERS, 688)
+    );
 }
