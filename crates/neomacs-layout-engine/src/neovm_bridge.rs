@@ -3662,6 +3662,25 @@ impl OverlayFacesAtPosition {
         sources.overlay_presence = self.presence;
         sources
     }
+
+    #[cfg(test)]
+    pub(crate) fn has_overlay(&self) -> bool {
+        self.presence == OverlayPresence::Present
+    }
+}
+
+/// Whether a pre-fetched [`LineOverlay`] can possibly contribute a `face`
+/// property (directly, via configured aliases, or via `category`).
+///
+/// Populated once per overlay by `ViewportOverlayCache`'s plist classification
+/// so `overlay_faces_at_from_line_overlays` can skip metadata-only overlays
+/// (e.g. `magit-hunk`, `smerge--refine-*`) while still preserving GNU raw
+/// [`OverlayPresence::Present`] semantics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineOverlayFaceHint {
+    Unknown,
+    NoFace,
+    MayAffectFace,
 }
 
 /// A pre-fetched overlay together with its byte span inside a candidate row.
@@ -3669,12 +3688,28 @@ impl OverlayFacesAtPosition {
 pub(crate) struct LineOverlay {
     overlay: Value,
     range: EmacsByteRange,
+    face_hint: LineOverlayFaceHint,
 }
 
 impl LineOverlay {
     #[inline]
     pub(crate) const fn new(overlay: Value, range: EmacsByteRange) -> Self {
-        Self { overlay, range }
+        Self {
+            overlay,
+            range,
+            face_hint: LineOverlayFaceHint::Unknown,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn with_face_hint(mut self, face_hint: LineOverlayFaceHint) -> Self {
+        self.face_hint = face_hint;
+        self
+    }
+
+    #[inline]
+    pub(crate) const fn face_hint(self) -> LineOverlayFaceHint {
+        self.face_hint
     }
 
     #[inline]
@@ -3941,6 +3976,8 @@ impl<M> WalkFaceResolutionCache<M> {
 pub(crate) struct LayoutCharPropertyLookup {
     lookup_order: PropertyKeyOrder,
     default: Option<Value>,
+    text_props_may_carry: bool,
+    overlays_may_carry: bool,
 }
 
 impl LayoutCharPropertyLookup {
@@ -3950,9 +3987,24 @@ impl LayoutCharPropertyLookup {
             .layout_buffer_local_value(LayoutVar::DefaultTextProperties)
             .filter(|value| value.is_cons())
             .and_then(|defaults| plist_get(defaults, &property));
+        let (canonical, aliases) = lookup_order.canonical_and_aliases();
+        let category = Value::symbol(&OVERLAY_CATEGORY_PROPERTY);
+        let text_props_may_carry = buffer.layout_text_prop_present_anywhere(canonical)
+            || buffer.layout_text_prop_present_anywhere(category)
+            || aliases
+                .iter()
+                .any(|&alias| buffer.layout_text_prop_present_anywhere(alias));
+        let overlays = buffer.layout_overlays();
+        let overlays_may_carry = !overlays.is_empty()
+            && (overlays.may_contain_property(category)
+                || lookup_order
+                    .ordered()
+                    .any(|key| overlays.may_contain_property(key)));
         Self {
             lookup_order,
             default,
+            text_props_may_carry,
+            overlays_may_carry,
         }
     }
 
@@ -3964,13 +4016,8 @@ impl LayoutCharPropertyLookup {
     /// True when the buffer's text properties can possibly supply a value for
     /// this lookup (directly, through `category`, or via configured aliases).
     #[inline]
-    pub(crate) fn text_props_may_carry<B: LayoutBufferView + ?Sized>(&self, buffer: &B) -> bool {
-        let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
-        buffer.layout_text_prop_present_anywhere(canonical)
-            || buffer.layout_text_prop_present_anywhere(Value::symbol(&OVERLAY_CATEGORY_PROPERTY))
-            || aliases
-                .iter()
-                .any(|&alias| buffer.layout_text_prop_present_anywhere(alias))
+    pub(crate) fn text_props_may_carry<B: LayoutBufferView + ?Sized>(&self, _buffer: &B) -> bool {
+        self.text_props_may_carry
     }
 
     pub(crate) fn text_value_at<B: LayoutBufferView + ?Sized>(
@@ -4246,11 +4293,8 @@ impl LayoutCharPropertyLookup {
         overlays: LayoutOverlays<'_>,
         pos: EmacsBytePos,
     ) -> bool {
-        overlays.may_contain_any_property_at(
-            pos,
-            std::iter::once(Value::symbol(OVERLAY_CATEGORY_PROPERTY))
-                .chain(self.lookup_order.ordered()),
-        )
+        overlays.note_query_at_emacs_byte_pos(pos);
+        self.overlays_may_carry
     }
 
     /// O(1) conservative check whether this property (direct, alias, category,
@@ -4346,10 +4390,40 @@ impl LayoutCharPropertyLookup {
                 presence: OverlayPresence::Absent,
             };
         }
-        let covering = line_overlays
-            .iter()
-            .filter_map(|entry| entry.contains(bytepos).then_some(entry.overlay()));
-        self.overlay_faces_from_ids(buffer, overlays, covering, bytepos, current_window_id)
+        let mut saw_any_covering = false;
+        let mut has_face_candidate = false;
+        for entry in line_overlays {
+            if entry.contains(bytepos) {
+                saw_any_covering = true;
+                if entry.face_hint() != LineOverlayFaceHint::NoFace {
+                    has_face_candidate = true;
+                    break;
+                }
+            }
+        }
+        if !saw_any_covering {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence: OverlayPresence::Absent,
+            };
+        }
+        if !has_face_candidate || !self.overlays_may_carry_property_at(overlays, bytepos) {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence: OverlayPresence::Present,
+            };
+        }
+        let face_candidates = line_overlays.iter().filter_map(|entry| {
+            (entry.contains(bytepos) && entry.face_hint() != LineOverlayFaceHint::NoFace)
+                .then_some(entry.overlay())
+        });
+        self.overlay_faces_from_ids(
+            buffer,
+            overlays,
+            face_candidates,
+            bytepos,
+            current_window_id,
+        )
     }
 
     fn overlay_faces_from_ids<B: LayoutBufferView + ?Sized>(

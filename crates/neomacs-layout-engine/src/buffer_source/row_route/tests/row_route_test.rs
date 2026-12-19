@@ -3822,7 +3822,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     {
         let pos0 = EmacsBytePos::new(0);
         let window0 = cache
-            .checkpoint_window_at(pos0)
+            .checkpoint_window_at(&view, pos0)
             .expect("pos 0 must produce a window");
         assert_eq!(
             window0.overlays().len(),
@@ -3830,8 +3830,28 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
             "pos 0 has 1 covering overlay (hunk) + 1 earliest future overlay (ov0), not all 5"
         );
         assert_eq!(
+            window0.overlays()[0].face_hint(),
+            crate::neovm_bridge::LineOverlayFaceHint::NoFace,
+            "metadata-only hunk overlay must be classified as NoFace"
+        );
+        assert_eq!(
             window0.next_boundary_after(pos0),
             Some(EmacsBytePos::new(6))
+        );
+        let face_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &view,
+            neovm_core::emacs_core::Value::symbol("face"),
+        );
+        let from_window =
+            face_lookup.overlay_faces_at_from_line_overlays(&view, pos0, None, window0.overlays());
+        let from_tree = face_lookup.overlay_faces_at(&view, pos0, None);
+        assert_eq!(
+            from_window.faces, from_tree.faces,
+            "NoFace hint must match overlay B+ tree faces at pos 0"
+        );
+        assert!(
+            from_window.has_overlay() && from_tree.has_overlay(),
+            "NoFace hint must preserve GNU OverlayPresence::Present at pos 0"
         );
     }
     let _ = cache
@@ -3840,7 +3860,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     {
         let pos16 = EmacsBytePos::new(16);
         let window16 = cache
-            .checkpoint_window_at(pos16)
+            .checkpoint_window_at(&view, pos16)
             .expect("pos 16 must produce a window");
         assert_eq!(
             window16.overlays().len(),
@@ -3855,7 +3875,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     for pos in [0usize, 6, 10, 16, 22, 37, 48, 54, 59] {
         let bytepos = EmacsBytePos::new(pos);
         let window = cache
-            .checkpoint_window_at(bytepos)
+            .checkpoint_window_at(&view, bytepos)
             .expect("in-viewport position must produce a window");
         let cached_next = window
             .next_boundary_after(bytepos)
@@ -3868,7 +3888,7 @@ fn viewport_overlay_cache_matches_uncached_scans_and_handles_rewind() {
     }
     assert!(
         cache
-            .checkpoint_window_at(EmacsBytePos::new(text.len() + 5))
+            .checkpoint_window_at(&view, EmacsBytePos::new(text.len() + 5))
             .is_none(),
         "out-of-viewport byte position must return None"
     );

@@ -2013,12 +2013,7 @@ impl DisplayProgressSink for WindowOutputEmitter {
         output: TextRowOutput,
         progress: &DisplayRowAppendProgress,
     ) {
-        self.emit_text_output_spans(
-            evaluator,
-            output,
-            output.spans_for_source_slots(progress.slots()),
-            progress.end(),
-        );
+        self.emit_source_slot_spans(evaluator, output, progress.slots(), progress.end());
     }
 
     fn emit_chrome_progress(&mut self, evaluator: &mut Context, progress: ChromeRowProgress) {
@@ -2337,6 +2332,31 @@ impl WindowOutputEmitter {
         }
     }
 
+    pub(crate) fn emit_source_slot_spans(
+        &mut self,
+        evaluator: &mut Context,
+        output: TextRowOutput,
+        slots: &[crate::display_row::builder::DisplayRowGlyphSlot],
+        end: DisplayRowPosition,
+    ) {
+        if !slots.is_empty() {
+            self.geometry.reserve_points(slots.len());
+        }
+        let emitted_any = output.for_each_source_slot_span(slots, |span| {
+            self.emit_text_output_span(evaluator, span);
+        });
+        if !emitted_any {
+            self.move_text_output_to(
+                evaluator,
+                output.row(),
+                end.col(),
+                output.row_y(),
+                end.x_px(),
+            );
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn emit_text_output_spans(
         &mut self,
         evaluator: &mut Context,

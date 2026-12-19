@@ -855,12 +855,6 @@ fn realized_selection<'face>(
         .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
-#[derive(Clone, Copy, Debug)]
-struct CachedPrintableAsciiAdvances {
-    fallback_width_bits: u32,
-    advances: crate::display_row::builder::PrintableAsciiAdvances,
-}
-
 struct CachedFaceRunMetrics {
     face_id: FaceId,
     face_char_width: f32,
@@ -869,9 +863,6 @@ struct CachedFaceRunMetrics {
     /// Undecorated ASCII vertical metrics for `\t`, which GNU
     /// (`src/xdisp.c:33852-33947`) measures without `:box` or `overline-margin`.
     tab_vertical: Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>>,
-    /// Memoized resolved printable-ASCII (`0x20..=0x7E`) advances keyed by
-    /// `fallback_char_width_px.to_bits()`.
-    printable_ascii_advances: Option<CachedPrintableAsciiAdvances>,
 }
 
 pub(crate) struct DisplayRowGlyphMeasurer<'a> {
@@ -972,10 +963,6 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     }
 
     fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<&CachedFaceRunMetrics> {
-        self.face_run_metrics_mut(face).map(|cached| &*cached)
-    }
-
-    fn face_run_metrics_mut(&mut self, face: &DisplayRowFace) -> Option<&mut CachedFaceRunMetrics> {
         let hit = self
             .cached_face_run
             .as_ref()
@@ -1002,10 +989,9 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
                 ascii_widths: resolved.ascii_widths,
                 ascii_vertical,
                 tab_vertical,
-                printable_ascii_advances: None,
             });
         }
-        self.cached_face_run.as_mut()
+        self.cached_face_run.as_ref()
     }
 
     fn glyph_advance_for_face(
@@ -1354,34 +1340,41 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         let face = self.face(face_id)?;
         let mode = self.mode;
         let quantization = self.quantization;
-        let cached = self.face_run_metrics_mut(face)?;
-        let vertical = cached.ascii_vertical?;
-        let key = fallback_w.to_bits();
-        let advances = match cached.printable_ascii_advances {
-            Some(entry) if entry.fallback_width_bits == key => entry.advances,
-            _ => {
+        let overline_margin_setting = self.overline_margin;
+        let column_advance = face.char_width_px(self.fallback_char_width);
+        let fallback = fallback_w.max(column_advance);
+        let advance_key = crate::font::metrics::PrintableAsciiAdvanceKey {
+            column_advance_bits: column_advance.to_bits(),
+            fallback_width_bits: fallback_w.to_bits(),
+            mode,
+            quantization,
+        };
+        let service = self.font_metrics.as_mut()?;
+        let selection = realized_selection(Some(&*service), face);
+        let device_scale = service.device_scale();
+        let (advances, raw_vertical) = service.resolved_face_printable_ascii_advances(
+            selection,
+            advance_key,
+            |ascii_widths| {
                 let mut table = [0.0f32; PRINTABLE_ASCII_COUNT];
-                let column_advance = cached.face_char_width;
-                let fallback = fallback_w.max(column_advance);
                 for (i, slot) in table.iter_mut().enumerate() {
-                    let measured =
-                        Some(cached.ascii_widths[usize::from(PRINTABLE_ASCII_START) + i]);
+                    let measured = Some(ascii_widths[usize::from(PRINTABLE_ASCII_START) + i]);
                     let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
                     *slot = quantization.resolve(measured, fallback, minimum);
                 }
                 let first = table[0];
-                let advances = if table[1..].iter().all(|&w| w.to_bits() == first.to_bits()) {
+                if table[1..].iter().all(|&w| w.to_bits() == first.to_bits()) {
                     PrintableAsciiAdvances::Uniform(first)
                 } else {
                     PrintableAsciiAdvances::PerByte(table)
-                };
-                cached.printable_ascii_advances = Some(CachedPrintableAsciiAdvances {
-                    fallback_width_bits: key,
-                    advances,
-                });
-                advances
-            }
-        };
+                }
+            },
+        );
+        let box_edge = positive_box_edge_px(face, device_scale);
+        let overline_margin =
+            positive_overline_margin_px(face.overline, overline_margin_setting, device_scale);
+        let vertical =
+            resolve_ascii_vertical_metrics(raw_vertical, mode, box_edge, overline_margin)?;
         Some(PrintableAsciiFaceMetrics { advances, vertical })
     }
 

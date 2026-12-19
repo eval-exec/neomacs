@@ -1026,87 +1026,104 @@ fn collect_when_form_run_sites(
     // Declared: a prefix from an overlay is bound to the overlay's start; GNU
     // reads the prefix at each row start (src/xdisp.c:25131-25132, 25180).
     let overlays = buffer.overlays();
-    let mut boundaries: Vec<CharPos0> = Vec::new();
-    for overlay in overlays.overlays_in_emacs_byte_range(EmacsByteRange::new(
-        buffer
-            .layout_char_pos_to_emacs_byte_pos(from)
-            .saturating_sub_len(neovm_core::buffer::EmacsByteLen::new(1)),
-        buffer
-            .layout_char_pos_to_emacs_byte_pos(to)
-            .add_len(neovm_core::buffer::EmacsByteLen::new(1)),
-    )) {
-        if !overlays.overlay_applies_to_window(overlay, window_id) {
-            continue;
-        }
-        let (Some(start), Some(end)) = (
-            overlays
-                .overlay_start_emacs_byte_pos(overlay)
-                .map(|bytepos| buffer.layout_emacs_byte_pos_to_char_pos(bytepos)),
-            overlays
-                .overlay_end_emacs_byte_pos(overlay)
-                .map(|bytepos| buffer.layout_emacs_byte_pos_to_char_pos(bytepos)),
-        ) else {
-            continue;
-        };
-        // A string is displayed where the walk stops at the overlay's start or
-        // end.  Boundaries in `[from, to]` are kept: `to` is the end of the
-        // buffer for every window whose text ends inside the span, and GNU
-        // loads the strings anchored at ZV when the iterator arrives there
-        // (`next_element_from_buffer`, src/xdisp.c:9846-9860; the walk's
-        // end-of-buffer anchor path).  A `to` short of the buffer end is the
-        // fontification budget rather than a row edge, so a boundary there
-        // and forms of rows past the last displayed one are evaluated
-        // although GNU would not reach them (declared).
-        for at in [start, end] {
-            if at >= from
-                && at <= to
-                && (end_boundary == DisplayWhenEndBoundary::InclusiveAnchor || at < to)
-            {
-                boundaries.push(at);
+    let overlays_may_carry_when_props = !overlays.is_empty()
+        && [
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+            Value::symbol(WellKnown::LinePrefix),
+            Value::symbol(WellKnown::WrapPrefix),
+        ]
+        .into_iter()
+        .any(|prop| overlays.may_contain_property(prop));
+    let overlays_may_carry_strings = !overlays.is_empty()
+        && [
+            Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
+            Value::symbol(&crate::fixed_symbols::AFTER_STRING),
+            Value::symbol(&crate::fixed_symbols::CATEGORY),
+        ]
+        .into_iter()
+        .any(|prop| overlays.may_contain_property(prop));
+    if overlays_may_carry_when_props || overlays_may_carry_strings {
+        let mut boundaries: Vec<CharPos0> = Vec::new();
+        for (overlay, range) in
+            overlays.overlays_with_ranges_in_emacs_byte_range(EmacsByteRange::new(
+                buffer
+                    .layout_char_pos_to_emacs_byte_pos(from)
+                    .saturating_sub_len(neovm_core::buffer::EmacsByteLen::new(1)),
+                buffer
+                    .layout_char_pos_to_emacs_byte_pos(to)
+                    .add_len(neovm_core::buffer::EmacsByteLen::new(1)),
+            ))
+        {
+            if !overlays.overlay_applies_to_window(overlay, window_id) {
+                continue;
             }
-        }
-        // Properties come from overlays covering a displayed position: GNU
-        // `get_char_property_and_overlay` skips an overlay whose end is at
-        // or before the position (`node->end < pos + 1`, src/textprop.c:
-        // 652-653), so an empty overlay contributes none.  Declared: GNU
-        // then keeps only the highest-priority overlay's value, or the text
-        // property when no overlay supplies one (src/textprop.c:656-675);
-        // every covering overlay's form and the text property's are
-        // evaluated here.
-        if start < end && start < to && end > from {
-            let at = start.max(from);
-            if let Some(value) =
-                overlays.overlay_get_named(overlay, Value::symbol(&crate::fixed_symbols::DISPLAY))
-            {
-                collect_when_forms(
-                    value,
-                    buffer_object,
-                    gnu_pos(at),
-                    gnu_pos(end),
-                    gnu_pos(at),
-                    &mut sites,
-                );
+            let start = buffer.layout_emacs_byte_pos_to_char_pos(range.start());
+            let end = buffer.layout_emacs_byte_pos_to_char_pos(range.end());
+            // A string is displayed where the walk stops at the overlay's start or
+            // end.  Boundaries in `[from, to]` are kept: `to` is the end of the
+            // buffer for every window whose text ends inside the span, and GNU
+            // loads the strings anchored at ZV when the iterator arrives there
+            // (`next_element_from_buffer`, src/xdisp.c:9846-9860; the walk's
+            // end-of-buffer anchor path).  A `to` short of the buffer end is the
+            // fontification budget rather than a row edge, so a boundary there
+            // and forms of rows past the last displayed one are evaluated
+            // although GNU would not reach them (declared).
+            if overlays_may_carry_strings {
+                for at in [start, end] {
+                    if at >= from
+                        && at <= to
+                        && (end_boundary == DisplayWhenEndBoundary::InclusiveAnchor || at < to)
+                    {
+                        boundaries.push(at);
+                    }
+                }
             }
-            for symbol in [WellKnown::LinePrefix, WellKnown::WrapPrefix] {
-                if let Some(value) = overlays.overlay_get_named(overlay, Value::symbol(symbol)) {
-                    collect_prefix_string_when_forms(value, gnu_pos(at), &mut sites);
+            // Properties come from overlays covering a displayed position: GNU
+            // `get_char_property_and_overlay` skips an overlay whose end is at
+            // or before the position (`node->end < pos + 1`, src/textprop.c:
+            // 652-653), so an empty overlay contributes none.  Declared: GNU
+            // then keeps only the highest-priority overlay's value, or the text
+            // property when no overlay supplies one (src/textprop.c:656-675);
+            // every covering overlay's form and the text property's are
+            // evaluated here.
+            if overlays_may_carry_when_props && start < end && start < to && end > from {
+                let at = start.max(from);
+                if let Some(value) = overlays
+                    .overlay_get_named(overlay, Value::symbol(&crate::fixed_symbols::DISPLAY))
+                {
+                    collect_when_forms(
+                        value,
+                        buffer_object,
+                        gnu_pos(at),
+                        gnu_pos(end),
+                        gnu_pos(at),
+                        &mut sites,
+                    );
+                }
+                for symbol in [WellKnown::LinePrefix, WellKnown::WrapPrefix] {
+                    if let Some(value) = overlays.overlay_get_named(overlay, Value::symbol(symbol))
+                    {
+                        collect_prefix_string_when_forms(value, gnu_pos(at), &mut sites);
+                    }
                 }
             }
         }
-    }
-    // Overlay before- and after-strings: ask the walk's own resolver which
-    // strings it displays at each boundary, so the `window` filter, the
-    // invisible-text rule (a hidden overlay shows both strings at whichever
-    // end the walk reaches, src/xdisp.c:7158-7175) and the one-position load
-    // window around the iterator (src/xdisp.c:7141-7150) have one owner.
-    // `buffer-position` is that position (`it->current.pos`,
-    // src/xdisp.c:5919-5923).
-    boundaries.sort_unstable();
-    boundaries.dedup();
-    let access = RustTextPropAccess::new_for_optional_window(buffer, window_id);
-    for at in boundaries {
-        for entry in access.overlay_strings_at(at.get() as i64) {
-            collect_prefix_string_when_forms(entry.string, gnu_pos(at), &mut sites);
+        // Overlay before- and after-strings: ask the walk's own resolver which
+        // strings it displays at each boundary, so the `window` filter, the
+        // invisible-text rule (a hidden overlay shows both strings at whichever
+        // end the walk reaches, src/xdisp.c:7158-7175) and the one-position load
+        // window around the iterator (src/xdisp.c:7141-7150) have one owner.
+        // `buffer-position` is that position (`it->current.pos`,
+        // src/xdisp.c:5919-5923).
+        if !boundaries.is_empty() {
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            let access = RustTextPropAccess::new_for_optional_window(buffer, window_id);
+            for at in boundaries {
+                for entry in access.overlay_strings_at(at.get() as i64) {
+                    collect_prefix_string_when_forms(entry.string, gnu_pos(at), &mut sites);
+                }
+            }
         }
     }
 

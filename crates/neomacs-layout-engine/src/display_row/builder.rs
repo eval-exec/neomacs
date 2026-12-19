@@ -2052,6 +2052,10 @@ impl DisplayRowAppendProgress {
         &self.slots
     }
 
+    pub(crate) fn into_slots(self) -> Vec<DisplayRowGlyphSlot> {
+        self.slots
+    }
+
     /// How many glyphs of the appended item reached the row.
     ///
     /// The writer pushes one slot per emitted glyph (the text path pushes one

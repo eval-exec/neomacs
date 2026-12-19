@@ -856,6 +856,20 @@ impl OverlayPlistClass {
     fn has_non_nil_string(self) -> bool {
         matches!(self, Self::Allowed { strings, .. } if strings.has_non_nil_string())
     }
+
+    #[inline]
+    fn face_hint(self) -> crate::neovm_bridge::LineOverlayFaceHint {
+        match self {
+            Self::Allowed {
+                affects_face: false,
+                ..
+            } => crate::neovm_bridge::LineOverlayFaceHint::NoFace,
+            Self::Allowed {
+                affects_face: true, ..
+            }
+            | Self::Refused => crate::neovm_bridge::LineOverlayFaceHint::MayAffectFace,
+        }
+    }
 }
 
 fn classify_overlay_plist<B: LayoutBufferView + ?Sized>(
@@ -971,6 +985,21 @@ struct ViewportOverlayEntry {
 }
 
 impl ViewportOverlayEntry {
+    fn classify<B: LayoutBufferView + ?Sized>(
+        &mut self,
+        buffer: &B,
+        overlays: crate::neovm_bridge::LayoutOverlays<'_>,
+        aliases: &OverlayAliasPolicy,
+    ) -> OverlayPlistClass {
+        if let Some(class) = self.plist_class {
+            return class;
+        }
+        let class = classify_overlay_plist(buffer, overlays, self.line_overlay.overlay(), aliases);
+        self.plist_class = Some(class);
+        self.line_overlay = self.line_overlay.with_face_hint(class.face_hint());
+        class
+    }
+
     fn collect_if_intersecting<B: LayoutBufferView + ?Sized>(
         &mut self,
         buffer: &B,
@@ -984,9 +1013,7 @@ impl ViewportOverlayEntry {
         if range.start() > query.range.end() || range.end() < query.range.start() {
             return;
         }
-        let class = *self.plist_class.get_or_insert_with(|| {
-            classify_overlay_plist(buffer, overlays, self.line_overlay.overlay(), aliases)
-        });
+        let class = self.classify(buffer, overlays, aliases);
         if class.has_non_nil_string() && query.window_id.is_some() {
             anchor_bytes.push(range.start());
             anchor_bytes.push(range.end());
@@ -1033,13 +1060,15 @@ impl SortedViewportOverlays {
         }
     }
 
-    fn checkpoint_window_at(
+    fn checkpoint_window_at<B: LayoutBufferView>(
         &mut self,
+        buffer: &B,
         bytepos: EmacsBytePos,
         viewport_end: EmacsBytePos,
     ) -> crate::neovm_bridge::LineOverlayWindow<'_> {
         self.advance_active_window(EmacsByteRange::new(bytepos, bytepos));
         self.checkpoint_scratch.clear();
+        let overlays = buffer.layout_overlays();
         // `self.active` preserves ascending index order and `self.entries` is
         // sorted by `start` ascending, so every covering overlay (`start <=
         // bytepos`) precedes any future overlay (`start > bytepos`) left in
@@ -1048,11 +1077,12 @@ impl SortedViewportOverlays {
         // finds the exact nearest boundary in O(covering + 1).
         let mut first_future = None;
         for &idx in &self.active {
-            let overlay = self.entries[idx].line_overlay;
-            if overlay.range().start() <= bytepos {
-                self.checkpoint_scratch.push(overlay);
+            let entry = &mut self.entries[idx];
+            if entry.line_overlay.range().start() <= bytepos {
+                let _ = entry.classify(buffer, overlays, &self.aliases);
+                self.checkpoint_scratch.push(entry.line_overlay);
             } else {
-                first_future = Some(overlay);
+                first_future = Some(entry.line_overlay);
                 break;
             }
         }
@@ -1163,8 +1193,9 @@ impl ViewportOverlayCache {
     /// Borrow a [`crate::neovm_bridge::LineOverlayWindow`] covering `bytepos`
     /// and the exact nearest overlay boundary in `(bytepos, viewport.end()]`, or
     /// `None` when `bytepos` lies outside the cached viewport range.
-    pub(crate) fn checkpoint_window_at(
+    pub(crate) fn checkpoint_window_at<B: LayoutBufferView>(
         &mut self,
+        buffer: &B,
         bytepos: EmacsBytePos,
     ) -> Option<crate::neovm_bridge::LineOverlayWindow<'_>> {
         if bytepos < self.viewport.start() || bytepos > self.viewport.end() {
@@ -1177,7 +1208,7 @@ impl ViewportOverlayCache {
                 viewport_end,
             )),
             ViewportOverlayState::Sorted(sorted) => {
-                Some(sorted.checkpoint_window_at(bytepos, viewport_end))
+                Some(sorted.checkpoint_window_at(buffer, bytepos, viewport_end))
             }
             ViewportOverlayState::Unsorted(unsorted) => Some(
                 crate::neovm_bridge::LineOverlayWindow::new(&unsorted.raw_overlays, viewport_end),
@@ -1293,7 +1324,7 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
             anchor_bytes.push(range.start());
             anchor_bytes.push(range.end());
         }
-        entries.push(class.into_routed_entry(line_overlay));
+        entries.push(class.into_routed_entry(line_overlay.with_face_hint(class.face_hint())));
     }
     let strings = collect_overlay_string_anchors(buffer, query, &mut anchor_bytes)?;
     Ok(RoutedLineOverlayScan { strings, entries })

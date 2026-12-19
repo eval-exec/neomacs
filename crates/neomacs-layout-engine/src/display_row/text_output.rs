@@ -83,23 +83,45 @@ impl TextRowOutput {
         ))
     }
 
-    pub(crate) fn spans_for_source_slots(
+    /// Stream merged [`TextOutputSpan`]s for `slots` into `emit` without
+    /// allocating an intermediate `Vec`, returning `true` if at least one span
+    /// was emitted.
+    pub(crate) fn for_each_source_slot_span(
         self,
         slots: &[DisplayRowGlyphSlot],
-    ) -> Vec<TextOutputSpan> {
-        let mut spans: Vec<TextOutputSpan> = Vec::new();
+        mut emit: impl FnMut(TextOutputSpan),
+    ) -> bool {
+        let mut pending: Option<TextOutputSpan> = None;
+        let mut emitted_any = false;
         for slot in slots {
             let Some(span) = self.span_for_buffer_slot(slot) else {
                 continue;
             };
-            if let Some(pending) = spans.last_mut()
-                && pending.can_merge(span)
-            {
-                pending.merge(span);
-                continue;
+            if let Some(ref mut current) = pending {
+                if current.can_merge(span) {
+                    current.merge(span);
+                    continue;
+                }
+                emit(std::mem::replace(current, span));
+                emitted_any = true;
+            } else {
+                pending = Some(span);
             }
-            spans.push(span);
         }
+        if let Some(last) = pending {
+            emit(last);
+            emitted_any = true;
+        }
+        emitted_any
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spans_for_source_slots(
+        self,
+        slots: &[DisplayRowGlyphSlot],
+    ) -> Vec<TextOutputSpan> {
+        let mut spans: Vec<TextOutputSpan> = Vec::with_capacity(slots.len());
+        self.for_each_source_slot_span(slots, |span| spans.push(span));
         spans
     }
 }

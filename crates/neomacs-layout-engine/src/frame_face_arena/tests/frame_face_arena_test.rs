@@ -1250,3 +1250,37 @@ fn faces_differing_only_in_preferred_charset_get_distinct_realization_identities
         "repeated resolution of the same preferred_charset must reuse its stable FaceId"
     );
 }
+
+#[test]
+fn prepare_face_into_output_marks_subsumed_published_and_merges_enrichment() {
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let id = attempt.reserve_dynamic_face();
+
+    // 1. Publish a base face without font metrics.
+    let base = Face::new(id);
+    attempt.import_face(base.clone()).unwrap();
+
+    // 2. Preparing an enriched copy must stay Unverified so publish_face merges metrics.
+    let mut enriched = base.clone();
+    enriched.font_ascent = 14;
+    enriched.font_descent = 4;
+    let mut out = Vec::new();
+    attempt
+        .prepare_face_into_output(enriched.clone(), &mut out)
+        .unwrap();
+    assert_eq!(out[0].publication, FacePublicationState::Unverified);
+    attempt.publish_face(&out[0]).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched.clone()));
+
+    // 3. Re-preparing the un-enriched base copy is subsumed by `enriched` and
+    //    short-circuits publication while preserving the enriched metrics.
+    out.clear();
+    attempt.prepare_face_into_output(base, &mut out).unwrap();
+    assert_eq!(out[0].publication, FacePublicationState::Published);
+    attempt.publish_face(&out[0]).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched));
+
+    // 4. A foreign attempt still rejects a Published handle from another attempt.
+    let mut foreign = FrameFaceArena::default().begin_attempt();
+    assert!(foreign.publish_face(&out[0]).is_err());
+}

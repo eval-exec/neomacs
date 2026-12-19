@@ -1004,11 +1004,28 @@ pub(crate) struct RealizedFaceAsciiMetrics {
     pub(crate) ascii_vertical: Option<Option<FontVerticalMetrics>>,
 }
 
+/// Strongly-typed cache key for pre-resolved printable-ASCII (`0x20..=0x7E`)
+/// advances stored alongside a face's [`CachedFaceMetricsSlot`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PrintableAsciiAdvanceKey {
+    pub(crate) column_advance_bits: u32,
+    pub(crate) fallback_width_bits: u32,
+    pub(crate) mode: crate::display_row::face_state::DisplayRowMeasurementMode,
+    pub(crate) quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CachedPrintableAsciiSlot {
+    key: PrintableAsciiAdvanceKey,
+    advances: crate::display_row::builder::PrintableAsciiAdvances,
+}
+
 struct CachedFaceMetricsSlot {
     key: MetricsCacheKey,
     ascii_widths: Option<[f32; 128]>,
     ascii_vertical: Option<Option<FontVerticalMetrics>>,
     observation: Option<FontMetricObservation>,
+    printable_ascii: Option<CachedPrintableAsciiSlot>,
 }
 
 const FACE_METRICS_MRU_CAP: usize = 8;
@@ -4331,6 +4348,7 @@ impl FontMetricsService {
                 ascii_widths: widths,
                 ascii_vertical: Some(vertical),
                 observation,
+                printable_ascii: None,
             });
             return result;
         }
@@ -4797,11 +4815,82 @@ impl FontMetricsService {
             ascii_widths: Some(widths),
             ascii_vertical: vertical,
             observation,
+            printable_ascii: None,
         });
         RealizedFaceAsciiMetrics {
             ascii_widths: widths,
             ascii_vertical: vertical,
         }
+    }
+
+    /// Resolve a face's pre-quantized printable-ASCII (`0x20..=0x7E`) advances
+    /// and raw vertical metrics directly from the per-face MRU cache, avoiding
+    /// copying `[f32; 128]` and re-quantizing 95 widths on every segment.
+    pub(crate) fn resolved_face_printable_ascii_advances(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        advance_key: PrintableAsciiAdvanceKey,
+        compute: impl FnOnce(&[f32; 128]) -> crate::display_row::builder::PrintableAsciiAdvances,
+    ) -> (
+        crate::display_row::builder::PrintableAsciiAdvances,
+        Option<Option<FontVerticalMetrics>>,
+    ) {
+        if let Some(idx) = self.find_face_metrics_mru(selection) {
+            let vertical = if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
+                Some(vertical)
+            } else if let Some(cached) = self
+                .resolved_face_font_cache
+                .get(&self.face_metrics_mru[idx].key)
+            {
+                let vertical = cached
+                    .as_ref()
+                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
+                self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
+                Some(vertical)
+            } else {
+                None
+            };
+            if let Some(cached) = self.face_metrics_mru[idx].printable_ascii
+                && cached.key == advance_key
+            {
+                return (cached.advances, vertical);
+            }
+            let widths = if let Some(widths) = self.face_metrics_mru[idx].ascii_widths {
+                widths
+            } else {
+                let cached = self
+                    .ascii_cache
+                    .get(&self.face_metrics_mru[idx].key)
+                    .copied();
+                let widths = match cached {
+                    Some(widths) => widths,
+                    None => {
+                        let widths = self.fill_ascii_widths_for_selection(selection);
+                        let key = self.face_metrics_mru[idx].key.clone();
+                        self.ascii_cache.insert(key, widths);
+                        widths
+                    }
+                };
+                self.face_metrics_mru[idx].ascii_widths = Some(widths);
+                widths
+            };
+            let advances = compute(&widths);
+            self.face_metrics_mru[idx].printable_ascii = Some(CachedPrintableAsciiSlot {
+                key: advance_key,
+                advances,
+            });
+            return (advances, vertical);
+        }
+
+        let resolved = self.resolved_face_ascii_metrics(selection);
+        let advances = compute(&resolved.ascii_widths);
+        if let Some(slot) = self.face_metrics_mru.first_mut() {
+            slot.printable_ascii = Some(CachedPrintableAsciiSlot {
+                key: advance_key,
+                advances,
+            });
+        }
+        (advances, resolved.ascii_vertical)
     }
 
     #[inline(always)]
@@ -4845,6 +4934,7 @@ impl FontMetricsService {
                         ascii_widths: widths,
                         ascii_vertical: Some(vertical),
                         observation,
+                        printable_ascii: None,
                     });
                     return vertical;
                 }
@@ -6186,6 +6276,7 @@ impl FontMetricsService {
                 ascii_widths: widths,
                 ascii_vertical: vertical,
                 observation: Some(observation),
+                printable_ascii: None,
             });
             return observation;
         }
@@ -6281,6 +6372,7 @@ impl FontMetricsService {
             ascii_widths: widths,
             ascii_vertical: vertical,
             observation: Some(observation),
+            printable_ascii: None,
         });
         observation
     }

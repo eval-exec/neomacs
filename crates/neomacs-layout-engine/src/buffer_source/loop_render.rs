@@ -643,7 +643,9 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         let bytepos = neovm_core::buffer::EmacsBytePos::new(
             text_start_byte.saturating_add(self.progress.byte_idx()),
         );
-        let pre_fetched = walk_caches.overlays.checkpoint_window_at(bytepos);
+        let pre_fetched = walk_caches
+            .overlays
+            .checkpoint_window_at(face_resolution_context.buffer(), bytepos);
         face_resolution_context.resolve_at_checkpoint_with_source_state_and_overlays(
             &mut self.source_render.reborrow(),
             self.face_scan,

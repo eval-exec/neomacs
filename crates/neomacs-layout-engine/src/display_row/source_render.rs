@@ -1133,9 +1133,8 @@ impl<'a> TextRowOutputRenderState<'a> {
         self.output.install_rendered_fragment_assets(&faces);
         self.output_emitter
             .project_hscrolled_source_slots(output, &mut source_slots);
-        let output_spans = output.spans_for_source_slots(&source_slots);
         self.output_emitter
-            .emit_text_output_spans(self.evaluator, output, output_spans, end);
+            .emit_source_slot_spans(self.evaluator, output, &source_slots, end);
         CurrentTextRowRenderOutcome::new(stop, source_slots, end, row_height_px, row_ascent_px)
             .with_resolved_row_metrics(resolved_row_metrics)
     }
