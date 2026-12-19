@@ -2283,6 +2283,7 @@ fn streaming_readevalloop_lisp_source(
             let read_hook = eval
                 .builtin_var_value_by_name("load-read-function")
                 .filter(|hook| !hook.is_nil() && !hook.is_symbol_named("read", symbol_mode));
+            let form_start = pos;
             let (form, next_pos) = match read_hook {
                 Some(hook) => {
                     drop(probe_user_ht_scope);
@@ -2297,18 +2298,26 @@ fn streaming_readevalloop_lisp_source(
                     (hooked, advanced)
                 }
                 None => {
+                    // Advance the shared load cursor BEFORE replaying user
+                    // hash-table callbacks so a callback that calls `(read)`
+                    // reads the next form rather than re-reading this literal,
+                    // and preserve any further cursor progress made by that
+                    // callback.
+                    if let Some(cursor) = eval.load_read_cursors.last_mut() {
+                        cursor.pos = probed_next;
+                    }
                     probe_user_ht_scope
                         .finalize(eval, probed_form)
                         .map_err(map_flow)?;
-                    (probed_form, probed_next)
+                    let advanced = eval
+                        .load_read_cursors
+                        .last()
+                        .map(|cursor| cursor.pos)
+                        .unwrap_or(probed_next);
+                    (probed_form, advanced)
                 }
             };
             super::reader::publish_read_symbols(eval, form);
-
-            let form_start = pos;
-            if let Some(cursor) = eval.load_read_cursors.last_mut() {
-                cursor.pos = next_pos;
-            }
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let preview = load_form_log_preview(path, || {

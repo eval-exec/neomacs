@@ -922,10 +922,8 @@ pub fn read_from_callable(
     func: Value,
     symbol_position_mode: SymbolPositionMode,
 ) -> EvalResult {
-    let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
     let value = super::value_reader::read_from_callable(ctx, func, symbol_position_mode)?;
     publish_read_symbols(ctx, value);
-    user_ht_scope.finalize(ctx, value)?;
     Ok(value)
 }
 

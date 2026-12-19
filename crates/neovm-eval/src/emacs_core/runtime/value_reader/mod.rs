@@ -105,20 +105,15 @@ impl Drop for UserHashTableReadScope {
     }
 }
 
-fn record_pending_read_user_hash_table(table: Value, root_in_scratch: bool) {
-    let recorded = PENDING_READ_USER_HASH_TABLES.with(|slot| {
+fn record_pending_read_user_hash_table(table: Value) {
+    // Only called on non-callable reads (`VariableView`), which cannot invoke
+    // Lisp or trigger GC before `UserHashTableReadScope::finalize` runs.
+    // Callable reads finalize immediately via `CallableSource`.
+    PENDING_READ_USER_HASH_TABLES.with(|slot| {
         if let Some(tables) = slot.borrow_mut().as_mut() {
             tables.push(table);
-            true
-        } else {
-            false
         }
     });
-    if recorded && root_in_scratch {
-        // Keep the literal rooted while a callable read stream (`RootScope`
-        // active) can run Lisp and trigger GC before the enclosing form ends.
-        crate::emacs_core::eval::push_scratch_gc_root(table);
-    }
 }
 
 fn finalize_user_hash_table_literals(
@@ -3501,10 +3496,17 @@ impl<'a> Reader<'a> {
             entries,
         );
         if has_user_entries {
-            record_pending_read_user_hash_table(
-                table,
-                matches!(self.environment, ReaderEnvironment::Callable(_)),
-            );
+            match self.environment {
+                ReaderEnvironment::Callable(source) => {
+                    // Callable reads can invoke Lisp and trigger GC before the
+                    // enclosing form finishes parsing, so populate the table
+                    // immediately while it is rooted (matching GNU `lread.c`).
+                    source.finalize_user_hash_table_literal(table)?;
+                }
+                ReaderEnvironment::Variables(_) => {
+                    record_pending_read_user_hash_table(table);
+                }
+            }
         }
         Ok(table)
     }

@@ -369,6 +369,45 @@ fn oracle_hash_table_overlay_endpoints_diagnostic_buckets_590() {
 }
 
 #[test]
+fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r##"
+(let ((cb-calls 0)
+      (src "[#(\"x\" 0 1 (p #s(hash-table test neovm-cb-590 data (\"a\" 1 \"a\" 2))) 0 1 nil) nil]")
+      (idx 0)
+      (nested nil))
+  (define-hash-table-test
+   'neovm-cb-590
+   (lambda (a b) (equal a b))
+   (lambda (_x) (setq cb-calls (1+ cb-calls)) 55))
+  (let ((cb-val (read (lambda (&optional ch)
+                        (if ch
+                            (setq idx (1- idx))
+                          (when (= idx (- (length src) 4))
+                            (garbage-collect))
+                          (when (< idx (length src))
+                            (prog1 (aref src idx)
+                              (setq idx (1+ idx)))))))))
+    (let ((f (make-temp-file "neovm-590-" nil ".el")))
+      (unwind-protect
+          (progn
+            (with-temp-file f
+              (insert ";; -*- lexical-binding: t -*-\n#s(hash-table test neovm-load-590 data (\"a\" 1))\n42\n"))
+            (define-hash-table-test
+             'neovm-load-590
+             (lambda (a b) (equal a b))
+             (lambda (_x) (setq nested (read)) 99))
+            (load f nil t t)
+            (list cb-calls cb-val nested))
+        (ignore-errors (delete-file f))))))
+"##;
+
+    let expect = expect_test::expect![[r#""OK (2 [\"x\" nil] 42)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_print_number_table_equal_overflow_signals_590() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

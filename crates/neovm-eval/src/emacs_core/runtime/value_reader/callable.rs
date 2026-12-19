@@ -201,9 +201,30 @@ impl CallableSource<'_> {
         Ok(())
     }
 
+    pub(super) fn finalize_user_hash_table_literal(
+        &self,
+        table: Value,
+    ) -> Result<(), super::ReadError> {
+        let mut guard = self.ctx.borrow_mut();
+        if let Err(flow) = super::finalize_user_hash_table_literals(&mut guard, table, vec![table])
+        {
+            *self.state.borrow_mut() = InputState::Failed(flow);
+            return Err(super::ReadError {
+                position: 0,
+                message: "user hash table callback signalled".to_string(),
+                kind: super::ReadErrorKind::Error,
+                signal_symbol: None,
+                signal_data: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
     #[doc(hidden)]
     pub fn finish(&self, pos: EmacsBytePos) -> Result<(), Flow> {
-        let _ = self.unread(pos);
+        if !matches!(*self.state.borrow(), InputState::Failed(_)) {
+            let _ = self.unread(pos);
+        }
         match self.state.replace(InputState::End) {
             InputState::Failed(flow) => Err(flow),
             InputState::Reading | InputState::End => Ok(()),
