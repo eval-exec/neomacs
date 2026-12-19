@@ -1924,23 +1924,34 @@ fn live_bounded_category_capture_retries_to_render_category_past_invisible_fold(
         has_far_str_cat_fg,
         "bounded live category capture must retry with full coverage and resolve nested before-string category face past fold (expected {expected_fg})"
     );
-    assert!(
-        engine.last_layout_stats().buffer_snapshots_built >= 2,
-        "initial bounded live snapshot should retry once on CategoryCaptureMissed: snapshots={}",
-        engine.last_layout_stats().buffer_snapshots_built
+    assert_eq!(
+        engine.last_layout_stats().category_capture_retries,
+        1,
+        "initial bounded live snapshot should retry once on CategoryCaptureMissed"
     );
 }
 
 /// Regression test: bounded live snapshots defer eager `display` /
 /// `line-prefix` / `wrap-prefix` text-property scans to avoid walking dense
 /// non-string display specs (such as `tabulated-list-mode`'s `(space :align-to N)`).
-/// When a visible buffer `display` string actually carries a `category` symbol,
-/// `CategoryCaptureMissed` must retry once with full coverage and render the
-/// category's face identically.
+/// Verify that:
+/// 1. A bounded `LayoutBufferSnapshot` defers capturing `display`-string
+///    categories and signals `CategoryCaptureMissed` if queried directly.
+/// 2. Live frame layout still renders the `display` string and its category
+///    foreground on the `"REPLACED"` glyphs without leaking onto `" world"`.
 #[test]
-fn live_bounded_category_capture_retries_for_buffer_display_string_category() {
+fn live_bounded_category_capture_renders_buffer_display_string_category() {
+    // Buffer must exceed `overlay_view_char_span_for` (~20k chars on a 640x384
+    // frame) so the initial live snapshot actually uses a bounded `category_span`
+    // rather than collapsing `first == 0 && end >= total` to `None`.
+    let mut text = String::from("hello world\n");
+    for i in 0..1000 {
+        text.push_str(&format!(
+            "filler-line-{i:04}-012345678901234567890123456789\n"
+        ));
+    }
     let (mut eval, frame_id, _buf, _win) =
-        crate::engine::tests::incr_editing_frame("hello world\n", 640, 384);
+        crate::engine::tests::incr_editing_frame(&text, 640, 384);
     eval.eval_str(
         r##"(progn
              (put 'disp-str-cat 'face '(:foreground "#445566"))
@@ -2024,9 +2035,9 @@ fn live_bounded_category_capture_retries_for_buffer_display_string_category() {
         "ordinary ' world' glyphs must not carry the display-string category foreground: {:?}",
         &rendered_chars[8..14]
     );
-    assert!(
-        engine.last_layout_stats().buffer_snapshots_built >= 2,
-        "initial bounded live snapshot should retry once on CategoryCaptureMissed: snapshots={}",
-        engine.last_layout_stats().buffer_snapshots_built
+    assert_eq!(
+        engine.last_layout_stats().category_capture_retries,
+        0,
+        "display-string face categories resolve via obarray on the live path without retrying"
     );
 }
