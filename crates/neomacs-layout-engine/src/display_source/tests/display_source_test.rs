@@ -4254,6 +4254,49 @@ fn character_source_reuses_property_boundaries_and_recovers_after_rewinds() {
 }
 
 #[test]
+fn text_source_reuses_overlay_boundary_across_frequent_text_property_changes() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buffer = eval.buffer_manager_mut().get_mut(buffer_id).unwrap();
+    // 40 ASCII chars with 2-char alternating text-property runs (20 runs),
+    // and one overlay spanning [24..40).
+    buffer.insert(&"ab".repeat(20));
+    for idx in (0..40).step_by(2) {
+        buffer.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(idx), EmacsBytePos::new(idx + 2)),
+            Value::symbol("test-lane"),
+            Value::fixnum((idx / 2) as i64),
+        );
+    }
+    let overlay = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+        serial: preserved_overlay_serial(1),
+        plist: Value::NIL,
+        buffer: Some(buffer_id),
+        start: 24,
+        end: 40,
+        front_advance: false,
+        rear_advance: false,
+    });
+    buffer.overlays_mut().insert_overlay(overlay);
+    let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
+    let end = CharPos0::new(40);
+    let mut source = BufferTextSourceCursor::new(
+        buffer_id,
+        &snapshot,
+        CharPos0::ZERO,
+        end,
+        RenderFaceRef::FaceId(FaceId::new(1)),
+    );
+    let items = collect_items(&mut source);
+    assert_eq!(items.len(), 20);
+    // 20 text-property runs trigger 20 property-boundary queries,
+    // but the overlay B+ tree is queried only twice: once at 0 (-> 24) and
+    // once at 24 (-> 40).
+    assert_eq!(source.property_boundary_queries(), 20);
+    assert_eq!(source.overlay_boundary_queries(), 2);
+}
+
+#[test]
 fn character_source_reuses_decoded_text_without_extracting_ranges() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();

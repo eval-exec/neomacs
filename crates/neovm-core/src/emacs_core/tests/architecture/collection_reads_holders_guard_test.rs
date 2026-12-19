@@ -793,11 +793,6 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
         "DependencyAuthority::Canonical",
-        "owner",
-    ),
-    (
-        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
-        "DependencyAuthority::Canonical",
         "reads",
     ),
     (
@@ -819,11 +814,6 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
         "DependencyAuthority::PreparedUnion",
         "0",
-    ),
-    (
-        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
-        "Observation",
-        "owner",
     ),
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",

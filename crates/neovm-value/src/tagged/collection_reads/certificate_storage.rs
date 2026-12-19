@@ -333,6 +333,45 @@ impl CertificateLease {
         }
     }
 
+    /// Merge another same-world verified certificate into `self`, preserving
+    /// the more conservative (earlier) `JOURNAL_SIZE` horizon among non-empty
+    /// read sets and any category-watched dependency tick.
+    pub(super) fn try_merge_verified(
+        &mut self,
+        other: &CertificateLease,
+        store: &super::StoreState,
+        current_category_watched_tick: u64,
+    ) -> bool {
+        if !self.validate(store, current_category_watched_tick)
+            || !other.validate(store, current_category_watched_tick)
+        {
+            if let Some(storage) = self.storage.as_ref() {
+                storage.validation.set(ValidationState::Invalid);
+            }
+            return false;
+        }
+        let (Some(dst), Some(src)) = (self.storage.as_mut(), other.storage.as_ref()) else {
+            return false;
+        };
+        let sequence = store.sequence();
+        if !src.reads.is_empty() {
+            if dst.reads.is_empty() {
+                dst.revision = src.revision;
+            } else if sequence.wrapping_sub(src.revision.sequence())
+                > sequence.wrapping_sub(dst.revision.sequence())
+            {
+                dst.revision = src.revision;
+            }
+            dst.reads.extend(src.reads.iter().copied());
+        }
+        if dst.category_watched_tick.is_none() {
+            dst.category_watched_tick = src.category_watched_tick;
+        }
+        dst.validation
+            .set(ValidationState::VerifiedThrough { sequence });
+        true
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn full_validation_invocations_for_test(&self) -> usize {
         self.storage

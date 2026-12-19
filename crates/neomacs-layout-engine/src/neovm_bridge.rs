@@ -3754,6 +3754,20 @@ impl LineOverlay {
     }
 }
 
+/// Result of querying a [`LineOverlayWindow`] for the next overlay face-check
+/// boundary strictly after `pos`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LineOverlayBoundary {
+    /// Exact nearest overlay start/end boundary in `(pos, window.end_byte]`.
+    Exact(EmacsBytePos),
+    /// No overlay starts or ends in `(pos, window.end_byte]` and `pos < end_byte`,
+    /// so `window.end_byte` is a sound next-check bound without re-walking the
+    /// full buffer overlay B+ tree.
+    WindowEnd(EmacsBytePos),
+    /// `pos >= window.end_byte`: caller must consult the full overlay B+ tree.
+    AtOrPastWindowEnd,
+}
+
 /// Borrowed view of all overlays intersecting a row's byte coverage
 /// `[row_start, end_byte]`.
 #[derive(Clone, Copy, Debug)]
@@ -3782,6 +3796,19 @@ impl<'a> LineOverlayWindow<'a> {
             .flat_map(|entry| entry.endpoints())
             .filter(|&boundary| boundary > pos && boundary <= self.end_byte)
             .min()
+    }
+
+    /// Sound next-check overlay boundary strictly after `pos` using only the
+    /// pre-fetched window whenever `pos < self.end_byte`.
+    #[inline]
+    pub(crate) fn next_check_boundary_after(self, pos: EmacsBytePos) -> LineOverlayBoundary {
+        if let Some(boundary) = self.next_boundary_after(pos) {
+            LineOverlayBoundary::Exact(boundary)
+        } else if pos < self.end_byte {
+            LineOverlayBoundary::WindowEnd(self.end_byte)
+        } else {
+            LineOverlayBoundary::AtOrPastWindowEnd
+        }
     }
 }
 
@@ -9050,11 +9077,13 @@ impl FaceResolver {
         // without re-walking the overlay endpoint B+ tree.
         let next_overlay_byte = match overlay_source {
             FaceOverlaySource::PreFetched(window) => {
-                window.next_boundary_after(bytepos).or_else(|| {
-                    buffer
+                match window.next_check_boundary_after(bytepos) {
+                    LineOverlayBoundary::Exact(boundary)
+                    | LineOverlayBoundary::WindowEnd(boundary) => Some(boundary),
+                    LineOverlayBoundary::AtOrPastWindowEnd => buffer
                         .layout_overlays()
-                        .next_boundary_after_emacs_byte_pos(bytepos)
-                })
+                        .next_boundary_after_emacs_byte_pos(bytepos),
+                }
             }
             FaceOverlaySource::BufferTree => buffer
                 .layout_overlays()

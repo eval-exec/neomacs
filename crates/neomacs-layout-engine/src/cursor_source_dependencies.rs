@@ -31,12 +31,11 @@ const _: () = assert!(std::mem::size_of::<CaptureState>() == std::mem::size_of::
 
 #[derive(Debug)]
 struct Observation {
-    reads: Vec<CollectionReads>,
+    reads: Option<CollectionReads>,
     roots: Vec<OwnedRoots>,
     // Source strings AND directly interpreted payload operands.
     strings: rustc_hash::FxHashSet<SourceObjectIdentity>,
     retainer: OwnedRootRetainer,
-    owner: Option<CollectionReads>,
     state: CaptureState,
 }
 // Pass-local scratch, deliberately thread-local (C4b-redisplay R2, peer
@@ -93,8 +92,7 @@ pub(crate) struct OrdinaryCursorSourceProof(());
 #[derive(Debug)]
 enum DependencyAuthority {
     Canonical {
-        owner: CollectionReads,
-        reads: Vec<CollectionReads>,
+        reads: CollectionReads,
         _roots: Vec<OwnedRoots>,
         strings: rustc_hash::FxHashSet<SourceObjectIdentity>,
         ordinary: Option<OrdinaryCursorSourceProof>,
@@ -118,10 +116,7 @@ impl CursorSourceDependencies {
     /// propagate reads transitively, never rebase a skipped source walk.
     pub(crate) fn unchanged(&self) -> bool {
         match self.0.as_ref() {
-            DependencyAuthority::Canonical { owner, reads, .. } => {
-                owner.unchanged_and_observe()
-                    && reads.iter().all(CollectionReads::unchanged_and_observe)
-            }
+            DependencyAuthority::Canonical { reads, .. } => reads.unchanged_and_observe(),
             DependencyAuthority::PreparedRows { reads, .. } => reads.unchanged_and_observe(),
             DependencyAuthority::PreparedUnion(sources) => sources.iter().all(Self::unchanged),
             DependencyAuthority::FrameOnly { previous, fresh } => {
@@ -273,17 +268,17 @@ impl Capture {
         );
         let (_, owner) =
             collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, || ());
+        let owner_present = owner.is_some();
         let previous = ACTIVE.with(|active| {
             active.replace(Some(Observation {
-                reads: Vec::new(),
+                reads: owner,
                 roots: Vec::new(),
                 strings: rustc_hash::FxHashSet::default(),
-                state: if owner.is_some() {
+                state: if owner_present {
                     CaptureState::Ordinary
                 } else {
                     CaptureState::Incomplete
                 },
-                owner,
                 retainer: context.owned_root_retainer(),
             }))
         });
@@ -296,8 +291,8 @@ impl Capture {
             active.borrow().as_ref().is_some_and(|observation| {
                 observation
                     .reads
-                    .iter()
-                    .all(CollectionReads::unchanged_and_observe)
+                    .as_ref()
+                    .is_some_and(CollectionReads::unchanged_and_observe)
             })
         })
     }
@@ -310,8 +305,8 @@ impl Capture {
                 observation.state == CaptureState::Ordinary
                     && observation
                         .reads
-                        .iter()
-                        .all(CollectionReads::unchanged_and_observe)
+                        .as_ref()
+                        .is_some_and(CollectionReads::unchanged_and_observe)
             })
         })
     }
@@ -337,8 +332,7 @@ impl Capture {
         }
         Some(CursorSourceDependencies(Rc::new(
             DependencyAuthority::Canonical {
-                owner: observation.owner?,
-                reads: observation.reads,
+                reads: observation.reads?,
                 _roots: observation.roots,
                 strings: observation.strings,
                 ordinary: (observation.state == CaptureState::Ordinary)
@@ -367,7 +361,7 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
         let observation = active.as_mut()?;
         assert_not_in_host_service_turn();
         if !observation
-            .owner
+            .reads
             .as_ref()
             .is_some_and(CollectionReads::unchanged_and_observe)
         {
@@ -394,9 +388,11 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
         collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, project);
     ACTIVE.with(|active| {
         if let Some(observation) = active.borrow_mut().as_mut() {
-            if let Some(reads) = reads {
-                observation.reads.push(reads);
-            } else {
+            let merged = match (observation.reads.as_mut(), reads) {
+                (Some(acc), Some(part)) => acc.try_merge_verified(part),
+                _ => false,
+            };
+            if !merged {
                 observation.state = CaptureState::Incomplete;
             }
         }

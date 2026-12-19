@@ -5581,3 +5581,62 @@ fn layout_engine_face_cache_threshold_is_per_frame() {
         .expect("clear-face-cache");
     assert_eq!(sample_frame(&mut engine, &mut eval, frame1, win1), near_own);
 }
+
+#[test]
+fn line_overlay_window_next_check_boundary_clamps_to_window_end_inside_window() {
+    // An overlay covering the whole line `[0, 101)` while the routed row
+    // window ends at `end_byte = 100` (e.g. truncated line before `\n`), plus
+    // a narrower overlay `[10, 20)` inside the window.
+    let full_line = LineOverlay::new(
+        Value::NIL,
+        EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(101)),
+    );
+    let inner = LineOverlay::new(
+        Value::NIL,
+        EmacsByteRange::new(EmacsBytePos::new(10), EmacsBytePos::new(20)),
+    );
+    let overlays = [full_line, inner];
+    let window = LineOverlayWindow::new(&overlays, EmacsBytePos::new(100));
+
+    // Strict interior boundaries return `Exact`.
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(0)),
+        LineOverlayBoundary::Exact(EmacsBytePos::new(10))
+    );
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(10)),
+        LineOverlayBoundary::Exact(EmacsBytePos::new(20))
+    );
+    // Past the last interior endpoint (`20`), the covering overlay ends at 101
+    // (> 100), so `next_boundary_after` returns `None`, yet `next_check_boundary_after`
+    // MUST return `WindowEnd(100)` rather than forcing a full B+ tree walk.
+    assert_eq!(window.next_boundary_after(EmacsBytePos::new(20)), None);
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(20)),
+        LineOverlayBoundary::WindowEnd(EmacsBytePos::new(100))
+    );
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(99)),
+        LineOverlayBoundary::WindowEnd(EmacsBytePos::new(100))
+    );
+    // At or past `end_byte`, caller must consult the full buffer tree.
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(100)),
+        LineOverlayBoundary::AtOrPastWindowEnd
+    );
+    assert_eq!(
+        window.next_check_boundary_after(EmacsBytePos::new(101)),
+        LineOverlayBoundary::AtOrPastWindowEnd
+    );
+
+    // An empty pre-fetched window also bounds interior positions at `end_byte`.
+    let empty_window = LineOverlayWindow::new(&[], EmacsBytePos::new(80));
+    assert_eq!(
+        empty_window.next_check_boundary_after(EmacsBytePos::new(12)),
+        LineOverlayBoundary::WindowEnd(EmacsBytePos::new(80))
+    );
+    assert_eq!(
+        empty_window.next_check_boundary_after(EmacsBytePos::new(80)),
+        LineOverlayBoundary::AtOrPastWindowEnd
+    );
+}

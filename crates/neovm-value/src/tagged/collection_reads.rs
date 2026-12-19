@@ -655,6 +655,26 @@ impl CollectionReads {
         )
     }
 
+    /// Merge another certificate captured in the same current mutator world
+    /// into `self`, verifying both through the current mutation sequence and
+    /// preserving the tighter `JOURNAL_SIZE` horizon.
+    ///
+    /// Returns `false` (leaving `self` invalidated) if the worlds differ, the
+    /// world is no longer current, or either certificate has already been
+    /// invalidated. `other` is consumed and its pooled storage is recycled.
+    pub fn try_merge_verified(&mut self, other: CollectionReads) -> bool {
+        if !self.owner.same_world(&other.owner) || !self.owner.is_current() {
+            return false;
+        }
+        let merged = self.reads.try_merge_verified(
+            &other.reads,
+            self.owner.store(),
+            self.owner.category_watched_tick(),
+        );
+        drop(other);
+        merged
+    }
+
     /// Actual full mutation-journal validations performed by this lease.
     /// The counter stays in its pooled heap storage, outside redisplay TLS.
     #[cfg(any(test, feature = "test-support"))]

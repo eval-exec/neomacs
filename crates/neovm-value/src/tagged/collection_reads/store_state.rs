@@ -166,6 +166,11 @@ impl ObservationWorld {
         current_store_root() == self.root()
     }
 
+    #[inline]
+    pub(super) fn same_world(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(super) fn store(&self) -> &StoreState {
         // SAFETY: the location descriptor selects the only initialized scalar
         // home. Heap retirement detaches before its storage can disappear.

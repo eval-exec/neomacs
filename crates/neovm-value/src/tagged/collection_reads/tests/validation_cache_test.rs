@@ -565,3 +565,115 @@ fn warmed_validation_never_admits_a_foreign_world() {
     assert!(!reads.unchanged());
     assert_eq!(reads.full_validation_invocations_for_test(), 2);
 }
+
+#[test]
+fn try_merge_verified_unions_reads_preserves_tighter_horizon_and_recycles_lease() {
+    let cell_a = Value::cons(Value::NIL, Value::NIL);
+    let cell_b = Value::cons(Value::NIL, Value::NIL);
+    let unrelated = Value::cons(Value::NIL, Value::NIL);
+
+    let (_, a) = capture(|| cell_a.cons_car());
+    let mut a = a.expect("first capture");
+    let world = a.owner.clone();
+    let live_pinned = || world.live_certificate_holders().pinned;
+    let live_after_a = live_pinned();
+    for _ in 0..10 {
+        unrelated.set_car(Value::T);
+    }
+    let (_, b) = capture(|| cell_b.cons_car());
+    let b = b.expect("second capture");
+    assert_eq!(live_pinned(), live_after_a + 1);
+
+    assert!(a.try_merge_verified(b));
+    assert_eq!(
+        live_pinned(),
+        live_after_a,
+        "merging must immediately recycle the merged-in certificate lease"
+    );
+    assert!(a.contains_owner_for_test(cell_a.bits()));
+    assert!(a.contains_owner_for_test(cell_b.bits()));
+    assert!(a.unchanged());
+
+    // Tighter horizon comes from `a` (10 writes earlier than `b`):
+    // JOURNAL_SIZE - 10 more unrelated writes keep the merged cert valid;
+    // 1 additional unrelated write crosses `a`'s horizon and invalidates it.
+    for _ in 0..(JOURNAL_SIZE - 10) {
+        unrelated.set_car(Value::NIL);
+    }
+    assert!(a.unchanged(), "exact JOURNAL_SIZE boundary must stay valid");
+    unrelated.set_car(Value::T);
+    assert!(
+        !a.unchanged(),
+        "merged certificate must not loosen the earlier non-empty origin horizon"
+    );
+
+    // Mutating `cell_b` (from the merged-in cert) invalidates a fresh merged cert.
+    let (_, a2) = capture(|| cell_a.cons_car());
+    let mut a2 = a2.expect("a2");
+    let (_, b2) = capture(|| cell_b.cons_car());
+    let b2 = b2.expect("b2");
+    assert!(a2.try_merge_verified(b2));
+    cell_b.set_car(Value::T);
+    assert!(
+        !a2.unchanged(),
+        "mutating a read from the merged-in certificate must invalidate the result"
+    );
+
+    // Merging an empty certificate with a later non-empty certificate keeps
+    // the non-empty certificate's origin rather than inheriting the stale
+    // empty origin.
+    let (_, empty_early) = capture(|| 42usize);
+    let mut empty_early = empty_early.expect("empty_early");
+    for _ in 0..32 {
+        unrelated.set_car(Value::T);
+    }
+    let (_, non_empty_late) = capture(|| cell_a.cons_car());
+    let non_empty_late = non_empty_late.expect("non_empty_late");
+    assert!(empty_early.try_merge_verified(non_empty_late));
+    for _ in 0..JOURNAL_SIZE {
+        unrelated.set_car(Value::NIL);
+    }
+    assert!(
+        empty_early.unchanged(),
+        "empty + non-empty merge must inherit the non-empty origin horizon"
+    );
+
+    // Merging an already-invalidated `other` fails cleanly and recycles `other`.
+    let (_, valid) = capture(|| cell_a.cons_car());
+    let mut valid = valid.expect("valid");
+    let (_, stale) = capture(|| cell_b.cons_car());
+    let stale = stale.expect("stale");
+    cell_b.set_car(Value::NIL);
+    let live_before_failed = live_pinned();
+    assert!(!valid.try_merge_verified(stale));
+    assert_eq!(live_pinned(), live_before_failed - 1);
+}
+
+#[test]
+fn try_merge_verified_preserves_category_watched_tick() {
+    let table = Value::make_char_table(Value::NIL, Value::NIL, 0);
+    let bv = crate::boolvec::make_bool_vector_from_words(128, vec![0, 0]);
+    crate::chartab::char_table_set_char_direct(
+        table,
+        b'A' as i64,
+        bv,
+        crate::tagged::SymbolMode::Bare,
+    );
+    let cell = Value::cons(Value::NIL, Value::NIL);
+
+    let (_, plain) = capture(|| cell.cons_car());
+    let mut plain = plain.expect("plain");
+    let (_, cat) = capture(|| crate::chartab::char_table_category_bit_runs(table, u128::MAX));
+    let cat = cat.expect("cat");
+    assert!(plain.try_merge_verified(cat));
+    assert!(plain.unchanged());
+
+    // Mutating the category bool-vector bumps the category epoch and must
+    // invalidate the merged certificate.
+    bv.with_bool_vector_mut(|obj| obj.words_mut()[0] |= 1)
+        .unwrap();
+    assert!(
+        !plain.unchanged(),
+        "category epoch mutation must invalidate a merged certificate whose rhs watched categories"
+    );
+}

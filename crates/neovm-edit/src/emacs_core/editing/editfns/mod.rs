@@ -1157,23 +1157,26 @@ fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::Edit
     // position caches beside the authoritative markers for layout; refresh all
     // derived caches at this common post-edit boundary, including when
     // modification hooks are inhibited.  Only a character change moves a
-    // marker: a property-only change (font-lock's `put-text-property`, tens
-    // of thousands per fontification pass) leaves every position where it
-    // was, so it has no caches to refresh.
-    if kind == BufferChangeKind::Characters {
-        host.sync_window_positions(current_id);
-    }
-
-    // GNU `adjust_overlays_for_delete_in_buffer` queries only the deletion
-    // boundary after shifting the interval tree.  Do the category-resolving
-    // evaporation pass at that same boundary; enumerating the whole buffer
-    // here makes every localized deletion O(number of overlays).
-    if old_len.get() > 0 && buffer_has_overlays(host, current_id) {
-        evaporate_emptied_overlays_at(host, current_id, byte_range.start());
-    }
-
-    if kind == BufferChangeKind::Characters && treesit == AfterChangeTreeSitter::FinishPending {
-        finish_treesit_after_buffer_change(host, current_id, byte_range.start(), byte_range.end());
+    // marker, deletes characters that can evaporate overlays (GNU
+    // `adjust_overlays_for_delete_in_buffer`, `src/insdel.c`), or invalidates
+    // tree-sitter spans: a property-only change (`put-text-property`, tens of
+    // thousands per jit-lock pass) leaves every character position untouched.
+    match kind {
+        BufferChangeKind::Characters => {
+            host.sync_window_positions(current_id);
+            if old_len.get() > 0 && buffer_has_overlays(host, current_id) {
+                evaporate_emptied_overlays_at(host, current_id, byte_range.start());
+            }
+            if treesit == AfterChangeTreeSitter::FinishPending {
+                finish_treesit_after_buffer_change(
+                    host,
+                    current_id,
+                    byte_range.start(),
+                    byte_range.end(),
+                );
+            }
+        }
+        BufferChangeKind::PropertiesOnly => {}
     }
 
     if inhibit_modification_hooks(host) {
