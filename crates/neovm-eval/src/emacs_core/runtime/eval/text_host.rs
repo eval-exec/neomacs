@@ -61,6 +61,19 @@ impl TextHost for Context {
         self.gstring_shape_cache.get(&key).copied()
     }
 
+    fn composition_gstring_cache_lookup_font_codes(
+        &mut self,
+        font: Value,
+        codes: &[u32],
+    ) -> Option<Value> {
+        let key = neovm_value::display_vocab::gstring_cache_key_from_font_and_codes(font, codes)?;
+        self.gstring_shape_cache.get(&key).copied()
+    }
+
+    fn invalidate_composition_font_pass(&mut self) {
+        super::display_query_hooks::invalidate_composition_font_pass();
+    }
+
     fn composition_gstring_cache_clear(&mut self) -> EvalResult {
         self.gstring_shape_cache.clear();
         // GNU `Fclear_composition_cache` returns `(clear-face-cache t)`

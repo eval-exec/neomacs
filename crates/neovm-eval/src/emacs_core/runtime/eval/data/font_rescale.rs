@@ -154,6 +154,34 @@ pub fn capture_face_font_rescale_rules(
     FontRescaleRules::capture(value)
 }
 
+/// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`],
+/// reusing one process-wide empty instance whenever the variable is `nil` or
+/// parses to no rules so downstream `Arc::ptr_eq` caches stay warm with zero
+/// per-call allocation.
+pub fn capture_face_font_rescale_rules_arc(
+    eval: &crate::emacs_core::eval::Context,
+) -> std::sync::Arc<FontRescaleRules> {
+    static EMPTY: std::sync::OnceLock<std::sync::Arc<FontRescaleRules>> =
+        std::sync::OnceLock::new();
+    let empty = || {
+        std::sync::Arc::clone(
+            EMPTY.get_or_init(|| std::sync::Arc::new(FontRescaleRules::default())),
+        )
+    };
+    let Some(value) = eval.builtin_var_value_by_name("face-font-rescale-alist") else {
+        return empty();
+    };
+    if value.is_nil() {
+        return empty();
+    }
+    let captured = FontRescaleRules::capture(value);
+    if captured.is_empty() {
+        empty()
+    } else {
+        std::sync::Arc::new(captured)
+    }
+}
+
 fn parse_rules(mut tail: Value) -> Vec<FontRescaleRule> {
     let mut rules = Vec::new();
     while tail.is_cons() {

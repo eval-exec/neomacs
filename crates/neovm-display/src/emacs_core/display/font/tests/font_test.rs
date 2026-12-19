@@ -3238,6 +3238,81 @@ fn gstring_cache_key_distinguishes_encoded_field_shapes() {
     }
 }
 
+#[test]
+fn gstring_cache_key_from_font_and_codes_matches_header_inline_and_heap() {
+    // GH #840 Wave 5: direct `(font, &[u32])` key construction reuses the
+    // immutable `FontObjectData`'s cached `SharedGstringFontIdentity` and
+    // stores <= 8 codepoints inline (spilling to heap for > 8) while remaining
+    // equal and hash-identical to header-vector key construction.
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let font = opened_font_with_capability(arab_capability());
+
+    let hash_of = |key: &neovm_value::display_vocab::GstringShapeCacheKey| -> u64 {
+        let mut h = DefaultHasher::new();
+        key.hash(&mut h);
+        h.finish()
+    };
+
+    // Inline arm (<= 8 chars)
+    let short_codes: [u32; 2] = [0x65, 0x0301];
+    let short_header = Value::vector(vec![font, Value::fixnum(0x65), Value::fixnum(0x0301)]);
+    let key_direct =
+        neovm_value::display_vocab::gstring_cache_key_from_font_and_codes(font, &short_codes)
+            .expect("direct short key");
+    let key_header = neovm_value::display_vocab::gstring_cache_key_from_header(&short_header)
+        .expect("header short key");
+    assert_eq!(key_direct, key_header);
+    assert_eq!(hash_of(&key_direct), hash_of(&key_header));
+    assert!(matches!(
+        key_direct.chars,
+        neovm_value::display_vocab::GstringChars::Inline { len: 2, .. }
+    ));
+
+    // Heap arm (> 8 chars)
+    let long_codes: [u32; 10] = [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A];
+    let mut long_header_elems = vec![font];
+    long_header_elems.extend(long_codes.iter().map(|&c| Value::fixnum(i64::from(c))));
+    let long_header = Value::vector(long_header_elems);
+    let long_direct =
+        neovm_value::display_vocab::gstring_cache_key_from_font_and_codes(font, &long_codes)
+            .expect("direct long key");
+    let long_from_header = neovm_value::display_vocab::gstring_cache_key_from_header(&long_header)
+        .expect("header long key");
+    assert_eq!(long_direct, long_from_header);
+    assert_eq!(hash_of(&long_direct), hash_of(&long_from_header));
+    assert!(matches!(
+        long_direct.chars,
+        neovm_value::display_vocab::GstringChars::Heap(_)
+    ));
+}
+
+#[test]
+fn composition_font_pass_guard_restores_on_unwind_and_invalidates_cleanly() {
+    // GH #840 Wave 5: `CompositionFontPassGuard` must restore thread-local
+    // state unconditionally on both normal drop and panic unwind, and
+    // `invalidate_composition_font_pass` must reset warm pass state without
+    // panicking whether a pass is active or not.
+    crate::test_utils::init_test_tracing();
+    invalidate_composition_font_pass();
+    let unwind = std::panic::catch_unwind(|| {
+        let _outer = enter_composition_font_pass();
+        let _inner = enter_composition_font_pass();
+        invalidate_composition_font_pass();
+        panic!("simulated unwind inside composition font pass");
+    });
+    assert!(unwind.is_err());
+    COMPOSITION_FONT_PASS.with(|slot| {
+        assert!(
+            slot.borrow().is_none(),
+            "RAII guard must clear thread-local pass state on unwind"
+        );
+    });
+}
+
 /// GH #840 R3 (#21077): mutating the default face or `face-remapping-alist`
 /// between `window-body-width nil 'remap` calls must observe the new font,
 /// and `(clear-face-cache)` must forward cache invalidation to the display host.

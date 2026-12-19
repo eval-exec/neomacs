@@ -34,7 +34,7 @@ pub use native_policy::{
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 pub use rescale::{
     FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
-    capture_face_font_rescale_rules, rescale_pattern_string,
+    capture_face_font_rescale_rules, capture_face_font_rescale_rules_arc, rescale_pattern_string,
 };
 use strum::{EnumString, IntoStaticStr};
 
@@ -1502,19 +1502,24 @@ pub fn fontset_char_needs_ascii_font_for_reordering(fontset: Option<&str>, ch: c
 /// `reorder_font_vector`'s `:lang` penalty matches the active language
 /// environment on both canonical and detached-worker lookups.
 pub fn refresh_current_iso639_language(eval: &neovm_eval::emacs_core::eval::Context) -> bool {
+    let Some(value) = eval.builtin_var_value_by_name("current-iso639-language") else {
+        return native_policy::publish_current_iso639_languages_slice(&[]);
+    };
+    if value.is_nil() {
+        return native_policy::publish_current_iso639_languages_slice(&[]);
+    }
+    if let Some(id) = value.as_bare_symbol_id() {
+        return native_policy::publish_current_iso639_languages_slice(&[id]);
+    }
     let mut languages = Vec::new();
-    if let Some(value) = eval.builtin_var_value_by_name("current-iso639-language") {
-        if let Some(id) = value.as_bare_symbol_id() {
-            languages.push(id);
-        } else if value.is_cons() {
-            for item in list_to_vec(&value) {
-                if let Some(id) = item.as_bare_symbol_id() {
-                    languages.push(id);
-                }
+    if value.is_cons() {
+        for item in list_to_vec(&value) {
+            if let Some(id) = item.as_bare_symbol_id() {
+                languages.push(id);
             }
         }
     }
-    native_policy::publish_current_iso639_languages(languages)
+    native_policy::publish_current_iso639_languages_slice(&languages)
 }
 
 fn lookup_group(

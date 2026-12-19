@@ -197,20 +197,37 @@ static CHARSET_PREFERENCE: RwLock<CharsetPreference> = RwLock::new(CharsetPrefer
 /// too).
 static CURRENT_ISO639_LANGUAGES: RwLock<Vec<SymId>> = RwLock::new(Vec::new());
 
+#[cfg(test)]
+pub(crate) fn publish_current_iso639_languages(languages: Vec<SymId>) -> bool {
+    publish_current_iso639_languages_slice(&languages)
+}
+
 /// Record `current-iso639-language`. The value is a symbol or a list of
-/// symbols; an empty list means GNU's `nil` (nothing is accepted).
+/// symbols; an empty slice means GNU's `nil` (nothing is accepted).
 ///
 /// GNU caches the reordered group under `charset_ordered_list_tick`, which
 /// moves when the charset priorities move with a language environment. Bump
 /// the same revision so a language-only change recomputes cached chain orders.
-pub(crate) fn publish_current_iso639_languages(languages: Vec<SymId>) -> bool {
+///
+/// Takes a read lock first so unchanged `current-iso639-language` values avoid
+/// write-lock contention and `Vec` allocations.
+pub(crate) fn publish_current_iso639_languages_slice(languages: &[SymId]) -> bool {
+    {
+        let slot = CURRENT_ISO639_LANGUAGES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.as_slice() == languages {
+            return false;
+        }
+    }
     let mut slot = CURRENT_ISO639_LANGUAGES
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    if *slot == languages {
+    if slot.as_slice() == languages {
         return false;
     }
-    *slot = languages;
+    slot.clear();
+    slot.extend_from_slice(languages);
     drop(slot);
     let mut preference = CHARSET_PREFERENCE
         .write()

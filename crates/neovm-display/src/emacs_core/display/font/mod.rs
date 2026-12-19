@@ -548,8 +548,7 @@ pub(crate) fn try_resolve_live_frame_font_request_with_lface(
         // The state entry point has no evaluator, so capture the caller's
         // live binding here and carry it in the request (GNU reads
         // `face-font-rescale-alist` at this open).
-        let rescale_rules =
-            std::sync::Arc::new(super::fontset::capture_face_font_rescale_rules(eval));
+        let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
         return Ok(eval.with_local_display_host_opt(|eval, display_host| {
             try_resolve_live_frame_font_request_in_state(
                 eval.frame_manager(),
@@ -4220,47 +4219,99 @@ pub(crate) fn face_remapping_for_current_buffer(
     }
 }
 
+#[inline(always)]
+fn cached_face_prop_symbol() -> Value {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| intern("face")))
+}
+
+#[inline(always)]
+fn cached_font_lock_face_prop_symbol() -> Value {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| intern("font-lock-face")))
+}
+
+#[inline(always)]
+fn cached_priority_prop_symbol() -> Value {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| intern("priority")))
+}
+
+#[inline(always)]
+fn cached_charset_prop_symbol() -> Value {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| intern("charset")))
+}
+
+#[inline(always)]
+fn cached_category_prop_symbol() -> Value {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    Value::from_sym_id(*SYM.get_or_init(|| intern("category")))
+}
+
+fn resolved_face_at_buffer_byte_with_remapping(
+    face_view: &FrameFaceView<'_>,
+    buffer: &Buffer,
+    bytepos: EmacsBytePos,
+    remapping: &FaceRemapping,
+) -> RuntimeFace {
+    let face_sym = cached_face_prop_symbol();
+    let face_prop = buffer.text_props_get_property_at_emacs_byte_pos(bytepos, face_sym);
+    let text_face = match face_prop {
+        Some(value) => (!value.is_nil()).then_some(value),
+        None => buffer
+            .text_props_get_property_at_emacs_byte_pos(bytepos, cached_font_lock_face_prop_symbol())
+            .filter(|value| !value.is_nil()),
+    };
+
+    if buffer.overlays().is_empty() {
+        return match text_face {
+            Some(value) => face_view.resolve_face_values_with_remapping(&[value], remapping),
+            None => face_view.resolve_default(remapping),
+        };
+    }
+
+    let priority_sym = cached_priority_prop_symbol();
+    let mut overlay_faces = Vec::new();
+    for overlay_id in buffer.overlays().iter_overlays_at_emacs_byte_pos(bytepos) {
+        if let Some(value) = buffer.overlays().overlay_get_named(overlay_id, face_sym)
+            && !value.is_nil()
+        {
+            let priority = buffer
+                .overlays()
+                .overlay_get_named(overlay_id, priority_sym)
+                .and_then(|value| value.as_int())
+                .unwrap_or(0);
+            overlay_faces.push((priority, value));
+        }
+    }
+    if overlay_faces.is_empty() {
+        return match text_face {
+            Some(value) => face_view.resolve_face_values_with_remapping(&[value], remapping),
+            None => face_view.resolve_default(remapping),
+        };
+    }
+    overlay_faces.sort_by_key(|(priority, _)| *priority);
+    let mut face_values =
+        Vec::with_capacity(usize::from(text_face.is_some()) + overlay_faces.len());
+    if let Some(value) = text_face {
+        face_values.push(value);
+    }
+    for (_, value) in overlay_faces {
+        face_values.push(value);
+    }
+    face_view.resolve_face_values_with_remapping(&face_values, remapping)
+}
+
 pub(crate) fn resolved_face_at_buffer_byte(
     eval: &neovm_eval::emacs_core::eval::Context,
     face_view: &FrameFaceView<'_>,
     buffer: &Buffer,
     bytepos: EmacsBytePos,
 ) -> RuntimeFace {
-    let mut face_values = Vec::new();
-
-    let face_prop =
-        buffer.text_props_get_property_at_emacs_byte_pos(bytepos, Value::symbol("face"));
-    let font_lock_face_prop =
-        buffer.text_props_get_property_at_emacs_byte_pos(bytepos, Value::symbol("font-lock-face"));
-    if let Some(value) = face_prop.or(font_lock_face_prop)
-        && !value.is_nil()
-    {
-        face_values.push(value);
-    }
-
-    let mut overlay_faces = Vec::new();
-    for overlay_id in buffer.overlays().iter_overlays_at_emacs_byte_pos(bytepos) {
-        let priority = buffer
-            .overlays()
-            .overlay_get_named(overlay_id, Value::symbol("priority"))
-            .and_then(|value| value.as_int())
-            .unwrap_or(0);
-        if let Some(value) = buffer
-            .overlays()
-            .overlay_get_named(overlay_id, Value::symbol("face"))
-            && !value.is_nil()
-        {
-            overlay_faces.push((priority, value));
-        }
-    }
-    overlay_faces.sort_by_key(|(priority, _)| *priority);
-    for (_, value) in overlay_faces {
-        face_values.push(value);
-    }
-
     // Consult buffer-local face-remapping-alist
     let remapping = face_remapping_for_buffer(eval, buffer);
-    face_view.resolve_face_values_with_remapping(&face_values, &remapping)
+    resolved_face_at_buffer_byte_with_remapping(face_view, buffer, bytepos, &remapping)
 }
 
 /// GNU face_at_pos uses the buffer's text face as an overlay-string base,
@@ -4454,16 +4505,14 @@ fn finish_opened_font(
     fields.push(full_name);
     fields.push(Value::keyword("file"));
     fields.push(file.cloned().map(Value::heap_string).unwrap_or(Value::NIL));
-    Value::make_font(FontObjectData {
-        fields: fields.into(),
-        render_pixel_size: std::num::NonZeroU32::new(
-            u32::try_from(metrics.pixel_size).unwrap_or(0),
-        )
-        .unwrap_or(std::num::NonZeroU32::MIN),
+    Value::make_font(FontObjectData::new(
+        fields.into(),
         metrics,
+        std::num::NonZeroU32::new(u32::try_from(metrics.pixel_size).unwrap_or(0))
+            .unwrap_or(std::num::NonZeroU32::MIN),
         capability,
         identity,
-    })
+    ))
 }
 
 fn build_font_entity_for_spec_match(
@@ -4671,13 +4720,13 @@ pub fn font_object_from_opened(
         font_parse_set(&mut fields, "name", name);
         metrics.pixel_size = driver_pixel_size.lisp_value();
     }
-    Value::make_font(neovm_value::tagged::header::FontObjectData {
-        fields: neovm_value::tagged::header::LispValueVec::owned(fields),
+    Value::make_font(neovm_value::tagged::header::FontObjectData::new(
+        neovm_value::tagged::header::LispValueVec::owned(fields),
         metrics,
-        render_pixel_size: data.render_pixel_size,
-        capability: data.capability,
-        identity: data.identity.clone(),
-    })
+        data.render_pixel_size,
+        data.capability,
+        data.identity.clone(),
+    ))
 }
 
 /// [`font_object_from_opened`] for the eval hook table (`open-font` builds
@@ -5229,7 +5278,7 @@ pub(crate) fn resolve_font_match(
     // font open. Capture the caller's live binding here, at the evaluator
     // boundary, so this open carries it and no other thread or `let` scope
     // can observe it.
-    let rescale_rules = std::sync::Arc::new(super::fontset::capture_face_font_rescale_rules(eval));
+    let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
     // GNU `reorder_font_vector` reads `current-iso639-language` live while
     // ranking a spec with `:lang` and no charset definition.
     let _ = super::fontset::refresh_current_iso639_language(eval);
@@ -5468,15 +5517,327 @@ pub(crate) fn font_at(
     Ok(Value::NIL)
 }
 
-/// The frame face table redisplay already realized. A hit is the cached
-/// `FrameFaceRealizationCache` for this face-change generation; a miss
-/// rebuilds once inside that same prepare. This is not a second cache.
-fn realized_frame_face_table(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
+/// Memoizable face classification for a buffer position during a single
+/// non-Lisp automatic-composition resolution pass.
+///
+/// Only positions with no covering overlays and either no face property
+/// (`Default`) or a single named face symbol (`NamedTextProp`) enter the
+/// pass-local memo table. Positions with overlays, face plists, or face lists
+/// bypass the memo and resolve their `RuntimeFace` directly while still
+/// sharing the pass's validated frame/window/remapping state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CompositionFaceKey {
+    Default,
+    NamedTextProp(SymId),
+}
+
+type CompositionFontCacheKey = (
+    neovm_value::emacs_char::EmacsChar,
+    CompositionFaceKey,
+    Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>,
+    Option<SymId>,
+);
+
+/// Pure-Rust, GC-safe pass cache active only inside a
+/// [`CompositionFontPassGuard`] (e.g. one window's
+/// `resolve_automatic_composition_advances`).
+///
+/// Stores ZERO raw Lisp `Value`s: resolved fonts are indexed indirectly by
+/// their key into `frame.face_realization.opened_font_objects` (which is a
+/// GC root), so a GC cycle during a font open can never leave a dangling
+/// handle in thread-local storage.
+struct CompositionFontPassCache {
+    buffer_id: neovm_edit::buffer::BufferId,
+    buffer_modiff: i64,
+    overlay_modified_tick: i64,
+    face_change_count: u64,
+    window_id: WindowId,
     frame_id: FrameId,
-) -> crate::face::FaceTable {
-    eval.sync_runtime_faces_for_frame(frame_id);
-    eval.face_table().clone()
+    has_window_system: bool,
+    remapping: FaceRemapping,
+    default_face: RuntimeFace,
+    overlays_empty: bool,
+    no_text_face_props: bool,
+    no_charset_props: bool,
+    resolved_fonts: rustc_hash::FxHashMap<CompositionFontCacheKey, Option<String>>,
+}
+
+impl CompositionFontPassCache {
+    fn is_valid_for(
+        &self,
+        buffer_id: neovm_edit::buffer::BufferId,
+        buffer_modiff: i64,
+        overlay_modified_tick: i64,
+        face_change_count: u64,
+    ) -> bool {
+        self.buffer_id == buffer_id
+            && self.buffer_modiff == buffer_modiff
+            && self.overlay_modified_tick == overlay_modified_tick
+            && self.face_change_count == face_change_count
+    }
+}
+
+enum CompositionFontPassState {
+    /// Pass is active, awaiting first lookup (or invalidated after Lisp ran).
+    Armed,
+    /// Pass has validated buffer/window/frame state and memoizes font keys.
+    Warm(Box<CompositionFontPassCache>),
+}
+
+thread_local! {
+    static COMPOSITION_FONT_PASS: std::cell::RefCell<Option<CompositionFontPassState>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// RAII scope guard enabling pass-local memoization inside
+/// [`composition_font_or_frame_at`] for a single layout window's
+/// automatic-composition resolution pass.
+///
+/// Restores any outer pass state on drop (including unwinds) and is cleared
+/// automatically via [`invalidate_composition_font_pass`] before any Lisp
+/// composition rule executes.
+#[must_use]
+pub struct CompositionFontPassGuard {
+    previous: Option<CompositionFontPassState>,
+}
+
+impl Drop for CompositionFontPassGuard {
+    fn drop(&mut self) {
+        COMPOSITION_FONT_PASS.with(|slot| {
+            *slot.borrow_mut() = self.previous.take();
+        });
+    }
+}
+
+/// Enter a scoped composition font-resolution pass.
+pub fn enter_composition_font_pass() -> CompositionFontPassGuard {
+    let previous = COMPOSITION_FONT_PASS
+        .with(|slot| slot.borrow_mut().replace(CompositionFontPassState::Armed));
+    CompositionFontPassGuard { previous }
+}
+
+/// Invalidate any active [`CompositionFontPassGuard`] before executing Lisp
+/// that may mutate faces, remappings, overlays, or display variables.
+pub(crate) fn invalidate_composition_font_pass() {
+    COMPOSITION_FONT_PASS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if matches!(*guard, Some(CompositionFontPassState::Warm(_))) {
+            *guard = Some(CompositionFontPassState::Armed);
+        }
+    });
+}
+
+fn composition_mode_allowed(eval: &mut neovm_eval::emacs_core::eval::Context) -> bool {
+    let mode = eval.visible_variable_value_or_nil("auto-composition-mode");
+    if mode.is_nil() {
+        return false;
+    }
+    if let Some(inhibited_tty) = mode.as_utf8_str()
+        && let Ok(tty) = super::terminal::pure::builtin_tty_type(eval, vec![])
+        && tty.as_utf8_str() == Some(inhibited_tty)
+    {
+        return false;
+    }
+    true
+}
+
+fn build_composition_font_pass_cache(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+) -> Option<Box<CompositionFontPassCache>> {
+    if !composition_mode_allowed(eval) {
+        return None;
+    }
+    let current_buffer_id = eval.edit.buffers.current_buffer_id()?;
+    let window = super::window_cmds::builtin_get_buffer_window(
+        eval,
+        vec![Value::make_buffer(current_buffer_id)],
+    )
+    .ok()?;
+    let window_id = window.as_window_id().map(crate::window::WindowId)?;
+    let frame_id = eval.frame_manager().find_window_frame_id(window_id)?;
+    let has_window_system = eval
+        .frame_manager()
+        .get(frame_id)
+        .is_some_and(|frame| frame.effective_window_system().is_some());
+
+    if has_window_system {
+        eval.sync_runtime_faces_for_frame(frame_id);
+    }
+
+    let face_change_count = eval.face_change_count();
+    let default_text_props_nil = eval
+        .visible_variable_value_or_nil("default-text-properties")
+        .is_nil();
+    let char_prop_alias_nil = eval
+        .visible_variable_value_or_nil("char-property-alias-alist")
+        .is_nil();
+
+    let buffer = eval.edit.buffers.get(current_buffer_id)?;
+    let buffer_modiff = buffer.modified_tick();
+    let overlay_modified_tick = buffer.overlay_modified_tick();
+    let overlays_empty = buffer.overlays().is_empty();
+    let no_text_face_props = buffer
+        .text_props_can_prove_name_absent_without_plist_read(cached_face_prop_symbol())
+        && buffer.text_props_can_prove_name_absent_without_plist_read(
+            cached_font_lock_face_prop_symbol(),
+        );
+    let no_charset_props = overlays_empty
+        && default_text_props_nil
+        && char_prop_alias_nil
+        && buffer.text_props_can_prove_name_absent_without_plist_read(cached_charset_prop_symbol())
+        && buffer
+            .text_props_can_prove_name_absent_without_plist_read(cached_category_prop_symbol());
+
+    let remapping = if has_window_system {
+        face_remapping_for_buffer(eval, buffer)
+    } else {
+        FaceRemapping::new()
+    };
+    let default_face = if has_window_system {
+        FrameFaceView::from_cached(eval, eval.face_table()).resolve_default(&remapping)
+    } else {
+        RuntimeFace::default()
+    };
+
+    Some(Box::new(CompositionFontPassCache {
+        buffer_id: current_buffer_id,
+        buffer_modiff,
+        overlay_modified_tick,
+        face_change_count,
+        window_id,
+        frame_id,
+        has_window_system,
+        remapping,
+        default_face,
+        overlays_empty,
+        no_text_face_props,
+        no_charset_props,
+        resolved_fonts: rustc_hash::FxHashMap::default(),
+    }))
+}
+
+fn composition_font_or_frame_at_with_pass(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    pos: i64,
+    cache: &mut CompositionFontPassCache,
+) -> Option<Value> {
+    if !cache.has_window_system {
+        return Some(Value::make_frame(cache.frame_id.0));
+    }
+    let frame_id = cache.frame_id;
+    let window_id = cache.window_id;
+    let (character, bytepos, face_key, preferred_charset) = {
+        let buffer = eval.edit.buffers.get(cache.buffer_id)?;
+        let beg = buffer.point_min_lisp_char_pos().as_i64();
+        let end = buffer.point_max_lisp_char_pos().as_i64();
+        if !(beg <= pos && pos < end) {
+            return None;
+        }
+        let bytepos = buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(pos));
+        let character = buffer
+            .char_code_at_emacs_byte_pos(bytepos)
+            .and_then(neovm_value::emacs_char::EmacsChar::from_code)?;
+        let face_key = if !cache.overlays_empty {
+            None
+        } else if cache.no_text_face_props {
+            Some(CompositionFaceKey::Default)
+        } else {
+            let face_prop = buffer
+                .text_props_get_property_at_emacs_byte_pos(bytepos, cached_face_prop_symbol());
+            let effective = match face_prop {
+                Some(value) => (!value.is_nil()).then_some(value),
+                None => buffer
+                    .text_props_get_property_at_emacs_byte_pos(
+                        bytepos,
+                        cached_font_lock_face_prop_symbol(),
+                    )
+                    .filter(|value| !value.is_nil()),
+            };
+            match effective {
+                None => Some(CompositionFaceKey::Default),
+                Some(value) => value
+                    .as_bare_symbol_id()
+                    .map(CompositionFaceKey::NamedTextProp),
+            }
+        };
+        let preferred_charset = if cache.no_charset_props {
+            None
+        } else {
+            preferred_charset_from_char_property(eval, pos, Value::NIL)
+        };
+        (character, bytepos, face_key, preferred_charset)
+    };
+
+    let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
+
+    if let Some(face_key) = face_key {
+        let lookup_key = (character, face_key, realized_fontset, preferred_charset);
+        if let Some(cached_entry) = cache.resolved_fonts.get(&lookup_key) {
+            match cached_entry {
+                None => return None,
+                Some(obj_key) => {
+                    if let Some(existing) = eval
+                        .frame_manager()
+                        .get(frame_id)
+                        .and_then(|frame| frame.face_realization.opened_font_objects.get(obj_key))
+                        .copied()
+                    {
+                        return Some(existing);
+                    }
+                }
+            }
+        }
+
+        let face_owned;
+        let face_ref: &RuntimeFace = match face_key {
+            CompositionFaceKey::Default => &cache.default_face,
+            CompositionFaceKey::NamedTextProp(sym_id) => {
+                let face_view = FrameFaceView::from_cached(eval, eval.face_table());
+                face_owned = face_view.resolve_face_values_with_remapping(
+                    &[Value::from_sym_id(sym_id)],
+                    &cache.remapping,
+                );
+                &face_owned
+            }
+        };
+        let result = resolve_font_match(
+            eval,
+            frame_id,
+            character,
+            face_ref,
+            realized_fontset,
+            preferred_charset,
+        );
+        let Some(matched) = resolved_or_deferred_quit(eval, result) else {
+            if eval.quit_flag_value().is_nil() {
+                cache.resolved_fonts.insert(lookup_key, None);
+            }
+            return None;
+        };
+        let obj_key = realized_font_object_key(&matched);
+        let font_object =
+            realized_face_font_object_with_key(eval, frame_id, face_ref, &matched, obj_key.clone());
+        cache.resolved_fonts.insert(lookup_key, Some(obj_key));
+        return Some(font_object);
+    }
+
+    // Complex face (overlays, face list, or anonymous plist): resolve directly
+    // using the pass's already-synced face table and parsed remapping.
+    let face = {
+        let buffer = eval.edit.buffers.get(cache.buffer_id)?;
+        let face_view = FrameFaceView::from_cached(eval, eval.face_table());
+        resolved_face_at_buffer_byte_with_remapping(&face_view, buffer, bytepos, &cache.remapping)
+    };
+    let result = resolve_font_match(
+        eval,
+        frame_id,
+        character,
+        &face,
+        realized_fontset,
+        preferred_charset,
+    );
+    let matched = resolved_or_deferred_quit(eval, result)?;
+    Some(realized_face_font_object(eval, frame_id, &face, &matched))
 }
 
 /// Resolve GNU `autocmp_chars`'s `font_object` (`src/composite.c:958-971`)
@@ -5488,9 +5849,9 @@ fn realized_frame_face_table(
 ///   `(tty-type)`, or when the current buffer is not displayed in any window.
 /// - On a non-window (TTY/batch) frame, returns `Some(frame)` (`win->frame`),
 ///   so `auto-compose-chars` runs `compose-gstring-for-terminal`.
-/// - On a graphical frame, resolves the font object via the frame's cached
-///   [`realized_frame_face_table`] and [`realized_face_font_object`] (the same
-///   cache `internal-char-font` uses), returning `None` if no font opens.
+/// - On a graphical frame, resolves the font object via the frame's synced
+///   face table and [`realized_face_font_object`] (the same cache
+///   `internal-char-font` uses), returning `None` if no font opens.
 /// `composition_font_or_frame_at` answers through a hook whose signature has
 /// no error channel (`Option<Value>`). A hop Flow there must not vanish: a
 /// quit is re-armed so the next quit check delivers it, as GNU would at
@@ -5525,14 +5886,45 @@ pub(crate) fn composition_font_or_frame_at(
     pos: i64,
     string: Value,
 ) -> Option<Value> {
-    let mode = eval.visible_variable_value_or_nil("auto-composition-mode");
-    if mode.is_nil() {
-        return None;
+    if string.is_nil() {
+        let taken_pass = COMPOSITION_FONT_PASS.with(|slot| slot.borrow_mut().take());
+        if let Some(pass_state) = taken_pass {
+            let mut active_cache = match pass_state {
+                CompositionFontPassState::Warm(cache) => {
+                    let still_valid = eval.edit.buffers.current_buffer().is_some_and(|buf| {
+                        cache.is_valid_for(
+                            buf.id(),
+                            buf.modified_tick(),
+                            buf.overlay_modified_tick(),
+                            eval.face_change_count(),
+                        )
+                    });
+                    if still_valid {
+                        Some(cache)
+                    } else {
+                        build_composition_font_pass_cache(eval)
+                    }
+                }
+                CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
+            };
+            let result = match active_cache.as_deref_mut() {
+                Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
+                None => None,
+            };
+            let restored_state = match active_cache {
+                Some(cache) => CompositionFontPassState::Warm(cache),
+                None => CompositionFontPassState::Armed,
+            };
+            COMPOSITION_FONT_PASS.with(|slot| {
+                if slot.borrow().is_none() {
+                    *slot.borrow_mut() = Some(restored_state);
+                }
+            });
+            return result;
+        }
     }
-    if let Some(inhibited_tty) = mode.as_utf8_str()
-        && let Ok(tty) = super::terminal::pure::builtin_tty_type(eval, vec![])
-        && tty.as_utf8_str() == Some(inhibited_tty)
-    {
+
+    if !composition_mode_allowed(eval) {
         return None;
     }
 
@@ -5578,19 +5970,23 @@ pub(crate) fn composition_font_or_frame_at(
                 neovm_value::emacs_char::EmacsChar::from_code(code)?,
             )
         };
-        let face_table = realized_frame_face_table(eval, frame_id);
-        let face_view = FrameFaceView::from_cached(eval, &face_table);
-        let face =
-            resolved_face_at_string_char_pos(eval, &face_view, string, CharPos0::new(char_pos));
-        let preferred_charset = preferred_charset_from_char_property(eval, char_pos as i64, string);
+        eval.sync_runtime_faces_for_frame(frame_id);
+        let (face, preferred_charset) = {
+            let face_view = FrameFaceView::from_cached(eval, eval.face_table());
+            let face =
+                resolved_face_at_string_char_pos(eval, &face_view, string, CharPos0::new(char_pos));
+            let preferred_charset =
+                preferred_charset_from_char_property(eval, char_pos as i64, string);
+            (face, preferred_charset)
+        };
         let result = resolve_font_match(eval, frame_id, character, &face, None, preferred_charset);
         let matched = resolved_or_deferred_quit(eval, result)?;
         return Some(realized_face_font_object(eval, frame_id, &face, &matched));
     }
 
-    let face_table = realized_frame_face_table(eval, frame_id);
-    let face_view = FrameFaceView::from_cached(eval, &face_table);
+    eval.sync_runtime_faces_for_frame(frame_id);
     let (character, face, preferred_charset) = {
+        let face_view = FrameFaceView::from_cached(eval, eval.face_table());
         let buffer = eval.edit.buffers.get(current_buffer_id)?;
         let beg = buffer.point_min_lisp_char_pos().as_i64();
         let end = buffer.point_max_lisp_char_pos().as_i64();
@@ -5650,8 +6046,8 @@ pub(crate) fn internal_char_font(
         if !has_window_system {
             return Ok(Value::NIL);
         }
-        let face_table = realized_frame_face_table(eval, frame_id);
-        let default_face = face_table.resolve("default");
+        eval.sync_runtime_faces_for_frame(frame_id);
+        let default_face = eval.face_table().resolve("default");
         // A nil POSITION is the selected frame's default face, not a buffer
         // position, so there is no realized face id to carry.
         (frame_id, character, default_face, None, None)
@@ -5714,34 +6110,37 @@ pub(crate) fn internal_char_font(
             return Ok(Value::NIL);
         }
 
-        let face_table = realized_frame_face_table(eval, frame_id);
-        let buffer = eval
-            .edit
-            .buffers
-            .get(current_buffer_id)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let character = if let Some(code) = explicit_character_code {
-            let Some(character) = u32::try_from(code)
-                .ok()
-                .and_then(neovm_value::emacs_char::EmacsChar::from_code)
-            else {
-                return Ok(Value::NIL);
+        eval.sync_runtime_faces_for_frame(frame_id);
+        let (character, face, preferred_charset) = {
+            let buffer = eval
+                .edit
+                .buffers
+                .get(current_buffer_id)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let character = if let Some(code) = explicit_character_code {
+                let Some(character) = u32::try_from(code)
+                    .ok()
+                    .and_then(neovm_value::emacs_char::EmacsChar::from_code)
+                else {
+                    return Ok(Value::NIL);
+                };
+                character
+            } else {
+                buffer
+                    .char_code_at_emacs_byte_pos(bytepos)
+                    .and_then(neovm_value::emacs_char::EmacsChar::from_code)
+                    .ok_or_else(|| {
+                        signal(
+                            LispCondition::ArgsOutOfRange,
+                            vec![args[0], Value::fixnum(beg), Value::fixnum(end)],
+                        )
+                    })?
             };
-            character
-        } else {
-            buffer
-                .char_code_at_emacs_byte_pos(bytepos)
-                .and_then(neovm_value::emacs_char::EmacsChar::from_code)
-                .ok_or_else(|| {
-                    signal(
-                        LispCondition::ArgsOutOfRange,
-                        vec![args[0], Value::fixnum(beg), Value::fixnum(end)],
-                    )
-                })?
+            let face_view = FrameFaceView::from_cached(eval, eval.face_table());
+            let face = resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos);
+            let preferred_charset = preferred_charset_from_char_property(eval, pos, Value::NIL);
+            (character, face, preferred_charset)
         };
-        let face_view = FrameFaceView::from_cached(eval, &face_table);
-        let face = resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos);
-        let preferred_charset = preferred_charset_from_char_property(eval, pos, Value::NIL);
         let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
         (
             frame_id,
@@ -5785,6 +6184,16 @@ pub(crate) fn realized_face_font_object(
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
 ) -> Value {
     let key = realized_font_object_key(matched);
+    realized_face_font_object_with_key(eval, frame_id, face, matched, key)
+}
+
+fn realized_face_font_object_with_key(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    face: &RuntimeFace,
+    matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
+    key: String,
+) -> Value {
     if let Some(existing) = eval
         .frame_manager()
         .get(frame_id)

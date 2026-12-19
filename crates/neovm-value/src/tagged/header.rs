@@ -1920,6 +1920,10 @@ pub struct FontObjectMetrics {
 }
 
 /// Native payload of an opened font object.
+///
+/// Immutable after construction (`as_font_data` exposes only `&FontObjectData`),
+/// so its derived `gstring_identity` fingerprint is computed lazily at most once
+/// and reused across all `gstring_shape_cache` lookups for this font.
 #[derive(Clone, Debug)]
 pub struct FontObjectData {
     /// Lisp-visible font properties (`:font-object`, keyword/value pairs).
@@ -1935,6 +1939,42 @@ pub struct FontObjectData {
     /// not reduced to file/index: native selectors and variation coordinates
     /// are required to reopen the same font instance.
     pub identity: neovm_display_identity::font::ResolvedFontIdentity,
+    /// Lazily cached shaped-gstring cache identity for this immutable font
+    /// object. Kept private so callers cannot construct a mismatched cache.
+    gstring_identity: std::sync::OnceLock<Option<crate::display_vocab::SharedGstringFontIdentity>>,
+}
+
+impl FontObjectData {
+    /// Construct an immutable opened-font payload with an uninitialized lazy
+    /// gstring identity cache.
+    pub fn new(
+        fields: LispValueVec,
+        metrics: FontObjectMetrics,
+        render_pixel_size: std::num::NonZeroU32,
+        capability: TaggedValue,
+        identity: neovm_display_identity::font::ResolvedFontIdentity,
+    ) -> Self {
+        Self {
+            fields,
+            metrics,
+            render_pixel_size,
+            capability,
+            identity,
+            gstring_identity: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Return the cached [`SharedGstringFontIdentity`] for this font object,
+    /// computing and caching it on first access.
+    #[inline]
+    pub fn gstring_identity(&self) -> Option<crate::display_vocab::SharedGstringFontIdentity> {
+        self.gstring_identity
+            .get_or_init(|| {
+                crate::display_vocab::GstringFontIdentity::from_font_data(self)
+                    .map(crate::display_vocab::SharedGstringFontIdentity::new)
+            })
+            .clone()
+    }
 }
 
 /// Heap-allocated opened-font pseudovector (`PVEC_FONT`).

@@ -167,10 +167,9 @@ fn repeated_font_object_is_labelled_like_gnu() {
     use neovm_value::value::Value;
 
     crate::test_utils::init_test_tracing();
-    let font = Value::make_font(FontObjectData {
-        fields: vec![].into(),
-        render_pixel_size: std::num::NonZeroU32::MIN,
-        metrics: FontObjectMetrics {
+    let font = Value::make_font(FontObjectData::new(
+        vec![].into(),
+        FontObjectMetrics {
             pixel_size: 16,
             height: 19,
             max_width: 9,
@@ -179,14 +178,15 @@ fn repeated_font_object_is_labelled_like_gnu() {
             space_width: 8,
             average_width: 8,
         },
-        capability: Value::NIL,
-        identity: ResolvedFontIdentity::from_memory(
+        std::num::NonZeroU32::MIN,
+        Value::NIL,
+        ResolvedFontIdentity::from_memory(
             FontBackendKind::Fontconfig,
             "test:font".to_string(),
             0,
             None,
         ),
-    });
+    ));
     assert_eq!(
         crate::emacs_core::print::print_value_with_options(
             &Value::list(vec![font, font]),

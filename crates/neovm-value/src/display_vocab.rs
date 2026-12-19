@@ -313,19 +313,210 @@ pub struct GlyphTextMetrics {
 /// already names.  Two font objects with the same `stable_key` therefore
 /// shape identically, which is what GNU's cross-realization `equal` hit
 /// provides for the frame's cached font object.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct GstringFontIdentity {
     pub stable_key: String,
     pub fields_fingerprint: Vec<u8>,
     pub metrics: [i64; 7],
+    fingerprint_hash: u64,
+}
+
+impl PartialEq for GstringFontIdentity {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint_hash == other.fingerprint_hash
+            && self.metrics == other.metrics
+            && self.stable_key == other.stable_key
+            && self.fields_fingerprint == other.fields_fingerprint
+    }
+}
+
+impl Eq for GstringFontIdentity {}
+
+impl std::hash::Hash for GstringFontIdentity {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.fingerprint_hash.hash(state);
+    }
+}
+
+impl GstringFontIdentity {
+    /// Build the canonical gstring-cache font identity from an immutable
+    /// [`FontObjectData`] payload, precomputing its 64-bit hash once so every
+    /// cache probe hashes 8 bytes instead of the full property fingerprint.
+    pub fn from_font_data(data: &crate::tagged::header::FontObjectData) -> Option<Self> {
+        let fields = data.fields.as_slice();
+        if fields.is_empty() {
+            return None;
+        }
+        let mut fields_fingerprint = Vec::with_capacity(fields.len().saturating_mul(16).max(128));
+        let mut index = 1;
+        while index + 1 < fields.len() {
+            encode_font_value_fingerprint(&mut fields_fingerprint, fields[index], 0)?;
+            encode_font_value_fingerprint(&mut fields_fingerprint, fields[index + 1], 0)?;
+            index += 2;
+        }
+        let metrics = [
+            data.metrics.pixel_size,
+            data.metrics.height,
+            data.metrics.max_width,
+            data.metrics.ascent,
+            data.metrics.descent,
+            data.metrics.space_width,
+            data.metrics.average_width,
+        ];
+        let mut hasher = rustc_hash::FxHasher::default();
+        std::hash::Hash::hash(&data.identity.stable_key, &mut hasher);
+        std::hash::Hash::hash(&fields_fingerprint, &mut hasher);
+        std::hash::Hash::hash(&metrics, &mut hasher);
+        let fingerprint_hash = std::hash::Hasher::finish(&hasher);
+        Some(Self {
+            stable_key: data.identity.stable_key.clone(),
+            fields_fingerprint,
+            metrics,
+            fingerprint_hash,
+        })
+    }
+}
+
+/// Shared, reference-counted [`GstringFontIdentity`] cached on each immutable
+/// [`FontObjectData`].
+///
+/// Equality fast-paths on `Arc::ptr_eq` for repeated probes of the same opened
+/// font object and falls back to full structural equality for distinct font
+/// objects representing the same underlying realization (GNU cross-realization
+/// `equal` cache hit).
+#[derive(Clone, Debug)]
+pub struct SharedGstringFontIdentity(std::sync::Arc<GstringFontIdentity>);
+
+impl SharedGstringFontIdentity {
+    #[inline]
+    pub fn new(identity: GstringFontIdentity) -> Self {
+        Self(std::sync::Arc::new(identity))
+    }
+
+    #[inline]
+    pub fn as_identity(&self) -> &GstringFontIdentity {
+        &self.0
+    }
+}
+
+impl PartialEq for SharedGstringFontIdentity {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl Eq for SharedGstringFontIdentity {}
+
+impl std::hash::Hash for SharedGstringFontIdentity {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+/// Inline-first character code sequence for a shaped-gstring cache key.
+///
+/// Almost all automatic compositions (combining clusters, emoji ZWJ sequences,
+/// ligatures) are <= 8 characters, so storing up to 8 codes inline avoids a
+/// heap allocation on every cache lookup while preserving unbounded length via
+/// the `Heap` arm.
+const GSTRING_CHARS_INLINE_CAP: usize = 8;
+
+#[derive(Clone, Debug)]
+pub enum GstringChars {
+    Inline {
+        len: u8,
+        buf: [i64; GSTRING_CHARS_INLINE_CAP],
+    },
+    Heap(Box<[i64]>),
+}
+
+impl GstringChars {
+    #[inline]
+    pub fn from_u32_slice(codes: &[u32]) -> Self {
+        if codes.len() <= GSTRING_CHARS_INLINE_CAP {
+            let mut buf = [0i64; GSTRING_CHARS_INLINE_CAP];
+            for (slot, &code) in buf.iter_mut().zip(codes.iter()) {
+                *slot = i64::from(code);
+            }
+            Self::Inline {
+                len: codes.len() as u8,
+                buf,
+            }
+        } else {
+            Self::Heap(codes.iter().map(|&code| i64::from(code)).collect())
+        }
+    }
+
+    #[inline]
+    pub fn from_header_slots(slots: &crate::tagged::header::LispValueSlice) -> Option<Self> {
+        if slots.len() <= GSTRING_CHARS_INLINE_CAP {
+            let mut buf = [0i64; GSTRING_CHARS_INLINE_CAP];
+            for (slot, value) in buf.iter_mut().zip(slots.iter()) {
+                *slot = value.as_int()?;
+            }
+            Some(Self::Inline {
+                len: slots.len() as u8,
+                buf,
+            })
+        } else {
+            let chars = slots
+                .iter()
+                .map(|value| value.as_int())
+                .collect::<Option<Box<[_]>>>()?;
+            Some(Self::Heap(chars))
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[i64] {
+        match self {
+            Self::Inline { len, buf } => &buf[..usize::from(*len)],
+            Self::Heap(chars) => chars,
+        }
+    }
+}
+
+impl PartialEq for GstringChars {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for GstringChars {}
+
+impl std::hash::Hash for GstringChars {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
 }
 
 /// The cache key for shaped gstrings: the header's font identity plus the
 /// run's characters.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GstringShapeCacheKey {
-    pub font: GstringFontIdentity,
-    pub chars: Vec<i64>,
+    pub font: SharedGstringFontIdentity,
+    pub chars: GstringChars,
+}
+
+/// Build the shaped-gstring cache key from an opened font object and character
+/// codes directly, without allocating a Lisp header vector.
+#[inline]
+pub fn gstring_cache_key_from_font_and_codes(
+    font: Value,
+    codes: &[u32],
+) -> Option<GstringShapeCacheKey> {
+    let data = font.as_font_data()?;
+    let font = data.gstring_identity()?;
+    Some(GstringShapeCacheKey {
+        font,
+        chars: GstringChars::from_u32_slice(codes),
+    })
 }
 
 /// Build the shaped-gstring cache key from a gstring header.  `None` when the
@@ -343,38 +534,9 @@ pub fn gstring_cache_key_from_header_slots(
 ) -> Option<GstringShapeCacheKey> {
     let font = slots.first()?;
     let data = font.as_font_data()?;
-    let fields = data.fields.as_slice();
-    if fields.is_empty() {
-        return None;
-    }
-    let mut fields_fingerprint = Vec::with_capacity(fields.len().saturating_mul(16).max(128));
-    let mut index = 1;
-    while index + 1 < fields.len() {
-        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index], 0)?;
-        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index + 1], 0)?;
-        index += 2;
-    }
-    let metrics = &data.metrics;
-    let chars = slots[1..]
-        .iter()
-        .map(|value| value.as_int())
-        .collect::<Option<Vec<_>>>()?;
-    Some(GstringShapeCacheKey {
-        font: GstringFontIdentity {
-            stable_key: data.identity.stable_key.clone(),
-            fields_fingerprint,
-            metrics: [
-                metrics.pixel_size,
-                metrics.height,
-                metrics.max_width,
-                metrics.ascent,
-                metrics.descent,
-                metrics.space_width,
-                metrics.average_width,
-            ],
-        },
-        chars,
-    })
+    let font = data.gstring_identity()?;
+    let chars = GstringChars::from_header_slots(&slots[1..])?;
+    Some(GstringShapeCacheKey { font, chars })
 }
 
 /// Append an injective, allocation-free binary fingerprint of one font-object

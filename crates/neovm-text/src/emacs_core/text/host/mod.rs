@@ -94,6 +94,29 @@ pub trait TextHost: EditHost {
         None
     }
 
+    /// Allocation-free `composition_gstring_lookup_cache` probe keyed by an
+    /// opened font object and raw character codes, avoiding a throwaway Lisp
+    /// header vector on cache hits.  TEXT-HOST row.
+    fn composition_gstring_cache_lookup_font_codes(
+        &mut self,
+        font: Value,
+        codes: &[u32],
+    ) -> Option<Value> {
+        let mut encoded = Vec::with_capacity(1 + codes.len());
+        encoded.push(if font.is_font_object() {
+            font
+        } else {
+            Value::symbol("utf-8-unix")
+        });
+        encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
+        self.composition_gstring_cache_lookup(Value::vector(encoded))
+    }
+
+    /// Invalidate any active scoped composition font-resolution pass before
+    /// executing a Lisp automatic-composition rule that could mutate faces,
+    /// overlays, variables, or buffer state.  TEXT-HOST row.
+    fn invalidate_composition_font_pass(&mut self) {}
+
     /// GNU `clear-composition-cache`: reset the gstring table, then clear the
     /// face cache (GNU returns `(clear-face-cache t)`).  TEXT-HOST row.
     fn composition_gstring_cache_clear(&mut self) -> EvalResult {
