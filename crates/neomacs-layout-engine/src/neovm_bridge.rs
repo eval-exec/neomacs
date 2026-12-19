@@ -3668,6 +3668,81 @@ impl OverlayFacesAtPosition {
     }
 }
 
+/// A pre-fetched overlay together with its byte span inside a candidate row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineOverlay {
+    overlay: Value,
+    range: EmacsByteRange,
+}
+
+impl LineOverlay {
+    #[inline]
+    pub(crate) const fn new(overlay: Value, range: EmacsByteRange) -> Self {
+        Self { overlay, range }
+    }
+
+    #[inline]
+    pub(crate) const fn overlay(self) -> Value {
+        self.overlay
+    }
+
+    #[inline]
+    pub(crate) const fn range(self) -> EmacsByteRange {
+        self.range
+    }
+
+    #[inline]
+    pub(crate) const fn contains(self, pos: EmacsBytePos) -> bool {
+        pos.get() >= self.range.start().get() && pos.get() < self.range.end().get()
+    }
+
+    #[inline]
+    pub(crate) const fn endpoints(self) -> [EmacsBytePos; 2] {
+        [self.range.start(), self.range.end()]
+    }
+}
+
+/// Borrowed view of all overlays intersecting a row's byte coverage
+/// `[row_start, end_byte]`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineOverlayWindow<'a> {
+    overlays: &'a [LineOverlay],
+    end_byte: EmacsBytePos,
+}
+
+impl<'a> LineOverlayWindow<'a> {
+    #[inline]
+    pub(crate) const fn new(overlays: &'a [LineOverlay], end_byte: EmacsBytePos) -> Self {
+        Self { overlays, end_byte }
+    }
+
+    #[inline]
+    pub(crate) const fn overlays(self) -> &'a [LineOverlay] {
+        self.overlays
+    }
+
+    /// Nearest overlay start/end boundary strictly after `pos` and at or
+    /// before `self.end_byte`, or `None` when no boundary falls in that span.
+    #[inline]
+    pub(crate) fn next_boundary_after(self, pos: EmacsBytePos) -> Option<EmacsBytePos> {
+        self.overlays
+            .iter()
+            .flat_map(|entry| entry.endpoints())
+            .filter(|&boundary| boundary > pos && boundary <= self.end_byte)
+            .min()
+    }
+}
+
+/// Where [`FaceResolver::face_at_pos_impl`] reads overlays and overlay
+/// boundaries from.
+#[derive(Clone, Copy, Debug)]
+enum FaceOverlaySource<'a> {
+    /// Query the buffer's overlay interval/endpoint B+ trees directly.
+    BufferTree,
+    /// Reuse overlays pre-fetched for the enclosing routed row.
+    PreFetched(LineOverlayWindow<'a>),
+}
+
 /// One effective GNU character-property lookup prepared for a layout buffer.
 ///
 /// The hot source cursor resolves aliases and `default-text-properties' once
@@ -4066,15 +4141,14 @@ impl LayoutCharPropertyLookup {
     }
 
     /// Same semantics as [`Self::overlay_faces_at`], reusing a pre-fetched
-    /// line overlay slice (`(overlay, start_byte, end_byte)`) covering the
-    /// enclosing line so routed rows never re-walk the overlay B+ tree per
-    /// segment.
+    /// [`LineOverlay`] slice covering the enclosing line so routed rows never
+    /// re-walk the overlay B+ tree per segment.
     pub(crate) fn overlay_faces_at_from_line_overlays<B: LayoutBufferView + ?Sized>(
         &self,
         buffer: &B,
         bytepos: EmacsBytePos,
         current_window_id: Option<u64>,
-        line_overlays: &[(Value, usize, usize)],
+        line_overlays: &[LineOverlay],
     ) -> OverlayFacesAtPosition {
         let overlays = buffer.layout_overlays();
         overlays.note_query_at_emacs_byte_pos(bytepos);
@@ -4084,12 +4158,9 @@ impl LayoutCharPropertyLookup {
                 presence: OverlayPresence::Absent,
             };
         }
-        let pos = bytepos.get();
         let covering = line_overlays
             .iter()
-            .filter_map(|&(overlay, ov_start, ov_end)| {
-                (ov_start <= pos && pos < ov_end).then_some(overlay)
-            });
+            .filter_map(|entry| entry.contains(bytepos).then_some(entry.overlay()));
         self.overlay_faces_from_ids(buffer, overlays, covering, bytepos, current_window_id)
     }
 
@@ -8584,7 +8655,7 @@ impl FaceResolver {
         charpos: usize,
         next_check: &mut usize,
     ) -> ResolvedFace {
-        self.face_at_pos_impl(buffer, charpos, next_check, None)
+        self.face_at_pos_impl(buffer, charpos, next_check, FaceOverlaySource::BufferTree)
     }
 
     pub(crate) fn face_at_pos_with_line_overlays<B: LayoutBufferView>(
@@ -8592,14 +8663,13 @@ impl FaceResolver {
         buffer: &B,
         charpos: usize,
         next_check: &mut usize,
-        line_overlays: &[(Value, usize, usize)],
-        line_end_byte: usize,
+        line_overlays: LineOverlayWindow<'_>,
     ) -> ResolvedFace {
         self.face_at_pos_impl(
             buffer,
             charpos,
             next_check,
-            Some((line_overlays, line_end_byte)),
+            FaceOverlaySource::PreFetched(line_overlays),
         )
     }
 
@@ -8608,7 +8678,7 @@ impl FaceResolver {
         buffer: &B,
         charpos: usize,
         next_check: &mut usize,
-        line_overlay_context: Option<(&[(Value, usize, usize)], usize)>,
+        overlay_source: FaceOverlaySource<'_>,
     ) -> ResolvedFace {
         let bytepos = buffer_charpos_to_emacs_byte_pos(buffer, CharPos0::new(charpos));
         let mut min_next = buffer.layout_point_max_char_pos().get();
@@ -8630,14 +8700,17 @@ impl FaceResolver {
         // Overlay faces are collected once by the shared resolver (ascending
         // priority, windowed overlays filtered to this window). Merge each in
         // order; higher priority wins by being applied last.
-        let overlays = match line_overlay_context {
-            Some((line_overlays, _)) => face_lookup.overlay_faces_at_from_line_overlays(
-                buffer,
-                bytepos,
-                self.current_window_id.get(),
-                line_overlays,
-            ),
-            None => face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get()),
+        let overlays = match overlay_source {
+            FaceOverlaySource::PreFetched(window) => face_lookup
+                .overlay_faces_at_from_line_overlays(
+                    buffer,
+                    bytepos,
+                    self.current_window_id.get(),
+                    window.overlays(),
+                ),
+            FaceOverlaySource::BufferTree => {
+                face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get())
+            }
         };
         let sources = overlays.into_sources(face_prop);
         let mut resolved = self
@@ -8666,25 +8739,18 @@ impl FaceResolver {
 
         // Also consider overlay boundaries so next_check doesn't skip past
         // positions where an overlay starts or ends. When a pre-fetched line
-        // overlay slice is provided, any boundary in `(bytepos, line_end_byte]`
-        // is already in that slice and gives the exact next overlay boundary
+        // overlay window is provided, any boundary in `(bytepos, window.end_byte()]`
+        // is already in that window and gives the exact next overlay boundary
         // without re-walking the overlay endpoint B+ tree.
-        let next_overlay_byte = match line_overlay_context {
-            Some((line_overlays, line_end_byte)) => {
-                let pos = bytepos.get();
-                let in_line = line_overlays
-                    .iter()
-                    .flat_map(|&(_, ov_start, ov_end)| [ov_start, ov_end])
-                    .filter(|&b| b > pos && b <= line_end_byte)
-                    .min()
-                    .map(EmacsBytePos::new);
-                in_line.or_else(|| {
+        let next_overlay_byte = match overlay_source {
+            FaceOverlaySource::PreFetched(window) => {
+                window.next_boundary_after(bytepos).or_else(|| {
                     buffer
                         .layout_overlays()
                         .next_boundary_after_emacs_byte_pos(bytepos)
                 })
             }
-            None => buffer
+            FaceOverlaySource::BufferTree => buffer
                 .layout_overlays()
                 .next_boundary_after_emacs_byte_pos(bytepos),
         };

@@ -4731,6 +4731,17 @@ impl TextPropertyTable {
     }
 }
 
+/// Stopping rule for backward watched-property scans in [`TextPropertyTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviousBoundaryFloor {
+    /// Unbounded scan down to buffer start (`0`, inclusive of a synthetic change
+    /// against implicit `NIL` before `0`).
+    StartOfBuffer,
+    /// Bounded scan returning only state changes strictly after `floor`
+    /// (symmetric for both `floor == 0` and `floor > 0`).
+    Exclusive(CharPos0),
+}
+
 impl TextPropertyTable {
     pub fn new() -> Self {
         Self {
@@ -7015,9 +7026,9 @@ impl TextPropertyTable {
         pos: CharPos0,
         keys: &[Value],
     ) -> Option<CharPos0> {
-        self.previous_watched_property_state_change_before_char_pos_bounded(
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
             pos,
-            CharPos0::ZERO,
+            PreviousBoundaryFloor::StartOfBuffer,
             keys,
         )
     }
@@ -7025,11 +7036,26 @@ impl TextPropertyTable {
     /// Bounded variant of
     /// [`Self::previous_watched_property_state_change_before_char_pos`] that
     /// preserves the inclusive-at-`pos` starting contract (`find_id(pos)`) and
-    /// stops once the scan reaches or passes `floor`.
+    /// stops once the scan reaches or passes `floor`, returning only state
+    /// changes strictly after `floor` (symmetric for both `floor == 0` and
+    /// `floor > 0`).
     pub fn previous_watched_property_state_change_before_char_pos_bounded(
         &self,
         pos: CharPos0,
         floor: CharPos0,
+        keys: &[Value],
+    ) -> Option<CharPos0> {
+        self.previous_watched_property_state_change_before_char_pos_with_floor(
+            pos,
+            PreviousBoundaryFloor::Exclusive(floor),
+            keys,
+        )
+    }
+
+    fn previous_watched_property_state_change_before_char_pos_with_floor(
+        &self,
+        pos: CharPos0,
+        floor: PreviousBoundaryFloor,
         keys: &[Value],
     ) -> Option<CharPos0> {
         if self.property_names_are_absent(keys) {
@@ -7053,12 +7079,17 @@ impl TextPropertyTable {
         };
         let mut cursor = self.intervals.reverse_cursor_from(seat);
         loop {
-            if boundary <= floor {
-                if boundary == CharPos0::ZERO && floor == CharPos0::ZERO {
+            match floor {
+                PreviousBoundaryFloor::Exclusive(exclusive_floor)
+                    if boundary <= exclusive_floor =>
+                {
+                    return None;
+                }
+                PreviousBoundaryFloor::StartOfBuffer if boundary == CharPos0::ZERO => {
                     return (!watched_keys_state_equal_eq_plist(current_plist, Value::NIL, keys))
                         .then_some(CharPos0::ZERO);
                 }
-                return None;
+                _ => {}
             }
             match cursor.next() {
                 Some((start, _, node)) => {
@@ -7067,8 +7098,8 @@ impl TextPropertyTable {
                     }
                     boundary = start;
                 }
-                None => {
-                    if floor == CharPos0::ZERO {
+                None => match floor {
+                    PreviousBoundaryFloor::StartOfBuffer => {
                         return (!watched_keys_state_equal_eq_plist(
                             current_plist,
                             Value::NIL,
@@ -7076,8 +7107,8 @@ impl TextPropertyTable {
                         ))
                         .then_some(CharPos0::ZERO);
                     }
-                    return None;
-                }
+                    PreviousBoundaryFloor::Exclusive(_) => return None,
+                },
             }
         }
     }

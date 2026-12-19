@@ -267,6 +267,14 @@ fn current_textprop_variable_value<'a, Vars: EditVariableRead<'a>>(
     buffers: &BufferManager,
     variable: TextPropertyControlVariable,
 ) -> Option<Value> {
+    textprop_variable_value_for_buffer(vars, buffers.current_buffer(), variable)
+}
+
+fn textprop_variable_value_for_buffer<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    target_buf: Option<&crate::buffer::buffer::Buffer>,
+    variable: TextPropertyControlVariable,
+) -> Option<Value> {
     let obarray = vars.obarray();
     // Text-property control vars (char-property-alias-alist, default-text-
     // properties, inhibit-*, ...) are almost always plain globals. A global
@@ -292,7 +300,7 @@ fn current_textprop_variable_value<'a, Vars: EditVariableRead<'a>>(
             return (!value.is_unbound()).then_some(value);
         }
         neovm_value::symbol::ValueCell::Localized(_) => {
-            if let Some(buf) = buffers.current_buffer()
+            if let Some(buf) = target_buf
                 && let Some(value) = obarray.read_localized_symbol_for_buffer(
                     sym_id,
                     sym,
@@ -350,27 +358,10 @@ fn cycle_safe_alias_iter(mut aliases: Value) -> impl Iterator<Item = Value> {
 }
 
 fn assq_rest(list: Value, prop: Value) -> Option<Value> {
-    let mut cursor = list;
-    let mut slow = list;
-    let mut step = false;
-    while cursor.is_cons() {
-        let pair_car = cursor.cons_car();
-        let pair_cdr = cursor.cons_cdr();
-        if pair_car.is_cons() {
-            let entry_car = pair_car.cons_car();
-            let entry_cdr = pair_car.cons_cdr();
-            if eq_value(&entry_car, &prop) {
-                return Some(entry_cdr);
-            }
+    for entry in cycle_safe_alias_iter(list) {
+        if entry.is_cons() && eq_value(&entry.cons_car(), &prop) {
+            return Some(entry.cons_cdr());
         }
-        cursor = pair_cdr;
-        if step {
-            slow = slow.cons_cdr();
-            if slow.bits() == cursor.bits() {
-                break;
-            }
-        }
-        step = !step;
     }
     None
 }
@@ -548,17 +539,33 @@ impl<'a> CharPropertyResolver<'a> {
         buffers: &BufferManager,
         prop: Value,
     ) -> Self {
+        Self::snapshot_for_target_buffer(vars, buffers.current_buffer(), prop)
+    }
+
+    fn snapshot_for_buffer<Vars: EditVariableRead<'a>>(
+        vars: Vars,
+        buf: &crate::buffer::buffer::Buffer,
+        prop: Value,
+    ) -> Self {
+        Self::snapshot_for_target_buffer(vars, Some(buf), prop)
+    }
+
+    fn snapshot_for_target_buffer<Vars: EditVariableRead<'a>>(
+        vars: Vars,
+        target_buf: Option<&crate::buffer::buffer::Buffer>,
+        prop: Value,
+    ) -> Self {
         let obarray = vars.obarray();
-        let aliases = current_textprop_variable_value(
+        let aliases = textprop_variable_value_for_buffer(
             vars,
-            buffers,
+            target_buf,
             TextPropertyControlVariable::CharPropertyAliasAlist,
         )
         .and_then(|value| assq_rest(value, prop))
         .unwrap_or(Value::NIL);
-        let default = current_textprop_variable_value(
+        let default = textprop_variable_value_for_buffer(
             vars,
-            buffers,
+            target_buf,
             TextPropertyControlVariable::DefaultTextProperties,
         )
         .filter(|value| value.is_cons())
@@ -5064,16 +5071,54 @@ fn single_char_property_change_buffer_id(
     }
 }
 
+/// Which buffer storage layers may carry any watched property key for a
+/// single-char-property-change scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatchedPropertyCarriers {
+    Neither,
+    OverlaysOnly,
+    TextPropsOnly,
+    Both,
+}
+
+impl WatchedPropertyCarriers {
+    fn detect(buf: &crate::buffer::buffer::Buffer, watch_keys: &CharPropertyWatchKeys) -> Self {
+        let overlays = watch_keys.may_exist_in_overlays(&buf.overlays);
+        let text_props = !buf.text_props_property_names_are_absent(watch_keys.as_slice());
+        match (overlays, text_props) {
+            (false, false) => Self::Neither,
+            (true, false) => Self::OverlaysOnly,
+            (false, true) => Self::TextPropsOnly,
+            (true, true) => Self::Both,
+        }
+    }
+
+    #[inline]
+    fn includes_overlays(self) -> bool {
+        matches!(self, Self::OverlaysOnly | Self::Both)
+    }
+
+    #[inline]
+    fn includes_text_props(self) -> bool {
+        matches!(self, Self::TextPropsOnly | Self::Both)
+    }
+
+    #[inline]
+    fn is_empty(self) -> bool {
+        matches!(self, Self::Neither)
+    }
+}
+
 fn buffer_char_property_at_validated_pos<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
     buf: &crate::buffer::buffer::Buffer,
-    pos: i64,
+    pos: LispCharPos1,
     resolver: &CharPropertyResolver<'a>,
-    overlays_may_carry: bool,
+    carriers: WatchedPropertyCarriers,
 ) -> Value {
-    let char_pos = validated_lisp_char_pos(pos).to_char_pos();
-    if overlays_may_carry {
+    let char_pos = pos.to_char_pos();
+    if carriers.includes_overlays() {
         let byte_pos = buffer_char_to_emacs_byte_pos(buf, char_pos);
         if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_known_presence(
             vars, buffers, buf, byte_pos, resolver, None,
@@ -5088,29 +5133,28 @@ fn next_watched_char_property_change_for_buffer(
     buf: &crate::buffer::buffer::Buffer,
     cursor_byte: EmacsBytePos,
     limit_byte: EmacsBytePos,
-    watch_keys: &[Value],
-    overlays_may_carry: bool,
-    text_props_may_carry: bool,
+    watch_keys: &CharPropertyWatchKeys,
+    carriers: WatchedPropertyCarriers,
 ) -> Option<EmacsBytePos> {
     let mut best: Option<EmacsBytePos> = None;
-    if overlays_may_carry
+    if carriers.includes_overlays()
         && let Some(next_ov) = buf
             .overlays
             .next_property_boundary_after_until_emacs_byte_pos_indexed(
                 cursor_byte,
                 limit_byte,
-                watch_keys,
+                watch_keys.as_slice(),
             )
         && next_ov < limit_byte
     {
         best = Some(next_ov);
     }
-    if text_props_may_carry {
+    if carriers.includes_text_props() {
         let tp_cap = best.unwrap_or(limit_byte);
         if let Some(next_tp) = buf.next_watched_property_state_change_after_emacs_byte_pos_bounded(
             cursor_byte,
             tp_cap,
-            watch_keys,
+            watch_keys.as_slice(),
         ) && best.is_none_or(|cur| next_tp < cur)
         {
             best = Some(next_tp);
@@ -5124,30 +5168,29 @@ fn previous_watched_char_property_change_for_buffer(
     cursor_byte: EmacsBytePos,
     prev_char_byte: EmacsBytePos,
     limit_byte: EmacsBytePos,
-    watch_keys: &[Value],
-    overlays_may_carry: bool,
-    text_props_may_carry: bool,
+    watch_keys: &CharPropertyWatchKeys,
+    carriers: WatchedPropertyCarriers,
 ) -> Option<EmacsBytePos> {
     let mut best: Option<EmacsBytePos> = None;
-    if overlays_may_carry
+    if carriers.includes_overlays()
         && let Some(prev_ov) = buf
             .overlays
             .previous_property_boundary_before_since_emacs_byte_pos_indexed(
                 cursor_byte,
                 limit_byte,
-                watch_keys,
+                watch_keys.as_slice(),
             )
         && prev_ov > limit_byte
     {
         best = Some(prev_ov);
     }
-    if text_props_may_carry {
+    if carriers.includes_text_props() {
         let tp_floor = best.unwrap_or(limit_byte);
         if let Some(prev_tp) = buf
             .previous_watched_property_state_change_before_emacs_byte_pos_bounded(
                 prev_char_byte,
                 tp_floor,
-                watch_keys,
+                watch_keys.as_slice(),
             )
             && prev_tp > limit_byte
             && best.is_none_or(|cur| prev_tp > cur)
@@ -5223,18 +5266,17 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
     // Validate `position` identically to GNU `Fget_char_property(position, prop, object)`.
     let start_byte =
         validate_buffer_point_emacs_byte_pos_raw(buf, position, Value::fixnum(position))?;
-    let resolver = CharPropertyResolver::snapshot(vars, buffers, prop);
+    let resolver = CharPropertyResolver::snapshot_for_buffer(vars, buf, prop);
     let watch_keys = resolver.watch_keys();
-    let overlays_may_carry = watch_keys.may_exist_in_overlays(&buf.overlays);
-    let text_props_may_carry = !buf.text_props_property_names_are_absent(watch_keys.as_slice());
+    let carriers = WatchedPropertyCarriers::detect(buf, &watch_keys);
 
     let initial_value = buffer_char_property_at_validated_pos(
         vars,
         buffers,
         buf,
-        position,
+        validated_lisp_char_pos(position),
         &resolver,
-        overlays_may_carry,
+        carriers,
     );
     let limit = match args.get(3) {
         Some(v) if !v.is_nil() => expect_integer_or_marker_in_buffers(buffers, v)?,
@@ -5248,7 +5290,7 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
     if position >= clamped_limit {
         return Ok(Value::fixnum(clamped_limit));
     }
-    if !overlays_may_carry && !text_props_may_carry {
+    if carriers.is_empty() {
         return Ok(Value::fixnum(clamped_limit));
     }
 
@@ -5260,9 +5302,8 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
             buf,
             cursor_byte,
             limit_byte,
-            watch_keys.as_slice(),
-            overlays_may_carry,
-            text_props_may_carry,
+            &watch_keys,
+            carriers,
         ) else {
             return Ok(Value::fixnum(clamped_limit));
         };
@@ -5274,9 +5315,9 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
             vars,
             buffers,
             buf,
-            cursor,
+            validated_lisp_char_pos(cursor),
             &resolver,
-            overlays_may_carry,
+            carriers,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) || cursor >= point_max {
             return Ok(Value::fixnum(cursor));
@@ -5363,24 +5404,23 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
     )?;
     let start_byte = EmacsBytePos::new(validate_buffer_point(buf, position)?);
 
-    let resolver = CharPropertyResolver::snapshot(vars, buffers, prop);
+    let resolver = CharPropertyResolver::snapshot_for_buffer(vars, buf, prop);
     let watch_keys = resolver.watch_keys();
-    let overlays_may_carry = watch_keys.may_exist_in_overlays(&buf.overlays);
-    let text_props_may_carry = !buf.text_props_property_names_are_absent(watch_keys.as_slice());
+    let carriers = WatchedPropertyCarriers::detect(buf, &watch_keys);
 
     let initial_value = buffer_char_property_at_validated_pos(
         vars,
         buffers,
         buf,
-        initial_position,
+        validated_lisp_char_pos(initial_position),
         &resolver,
-        overlays_may_carry,
+        carriers,
     );
     let clamped_limit = limit.max(point_min);
     if position <= clamped_limit {
         return Ok(Value::fixnum(clamped_limit));
     }
-    if !overlays_may_carry && !text_props_may_carry {
+    if carriers.is_empty() {
         return Ok(Value::fixnum(clamped_limit));
     }
 
@@ -5395,9 +5435,8 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
             cursor_byte,
             prev_char_byte,
             limit_byte,
-            watch_keys.as_slice(),
-            overlays_may_carry,
-            text_props_may_carry,
+            &watch_keys,
+            carriers,
         ) else {
             return Ok(Value::fixnum(clamped_limit));
         };
@@ -5409,9 +5448,9 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
             vars,
             buffers,
             buf,
-            next_cursor - 1,
+            validated_lisp_char_pos(next_cursor - 1),
             &resolver,
-            overlays_may_carry,
+            carriers,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) {
             return Ok(Value::fixnum(next_cursor));

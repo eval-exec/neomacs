@@ -566,4 +566,29 @@ fn previous_watched_property_state_change_skips_unrelated_and_respects_floor() {
         ),
         None
     );
+
+    // Symmetry at `floor == 0`: a watched property starting at 0 is reported by
+    // the unbounded scan (`StartOfBuffer`), while `_bounded(..., floor=0)` is
+    // strictly `> floor` just like `floor > 0`.
+    table.put_property_in_char_range(char_range(0, 5), sensor, Value::symbol("s0"));
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos(char_pos(3), &keys),
+        Some(char_pos(0))
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(3),
+            char_pos(0),
+            &keys,
+        ),
+        None
+    );
+    assert_eq!(
+        table.previous_watched_property_state_change_before_char_pos_bounded(
+            char_pos(15),
+            char_pos(10),
+            &keys,
+        ),
+        None
+    );
 }

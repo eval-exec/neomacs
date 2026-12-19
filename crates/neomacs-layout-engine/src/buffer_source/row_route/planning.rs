@@ -144,15 +144,15 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // interval tree and each overlay's plist ONCE for both overlay-string
     // anchors and post-fit face/hazard classification.
     let overlay_scan_end_byte = start_byte + line_byte_len;
-    let mut line_overlays = routed_row_line_overlay_scan(
+    let line_overlays = routed_row_line_overlay_scan(
         buffer,
         policy.overlay_string_window,
         row.charpos,
         start_byte,
         overlay_scan_end_byte,
     )?;
-    let mut overlay_strings = std::mem::take(&mut line_overlays.strings.anchors);
-    let overlay_string_hazards = std::mem::take(&mut line_overlays.strings.hazards);
+    let mut overlay_strings = line_overlays.strings.anchors.clone();
+    let overlay_string_hazards = &line_overlays.strings.hazards;
     // A row carries EITHER anchors OR replacements, never both: their pen
     // bookkeeping would have to interleave (an anchor exactly at a covered
     // range's start has no defined order against it), and neither the plan's
@@ -255,31 +255,11 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     let routed_end_byte = start_byte + scan.byte_len;
     // Zero-width combining marks advance 0 columns, so `routed_line_scan` can
     // consume more source characters than the initial `scan_window_chars`
-    // pre-scan covered. Reacquire overlays across the full routed coverage so
-    // neither hazard/refusal checks nor reused `line_overlays` miss overlays
-    // beyond `overlay_scan_end_byte`.
+    // pre-scan covered (used by automatic-composition, `display` replacement,
+    // and overlay pre-scans). Refuse routing when coverage exceeds that bound
+    // so every pre-scan holds over the entire `[start_byte, routed_end_byte]`.
     if routed_end_byte > overlay_scan_end_byte {
-        let extended = routed_row_line_overlay_scan(
-            buffer,
-            policy.overlay_string_window,
-            row.charpos,
-            start_byte,
-            routed_end_byte,
-        )?;
-        if extended
-            .strings
-            .hazards
-            .iter()
-            .any(|&offset| offset <= scan.char_len)
-            || extended
-                .strings
-                .anchors
-                .iter()
-                .any(|anchor| anchor.at() <= scan.char_len && !overlay_strings.contains(anchor))
-        {
-            return Err(RouteRefusal::Overlay);
-        }
-        line_overlays = extended;
+        return Err(RouteRefusal::ScanCompose);
     }
     let overlay_scan = line_overlays
         .finish_for_coverage(buffer, row.charpos, start_byte, routed_end_byte)
@@ -426,7 +406,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     Ok(PlainRowPlan {
         line_byte_len: scan.byte_len,
         line_char_len: scan.char_len,
-        routed_end_byte,
+        routed_end_byte: EmacsBytePos::new(routed_end_byte),
         has_tab: scan.has_tab,
         has_wide: scan.has_wide,
         has_overlay: overlay_scan.has_overlay,
@@ -463,15 +443,15 @@ pub(crate) fn resolve_routed_position_face_with_next_check<B: LayoutBufferView>(
 }
 
 /// Same as [`resolve_routed_position_face_with_next_check`], reusing the
-/// pre-fetched `line_overlays` slice from `PlainRowPlan` so routed segment
-/// probing does not re-walk the overlay interval and endpoint B+ trees.
+/// pre-fetched [`crate::neovm_bridge::LineOverlayWindow`] from `PlainRowPlan`
+/// so routed segment probing does not re-walk the overlay interval and
+/// endpoint B+ trees.
 pub(crate) fn resolve_routed_position_face_with_line_overlays<B: LayoutBufferView>(
     buffer: &B,
     face_resolver: &FaceResolver,
     face_ids: &mut FrameFaceAttempt,
     pos: CharPos0,
-    line_overlays: &[(Value, usize, usize)],
-    line_end_byte: usize,
+    line_overlays: crate::neovm_bridge::LineOverlayWindow<'_>,
 ) -> (FaceId, ResolvedFace, usize) {
     let mut next_check = 0usize;
     let resolved = face_resolver.face_at_pos_with_line_overlays(
@@ -479,7 +459,6 @@ pub(crate) fn resolve_routed_position_face_with_line_overlays<B: LayoutBufferVie
         pos.get(),
         &mut next_check,
         line_overlays,
-        line_end_byte,
     );
     let face_id = stable_face_id_for_resolved(face_ids, &resolved);
     (face_id, resolved, next_check)

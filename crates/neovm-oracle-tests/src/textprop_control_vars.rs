@@ -336,10 +336,25 @@ fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
       (let ((outer (list (cons 'other '(x)))))
         (setcdr outer outer)
         (setq-local char-property-alias-alist outer)
-        (get-char-property 2 'cursor-sensor-functions)))))
+        (get-char-property 2 'cursor-sensor-functions))))
+  ;; 8. Cross-buffer OBJECT uses target buffer's local char-property-alias-alist
+  (let ((buf-a (generate-new-buffer " *b914-a*"))
+        (buf-b (generate-new-buffer " *b914-b*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf-b
+            (insert "abcdef")
+            (setq-local char-property-alias-alist '((cursor-sensor-functions b914-cross-alias)))
+            (put-text-property 3 5 'b914-cross-alias 'cross-hit))
+          (with-current-buffer buf-a
+            (list
+              (next-single-char-property-change 1 'cursor-sensor-functions buf-b)
+              (previous-single-char-property-change 7 'cursor-sensor-functions buf-b))))
+      (kill-buffer buf-a)
+      (kill-buffer buf-b))))
 "#;
     let expect = expect_test::expect![[
-        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15) (3 4 4) direct (direct-outer direct-tp))""#
+        r#""OK ((21 12 1 8) (4 10 13 13 10 4 1) (3 6 7 9 11 14 14 11 9 7 6 3 1 (6 11 11 9)) (8 8 5 8 15) (3 4 4) direct (direct-outer direct-tp) (3 5))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

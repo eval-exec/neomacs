@@ -657,12 +657,12 @@ fn inspect_category_symbol_plist<B: LayoutBufferView + ?Sized>(
 
 /// The overlay facts of a candidate row: whether any overlay intersects it,
 /// the overlay start/end CHAR boundaries strictly inside the line, and the
-/// overlapping `(overlay, start_byte, end_byte)` entries reused by segment
+/// overlapping [`crate::neovm_bridge::LineOverlay`] entries reused by segment
 /// face probing so routed rows never re-walk the overlay B+ tree per segment.
 pub(super) struct RoutedRowOverlayScan {
     pub(super) has_overlay: bool,
     pub(super) boundaries: Vec<usize>,
-    pub(super) line_overlays: Vec<(Value, usize, usize)>,
+    pub(super) line_overlays: Vec<crate::neovm_bridge::LineOverlay>,
 }
 
 /// One overlay-string ANCHOR inside a routed row: the CHAR offset where the
@@ -717,9 +717,7 @@ impl RoutedRowOverlayStrings {
 /// [`routed_row_line_overlay_scan`] so the classifier walks the overlay
 /// interval tree and each overlay's plist ONCE per row instead of twice.
 pub(super) struct RoutedLineOverlayEntry {
-    overlay: Value,
-    ov_start: usize,
-    ov_end: usize,
+    line_overlay: crate::neovm_bridge::LineOverlay,
     affects_face: bool,
     has_string_anchor: bool,
     refused: bool,
@@ -747,22 +745,24 @@ impl RoutedLineOverlayScan {
             line_overlays: Vec::new(),
         };
         for entry in &self.entries {
-            if entry.ov_start > coverage_end_byte || entry.ov_end < start_byte {
+            let range = entry.line_overlay.range();
+            let (ov_start, ov_end) = (range.start().get(), range.end().get());
+            if ov_start > coverage_end_byte || ov_end < start_byte {
                 continue;
             }
             if entry.refused {
                 return None;
             }
-            scan.line_overlays
-                .push((entry.overlay, entry.ov_start, entry.ov_end));
+            scan.line_overlays.push(entry.line_overlay);
             if entry.affects_face {
                 scan.has_overlay = true;
             }
             if entry.affects_face || entry.has_string_anchor {
-                for boundary in [entry.ov_start, entry.ov_end] {
-                    if boundary > start_byte && boundary < coverage_end_byte {
+                for boundary in entry.line_overlay.endpoints() {
+                    let boundary_raw = boundary.get();
+                    if boundary_raw > start_byte && boundary_raw < coverage_end_byte {
                         let char_offset = buffer
-                            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(boundary))
+                            .layout_emacs_byte_pos_to_char_pos(boundary)
                             .get()
                             .checked_sub(row_charpos.max(0) as usize)?;
                         scan.boundaries.push(char_offset);
@@ -797,16 +797,15 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
     let aliases = OverlayAliasPolicy::from_buffer(buffer);
     let mut entries = Vec::new();
     let mut anchor_bytes: Vec<usize> = Vec::new();
-    for (overlay, range) in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
+    for line_overlay in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
+        let range = line_overlay.range();
         let (ov_start, ov_end) = (range.start().get(), range.end().get());
         if ov_start > line_end_byte || ov_end < start_byte {
             continue;
         }
-        let Some(plist) = overlays.overlay_plist(overlay) else {
+        let Some(plist) = overlays.overlay_plist(line_overlay.overlay()) else {
             entries.push(RoutedLineOverlayEntry {
-                overlay,
-                ov_start,
-                ov_end,
+                line_overlay,
                 affects_face: false,
                 has_string_anchor: false,
                 refused: true,
@@ -862,9 +861,7 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
             anchor_bytes.push(ov_end);
         }
         entries.push(RoutedLineOverlayEntry {
-            overlay,
-            ov_start,
-            ov_end,
+            line_overlay,
             affects_face,
             has_string_anchor,
             refused,
@@ -995,20 +992,27 @@ fn overlays_possibly_intersecting(
     overlays: crate::neovm_bridge::LayoutOverlays<'_>,
     start_byte: usize,
     end_byte: usize,
-) -> Vec<(Value, EmacsByteRange)> {
+) -> Vec<crate::neovm_bridge::LineOverlay> {
     let scan_range = EmacsByteRange::new(
         EmacsBytePos::new(start_byte.saturating_sub(1)),
         EmacsBytePos::new(end_byte.saturating_add(1)),
     );
-    let mut entries = overlays.overlays_with_ranges_in_emacs_byte_range(scan_range);
+    let mut entries: Vec<crate::neovm_bridge::LineOverlay> = overlays
+        .overlays_with_ranges_in_emacs_byte_range(scan_range)
+        .into_iter()
+        .map(|(overlay, range)| crate::neovm_bridge::LineOverlay::new(overlay, range))
+        .collect();
     // Deduplicate by object identity (`eq`) while preserving the ascending
     // `OrderedShiftTree` traversal order so reused line overlays feed face
     // priority sorting in the exact same order as `overlays_at_emacs_byte_pos`.
     if entries.len() <= 16 {
         let mut write = 0usize;
         for read in 0..entries.len() {
-            let bits = entries[read].0.bits();
-            if !entries[..write].iter().any(|(v, _)| v.bits() == bits) {
+            let bits = entries[read].overlay().bits();
+            if !entries[..write]
+                .iter()
+                .any(|entry| entry.overlay().bits() == bits)
+            {
                 entries[write] = entries[read];
                 write += 1;
             }
@@ -1017,7 +1021,7 @@ fn overlays_possibly_intersecting(
     } else {
         let mut seen =
             rustc_hash::FxHashSet::with_capacity_and_hasher(entries.len(), Default::default());
-        entries.retain(|(v, _)| seen.insert(v.bits()));
+        entries.retain(|entry| seen.insert(entry.overlay().bits()));
     }
     entries
 }
