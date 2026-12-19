@@ -2138,7 +2138,7 @@ fn streaming_readevalloop(
                 pos,
                 doc_origin,
                 &mut saved_doc_blocks,
-                shorthands,
+                super::value_reader::LiveShorthands::FileSnapshot(shorthands),
                 super::value_reader::SymbolPositionMode::Bare,
                 super::value_reader::LiveStreamSync::ActiveLoadCursor,
             );
@@ -2267,8 +2267,7 @@ fn streaming_readevalloop_lisp_source(
     // bytes are identical, so the loop's reads of `content` and `(read)`'s
     // reads of the copy advance one shared byte offset (`cursor.pos`).
     let setup_specpdl_base = eval.specpdl.len();
-    let content_value = Value::heap_string(content.clone());
-    eval.push_specpdl_root(content_value);
+    let shared_content = std::rc::Rc::new(content.clone());
     // `(read)` inside a loaded form reads the SAME stream, so GNU raises its
     // end-of-file through the same `end_of_file_error (source)`.
     let eof_source = source.error_datum();
@@ -2285,7 +2284,7 @@ fn streaming_readevalloop_lisp_source(
     )
     .map_err(map_flow)?;
     eval.load_read_cursors.push(super::eval::LoadReadCursor {
-        source: super::eval::LoadReadCursorSource::LispString(content_value),
+        source: super::eval::LoadReadCursorSource::LispString(shared_content),
         eof_source,
         pos: 0,
         shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
@@ -2351,7 +2350,7 @@ fn streaming_readevalloop_lisp_source(
                         .read_one_with_shorthands_live(
                             eval,
                             pos,
-                            shorthands,
+                            super::value_reader::LiveShorthands::FileSnapshot(shorthands),
                             super::value_reader::LiveStreamSync::ActiveLoadCursor,
                         )
                         .map_err(|error| match error {

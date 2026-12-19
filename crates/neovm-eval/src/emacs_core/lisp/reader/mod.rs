@@ -625,22 +625,17 @@ pub fn read_from_active_load_cursor(
     let eof_source = ctx.load_read_cursors[cursor_idx].eof_source;
     let pos = ctx.load_read_cursors[cursor_idx].pos;
     let shorthands = match &ctx.load_read_cursors[cursor_idx].shorthands {
-        super::eval::LoadReadShorthands::Snapshot(snapshot) => snapshot.clone(),
-        super::eval::LoadReadShorthands::CurrentBinding => current_read_symbol_shorthands(ctx),
+        super::eval::LoadReadShorthands::Snapshot(snapshot) => Some(snapshot.clone()),
+        super::eval::LoadReadShorthands::CurrentBinding => None,
+    };
+    let live_shorthands = match &shorthands {
+        Some(snapshot) => super::value_reader::LiveShorthands::FileSnapshot(snapshot.as_ref()),
+        None => super::value_reader::LiveShorthands::Live,
     };
 
     let (value, next_pos) = match &mut ctx.load_read_cursors[cursor_idx].source {
         super::eval::LoadReadCursorSource::LispString(source) => {
-            let source = *source;
-            let content = ctx
-                .lisp_string(source)
-                .ok_or_else(|| {
-                    signal(
-                        "error",
-                        vec![Value::string("load-read stream source is not a string")],
-                    )
-                })?
-                .clone();
+            let content = std::rc::Rc::clone(source);
             let read_source = super::value_reader::LispReadSource::new(&content);
             let end = read_source.logical_len();
             if pos >= end {
@@ -652,7 +647,7 @@ pub fn read_from_active_load_cursor(
                     pos,
                     end,
                     symbol_position_mode,
-                    shorthands.as_ref(),
+                    live_shorthands,
                     super::value_reader::LiveStreamSync::ActiveLoadCursor,
                 )
                 .map_err(|error| match error {
@@ -682,7 +677,7 @@ pub fn read_from_active_load_cursor(
                 pos,
                 content_start,
                 &mut local_doc_blocks,
-                shorthands.as_ref(),
+                live_shorthands,
                 symbol_position_mode,
                 super::value_reader::LiveStreamSync::ActiveLoadCursor,
             );
@@ -850,7 +845,7 @@ pub fn read_from_string_impl_inner(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
     symbol_position_mode: SymbolPositionMode,
-    shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
+    _shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
     _mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("read-from-string", &args, 1)?;
@@ -864,19 +859,19 @@ pub fn read_from_string_impl_inner(
         ));
     }
 
-    let full_string = expect_lisp_string(&args[0])?;
-    let read_source = super::value_reader::LispReadSource::new(&full_string);
-
-    // GNU Emacs `Fread_from_string` (`src/lread.c:2514`) treats START and
-    // END as character indices into STRING (validated via
-    // `validate_subarray` against `SCHARS (string)`), translates them to
-    // START's byte offset through `string_char_to_byte`, keeps END logical,
-    // and reports
-    // FINAL-STRING-INDEX as a *character* index too. Indexing by raw
-    // UTF-8 byte length here was a long-standing bug (audit §11.6) that
-    // would either panic on multibyte input (slicing mid-codepoint) or
-    // return a byte offset where elisp expected a character count.
-    let char_count = full_string.schars();
+    // GNU Emacs `Fread_from_string` (`src/lread.c:2514`) reads directly from
+    // STRING rather than an owned copy, treats START and END as character
+    // indices, translates START through `string_char_to_byte`, keeps END
+    // logical, and reports FINAL-STRING-INDEX as a character index.
+    let char_count = args[0]
+        .as_lisp_string()
+        .ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), args[0]],
+            )
+        })?
+        .schars();
 
     let start_arg = args.get(1).cloned().unwrap_or(Value::NIL);
     let end_arg = args.get(2).cloned().unwrap_or(Value::NIL);
@@ -915,8 +910,6 @@ pub fn read_from_string_impl_inner(
         neovm_edit::buffer::CharPos0::new(start_char),
         neovm_edit::buffer::CharLen::new(end_char - start_char),
     );
-    // The parsing snapshot is an owned copy. Cache against the original
-    // source object's payload so repeated START conversions retain identity.
     let actual_source = args[0].as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -935,11 +928,12 @@ pub fn read_from_string_impl_inner(
         })?;
     let source_roots = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(args[0]);
-    let read_result = read_source.read_one_character_range_with_locate_syms_live(
+    let read_result = super::value_reader::read_one_from_live_lisp_string(
         ctx,
+        args[0],
         range,
         symbol_position_mode,
-        shorthands.into(),
+        super::value_reader::LiveShorthands::Live,
     );
     let parsed = match read_result {
         Ok(Some((value, end_position))) => {

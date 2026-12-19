@@ -18,9 +18,9 @@
 use super::callable::RootScope;
 use super::{
     BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource, LispReaderRange, ReadError,
-    ReadErrorKind, ReadLabels, ReadSymbolShorthandBinding, ReadSymbolShorthands, Reader,
-    ReaderEnvironment, ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics,
-    SavedDocBlocks, SymbolPositionMode, finalize_user_hash_table_literals,
+    ReadErrorKind, ReadLabels, ReadSymbolShorthands, Reader, ReaderEnvironment,
+    ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics, SavedDocBlocks,
+    SymbolPositionMode, finalize_user_hash_table_literals,
 };
 use crate::emacs_core::doc::DocBytePosition;
 use crate::emacs_core::eval::{Context, LoadReadCursorSource, push_scratch_gc_root};
@@ -31,6 +31,27 @@ use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+
+/// How a live evaluator-backed read resolves `read-symbol-shorthands`.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum LiveShorthands<'a> {
+    /// Query `read-symbol-shorthands` live from `Context` at each symbol token
+    /// (matching GNU `lread.c`), so callbacks that mutate it take effect for
+    /// subsequent tokens in the same form.
+    Live,
+    /// Fixed file-local snapshot captured at `load` start (`None` = unbound).
+    FileSnapshot(Option<&'a ReadSymbolShorthands>),
+}
+
+impl<'a> LiveShorthands<'a> {
+    fn into_reader_shorthands(self, host: &'a LiveEvalHost<'a>) -> ReaderShorthands<'a> {
+        match self {
+            Self::Live => ReaderShorthands::LiveEval(host),
+            Self::FileSnapshot(snapshot) => snapshot.into(),
+        }
+    }
+}
 
 /// How a live evaluator-backed read synchronizes its byte offset with an
 /// external Lisp-visible stream before and after invoking user hash-table
@@ -136,6 +157,14 @@ impl<'a> LiveEvalHost<'a> {
         crate::emacs_core::builtins::symbols::symbol_property_get(&guard, symbol, prop)
             .ok()
             .and_then(|(_, value)| value)
+    }
+
+    #[inline]
+    pub(super) fn publish_global_symbol_id(&self, id: neovm_value::intern::SymId) {
+        self.ctx
+            .borrow_mut()
+            .obarray_mut()
+            .ensure_interned_global_id(id);
     }
 
     #[inline]
@@ -335,7 +364,7 @@ pub fn read_one_from_str_live(
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
         file_origin: None,
         saved_doc_blocks: None,
-        shorthands: ReaderShorthands::Unbound,
+        shorthands: ReaderShorthands::LiveEval(&host),
         step_cache: Cell::new(None),
         dot_syntax: Cell::new(None),
         open_delimiters: 0,
@@ -358,7 +387,7 @@ pub(crate) fn read_one_from_encoded_file_bytes_live(
     start: usize,
     origin: DocBytePosition,
     saved_doc_blocks: &mut SavedDocBlocks,
-    shorthands: Option<&ReadSymbolShorthands>,
+    shorthands: LiveShorthands<'_>,
     symbol_position_mode: SymbolPositionMode,
     stream_sync: LiveStreamSync,
 ) -> Result<Option<(Value, usize)>, LiveReadError> {
@@ -382,7 +411,7 @@ pub(crate) fn read_one_from_encoded_file_bytes_live(
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
         file_origin: Some(origin),
         saved_doc_blocks: Some(saved_doc_blocks),
-        shorthands: shorthands.into(),
+        shorthands: shorthands.into_reader_shorthands(&host),
         step_cache: Cell::new(None),
         dot_syntax: Cell::new(None),
         open_delimiters: 0,
@@ -405,7 +434,7 @@ pub fn read_one_from_buffer_live(
     range: EmacsByteRange,
     readchar_offset_origin: BufferReadcharOffsetOrigin,
     symbol_position_mode: SymbolPositionMode,
-    shorthands: Option<&ReadSymbolShorthands>,
+    shorthands: LiveShorthands<'_>,
     stream_sync: LiveStreamSync,
 ) -> Result<(Option<Value>, EmacsBytePos), LiveReadError> {
     let start = range.start().get();
@@ -450,7 +479,7 @@ pub fn read_one_from_buffer_live(
         lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
         file_origin: None,
         saved_doc_blocks: None,
-        shorthands: shorthands.into(),
+        shorthands: shorthands.into_reader_shorthands(&host),
         step_cache: Cell::new(None),
         dot_syntax: Cell::new(None),
         open_delimiters: 0,
@@ -461,6 +490,63 @@ pub fn read_one_from_buffer_live(
     let value = reader.read_form().map_err(|e| host.map_error(e))?;
     push_scratch_gc_root(value);
     Ok((Some(value), EmacsBytePos::new(reader.pos)))
+}
+
+/// Read one top-level form directly from a rooted live Lisp string `Value`
+/// (`read-from-string`), so in-place string mutations (e.g. `aset`) performed
+/// by a user hash-table callback are immediately visible to subsequent tokens
+/// (matching GNU `src/lread.c`).
+#[doc(hidden)]
+pub(crate) fn read_one_from_live_lisp_string(
+    ctx: &mut Context,
+    string_value: Value,
+    range: CharacterReadRange<'_>,
+    symbol_position_mode: SymbolPositionMode,
+    shorthands: LiveShorthands<'_>,
+) -> Result<Option<(Value, CharPos0)>, LiveReadError> {
+    let (start, end, multibyte, character_cursor) = {
+        let input = string_value
+            .as_lisp_string()
+            .expect("live LispString reader requires a string Value");
+        let (start, end, character_cursor, _) =
+            Reader::lisp_string_range_parts(input, LispReaderRange::Characters(range));
+        (start, end, input.is_multibyte(), character_cursor)
+    };
+    let _roots = RootScope::new();
+    push_scratch_gc_root(string_value);
+    let host = LiveEvalHost::new(ctx, LiveStreamSync::None);
+    let mut reader = Reader {
+        source: ReaderSource::LiveLispString(string_value),
+        source_semantics: ReaderSourceSemantics::for_lisp_object(multibyte),
+        pos: start,
+        limit: end,
+        source_bytes: None,
+        character_cursor,
+        original_string: super::OriginalStringCacheBinding::Live(string_value),
+        dot_unread: Cell::new(None),
+        read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
+        symbol_position_mode,
+        symbol_mode: SymbolMode::Bare,
+        readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(start),
+        environment: ReaderEnvironment::LiveEval(&host),
+        obarray: ReaderObarrayBinding::LiveEval(&host),
+        lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
+        file_origin: None,
+        saved_doc_blocks: None,
+        shorthands: shorthands.into_reader_shorthands(&host),
+        step_cache: Cell::new(None),
+        dot_syntax: Cell::new(None),
+        open_delimiters: 0,
+    };
+    if !reader.skip_ws_and_comments() {
+        return Ok(None);
+    }
+    let value = reader.read_form().map_err(|e| host.map_error(e))?;
+    push_scratch_gc_root(value);
+    let position = reader.character_cursor.position().ok_or_else(|| {
+        LiveReadError::Read(reader.ordinary_error("Character cursor unavailable for byte source"))
+    })?;
+    Ok(Some((value, position)))
 }
 
 impl<'a> LispReadSource<'a> {
@@ -491,7 +577,7 @@ impl<'a> LispReadSource<'a> {
         &self,
         ctx: &mut Context,
         start: usize,
-        shorthands: Option<&ReadSymbolShorthands>,
+        shorthands: LiveShorthands<'_>,
         stream_sync: LiveStreamSync,
     ) -> Result<Option<(Value, usize)>, LiveReadError> {
         self.read_one_range_with_locate_syms_live(
@@ -513,7 +599,7 @@ impl<'a> LispReadSource<'a> {
         start: usize,
         end: usize,
         symbol_position_mode: SymbolPositionMode,
-        shorthands: Option<&ReadSymbolShorthands>,
+        shorthands: LiveShorthands<'_>,
         stream_sync: LiveStreamSync,
     ) -> Result<Option<(Value, usize)>, LiveReadError> {
         assert!(start <= end, "invalid Lisp reader range: {start}..{end}");
@@ -542,7 +628,7 @@ impl<'a> LispReadSource<'a> {
             lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
             file_origin: None,
             saved_doc_blocks: None,
-            shorthands: shorthands.into(),
+            shorthands: shorthands.into_reader_shorthands(&host),
             step_cache: Cell::new(None),
             dot_syntax: Cell::new(None),
             open_delimiters: 0,
@@ -553,59 +639,5 @@ impl<'a> LispReadSource<'a> {
         let value = reader.read_form().map_err(|e| host.map_error(e))?;
         push_scratch_gc_root(value);
         Ok(Some((value, reader.pos)))
-    }
-
-    /// Read one form over a logical character range (`read-from-string`) with
-    /// live evaluator callbacks at each user hash-table literal parse boundary.
-    pub(crate) fn read_one_character_range_with_locate_syms_live(
-        &self,
-        ctx: &mut Context,
-        range: CharacterReadRange<'a>,
-        symbol_position_mode: SymbolPositionMode,
-        shorthands: ReadSymbolShorthandBinding<'_>,
-    ) -> Result<Option<(Value, CharPos0)>, LiveReadError> {
-        let (start, end, character_cursor, original_string) =
-            Reader::lisp_string_range_parts(self.input, LispReaderRange::Characters(range));
-        let _roots = RootScope::new();
-        let host = LiveEvalHost::new(ctx, LiveStreamSync::None);
-        let mut reader = Reader {
-            source: ReaderSource::LispString(self.input),
-            source_semantics: ReaderSourceSemantics::for_lisp_object(self.input.is_multibyte()),
-            pos: start,
-            limit: end,
-            source_bytes: Some(&self.input.as_bytes()[..end]),
-            character_cursor,
-            original_string,
-            dot_unread: Cell::new(None),
-            read_labels: ReadLabels::Retained(std::collections::HashMap::new()),
-            symbol_position_mode,
-            symbol_mode: SymbolMode::Bare,
-            readchar_offset_origin: super::ReadcharOffsetOrigin::RelativeToSourceByte(start),
-            environment: ReaderEnvironment::LiveEval(&host),
-            obarray: ReaderObarrayBinding::LiveEval(&host),
-            lazy_doc_policy: Cell::new(super::lazy_doc::LazyDocPolicy::Unknown),
-            file_origin: None,
-            saved_doc_blocks: None,
-            shorthands: match shorthands {
-                ReadSymbolShorthandBinding::Unbound => ReaderShorthands::Unbound,
-                ReadSymbolShorthandBinding::Snapshot(snapshot) => {
-                    ReaderShorthands::Snapshot(snapshot)
-                }
-            },
-            step_cache: Cell::new(None),
-            dot_syntax: Cell::new(None),
-            open_delimiters: 0,
-        };
-        if !reader.skip_ws_and_comments() {
-            return Ok(None);
-        }
-        let value = reader.read_form().map_err(|e| host.map_error(e))?;
-        push_scratch_gc_root(value);
-        let position = reader.character_cursor.position().ok_or_else(|| {
-            LiveReadError::Read(
-                reader.ordinary_error("Character cursor unavailable for byte source"),
-            )
-        })?;
-        Ok(Some((value, position)))
     }
 }

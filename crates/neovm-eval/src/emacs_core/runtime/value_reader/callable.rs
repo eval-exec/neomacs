@@ -107,6 +107,14 @@ impl CallableSource<'_> {
             .and_then(|(_, value)| value)
     }
 
+    #[inline]
+    pub(super) fn publish_global_symbol_id(&self, id: neovm_value::intern::SymId) {
+        self.ctx
+            .borrow_mut()
+            .obarray_mut()
+            .ensure_interned_global_id(id);
+    }
+
     #[doc(hidden)]
     pub fn code_and_next(&self, position: EmacsBytePos) -> Option<(u32, EmacsBytePos)> {
         let pos = position.get();

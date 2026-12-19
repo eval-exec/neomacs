@@ -313,7 +313,7 @@ pub fn builtin_read_impl(
                 EmacsByteRange::new(start, end),
                 crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::Zero,
                 symbol_position_mode,
-                shorthands.as_ref(),
+                crate::emacs_core::value_reader::LiveShorthands::Live,
                 crate::emacs_core::value_reader::LiveStreamSync::Marker {
                     marker: stream,
                     buffer_id: buf_id,
@@ -349,10 +349,13 @@ pub fn builtin_read_impl(
                 Err(crate::emacs_core::value_reader::LiveReadError::Read(error)) => {
                     // GNU's source_marker_get/unget updates the marker as
                     // each character is consumed, including on a reader
-                    // error. The value reader reports that consumed byte
-                    // position, so publish it before propagating the
-                    // matching Lisp signal.
-                    if let Some(new_position) = ctx.edit.buffers.get(buf_id).map(|buf| {
+                    // error. Only advance the marker if it is still attached to
+                    // the original buffer (do not reattach a marker that a hash
+                    // callback moved or detached).
+                    if matches!(
+                        crate::emacs_core::marker::marker_logical_fields(&stream),
+                        Some((Some(current_buf), _, _)) if current_buf == buf_id
+                    ) && let Some(new_position) = ctx.edit.buffers.get(buf_id).map(|buf| {
                         let limit = buf.accessible_emacs_byte_region().end();
                         let new_byte_position =
                             crate::buffer::EmacsBytePos::new(error.position).min(limit);
@@ -408,7 +411,7 @@ pub fn builtin_read_impl(
                     EmacsByteRange::new(start, end),
                     crate::emacs_core::value_reader::BufferReadcharOffsetOrigin::BufferPoint,
                     symbol_position_mode,
-                    shorthands.as_ref(),
+                    crate::emacs_core::value_reader::LiveShorthands::Live,
                     crate::emacs_core::value_reader::LiveStreamSync::BufferPoint(buf_id),
                 ) {
                     Ok(result) => result,

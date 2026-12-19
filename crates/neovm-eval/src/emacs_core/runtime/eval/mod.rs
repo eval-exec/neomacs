@@ -3563,10 +3563,10 @@ pub(crate) enum LoadReadShorthands {
 
 /// Backing stream source for an active [`LoadReadCursor`].
 pub(crate) enum LoadReadCursorSource {
-    /// Decoded Lisp source string (`.el` load, `eval-buffer`, `eval-region`).
-    /// `Value` is a heap `LispString` rooted on `specpdl` for the cursor's
-    /// lifetime.
-    LispString(Value),
+    /// Decoded Lisp source string (`.el` load) stored in an `Rc` so repeated
+    /// `(read)` or `load-read-function` invocations clone only the handle in
+    /// O(1) without copying the file payload.
+    LispString(std::rc::Rc<neovm_value::heap_types::LispString>),
     /// Raw encoded `.elc` file bytes with absolute file offset and GNU's `#@`
     /// saved-doc-block ring buffer (`streaming_readevalloop`).
     EncodedFileBytes {
