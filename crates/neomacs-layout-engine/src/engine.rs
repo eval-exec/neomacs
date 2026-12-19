@@ -3549,9 +3549,9 @@ impl LayoutEngine {
                 // engine cannot evaluate it, so capture the caller's live binding
                 // here, at the evaluator-side boundary every frame layout passes
                 // through, and bind this pass's opens to it.
-                font_metrics.set_face_font_rescale_rules(std::sync::Arc::new(
-                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules(evaluator),
-                ));
+                font_metrics.set_face_font_rescale_rules(
+                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(evaluator),
+                );
                 let iso639_changed =
                     neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
                 let symbol_policy_changed = font_metrics
@@ -10564,7 +10564,13 @@ impl LayoutEngine {
                     self.retained_composition_advances
                         .insert(composition_window, existing);
                 }
-            } else if position_publication.is_transient_query() && existing_is_current {
+            } else if existing_is_current {
+                // Both transient queries and normal redisplay scrolls share the
+                // exact same validated invalidation key when `existing_is_current`
+                // holds: merge newly resolved viewport spans into the bounded
+                // retained map in place (farthest-from-viewport eviction at cap)
+                // instead of discarding previously resolved off-snapshot spans
+                // that scrolling back will revisit.
                 if let Some(mut existing) = existing_cache.take() {
                     merge_query_composition_advances_in_place(
                         &mut existing.advances,

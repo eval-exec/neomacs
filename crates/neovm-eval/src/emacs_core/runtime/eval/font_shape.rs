@@ -72,7 +72,7 @@ pub trait FontDriver {
 /// The face redisplay sealed for a buffer position, and whether that face's
 /// font is the frame's FRAME_FONT (`realize_default_face`, src/xfaces.c:6025).
 /// `font-at` must report FRAME_FONT's opened size, never a rescale of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RealizedFaceRef {
     /// Realized face id the arena sealed.
     pub face_id: u32,

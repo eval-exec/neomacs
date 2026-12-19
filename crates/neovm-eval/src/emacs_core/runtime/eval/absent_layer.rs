@@ -840,6 +840,8 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_window.composition_font_or_frame_at");
             }
 
+            pub(crate) fn display_window_invalidate_composition_font_pass() {}
+
             pub(crate) fn display_window_font_object_from_opened(opened: &$crate::emacs_core::eval::OpenedFontEntity) -> Value {
                 absent_layer_panic("ABSENT-LAYER display::display_window.font_object_from_opened");
             }

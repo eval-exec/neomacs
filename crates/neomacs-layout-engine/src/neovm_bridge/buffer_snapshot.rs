@@ -2033,55 +2033,50 @@ impl LayoutBufferSnapshot {
         use neovm_core::emacs_core::edit_host::EditHost;
         let spans = self.automatic_composition_spans.clone();
         let mut advances = FxHashMap::default();
-        let mut misses = 0usize;
-        let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
-            for span in &spans {
-                let start = span.start().get();
-                // Resolve only what this window's rows can reach.  The
-                // snapshot capture bound is several screenfuls; eagerly
-                // shaping every composition there costs Lisp per span per
-                // layout attempt and starved input on rich buffers.
-                if !resolve.contains(&start) {
-                    continue;
-                }
-                if let Some(width) = seeded.get(&(start, span.end().get())) {
-                    advances.insert(start, *width);
-                    continue;
-                }
-                misses += 1;
-                let pos = Value::fixnum(start as i64 + 1);
-                let Ok(result) = neovm_core::emacs_core::composite::find_composition_internal(
-                    eval,
-                    vec![pos, Value::NIL, Value::NIL, Value::NIL],
-                ) else {
-                    continue;
-                };
-                if !result.is_cons() {
-                    continue;
-                }
-                tracing::debug!(
-                    target: "neomacs_layout_engine::composition_resolver",
-                    start,
-                    "automatic composition span found"
-                );
-                let rest = result.cons_cdr();
-                if !rest.is_cons() || result.cons_car().as_int() != Some(start as i64 + 1) {
-                    continue;
-                }
-                let gstring = rest.cons_cdr().cons_car();
-                // GNU's display path caches the rule's gstring after
-                // `autocmp_chars` (`composition_reseat_it`,
-                // src/composite.c:1410-1412), even when the rule only stored
-                // an adjustment (`compose-gstring-for-graphic`'s lone-mark
-                // branch). The next layout's search then hits
-                // `composition_get_gstring`'s cache and skips the rule.
-                let gstring = eval.composition_gstring_put_cache(gstring);
-                if let Some(width) = gstring_pixel_advance(gstring) {
-                    advances.insert(start, width);
-                }
+        let mut unseeded_starts = Vec::new();
+        for span in &spans {
+            let start = span.start().get();
+            // Resolve only what this window's rows can reach.  The
+            // snapshot capture bound is several screenfuls; eagerly
+            // shaping every composition there costs Lisp per span per
+            // layout attempt and starved input on rich buffers.
+            if !resolve.contains(&start) {
+                continue;
             }
-            Ok(Value::NIL)
-        });
+            if let Some(width) = seeded.get(&(start, span.end().get())) {
+                advances.insert(start, *width);
+            } else {
+                unseeded_starts.push(start);
+            }
+        }
+        let misses = unseeded_starts.len();
+        if !unseeded_starts.is_empty() {
+            let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
+                let _font_pass = neovm_core::emacs_core::font::enter_composition_font_pass();
+                neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
+                    eval,
+                    &unseeded_starts,
+                    |eval, start, gstring| {
+                        tracing::debug!(
+                            target: "neomacs_layout_engine::composition_resolver",
+                            start,
+                            "automatic composition span found"
+                        );
+                        // GNU's display path caches the rule's gstring after
+                        // `autocmp_chars` (`composition_reseat_it`,
+                        // src/composite.c:1410-1412), even when the rule only stored
+                        // an adjustment (`compose-gstring-for-graphic`'s lone-mark
+                        // branch). The next layout's search then hits
+                        // `composition_get_gstring`'s cache and skips the rule.
+                        let gstring = eval.composition_gstring_put_cache(gstring);
+                        if let Some(width) = gstring_pixel_advance(gstring) {
+                            advances.insert(start, width);
+                        }
+                    },
+                );
+                Ok(Value::NIL)
+            });
+        }
         self.automatic_composition_advances = advances;
         misses
     }

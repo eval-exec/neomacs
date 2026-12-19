@@ -16,5 +16,5 @@
 
 pub use neovm_eval::emacs_core::eval::data::font_rescale::{
     FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
-    capture_face_font_rescale_rules, rescale_pattern_string,
+    capture_face_font_rescale_rules, capture_face_font_rescale_rules_arc, rescale_pattern_string,
 };

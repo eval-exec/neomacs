@@ -4157,7 +4157,7 @@ impl Buffer {
         self.text.with_point_text_property_read(pos, read)
     }
 
-    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+    pub fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
         self.text
             .text_props_can_prove_name_absent_without_plist_read(name)
     }

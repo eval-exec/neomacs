@@ -2744,10 +2744,9 @@ fn native_font_object_traces_properties_and_capability() {
     let capability = heap.alloc_string(crate::heap_types::LispString::from_utf8("font-capability"));
     let property_ptr = property.as_string_ptr().unwrap() as *const u8;
     let capability_ptr = capability.as_string_ptr().unwrap() as *const u8;
-    let font = heap.alloc_font(FontObjectData {
-        fields: vec![property].into(),
-        render_pixel_size: std::num::NonZeroU32::MIN,
-        metrics: FontObjectMetrics {
+    let font = heap.alloc_font(FontObjectData::new(
+        vec![property].into(),
+        FontObjectMetrics {
             pixel_size: 16,
             height: 19,
             max_width: 9,
@@ -2756,14 +2755,15 @@ fn native_font_object_traces_properties_and_capability() {
             space_width: 8,
             average_width: 8,
         },
+        std::num::NonZeroU32::MIN,
         capability,
-        identity: ResolvedFontIdentity::from_memory(
+        ResolvedFontIdentity::from_memory(
             FontBackendKind::Fontconfig,
             "test:native-font".to_string(),
             0,
             None,
         ),
-    });
+    ));
 
     heap.collect_rooted(std::iter::once(font));
     assert!(heap.owns_non_cons_object(property_ptr));

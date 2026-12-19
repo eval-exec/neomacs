@@ -65,6 +65,8 @@ pub(crate) type InvisibleSourceRunEndQuery =
     fn(&mut Context, BufferId, usize, InvisibleRunContext) -> Result<Option<usize>, Flow>;
 /// GNU `autocmp_chars`'s native font/frame lookup (without invoking Lisp `font-at`).
 pub(crate) type CompositionFontOrFrameAt = fn(&mut Context, i64, Value) -> Option<Value>;
+/// Invalidate any active scoped composition font-resolution pass before Lisp re-entry.
+pub(crate) type InvalidateCompositionFontPass = fn();
 /// Build the font object for what `open-font` opened, in the calling
 /// thread's heap (the display layer owns the font-object pipeline).
 pub(crate) type FontObjectFromOpened = fn(&OpenedFontEntity) -> Value;
@@ -92,6 +94,7 @@ pub struct DisplayWindowHooks {
     invisible_status: InvisibleStatusQuery,
     invisible_source_run_end: InvisibleSourceRunEndQuery,
     composition_font_or_frame_at: CompositionFontOrFrameAt,
+    invalidate_composition_font_pass: InvalidateCompositionFontPass,
     font_object_from_opened: FontObjectFromOpened,
 }
 
@@ -114,6 +117,7 @@ impl DisplayWindowHooks {
         invisible_status: InvisibleStatusQuery,
         invisible_source_run_end: InvisibleSourceRunEndQuery,
         composition_font_or_frame_at: CompositionFontOrFrameAt,
+        invalidate_composition_font_pass: InvalidateCompositionFontPass,
         font_object_from_opened: FontObjectFromOpened,
     ) -> Self {
         Self {
@@ -132,6 +136,7 @@ impl DisplayWindowHooks {
             invisible_status,
             invisible_source_run_end,
             composition_font_or_frame_at,
+            invalidate_composition_font_pass,
             font_object_from_opened,
         }
     }
@@ -209,6 +214,11 @@ impl DisplayWindowHooks {
     #[doc(hidden)]
     pub(crate) fn composition_font_or_frame_at(&self) -> CompositionFontOrFrameAt {
         self.composition_font_or_frame_at
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn invalidate_composition_font_pass(&self) -> InvalidateCompositionFontPass {
+        self.invalidate_composition_font_pass
     }
 
     #[doc(hidden)]
@@ -439,6 +449,11 @@ pub(crate) fn composition_font_or_frame_at(
     string: Value,
 ) -> Option<Value> {
     (installed_window_hooks().composition_font_or_frame_at())(eval, pos, string)
+}
+
+/// Invalidate any active scoped composition font-resolution pass before Lisp re-entry.
+pub(crate) fn invalidate_composition_font_pass() {
+    (installed_window_hooks().invalidate_composition_font_pass())();
 }
 
 /// The font object for what `open-font` opened, built in this thread's heap.
