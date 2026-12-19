@@ -19,6 +19,9 @@ let
     inherit lib pkgs;
     pluginInputs = dependencies.videoPluginInputs;
   };
+  vulkanRuntime = import ./vulkan-runtime.nix {
+    inherit lib pkgs;
+  };
 in
 pkgs.mkShell {
   name = "neomacs-dev";
@@ -144,7 +147,7 @@ pkgs.mkShell {
     export GST_PLUGIN_SYSTEM_PATH_1_0="${gstreamerRuntime.pluginSystemPath}"
     export GST_PLUGIN_SCANNER_1_0="${gstreamerRuntime.pluginScanner}"
 
-    export VK_DRIVER_FILES="$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
+    ${vulkanRuntime.mkDevShellHook { }}
     if [ -d /run/opengl-driver/share/glvnd/egl_vendor.d ]; then
       : "''${__EGL_VENDOR_LIBRARY_DIRS:=/run/opengl-driver/share/glvnd/egl_vendor.d:${pkgs.mesa}/share/glvnd/egl_vendor.d}"
     else

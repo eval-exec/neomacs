@@ -13,6 +13,14 @@ let
   versionedEmacsContract = import ./versioned-emacs-contract.nix;
   subprocessEnvironmentContract = import ./subprocess-environment-contract.nix;
   subprocessLibraryPriorityContract = import ./subprocess-library-priority-contract.nix;
+  vulkanDriverEnvContract = import ./vulkan-driver-env-contract.nix {
+    inherit
+      lib
+      pkgs
+      package
+      devShell
+      ;
+  };
   outputContract =
     assert lib.assertMsg (pkgs ? neomacs) "overlays.default must expose pkgs.neomacs";
     assert lib.assertMsg (
@@ -123,6 +131,14 @@ let
           timeout = "${pkgs.coreutils}/bin/timeout";
         })}
 
+        ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux (
+          vulkanDriverEnvContract.installedPackageCheck {
+            executable = "${checkedPackage}/bin/neomacs";
+            env = "${pkgs.coreutils}/bin/env";
+            timeout = "${pkgs.coreutils}/bin/timeout";
+          }
+        )}
+
         ${startupContract {
           executable = "${checkedPackage}/bin/neomacs";
           marker = "nix installed-package contract ok";
@@ -157,6 +173,7 @@ let
 in
 {
   flake-output-contract = outputContract;
+  vulkan-driver-env-contract = vulkanDriverEnvContract.check;
 }
 // lib.optionalAttrs canRunPackage {
   installed-package-contract = packageContract { checkedPackage = package; };
