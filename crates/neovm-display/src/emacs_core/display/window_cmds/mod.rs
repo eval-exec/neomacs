@@ -6669,7 +6669,16 @@ fn live_gui_resize_pixels_from_logical_size(
 /// of the frame model, where the owner cannot park, so the request is sent
 /// over the host-service hop after the borrow ends
 /// ([`with_frame_resize_host`]). An unhosted owner has no native window.
-pub(crate) enum FrameResizeHost<'a> {
+/// Where a frame resize goes, and the resize grid its WM hints use
+/// (`frame-resize-pixelwise`, read once where the evaluator is).
+pub(crate) struct FrameResizeHost<'a> {
+    route: FrameResizeRoute<'a>,
+    grid: crate::window::ResizeGrid,
+}
+
+/// The display host a resize reaches: directly, deferred until a worker's
+/// frame borrow ends, or none.
+pub(crate) enum FrameResizeRoute<'a> {
     Direct(&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)),
     Deferred(&'a mut Vec<DeferredGuiResize>),
     Absent,
@@ -6683,19 +6692,35 @@ pub(crate) struct DeferredGuiResize {
 }
 
 impl<'a> FrameResizeHost<'a> {
+    pub(crate) fn new(route: FrameResizeRoute<'a>, grid: crate::window::ResizeGrid) -> Self {
+        Self { route, grid }
+    }
+
+    /// No host: the model resizes alone.
+    pub(crate) fn absent(grid: crate::window::ResizeGrid) -> Self {
+        Self::new(FrameResizeRoute::Absent, grid)
+    }
+
     /// The display host as it is: direct or absent, never deferred (frame
     /// creation keeps its own split borrow; worker creation is class 3).
     pub(crate) fn from_display_host(
         display_host: Option<&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
+        grid: crate::window::ResizeGrid,
     ) -> Self {
-        match display_host {
-            Some(host) => Self::Direct(host),
-            None => Self::Absent,
-        }
+        let route = match display_host {
+            Some(host) => FrameResizeRoute::Direct(host),
+            None => FrameResizeRoute::Absent,
+        };
+        Self::new(route, grid)
+    }
+
+    /// The grid this resize's WM hints use.
+    pub(crate) fn grid(&self) -> crate::window::ResizeGrid {
+        self.grid
     }
 
     pub(crate) fn is_present(&self) -> bool {
-        !matches!(self, Self::Absent)
+        !matches!(self.route, FrameResizeRoute::Absent)
     }
 
     /// Resize directly, or defer the request. ROLLBACK_PENDING is the
@@ -6706,16 +6731,16 @@ impl<'a> FrameResizeHost<'a> {
         request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
         rollback_pending: Option<Option<crate::window::PendingGuiResize>>,
     ) -> Result<(), String> {
-        match self {
-            Self::Direct(host) => host.resize_gui_frame(request),
-            Self::Deferred(deferred) => {
+        match &mut self.route {
+            FrameResizeRoute::Direct(host) => host.resize_gui_frame(request),
+            FrameResizeRoute::Deferred(deferred) => {
                 deferred.push(DeferredGuiResize {
                     request,
                     rollback_pending,
                 });
                 Ok(())
             }
-            Self::Absent => Ok(()),
+            FrameResizeRoute::Absent => Ok(()),
         }
     }
 }
@@ -6729,14 +6754,16 @@ pub(crate) fn with_frame_resize_host<R>(
     f: impl FnOnce(&mut FrameManager, &BufferManager, &mut FrameResizeHost<'_>) -> Result<R, Flow>,
 ) -> Result<R, Flow> {
     let routed = eval.host_route_tier().is_routed();
+    let grid = eval.resize_grid();
     let mut deferred = Vec::new();
     let value = eval.with_local_display_host_opt(|eval, display_host| {
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
-        let mut host = match display_host {
-            Some(host) => FrameResizeHost::Direct(host),
-            None if routed => FrameResizeHost::Deferred(&mut deferred),
-            None => FrameResizeHost::Absent,
+        let route = match display_host {
+            Some(host) => FrameResizeRoute::Direct(host),
+            None if routed => FrameResizeRoute::Deferred(&mut deferred),
+            None => FrameResizeRoute::Absent,
         };
+        let mut host = FrameResizeHost::new(route, grid);
         f(frames, &buffers, &mut host)
     })?;
     send_deferred_gui_resizes(eval, deferred)?;
@@ -6845,7 +6872,7 @@ pub(crate) fn resize_live_gui_frame(
             .get(fid)
             .map(|frame| {
                 (
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(host.grid()),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)
@@ -6955,7 +6982,7 @@ pub(crate) fn request_live_gui_frame_resize(
             .get(fid)
             .map(|frame| {
                 (
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(host.grid()),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)
@@ -9190,12 +9217,14 @@ pub fn builtin_x_create_frame(
     } else {
         let result = eval.with_local_display_host_opt(|eval, display_host| {
             let policy = HiddenBufferPolicy::current(eval);
+            let grid = eval.resize_grid();
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
             let root = NewFrameRootBuffer::choose(&mut buffers, policy);
             x_create_frame_impl_prepared(
                 frames,
                 &mut buffers,
                 root,
+                grid,
                 CreationHost::Direct {
                     host: display_host,
                     opening_claim,
@@ -9284,9 +9313,11 @@ pub fn builtin_x_create_frame(
         // visible first frame is already finalized at this boundary, ONLY by
         // the creator that atomically won the host's opening-frame claim.
         if let Some(token) = opening_claim {
+            let grid = eval.resize_grid();
             let request = eval.frame_manager().get(frame_id).and_then(|frame| {
-                (frame.parent_frame.is_nil() && frame.visibility.is_visible())
-                    .then(|| neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
+                (frame.parent_frame.is_nil() && frame.visibility.is_visible()).then(|| {
+                    neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid)
+                })
             });
             if let Some(request) = request {
                 let frame_value = *value;
@@ -9415,12 +9446,14 @@ fn x_create_frame_routed(
         let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
         neovm_eval::emacs_core::eval::push_scratch_gc_root(font_root);
         let policy = HiddenBufferPolicy::current(eval);
+        let grid = eval.resize_grid();
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         let root = NewFrameRootBuffer::choose(&mut buffers, policy);
         let frame = x_create_frame_impl_prepared(
             frames,
             &mut buffers,
             root,
+            grid,
             CreationHost::Routed {
                 answers,
                 deferred: &mut deferred,
@@ -9521,6 +9554,7 @@ pub(crate) fn x_create_frame_impl(
         frames,
         buffers,
         root,
+        crate::window::ResizeGrid::Characters,
         CreationHost::Direct {
             host: display_host.as_deref_mut(),
             opening_claim,
@@ -9613,7 +9647,13 @@ impl CreationHost<'_> {
         size.filter(|size| size.width > 0 && size.height > 0)
     }
 
-    fn sync_explicit_font(&mut self, frames: &mut FrameManager, fid: FrameId, font_value: Value) {
+    fn sync_explicit_font(
+        &mut self,
+        frames: &mut FrameManager,
+        fid: FrameId,
+        font_value: Value,
+        grid: crate::window::ResizeGrid,
+    ) {
         match self {
             Self::Direct { host, .. } => super::font::sync_live_frame_font_parameter_in_state(
                 frames,
@@ -9625,6 +9665,7 @@ impl CreationHost<'_> {
                 // CDAC fonts; any later `set-frame-font` or face
                 // realization captures the live binding.
                 &std::sync::Arc::new(Default::default()),
+                grid,
             ),
             Self::Routed { answers, deferred } => {
                 if let Some(resolution) = answers.explicit_font.as_ref()
@@ -9633,6 +9674,7 @@ impl CreationHost<'_> {
                         fid,
                         resolution,
                         super::frame::implied_resize::ResizePolicy::PreserveTextGrid,
+                        grid,
                     )
                 {
                     deferred.geometry_hints.push((fid, hints));
@@ -9641,10 +9683,14 @@ impl CreationHost<'_> {
         }
     }
 
-    fn resize_host(&mut self) -> FrameResizeHost<'_> {
+    fn resize_host(&mut self, grid: crate::window::ResizeGrid) -> FrameResizeHost<'_> {
         match self {
-            Self::Direct { host, .. } => FrameResizeHost::from_display_host(host.as_deref_mut()),
-            Self::Routed { deferred, .. } => FrameResizeHost::Deferred(&mut deferred.resizes),
+            Self::Direct { host, .. } => {
+                FrameResizeHost::from_display_host(host.as_deref_mut(), grid)
+            }
+            Self::Routed { deferred, .. } => {
+                FrameResizeHost::new(FrameResizeRoute::Deferred(&mut deferred.resizes), grid)
+            }
         }
     }
 
@@ -9715,6 +9761,7 @@ fn x_create_frame_impl_prepared(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     root: NewFrameRootBuffer,
+    grid: crate::window::ResizeGrid,
     mut host: CreationHost<'_>,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
@@ -9980,7 +10027,7 @@ fn x_create_frame_impl_prepared(
         )
     });
     if let Some(font_value) = explicit_font_value {
-        host.sync_explicit_font(frames, fid, font_value);
+        host.sync_explicit_font(frames, fid, font_value, grid);
         if let Some(frame) = frames.get_mut(fid) {
             // `x_default_font_parameter` sets the `font` it found in PARMS
             // through `gui_default_parameter`, a user parameter.
@@ -10023,7 +10070,7 @@ fn x_create_frame_impl_prepared(
         resize_live_gui_frame(
             frames,
             buffers,
-            &mut FrameResizeHost::Absent,
+            &mut FrameResizeHost::absent(grid),
             fid,
             width,
             height,
@@ -10051,7 +10098,7 @@ fn x_create_frame_impl_prepared(
         resize_live_gui_frame(
             frames,
             buffers,
-            &mut host.resize_host(),
+            &mut host.resize_host(grid),
             fid,
             width,
             height,
@@ -10091,7 +10138,7 @@ fn x_create_frame_impl_prepared(
                 (
                     frame.width,
                     frame.height,
-                    frame.gui_geometry_hints(),
+                    frame.gui_geometry_hints(grid),
                     frame.visibility,
                     frame
                         .known_parameter(FrameParam::Undecorated)

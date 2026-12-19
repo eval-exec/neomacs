@@ -404,10 +404,11 @@ pub(crate) fn builtin_frame_after_make_frame(
         tracing::debug!(frame_id = frame_id.0, phase = ?frame.creation_phase, "frame creation phase");
     }
     if args[1].is_truthy() {
+        let grid = eval.resize_grid();
         let request = eval.frame_manager().get(frame_id).and_then(|frame| {
             (frame.effective_window_system().is_some()
                 && frame.parent_frame.as_frame_id().is_none())
-            .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
+            .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid))
         });
         if let Some(request) = request {
             eval.routed_host_hop(&args[1], |eval| {

@@ -90,7 +90,10 @@ fn frame_creation_finish_observes_final_lisp_dimensions() {
         (finished[0].width, finished[0].height),
         (frame.width, frame.height)
     );
-    assert_eq!(finished[0].geometry_hints, frame.gui_geometry_hints());
+    assert_eq!(
+        finished[0].geometry_hints,
+        frame.gui_geometry_hints(Default::default())
+    );
     // Geometry completion must retain the original invisible request; it
     // does not authorize the native backend to expose this logical frame.
     assert_eq!(finished[0].visibility, FrameVisibility::Invisible);

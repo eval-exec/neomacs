@@ -984,11 +984,13 @@ fn sync_live_frame_font_state_rooted(
     );
     // Install the opened metrics first, as GNU's native font hook does. Keep
     // a grown minibuffer until the final vertical policy is known.
+    let grid = eval.resize_grid();
     if let Some(geometry_hints) = install_live_frame_font_in_state(
         eval.frame_manager_mut(),
         frame_id,
         resolution,
         ResizePolicy::PreserveAllocation,
+        grid,
     ) {
         if let Err(flow) = eval.frame_host(
             neovm_eval::emacs_core::eval::frame_host::geometry_hints_request(
@@ -1187,9 +1189,10 @@ fn sync_live_frame_font_state_in_state(
     frame_id: FrameId,
     resolution: &LiveFrameFontResolution,
     geometry_policy: ResizePolicy,
+    grid: crate::window::ResizeGrid,
 ) {
     if let Some(geometry_hints) =
-        install_live_frame_font_in_state(frames, frame_id, resolution, geometry_policy)
+        install_live_frame_font_in_state(frames, frame_id, resolution, geometry_policy, grid)
         && let Some(host) = display_host
         && let Err(err) = host.set_gui_frame_geometry_hints(frame_id, geometry_hints)
     {
@@ -1209,6 +1212,7 @@ pub(crate) fn install_live_frame_font_in_state(
     frame_id: FrameId,
     resolution: &LiveFrameFontResolution,
     geometry_policy: ResizePolicy,
+    grid: crate::window::ResizeGrid,
 ) -> Option<crate::window::GuiFrameGeometryHints> {
     // A selector is public face/frame state, but it is not an opened font.
     // If the host could not realize the request, retain the last coherent
@@ -1302,7 +1306,7 @@ pub(crate) fn install_live_frame_font_in_state(
         let is_top_level_gui_frame =
             frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_none();
         if is_top_level_gui_frame {
-            geometry_hints = Some(frame.gui_geometry_hints());
+            geometry_hints = Some(frame.gui_geometry_hints(grid));
         }
     }
     geometry_hints
@@ -1346,6 +1350,7 @@ pub(crate) fn sync_live_frame_font_parameter_in_state(
     frame_id: FrameId,
     requested: Value,
     rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
+    grid: crate::window::ResizeGrid,
 ) {
     let resolution = resolve_live_frame_font_request_in_state(
         frames,
@@ -1363,6 +1368,7 @@ pub(crate) fn sync_live_frame_font_parameter_in_state(
         frame_id,
         &resolution,
         ResizePolicy::PreserveTextGrid,
+        grid,
     );
 }
 

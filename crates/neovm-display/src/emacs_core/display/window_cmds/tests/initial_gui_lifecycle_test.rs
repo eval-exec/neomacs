@@ -218,7 +218,10 @@ fn raw_visible_initial_frame_finishes_without_make_frame_wrapper() {
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0].frame_id, frame.id);
     assert_eq!((finished[0].width, finished[0].height), (745, 680));
-    assert_eq!(finished[0].geometry_hints, frame.gui_geometry_hints());
+    assert_eq!(
+        finished[0].geometry_hints,
+        frame.gui_geometry_hints(Default::default())
+    );
     assert_eq!(finished[0].visibility, FrameVisibility::Visible);
     assert!(finished[0].decorated);
     assert_eq!(frame.char_height, 18.0);

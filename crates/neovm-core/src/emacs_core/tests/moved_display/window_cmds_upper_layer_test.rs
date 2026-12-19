@@ -1320,7 +1320,64 @@ fn live_default_font_change_updates_gui_geometry_hints() {
         ev.frame_manager()
             .get(fid)
             .expect("frame should exist")
-            .gui_geometry_hints()
+            .gui_geometry_hints(Default::default())
+    );
+}
+
+#[test]
+fn a_pixelwise_frame_sends_one_pixel_resize_increments() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let host = RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
+        "Noto Sans Mono",
+        "NotoSansMono-Regular",
+        160,
+        FontPxProbeResult {
+            pixel_size: 22,
+            height: 31,
+            ascent: 23,
+            descent: 8,
+            max_width: 13,
+            space_width: 13,
+            average_width: 13,
+        },
+    ));
+    let geometry_hints = host.geometry_hints.clone();
+    ev.set_display_host(Box::new(host));
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.char_width = 8.0;
+        frame.char_height = 16.0;
+    }
+
+    // GNU `xg_wm_set_size_hint` reads `frame_resize_pixelwise` when it sets
+    // the hints (`src/gtkutil.c:2032-2033`).
+    ev.eval_str("(setq frame-resize-pixelwise t)")
+        .expect("setq");
+    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+        &mut ev,
+        vec![
+            Value::symbol("default"),
+            Value::keyword("font"),
+            Value::string("Noto Sans Mono-16"),
+            Value::make_frame(fid.0),
+        ],
+    )
+    .expect("set live default face font");
+
+    let hints = geometry_hints.borrow();
+    assert_eq!(hints.len(), 1);
+    assert_eq!((hints[0].1.width_inc, hints[0].1.height_inc), (1, 1));
+    assert_eq!(
+        hints[0].1,
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame should exist")
+            .gui_geometry_hints(crate::emacs_core::eval::data::window_state::ResizeGrid::Pixels)
     );
 }
 
