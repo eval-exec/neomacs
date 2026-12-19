@@ -326,6 +326,29 @@ fn plist_slice_get_value(plist: &[(Value, Value)], prop: Value) -> Option<Value>
         .find_map(|(key, value)| eq_value(key, &prop).then_some(*value))
 }
 
+/// Iterate cons cells of a `char-property-alias-alist` entry tail with Floyd's
+/// tortoise-and-hare cycle guard so a circular alias tail always terminates.
+#[inline]
+fn cycle_safe_alias_iter(mut aliases: Value) -> impl Iterator<Item = Value> {
+    let mut slow = aliases;
+    let mut step = false;
+    std::iter::from_fn(move || {
+        if !aliases.is_cons() {
+            return None;
+        }
+        let alias = aliases.cons_car();
+        aliases = aliases.cons_cdr();
+        if step {
+            slow = slow.cons_cdr();
+            if slow.bits() == aliases.bits() {
+                aliases = Value::NIL;
+            }
+        }
+        step = !step;
+        Some(alias)
+    })
+}
+
 fn assq_rest(list: Value, prop: Value) -> Option<Value> {
     let mut cursor = list;
     let mut slow = list;
@@ -601,24 +624,6 @@ impl<'a> CharPropertyResolver<'a> {
         direct: DirectCharProperties,
         alias_get: impl FnMut(Value) -> Option<Value>,
     ) -> Option<Value> {
-        let mut aliases = self.aliases;
-        let mut slow = aliases;
-        let mut step = false;
-        let alias_iter = std::iter::from_fn(move || {
-            if !aliases.is_cons() {
-                return None;
-            }
-            let alias = aliases.cons_car();
-            aliases = aliases.cons_cdr();
-            if step {
-                slow = slow.cons_cdr();
-                if slow.bits() == aliases.bits() {
-                    aliases = Value::NIL;
-                }
-            }
-            step = !step;
-            Some(alias)
-        });
         resolve_effective_char_property(
             direct,
             |category, property| {
@@ -627,11 +632,12 @@ impl<'a> CharPropertyResolver<'a> {
                 self.obarray.get_property_id(category_id, property_id)
             },
             self.prop,
-            alias_iter,
+            cycle_safe_alias_iter(self.aliases),
             alias_get,
             self.default,
         )
     }
+
     /// O(1)-fast-path check whether any key that can affect `self.prop`
     /// (`prop`, `'category`, or an alias) may appear in `overlays`. Checks
     /// `self.prop` and `'category` first so a direct hit bypasses alias
@@ -645,23 +651,7 @@ impl<'a> CharPropertyResolver<'a> {
         if !eq_value(&self.prop, &category) && overlays.may_contain_property(category) {
             return true;
         }
-        let mut aliases = self.aliases;
-        let mut slow = aliases;
-        let mut step = false;
-        while aliases.is_cons() {
-            if overlays.may_contain_property(aliases.cons_car()) {
-                return true;
-            }
-            aliases = aliases.cons_cdr();
-            if step {
-                slow = slow.cons_cdr();
-                if slow.bits() == aliases.bits() {
-                    break;
-                }
-            }
-            step = !step;
-        }
-        false
+        cycle_safe_alias_iter(self.aliases).any(|alias| overlays.may_contain_property(alias))
     }
 }
 
@@ -675,7 +665,7 @@ enum CharPropertyWatchKeys {
 }
 
 impl CharPropertyWatchKeys {
-    fn from_prop_and_aliases(prop: Value, mut aliases: Value) -> Self {
+    fn from_prop_and_aliases(prop: Value, aliases: Value) -> Self {
         let category = Value::from_sym_id(category_sym_id());
         let mut keys = [Value::NIL; 4];
         keys[0] = prop;
@@ -685,11 +675,7 @@ impl CharPropertyWatchKeys {
             len += 1;
         }
         let mut heap: Option<Vec<Value>> = None;
-        let mut slow = aliases;
-        let mut step = false;
-        while aliases.is_cons() {
-            let alias = aliases.cons_car();
-            aliases = aliases.cons_cdr();
+        for alias in cycle_safe_alias_iter(aliases) {
             if let Some(vec) = heap.as_mut() {
                 if !vec.iter().any(|existing| eq_value(existing, &alias)) {
                     vec.push(alias);
@@ -708,13 +694,6 @@ impl CharPropertyWatchKeys {
                     heap = Some(vec);
                 }
             }
-            if step {
-                slow = slow.cons_cdr();
-                if slow.bits() == aliases.bits() {
-                    break;
-                }
-            }
-            step = !step;
         }
         match heap {
             Some(vec) => Self::Heap(vec),
@@ -752,24 +731,6 @@ impl<'a> CharPropertyResolver<'a> {
         if direct.category.is_none() && !self.aliases.is_cons() {
             return Value::NIL;
         }
-        let mut aliases = self.aliases;
-        let mut slow = aliases;
-        let mut step = false;
-        let alias_iter = std::iter::from_fn(move || {
-            if !aliases.is_cons() {
-                return None;
-            }
-            let alias = aliases.cons_car();
-            aliases = aliases.cons_cdr();
-            if step {
-                slow = slow.cons_cdr();
-                if slow.bits() == aliases.bits() {
-                    aliases = Value::NIL;
-                }
-            }
-            step = !step;
-            Some(alias)
-        });
         resolve_effective_char_property(
             direct,
             |category, property| {
@@ -778,7 +739,7 @@ impl<'a> CharPropertyResolver<'a> {
                 self.obarray.get_property_id(category_id, property_id)
             },
             self.prop,
-            alias_iter,
+            cycle_safe_alias_iter(self.aliases),
             |name| plist_get_value(plist, name),
             None,
         )
@@ -855,21 +816,14 @@ where
     if let Some(value) = direct.value {
         return value;
     }
-    let mut aliases = current_textprop_variable_value(
+    let aliases = current_textprop_variable_value(
         vars,
         buffers,
         TextPropertyControlVariable::CharPropertyAliasAlist,
     )
     .and_then(|value| assq_rest(value, prop))
     .unwrap_or(Value::NIL);
-    let alias_iter = std::iter::from_fn(move || {
-        if !aliases.is_cons() {
-            return None;
-        }
-        let alias = aliases.cons_car();
-        aliases = aliases.cons_cdr();
-        Some(alias)
-    });
+    let alias_iter = cycle_safe_alias_iter(aliases);
     let default = match carrier {
         CharPropertyCarrier::Text => current_textprop_variable_value(
             vars,
@@ -1013,7 +967,7 @@ pub(crate) fn lookup_overlay_property<'a, Vars: EditVariableRead<'a>>(
         return value;
     }
     let obarray = vars.obarray();
-    let mut aliases = current_textprop_variable_value(
+    let aliases = current_textprop_variable_value(
         vars,
         buffers,
         TextPropertyControlVariable::CharPropertyAliasAlist,
@@ -1023,14 +977,7 @@ pub(crate) fn lookup_overlay_property<'a, Vars: EditVariableRead<'a>>(
     if direct.category.is_none() && !aliases.is_cons() {
         return Value::NIL;
     }
-    let alias_iter = std::iter::from_fn(move || {
-        if !aliases.is_cons() {
-            return None;
-        }
-        let alias = aliases.cons_car();
-        aliases = aliases.cons_cdr();
-        Some(alias)
-    });
+    let alias_iter = cycle_safe_alias_iter(aliases);
     resolve_effective_char_property(
         direct,
         |category, property| {
@@ -1609,17 +1556,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
     .and_then(|defaults| plist_get_value(defaults, read_only_sym));
     buf.text_props_try_for_each_interval_plist_in_emacs_byte_range(byte_range, |_range, plist| {
         let direct = DirectCharProperties::from_borrowed_plist(plist, read_only_sym);
-        let mut alias_tail = read_only_aliases;
-        let alias_iter = std::iter::from_fn(move || {
-            if !alias_tail.is_cons() {
-                return None;
-            }
-            // SAFETY: `alias_tail.is_cons()` just succeeded.
-            let alias = unsafe { alias_tail.cons_car_unchecked() };
-            // SAFETY: `alias_tail` is still that cons.
-            alias_tail = unsafe { alias_tail.cons_cdr_unchecked() };
-            Some(alias)
-        });
+        let alias_iter = cycle_safe_alias_iter(read_only_aliases);
         let read_only = resolve_effective_char_property(
             direct,
             |category, property| {
@@ -5487,3 +5424,37 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
 // ===========================================================================
 // Tests
 // ===========================================================================
+
+#[cfg(test)]
+mod cycle_guard_tests {
+    use super::*;
+
+    #[test]
+    fn cycle_safe_alias_iter_and_assq_rest_terminate_on_circular_lists() {
+        crate::test_utils::init_test_tracing();
+        let a = Value::symbol("alias-a");
+        let b = Value::symbol("alias-b");
+        let other = Value::symbol("other-prop");
+        let target = Value::symbol("cursor-sensor-functions");
+
+        // Self-looping 1-element alias tail: `(alias-a . #0)`.
+        let ring1 = Value::cons(a, Value::NIL);
+        ring1.set_cdr(ring1);
+        let collected1: Vec<Value> = cycle_safe_alias_iter(ring1).collect();
+        assert!(!collected1.is_empty());
+        assert!(collected1.iter().all(|v| eq_value(v, &a)));
+
+        // Prefix into a 2-element cycle: `(alias-a alias-b . #1)`.
+        let tail = Value::cons(b, Value::NIL);
+        tail.set_cdr(tail);
+        let ring2 = Value::cons(a, tail);
+        let collected2: Vec<Value> = cycle_safe_alias_iter(ring2).collect();
+        assert!(collected2.iter().any(|v| eq_value(v, &a)));
+        assert!(collected2.iter().any(|v| eq_value(v, &b)));
+
+        // Circular outer alist missing `target` terminates and returns None.
+        let outer = Value::cons(Value::cons(other, Value::cons(a, Value::NIL)), Value::NIL);
+        outer.set_cdr(outer);
+        assert!(assq_rest(outer, target).is_none());
+    }
+}
