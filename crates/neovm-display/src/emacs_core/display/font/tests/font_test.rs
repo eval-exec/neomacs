@@ -1384,6 +1384,76 @@ fn font_family_list_returns_the_selected_frames_platform_families() {
     );
 }
 
+/// `Ffont_family_list` returns the `symbol-name` of each family symbol
+/// (`src/font.c:4460`): the same string object on every call, interned in the
+/// obarray, unibyte for ASCII names and multibyte for non-ASCII ones
+/// (`make_string`), and raw X server bytes stay unibyte.
+#[test]
+fn font_family_list_returns_interned_family_symbol_names() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = ensure_selected_gui_frame(&mut eval);
+    eval.set_display_host(Box::new(FontFamilyListDisplayHost {
+        requested_frame: Rc::new(RefCell::new(None)),
+        families: vec![
+            AvailableFontFamilyName::from_utf8("Zed Sans").expect("fixture family"),
+            AvailableFontFamilyName::from_utf8("Caf\u{e9} Mono").expect("fixture family"),
+            AvailableFontFamilyName::new(LispString::from_auto_emacs_bytes(
+                b"lucida\xe9-".to_vec(),
+            ))
+            .expect("raw fixture family"),
+        ],
+    }));
+
+    let frame = Value::make_frame(frame_id.0);
+    let first = font_family_list(&mut eval, vec![frame]).expect("font-family-list");
+    let second = font_family_list(&mut eval, vec![frame]).expect("font-family-list");
+    let first = neovm_value::value::list_to_vec(&first).expect("family list");
+    let second = neovm_value::value::list_to_vec(&second).expect("family list");
+    for (a, b) in first.iter().zip(&second) {
+        assert!(
+            neovm_value::value::eq_value(a, b),
+            "each call returns the symbol's own name object"
+        );
+    }
+    let multibyte: Vec<bool> = first
+        .iter()
+        .map(|name| name.as_lisp_string().expect("string").is_multibyte())
+        .collect();
+    assert_eq!(multibyte, [false, true, false]);
+    assert!(
+        eval.obarray().intern_soft("Zed Sans").is_some(),
+        "the family symbol is left in the obarray"
+    );
+}
+
+/// The drivers intern into the current `obarray` (GNU `intern` uses
+/// `Vobarray`), so a caller that binds `obarray` gets the family symbols
+/// there and the global obarray gains none.
+#[test]
+fn font_family_list_interns_into_the_bound_obarray() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ensure_selected_gui_frame(&mut eval);
+    eval.set_display_host(Box::new(FontFamilyListDisplayHost {
+        requested_frame: Rc::new(RefCell::new(None)),
+        families: vec![AvailableFontFamilyName::from_utf8("Only Bound Family").expect("family")],
+    }));
+    let result = eval
+        .eval_str(
+            r#"(let* ((ob (make-vector 3 0))
+                      (names (let ((obarray ob)) (font-family-list))))
+                 (list names
+                       (and (intern-soft "Only Bound Family" ob) t)
+                       (and (intern-soft "Only Bound Family") t)))"#,
+        )
+        .expect("font-family-list under a bound obarray");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result),
+        r#"(("Only Bound Family") t nil)"#
+    );
+}
+
 #[test]
 fn font_xlfd_name_returns_xlfd() {
     crate::test_utils::init_test_tracing();

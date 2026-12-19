@@ -1925,12 +1925,32 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     }
     let name = eval.expect_lisp_string(args[0])?;
     let rewritten = intern_shorthand_name(eval, name).map_err(shorthand_character_count_error)?;
+    let effective_obarray = effective_obarray_arg(eval, &args);
+    intern_name_into_obarray(eval, args[0], rewritten, effective_obarray)
+}
+
+/// GNU C `intern (str)` (`lread.c:intern_1`): intern a name into the
+/// *current* value of `obarray` (`Vobarray`), without the reader's
+/// shorthands, which only `Fintern` applies.  Drivers such as the font
+/// backends' `list_family` intern this way.
+pub fn intern_in_current_obarray(eval: &mut super::eval::Context, name_value: Value) -> EvalResult {
+    let obarray = current_lisp_obarray_value(eval);
+    intern_name_into_obarray(eval, name_value, None, obarray)
+}
+
+/// Intern NAME_ARG (a Lisp string), or REWRITTEN when the reader's
+/// shorthands renamed it, into EFFECTIVE_OBARRAY.
+fn intern_name_into_obarray(
+    eval: &mut super::eval::Context,
+    name_arg: Value,
+    rewritten: Option<RewrittenSymbolName>,
+    effective_obarray: Value,
+) -> EvalResult {
+    let name = eval.expect_lisp_string(name_arg)?;
     let query = rewritten
         .as_ref()
         .map(RewrittenSymbolName::as_query)
         .unwrap_or_else(|| neovm_value::intern::SymbolNameQuery::from(name));
-
-    let effective_obarray = effective_obarray_arg(eval, &args);
 
     // Custom obarray path
     if !is_global_obarray_proxy(eval, &effective_obarray) {
@@ -1971,7 +1991,7 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         // object's representation.
         let name_value = rewritten
             .map(|name| Value::heap_string(name.into_lisp_string()))
-            .unwrap_or(args[0]);
+            .unwrap_or(name_arg);
         // The obarray object's buckets hold the symbol, so it lives as long
         // as some Lisp value reaches it, like GNU's.
         let sym = Value::from_sym_id(
@@ -1997,7 +2017,7 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     // GNU duplicate canonical spellings arising at that boundary.
     let name_value = rewritten
         .map(|name| Value::heap_string(name.into_lisp_string()))
-        .unwrap_or(args[0]);
+        .unwrap_or(name_arg);
     let sym = eval.obarray_mut().intern_member_lisp_value(name_value);
     Ok(Value::from_sym_id(sym))
 }

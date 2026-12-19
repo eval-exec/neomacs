@@ -30,6 +30,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 pub use linux::FontconfigBackend;
+#[cfg(target_os = "linux")]
+pub use linux::family_list as linux_family_list;
 #[cfg(target_os = "macos")]
 pub use macos::CoreTextBackend;
 #[cfg(target_os = "macos")]
@@ -58,6 +60,13 @@ impl FontFamilyName {
         (!name.is_empty()).then(|| Self(name.to_owned()))
     }
 
+    /// A family name exactly as a platform enumeration reported it.  GNU's
+    /// `list_family` drivers keep surrounding spaces; only an empty name is
+    /// not a name.  Lookup inputs use [`Self::new`], which trims.
+    pub fn listed(name: String) -> Option<Self> {
+        (!name.is_empty()).then_some(Self(name))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -67,9 +76,9 @@ impl FontFamilyName {
     }
 }
 
-/// FAMILIES at their first occurrence, in order.  The Fontconfig and
-/// CoreText listings keep the one-name-per-family form they have always had.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+/// FAMILIES at their first occurrence, in order.  The CoreText listing keeps
+/// the one-name-per-family form it has always had.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn distinct_families(
     families: impl IntoIterator<Item = FontFamilyName>,
 ) -> Vec<FontFamilyName> {

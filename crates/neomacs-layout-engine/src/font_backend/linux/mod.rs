@@ -4,6 +4,7 @@
 //! candidate scoring, and exact identity transport live in the parent module.
 
 mod catalog;
+pub mod family_list;
 
 use super::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
@@ -301,8 +302,11 @@ impl FontBackend for FontconfigBackend {
         FontBackendKind::Fontconfig
     }
 
+    /// GNU `ftfont_list_family`: one name per Fontconfig font, duplicates
+    /// included.  A frame composes it with its other drivers
+    /// (`family_list::compose_frame_family_list`).
     fn list_families(&self) -> Vec<FontFamilyName> {
-        super::distinct_families(crate::font::fontconfig::list_families(
+        crate::font::fontconfig::list_families(
             #[cfg(test)]
             match &self.source {
                 TestFontconfigSource::System => {
@@ -312,7 +316,7 @@ impl FontBackend for FontconfigBackend {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
-        ))
+        )
     }
 
     fn resolve_family(&self, family: &str) -> String {
