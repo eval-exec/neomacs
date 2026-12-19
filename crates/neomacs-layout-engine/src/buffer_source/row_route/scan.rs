@@ -202,7 +202,7 @@ pub(super) fn routed_line_scan(
         && tty_glyphless.has_no_ascii_entries();
     while idx < text.len() {
         if ascii_fast_path {
-            let b = text[idx];
+            let b = text.as_bytes()[idx];
             if b == b'\n' {
                 if char_len > 0 && x_px >= fit.right_edge_px {
                     return Err(RouteRefusal::ScanExactFill);
