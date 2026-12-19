@@ -158,11 +158,18 @@ fn finalize_user_hash_table_literals(
         }
     }
     // Publish each pending literal's canonical symbols into the global obarray
-    // before callbacks observe them (matching GNU `lread.c`).
+    // before callbacks observe them (matching GNU `lread.c`). Deduplicate by
+    // object identity so repeated shared keys/values are walked at most once,
+    // while keeping every original pair in the `puthash` replay loop below.
+    let mut published = rustc_hash::FxHashSet::default();
     for (_, entries) in &tables {
         for &(key, val) in entries {
-            crate::emacs_core::reader::publish_read_symbols(eval, key);
-            crate::emacs_core::reader::publish_read_symbols(eval, val);
+            if published.insert(key.bits()) {
+                crate::emacs_core::reader::publish_read_symbols(eval, key);
+            }
+            if published.insert(val.bits()) {
+                crate::emacs_core::reader::publish_read_symbols(eval, val);
+            }
         }
     }
     let result = (|| -> Result<(), Flow> {

@@ -168,6 +168,7 @@ fn eval_forms_from_lisp_source_streaming(
     let setup_specpdl_base = eval.specpdl.len();
     let source_value = Value::heap_string(source.clone());
     eval.push_specpdl_root(source_value);
+    evaluation.push_root(eval);
     eval.try_specbind_or_unwind_to(
         setup_specpdl_base,
         intern("standard-input"),
@@ -219,7 +220,6 @@ fn eval_forms_from_lisp_source_streaming(
 
             let eval_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);
-            evaluation.push_root(eval);
             let eval_result = evaluation.evaluate(eval, form);
             eval.restore_specpdl_roots(eval_roots);
             eval_result?;

@@ -6791,8 +6791,11 @@ impl Context {
         // allocate and collect.
         self.intern_read_form_symbols(&forms);
         if let Err(flow) = user_ht_scope.finalize_slice(self, &forms) {
+            let err = self
+                .finalize_public_eval_result(Err(flow))
+                .expect_err("Err(flow) finalizes to Err");
             self.restore_specpdl_roots(specpdl_root_scope);
-            return Err(map_flow(flow));
+            return Err(err);
         }
         let mut result = Value::NIL;
         let mut error = None;

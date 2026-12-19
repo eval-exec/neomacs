@@ -1761,26 +1761,55 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
         } else {
             print_preprocess(value, &mut circle, options, number_index);
         }
-        let mut state = PrintState {
-            options,
-            circle: if use_external_table {
-                None
-            } else {
-                Some(&mut circle)
-            },
-            context: PrinterContext::Standalone(buffers),
-            failure: None,
-            settings_source: PrintSettingsSource::Globals,
-            callback_number_table: CallbackNumberTable::Captured,
-            depth: 0,
-            _mutator: std::marker::PhantomData,
-            default_print_stack: Vec::new(),
-            object_stack: Vec::new(),
-            world_sink_flushed: None,
-            world_sink_touched: false,
-            world_active: None,
+        let render_failed = {
+            let mut state = PrintState {
+                options,
+                circle: if use_external_table {
+                    None
+                } else {
+                    Some(&mut circle)
+                },
+                context: PrinterContext::Standalone(buffers),
+                failure: None,
+                settings_source: PrintSettingsSource::Globals,
+                callback_number_table: CallbackNumberTable::Captured,
+                depth: 0,
+                _mutator: std::marker::PhantomData,
+                default_print_stack: Vec::new(),
+                object_stack: Vec::new(),
+                world_sink_flushed: None,
+                world_sink_touched: false,
+                world_active: None,
+            };
+            write_value_stateful(value, &mut out, &mut state);
+            use_external_table && state.failure.is_some()
         };
-        write_value_stateful(value, &mut out, &mut state);
+        if render_failed {
+            // Diagnostic/infallible print path: if rendering via the caller's
+            // external `print-number-table` signaled (e.g. "Stack overflow in
+            // equal"), discard the truncated output and re-render using the
+            // internal identity circle table.
+            options.print_number_table = None;
+            out = StatefulPrintOutput::default();
+            circle = PrintCircleState::new();
+            print_preprocess(value, &mut circle, options, number_index);
+            let mut fallback_state = PrintState {
+                options,
+                circle: Some(&mut circle),
+                context: PrinterContext::Standalone(buffers),
+                failure: None,
+                settings_source: PrintSettingsSource::Globals,
+                callback_number_table: CallbackNumberTable::Captured,
+                depth: 0,
+                _mutator: std::marker::PhantomData,
+                default_print_stack: Vec::new(),
+                object_stack: Vec::new(),
+                world_sink_flushed: None,
+                world_sink_touched: false,
+                world_active: None,
+            };
+            write_value_stateful(value, &mut out, &mut fallback_state);
+        }
     } else {
         let mut state = PrintState {
             options,

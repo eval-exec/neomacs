@@ -2078,6 +2078,10 @@ fn streaming_readevalloop(
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
+    let macroexpand_roots = eval.save_specpdl_roots();
+    if let Some(mexp) = macroexpand_fn {
+        eval.push_specpdl_root(mexp);
+    }
     let load_specpdl_base = eval.specpdl.len();
 
     let mut pos = 0;
@@ -2088,93 +2092,96 @@ fn streaming_readevalloop(
     // block may be skipped in one form and referenced from the next.
     let mut saved_doc_blocks = crate::emacs_core::value_reader::SavedDocBlocks::new();
 
-    loop {
-        debug_assert_eq!(
-            eval.specpdl.len(),
-            load_specpdl_base,
-            "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
-        );
-        let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
-        let read_result = super::value_reader::read_one_from_encoded_file_bytes(
-            content,
-            pos,
-            crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start),
-            &mut saved_doc_blocks,
-            eval.variables(),
-            shorthands,
-        )
-        .map_err(|e| {
-            super::reader::reset_obarray_after_reader_error(eval, &e);
-            read_error_for_load(path, source, e)
-        })?;
-
-        let Some((form, next_pos)) = read_result else {
-            break; // EOF
-        };
-        super::reader::publish_read_symbols(eval, form);
-        user_ht_scope.finalize(eval, form).map_err(map_flow)?;
-
-        // Log a preview of the form source text.
-        let form_start = pos;
-        pos = next_pos;
-
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let preview = load_form_log_preview(path, || {
-                String::from_utf8_lossy(&content[form_start..next_pos])
-                    .chars()
-                    .take(160)
-                    .collect()
-            });
-            tracing::debug!(
-                "{} FORM[{}/streaming]: {}",
-                file_name,
-                form_idx,
-                preview.replace('\n', " ")
+    let result = (|| -> Result<Value, EvalError> {
+        loop {
+            debug_assert_eq!(
+                eval.specpdl.len(),
+                load_specpdl_base,
+                "streaming_readevalloop leaked specpdl entries before {file_name} form {form_idx}",
             );
+            let user_ht_scope = super::value_reader::UserHashTableReadScope::enter();
+            let read_result = super::value_reader::read_one_from_encoded_file_bytes(
+                content,
+                pos,
+                crate::emacs_core::doc::DocBytePosition::from_file_offset(content_start),
+                &mut saved_doc_blocks,
+                eval.variables(),
+                shorthands,
+            )
+            .map_err(|e| {
+                super::reader::reset_obarray_after_reader_error(eval, &e);
+                read_error_for_load(path, source, e)
+            })?;
+
+            let Some((form, next_pos)) = read_result else {
+                break; // EOF
+            };
+            super::reader::publish_read_symbols(eval, form);
+            user_ht_scope.finalize(eval, form).map_err(map_flow)?;
+
+            // Log a preview of the form source text.
+            let form_start = pos;
+            pos = next_pos;
+
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                let preview = load_form_log_preview(path, || {
+                    String::from_utf8_lossy(&content[form_start..next_pos])
+                        .chars()
+                        .take(160)
+                        .collect()
+                });
+                tracing::debug!(
+                    "{} FORM[{}/streaming]: {}",
+                    file_name,
+                    form_idx,
+                    preview.replace('\n', " ")
+                );
+            }
+
+            // Root the form value so it survives any GC triggered during
+            // macro-expansion or evaluation.
+            let eval_roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(form);
+            let eval_result = if let Some(mexp) = macroexpand_fn {
+                // GNU-style eager expand: one level, recurse for progn,
+                // full expand + eval.
+                streaming_readevalloop_eager_expand_eval(eval, form, mexp)
+            } else {
+                eval.eval_sub(form).map_err(map_flow)
+            };
+            eval.restore_specpdl_roots(eval_roots);
+
+            // Report real load errors with human-readable detail. GNU loadup
+            // deliberately exits through `kill-emacs` after dumping, so keep that
+            // nonreturn path out of failure diagnostics.
+            if let Err(ref e) = eval_result
+                && should_log_load_form_error(eval, e)
+            {
+                let preview = load_form_log_preview(path, || {
+                    String::from_utf8_lossy(&content[form_start..next_pos])
+                        .chars()
+                        .take(120)
+                        .collect()
+                });
+                log_streaming_load_form_error(eval, &file_name, form_idx, preview, e);
+            }
+            eval_result?;
+
+            debug_assert_eq!(
+                eval.specpdl.len(),
+                load_specpdl_base,
+                "streaming_readevalloop leaked specpdl entries after {file_name} form {form_idx}",
+            );
+            form_idx += 1;
         }
 
-        // Root the form value so it survives any GC triggered during
-        // macro-expansion or evaluation.
-        let eval_roots = eval.save_specpdl_roots();
-        eval.push_specpdl_root(form);
-        let eval_result = if let Some(mexp) = macroexpand_fn {
-            eval.push_specpdl_root(mexp);
-            // GNU-style eager expand: one level, recurse for progn,
-            // full expand + eval.
-            streaming_readevalloop_eager_expand_eval(eval, form, mexp)
-        } else {
-            eval.eval_sub(form).map_err(map_flow)
-        };
-        eval.restore_specpdl_roots(eval_roots);
-
-        // Report real load errors with human-readable detail. GNU loadup
-        // deliberately exits through `kill-emacs` after dumping, so keep that
-        // nonreturn path out of failure diagnostics.
-        if let Err(ref e) = eval_result
-            && should_log_load_form_error(eval, e)
-        {
-            let preview = load_form_log_preview(path, || {
-                String::from_utf8_lossy(&content[form_start..next_pos])
-                    .chars()
-                    .take(120)
-                    .collect()
-            });
-            log_streaming_load_form_error(eval, &file_name, form_idx, preview, e);
-        }
-        eval_result?;
-
-        debug_assert_eq!(
-            eval.specpdl.len(),
-            load_specpdl_base,
-            "streaming_readevalloop leaked specpdl entries after {file_name} form {form_idx}",
-        );
-        form_idx += 1;
-    }
-
-    // GNU `readevalloop` builds load-history before unwinding the load
-    // context so `current-load-list` still names the file being loaded.
-    build_load_history(eval, hist_file_name, true);
-    Ok(Value::T)
+        // GNU `readevalloop` builds load-history before unwinding the load
+        // context so `current-load-list` still names the file being loaded.
+        build_load_history(eval, hist_file_name, true);
+        Ok(Value::T)
+    })();
+    eval.restore_specpdl_roots(macroexpand_roots);
+    result
 }
 
 fn streaming_readevalloop_lisp_source(
@@ -2208,6 +2215,9 @@ fn streaming_readevalloop_lisp_source(
     let eof_source = source.error_datum();
     if let Some(eof_source) = eof_source {
         eval.push_specpdl_root(eof_source);
+    }
+    if let Some(mexp) = macroexpand_fn {
+        eval.push_specpdl_root(mexp);
     }
     eval.try_specbind_or_unwind_to(
         setup_specpdl_base,
@@ -2341,7 +2351,6 @@ fn streaming_readevalloop_lisp_source(
             let eval_roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(form);
             let eval_result = if let Some(mexp) = macroexpand_fn {
-                eval.push_specpdl_root(mexp);
                 streaming_readevalloop_eager_expand_eval(eval, form, mexp)
             } else {
                 eval.eval_sub(form).map_err(map_flow)

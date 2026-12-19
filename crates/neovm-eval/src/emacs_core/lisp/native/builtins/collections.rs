@@ -994,7 +994,13 @@ fn hash_table_stored_user_hash(
     slot: HashSlot,
     candidate: Value,
 ) -> Result<Value, Flow> {
-    if let Some(cached) = table.as_hash_table().and_then(|ht| ht.data.user_hash(slot)) {
+    if let Some(cached) = table.as_hash_table().and_then(|ht| {
+        ht.data
+            .slot_entry(slot)
+            .is_some_and(|entry| entry.key.bits() == candidate.bits())
+            .then(|| ht.data.user_hash(slot))
+            .flatten()
+    }) {
         return Ok(Value::fixnum(cached));
     }
     let hash = hash_table_user_hash(eval, table, hash_function, candidate)?;

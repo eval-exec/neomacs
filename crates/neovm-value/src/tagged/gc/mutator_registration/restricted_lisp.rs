@@ -2406,6 +2406,9 @@ fn user_rem<'era>(
         }
         Ok(lease.edit(|ht| match matched {
             Some(bits) => ht.data.remove_by_value(
+                // SAFETY: `bits` is a key word `user_scan` just read from this
+                // table's candidate list. Rehydrating it only locates the entry
+                // to remove under WRITER; it is not published as a root.
                 unsafe { TaggedValue::from_bits(bits) },
                 HashTableTest::Eq,
                 false,

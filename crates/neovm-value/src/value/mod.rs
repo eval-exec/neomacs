@@ -2103,9 +2103,8 @@ pub enum HashKey {
 /// Sampling can only produce COLLISIONS, never wrong answers -- `equal` still
 /// compares the strings in full, so a collision costs one comparison.
 ///
-/// Both [`HashKey::hash`] and [`hash_index::equal_value_hash`] feed strings
-/// through this one function.
-pub(crate) fn hash_char_array<H: std::hash::Hasher>(bytes: &[u8], state: &mut H) {
+/// Feeds string/text keys through GNU's strided sampling for [`HashKey::hash`].
+fn hash_char_array<H: std::hash::Hasher>(bytes: &[u8], state: &mut H) {
     const WORD: usize = size_of::<u64>();
     state.write_usize(bytes.len());
     if bytes.len() < WORD {
