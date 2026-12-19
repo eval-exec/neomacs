@@ -2425,11 +2425,16 @@ pub struct FreshWindowDisplay {
 }
 
 impl FreshWindowDisplay {
-    /// GNU's rule for BUFFER.
+    /// GNU's rule for BUFFER.  The start is `set_marker_restricted`: a
+    /// saved `last_window_start` outside the accessible region (the buffer
+    /// shrank or was narrowed since) is clamped into it.
     pub fn of_buffer(buffer: &neovm_edit::buffer::Buffer) -> Self {
         Self {
             buffer_id: buffer.id(),
-            window_start: buffer.last_window_start().max(LispCharPos1::ONE),
+            window_start: buffer.last_window_start().clamp(
+                buffer.point_min_lisp_char_pos(),
+                buffer.point_max_lisp_char_pos(),
+            ),
             point: buffer.point_char_pos().to_lisp(),
         }
     }
@@ -2477,6 +2482,23 @@ impl Window {
             *old_point = display.point;
         }
         window
+    }
+
+    /// GNU `set_window_buffer` on an existing leaf during frame creation:
+    /// show DISPLAY's buffer at its fresh-display point and start.
+    pub fn show_fresh(&mut self, display: FreshWindowDisplay) {
+        self.set_buffer(display.buffer_id);
+        if let Window::Leaf {
+            window_start,
+            point,
+            old_point,
+            ..
+        } = self
+        {
+            *window_start = display.window_start;
+            *point = display.point;
+            *old_point = display.point;
+        }
     }
 
     /// Create a new leaf window.
