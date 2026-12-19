@@ -1887,9 +1887,18 @@ pub fn builtin_make_terminal_frame(
         if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
             return make_terminal_frame_on_existing_terminal(eval, args, terminal_id);
         }
+        let policy = super::window_cmds::HiddenBufferPolicy::current(eval);
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        let frame =
-            make_frame_plain_on_terminal(frames, &mut buffers, args, DRAFT_TERMINAL_ID, 80, 25)?;
+        let root = super::window_cmds::NewFrameRootBuffer::choose(&mut buffers, policy);
+        let frame = make_frame_plain_on_terminal(
+            frames,
+            &mut buffers,
+            args,
+            root,
+            DRAFT_TERMINAL_ID,
+            80,
+            25,
+        )?;
         let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
         if eval
             .frame_manager()
@@ -2074,9 +2083,11 @@ fn make_terminal_frame_on_existing_terminal(
         let (cols, rows) = root_tty_winsize(terminal_id, stored);
         clamped_tty_root_cells(cols, rows, menu, tab)
     };
+    let policy = super::window_cmds::HiddenBufferPolicy::current(eval);
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    let root = super::window_cmds::NewFrameRootBuffer::choose(&mut buffers, policy);
     let frame =
-        make_frame_plain_on_terminal(frames, &mut buffers, args, terminal_id, width, height)?;
+        make_frame_plain_on_terminal(frames, &mut buffers, args, root, terminal_id, width, height)?;
     let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
     if eval
         .frame_manager()

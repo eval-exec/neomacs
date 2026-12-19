@@ -590,14 +590,25 @@ pub fn other_buffer_safely_in_state(
     buffers: &mut crate::buffer::BufferManager,
     avoid_id: Option<crate::buffer::BufferId>,
 ) -> crate::buffer::BufferId {
-    for id in buffers.buffer_list() {
-        if Some(id) != avoid_id && !is_hidden_buffer(buffers, id) {
-            return id;
-        }
-    }
+    other_candidate_buffer(buffers, avoid_id).unwrap_or_else(|| {
+        buffers
+            .find_buffer_by_name("*scratch*")
+            .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+    })
+}
+
+/// GNU `other_buffer_safely`'s search (buffer.c:1811-1813): the first live
+/// buffer in the buffer list that is not AVOID_ID and not hidden
+/// (`candidate_buffer`).  `None` means the caller falls back to
+/// `*scratch*`.
+pub fn other_candidate_buffer(
+    buffers: &crate::buffer::BufferManager,
+    avoid_id: Option<crate::buffer::BufferId>,
+) -> Option<crate::buffer::BufferId> {
     buffers
-        .find_buffer_by_name("*scratch*")
-        .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+        .buffer_list()
+        .into_iter()
+        .find(|&id| Some(id) != avoid_id && !is_hidden_buffer(buffers, id))
 }
 
 #[cfg(any(test, feature = "test-support"))]

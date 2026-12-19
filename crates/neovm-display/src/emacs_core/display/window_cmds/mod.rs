@@ -8505,19 +8505,81 @@ fn resolve_child_shared_minibuffer(
     }
 }
 
+/// Whether a new frame may show a hidden current buffer (one whose name
+/// starts with a space): GNU's buffer-local `expose-hidden-buffer`
+/// (`src/frame.c:7749-7761`), nil by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HiddenBufferPolicy {
+    /// nil: show another buffer instead.
+    Avoid,
+    /// Non-nil: show the hidden buffer.
+    Expose,
+}
+
+impl HiddenBufferPolicy {
+    /// The value of `expose-hidden-buffer` GNU's C code sees: the dynamic
+    /// binding visible in the current buffer, never a lexical one.
+    pub(crate) fn current(eval: &neovm_eval::emacs_core::eval::Context) -> Self {
+        let exposed = eval
+            .visible_runtime_variable_value_by_id(intern("expose-hidden-buffer"))
+            .ok()
+            .flatten()
+            .is_some_and(|value| value.is_truthy());
+        if exposed { Self::Expose } else { Self::Avoid }
+    }
+}
+
+/// The buffer GNU `make_frame` shows in a new frame's root window
+/// (`src/frame.c:1274-1281`): the current buffer, unless it is hidden and
+/// the policy avoids hidden buffers, in which case `other_buffer_safely`'s
+/// choice.  Every frame-creation path takes this value, so none can show a
+/// hidden buffer by accident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NewFrameRootBuffer(BufferId);
+
+impl NewFrameRootBuffer {
+    pub(crate) fn choose(
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        policy: HiddenBufferPolicy,
+    ) -> Self {
+        let current = buffers
+            .current_buffer()
+            .map(|buffer| buffer.id())
+            .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
+        let hidden = neovm_edit::emacs_core::buffer::is_hidden_buffer(buffers, current);
+        Self(match (hidden, policy) {
+            (true, HiddenBufferPolicy::Avoid) => {
+                neovm_edit::emacs_core::buffer::other_candidate_buffer(buffers, Some(current))
+                    .unwrap_or_else(|| {
+                        buffers
+                            .find_buffer_by_name("*scratch*")
+                            .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
+                    })
+            }
+            (false, _) | (true, HiddenBufferPolicy::Expose) => current,
+        })
+    }
+
+    pub(crate) const fn id(self) -> BufferId {
+        self.0
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn make_frame_plain(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     args: Vec<Value>,
 ) -> EvalResult {
-    make_frame_plain_on_terminal(frames, buffers, args, 0, 800, 600)
+    let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
+    make_frame_plain_on_terminal(frames, buffers, args, root, 0, 800, 600)
 }
 
 pub(crate) fn make_frame_plain_on_terminal(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     args: Vec<Value>,
+    root: NewFrameRootBuffer,
     terminal_id: u64,
     default_width: u32,
     default_height: u32,
@@ -8636,9 +8698,7 @@ pub(crate) fn make_frame_plain_on_terminal(
                         .find_buffer_by_name(" *Minibuf-0*")
                         .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
                 ),
-                ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => {
-                    buffers.current_buffer().map(|buffer| buffer.id())
-                }
+                ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => Some(root.id()),
             };
             let display = root_buffer
                 .and_then(|id| buffers.get(id))
@@ -8726,9 +8786,9 @@ pub(crate) fn make_frame_plain_on_terminal(
         height = frame_size_param_to_cells(size, 1.0).max(1) as u32;
     }
     let display = buffers
-        .current_buffer()
+        .get(root.id())
         .map(FreshWindowDisplay::of_buffer)
-        .unwrap_or(FreshWindowDisplay::at_buffer_start(BufferId(0)));
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(root.id()));
     let minibuffer_display = buffers
         .find_buffer_by_name(" *Minibuf-0*")
         .and_then(|id| buffers.get(id))
@@ -9129,10 +9189,13 @@ pub fn builtin_x_create_frame(
         x_create_frame_routed(eval, prepared)
     } else {
         let result = eval.with_local_display_host_opt(|eval, display_host| {
+            let policy = HiddenBufferPolicy::current(eval);
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let root = NewFrameRootBuffer::choose(&mut buffers, policy);
             x_create_frame_impl_prepared(
                 frames,
                 &mut buffers,
+                root,
                 CreationHost::Direct {
                     host: display_host,
                     opening_claim,
@@ -9351,10 +9414,13 @@ fn x_create_frame_routed(
     let frame_result = {
         let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
         neovm_eval::emacs_core::eval::push_scratch_gc_root(font_root);
+        let policy = HiddenBufferPolicy::current(eval);
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        let root = NewFrameRootBuffer::choose(&mut buffers, policy);
         let frame = x_create_frame_impl_prepared(
             frames,
             &mut buffers,
+            root,
             CreationHost::Routed {
                 answers,
                 deferred: &mut deferred,
@@ -9450,9 +9516,11 @@ pub(crate) fn x_create_frame_impl(
     } else {
         (None, None, None)
     };
+    let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
     let result = x_create_frame_impl_prepared(
         frames,
         buffers,
+        root,
         CreationHost::Direct {
             host: display_host.as_deref_mut(),
             opening_claim,
@@ -9646,6 +9714,7 @@ fn creation_metrics(
 fn x_create_frame_impl_prepared(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    root: NewFrameRootBuffer,
     mut host: CreationHost<'_>,
     parameters: Value,
     parsed: ParsedGuiFrameParams,
@@ -9776,8 +9845,8 @@ fn x_create_frame_impl_prepared(
     // `make_frame` shows the current buffer there and the minibuffer in the
     // mini-window.  Each goes through `set_window_buffer`.
     let root_buffer_id = match child_minibuffer {
-        ChildMinibuffer::Only => minibuffer_buffer_id.unwrap_or(current_buffer_id),
-        ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => current_buffer_id,
+        ChildMinibuffer::Only => minibuffer_buffer_id.unwrap_or(root.id()),
+        ChildMinibuffer::Own | ChildMinibuffer::Shared(_) => root.id(),
     };
     let fresh = |id: BufferId| {
         buffers
