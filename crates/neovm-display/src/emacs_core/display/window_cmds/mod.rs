@@ -6506,18 +6506,14 @@ pub(crate) fn frame_text_width_pixels_in_state(frames: &FrameManager, fid: Frame
     frames.get(fid).map(frame_text_width_pixels).unwrap_or(0)
 }
 
+/// GNU `FRAME_TEXT_WIDTH`: the frame's current text width.
 pub(crate) fn frame_text_width_pixels(frame: &crate::window::Frame) -> u32 {
-    frame
-        .width
-        .saturating_sub(frame_non_text_total_width_pixels(frame))
-        .max(1)
+    frame.pixel_to_text_width(frame.width).max(1)
 }
 
+/// GNU `FRAME_TEXT_HEIGHT`: the frame's current text height.
 pub(crate) fn frame_text_height_pixels(frame: &crate::window::Frame) -> u32 {
-    frame
-        .height
-        .saturating_sub(frame_non_text_total_height_pixels(frame))
-        .max(1)
+    frame.pixel_to_text_height(frame.height).max(1)
 }
 
 /// The text size of FRAME once the host has answered its explicit resize
@@ -6539,9 +6535,7 @@ pub(crate) fn frame_text_pixels_after_sent_resize(
             delivery: crate::window::GuiResizeDelivery::Sent { width, height, .. },
             ..
         }) => (
-            width
-                .saturating_sub(frame_non_text_total_width_pixels(frame))
-                .max(1),
+            frame.pixel_to_text_width(width).max(1),
             height
                 .saturating_sub(host_outer_non_text_height_pixels(frame, include_tool_bar))
                 .max(1),

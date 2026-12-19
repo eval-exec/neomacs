@@ -598,11 +598,9 @@ impl DisplayFrameExt for Frame {
         total_lines: i64,
         host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId {
-        let non_text_w = self.non_text_width();
-        let non_text_h = self.non_text_height();
         let committed_text = (
-            self.width.saturating_sub(non_text_w).max(1),
-            self.height.saturating_sub(non_text_h).max(1),
+            self.pixel_to_text_width(self.width).max(1),
+            self.pixel_to_text_height(self.height).max(1),
         );
         self.queue_pending_gui_resize_with_committed(
             width_cols,
@@ -4390,11 +4388,8 @@ impl FramePixelwiseResizePlan {
 
         let char_width = frame.char_width.max(1.0).round();
         let char_height = frame.char_height.max(1.0).round();
-        // GNU `FRAME_PIXEL_TO_TEXT_WIDTH` (`src/frame.h`): the native width
-        // less the scroll-bar area, the fringes and both internal borders.
-        let internal_borders = 2 * i64::from(frame.internal_border_width().max(0));
-        let text_width =
-            (i64::from(width) - frame.horizontal_non_text_width() - internal_borders).max(1) as f32;
+        // GNU `FRAME_PIXEL_TO_TEXT_WIDTH`.
+        let text_width = frame.pixel_to_text_width(width).max(1) as f32;
         let cols = (text_width / char_width).floor().max(1.0) as i64;
         let params = if frame.effective_window_system().is_none()
             && frame.parent_frame.as_frame_id().is_none()
