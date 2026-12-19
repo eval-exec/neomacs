@@ -1343,12 +1343,12 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         let overline_margin_setting = self.overline_margin;
         let column_advance = face.char_width_px(self.fallback_char_width);
         let fallback = fallback_w.max(column_advance);
-        let advance_key = crate::font::metrics::PrintableAsciiAdvanceKey {
-            column_advance_bits: column_advance.to_bits(),
-            fallback_width_bits: fallback_w.to_bits(),
+        let advance_key = crate::font::metrics::PrintableAsciiAdvanceKey::new(
+            column_advance,
+            fallback_w,
             mode,
             quantization,
-        };
+        );
         let service = self.font_metrics.as_mut()?;
         let selection = realized_selection(Some(&*service), face);
         let device_scale = service.device_scale();

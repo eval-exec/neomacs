@@ -1260,27 +1260,46 @@ fn prepare_face_into_output_marks_subsumed_published_and_merges_enrichment() {
     let base = Face::new(id);
     attempt.import_face(base.clone()).unwrap();
 
-    // 2. Preparing an enriched copy must stay Unverified so publish_face merges metrics.
-    let mut enriched = base.clone();
-    enriched.font_ascent = 14;
-    enriched.font_descent = 4;
+    // 2. Preparing an enriched copy must stay Pending so publish_face merges metrics.
+    let mut enriched_14 = base.clone();
+    enriched_14.font_ascent = 14;
+    enriched_14.font_descent = 4;
     let mut out = Vec::new();
     attempt
-        .prepare_face_into_output(enriched.clone(), &mut out)
+        .prepare_face_into_output(enriched_14.clone(), &mut out)
         .unwrap();
-    assert_eq!(out[0].publication, FacePublicationState::Unverified);
+    assert_eq!(out[0].publication, FacePublicationState::Pending);
     attempt.publish_face(&out[0]).unwrap();
-    assert_eq!(attempt.face(id), Some(enriched.clone()));
+    assert_eq!(attempt.face(id), Some(enriched_14.clone()));
 
-    // 3. Re-preparing the un-enriched base copy is subsumed by `enriched` and
-    //    short-circuits publication while preserving the enriched metrics.
+    // 3. Re-preparing the metric-free base copy is permanently SubsumedInvariant
+    //    and preserves the enriched metrics.
     out.clear();
     attempt.prepare_face_into_output(base, &mut out).unwrap();
-    assert_eq!(out[0].publication, FacePublicationState::Published);
+    assert_eq!(out[0].publication, FacePublicationState::SubsumedInvariant);
     attempt.publish_face(&out[0]).unwrap();
-    assert_eq!(attempt.face(id), Some(enriched));
+    assert_eq!(attempt.face(id), Some(enriched_14.clone()));
 
-    // 4. A foreign attempt still rejects a Published handle from another attempt.
+    // 4. Metric-bearing handle retained from import_face (ascent 14) must still
+    //    restore ascent 14 if a later import replaced ascent with 20.
+    let retained_14 = attempt.import_face(enriched_14.clone()).unwrap();
+    assert!(matches!(
+        retained_14.publication,
+        FacePublicationState::PublishedAtRevision(_)
+    ));
+    let mut enriched_20 = enriched_14.clone();
+    enriched_20.font_ascent = 20;
+    attempt.import_face(enriched_20.clone()).unwrap();
+    assert_eq!(attempt.face(id), Some(enriched_20));
+
+    attempt.publish_face(&retained_14).unwrap();
+    assert_eq!(
+        attempt.face(id),
+        Some(enriched_14),
+        "re-publishing a retained metric-bearing handle must restore its metrics after a replacement"
+    );
+
+    // 5. A foreign attempt still rejects a SubsumedInvariant handle from another attempt.
     let mut foreign = FrameFaceArena::default().begin_attempt();
     assert!(foreign.publish_face(&out[0]).is_err());
 }

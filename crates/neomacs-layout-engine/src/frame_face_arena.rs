@@ -457,17 +457,23 @@ pub(crate) struct PreparedFaceSnapshot {
     faces: Arc<FrameFaceMap>,
 }
 
+/// Publication status of a [`RealizedFrameFace`] handle within its owning
+/// [`FrameFaceAttempt`]'s append-only face map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FacePublicationState {
+    /// Needs validation/merge through `publish_ref`.
+    Pending,
+    /// Metric-free face already present in the append-only attempt table;
+    /// publishing it is permanently a no-op regardless of later metric merges.
+    SubsumedInvariant,
+    /// Published (or subsumed) at this attempt's `metric_revision`; valid as
+    /// long as no compatible metric replacement has bumped `metric_revision`.
+    PublishedAtRevision(u64),
+}
+
 /// An immutable realization owned by exactly one speculative attempt.
 /// Only the arena can construct this value. Raw IDs are extracted after
 /// checking the destination attempt, never paired with replacement styling.
-/// Whether a [`RealizedFrameFace`] handle is already known to be published (and
-/// subsumed) inside its owning [`FrameFaceAttempt`]'s append-only face map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FacePublicationState {
-    Unverified,
-    Published,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct RealizedFrameFace {
     face: Face,
@@ -507,7 +513,7 @@ impl ResolvedFrameFace {
         if let Some(metrics) = metrics {
             face.face.font_ascent = metrics.ascent as i32;
             face.face.font_descent = metrics.descent.max(0.0).ceil() as i32;
-            face.publication = FacePublicationState::Unverified;
+            face.publication = FacePublicationState::Pending;
         }
         face
     }
@@ -531,6 +537,10 @@ struct FrameFaceAttemptState {
     generation: FrameFaceGeneration,
     next_face_id: u32,
     faces: FrameFaceMap,
+    /// Monotonic counter bumped whenever a compatible merge mutates an already
+    /// published face's metrics/font-file fields, invalidating cached
+    /// `FacePublicationState::PublishedAtRevision` shortcuts.
+    metric_revision: u64,
     /// Read-only view of the arena's persistent identity map.
     realized: Arc<RealizedIdentityMap>,
     /// Identities first realized in this attempt; folded into the arena at
@@ -569,10 +579,14 @@ impl FrameFaceAttemptState {
         let face_id = face.id;
         if let Some(existing) = self.faces.get(&face_id) {
             if existing_subsumes_face(existing, face) {
-                return Ok(FacePublicationState::Published);
+                return Ok(if face_carries_enrichment(face) {
+                    FacePublicationState::PublishedAtRevision(self.metric_revision)
+                } else {
+                    FacePublicationState::SubsumedInvariant
+                });
             }
             if compatible_realization(existing, face) {
-                return Ok(FacePublicationState::Unverified);
+                return Ok(FacePublicationState::Pending);
             }
             return Err(FrameFaceConflict {
                 face_id,
@@ -604,7 +618,7 @@ impl FrameFaceAttemptState {
                 });
             }
         }
-        Ok(FacePublicationState::Unverified)
+        Ok(FacePublicationState::Pending)
     }
 
     fn validate_face(&self, face: &Face) -> Result<(), FrameFaceConflict> {
@@ -791,6 +805,7 @@ impl FrameFaceArena {
             generation: self.generation,
             next_face_id: self.next_face_id.max(BasicFaceId::SENTINEL),
             faces: HashMap::default(),
+            metric_revision: 0,
             realized: Arc::clone(&self.realized),
             fresh_realized: HashMap::default(),
             resolved_memo: Arc::clone(&self.resolved_memo),
@@ -908,8 +923,14 @@ impl FrameFaceAttempt {
         let face_id = self
             .use_face(face)
             .map_err(|_| FrameFacePublicationError::ForeignAttempt)?;
-        if face.publication == FacePublicationState::Published {
-            return Ok(face_id);
+        match face.publication {
+            FacePublicationState::SubsumedInvariant => return Ok(face_id),
+            FacePublicationState::PublishedAtRevision(revision)
+                if self.state.borrow().metric_revision == revision =>
+            {
+                return Ok(face_id);
+            }
+            FacePublicationState::Pending | FacePublicationState::PublishedAtRevision(_) => {}
         }
         self.publish_ref(&face.face)
             .map_err(FrameFacePublicationError::Conflict)
@@ -935,10 +956,15 @@ impl FrameFaceAttempt {
         // Validate through the value that is about to be retained: an
         // identity hit in the frame face table must not copy the face at all.
         self.publish_ref(&face)?;
+        let publication = if face_carries_enrichment(&face) {
+            FacePublicationState::PublishedAtRevision(self.state.borrow().metric_revision)
+        } else {
+            FacePublicationState::SubsumedInvariant
+        };
         Ok(RealizedFrameFace {
             face,
             attempt: Rc::downgrade(&self.state),
-            publication: FacePublicationState::Published,
+            publication,
         })
     }
 
@@ -958,6 +984,7 @@ impl FrameFaceAttempt {
                 generation: FrameFaceGeneration(1),
                 next_face_id: next_face_id.max(BasicFaceId::SENTINEL),
                 faces: HashMap::default(),
+                metric_revision: 0,
                 realized: Arc::new(HashMap::default()),
                 fresh_realized: HashMap::default(),
                 resolved_memo: Arc::new(HashMap::default()),
@@ -1168,12 +1195,16 @@ impl FrameFaceAttempt {
                 slot.insert(face.clone());
             }
             std::collections::hash_map::Entry::Occupied(mut slot) if slot.get() != face => {
+                let subsumed = existing_subsumes_face(slot.get(), face);
                 if !merge_compatible_realization(slot.get_mut(), face) {
                     return Err(FrameFaceConflict {
                         face_id,
                         existing: Box::new(slot.get().clone()),
                         replacement: Box::new(face.clone()),
                     });
+                }
+                if !subsumed {
+                    state.metric_revision = state.metric_revision.wrapping_add(1);
                 }
             }
             std::collections::hash_map::Entry::Occupied(_) => {}
@@ -1261,6 +1292,16 @@ impl FrameFaceAttempt {
         }
         Arc::new(folded)
     }
+}
+
+/// True when `face` carries any non-zero font metrics or resolved font handle
+/// that a compatible merge could overwrite onto an already-published slot.
+#[inline]
+fn face_carries_enrichment(face: &Face) -> bool {
+    face.font_ascent != 0
+        || face.font_descent != 0
+        || face.font_file_path.is_some()
+        || face.default_resolved_font_id.is_some()
 }
 
 /// True when `existing` already carries every attribute and font-metric field

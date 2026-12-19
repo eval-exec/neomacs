@@ -3683,6 +3683,16 @@ pub(crate) enum LineOverlayFaceHint {
     MayAffectFace,
 }
 
+impl LineOverlayFaceHint {
+    #[inline]
+    pub(crate) const fn may_affect_face(self) -> bool {
+        match self {
+            Self::NoFace => false,
+            Self::Unknown | Self::MayAffectFace => true,
+        }
+    }
+}
+
 /// A pre-fetched overlay together with its byte span inside a candidate row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LineOverlay {
@@ -3966,10 +3976,13 @@ impl<M> WalkFaceResolutionCache<M> {
     }
 }
 
-/// One effective GNU character-property lookup prepared for a layout buffer.
+/// One effective GNU character-property lookup prepared for an immutable layout
+/// buffer walk.
 ///
-/// The hot source cursor resolves aliases and `default-text-properties' once
-/// at construction. Each query then delegates direct/category/alias/default
+/// Captures `char-property-alias-alist`, `default-text-properties`, and
+/// buffer-wide text/overlay property presence once at construction; callers
+/// must not mutate text properties or overlays on the backing buffer while the
+/// lookup is alive. Each query then delegates direct/category/alias/default
 /// precedence to neovm-core's shared `resolve_effective_char_property', so
 /// redisplay and Lisp primitives cannot quietly implement different rules.
 #[derive(Clone, Debug)]
@@ -4013,10 +4026,11 @@ impl LayoutCharPropertyLookup {
         self.default
     }
 
-    /// True when the buffer's text properties can possibly supply a value for
-    /// this lookup (directly, through `category`, or via configured aliases).
+    /// True when the buffer's text properties captured at construction can
+    /// possibly supply a value for this lookup (directly, through `category`,
+    /// or via configured aliases).
     #[inline]
-    pub(crate) fn text_props_may_carry<B: LayoutBufferView + ?Sized>(&self, _buffer: &B) -> bool {
+    pub(crate) fn text_props_may_carry(&self) -> bool {
         self.text_props_may_carry
     }
 
@@ -4025,7 +4039,7 @@ impl LayoutCharPropertyLookup {
         buffer: &B,
         bytepos: EmacsBytePos,
     ) -> Option<Value> {
-        if !self.text_props_may_carry(buffer) {
+        if !self.text_props_may_carry() {
             return self.default;
         }
         let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
@@ -4306,7 +4320,7 @@ impl LayoutCharPropertyLookup {
         bytepos: EmacsBytePos,
     ) -> bool {
         self.default.is_some()
-            || self.text_props_may_carry(buffer)
+            || self.text_props_may_carry()
             || self.overlays_may_carry_property_at(buffer.layout_overlays(), bytepos)
     }
 
@@ -4390,31 +4404,44 @@ impl LayoutCharPropertyLookup {
                 presence: OverlayPresence::Absent,
             };
         }
-        let mut saw_any_covering = false;
-        let mut has_face_candidate = false;
+        enum LineOverlayCoverage {
+            Absent,
+            PresentNoFace,
+            PresentWithCandidates,
+        }
+        let mut coverage = LineOverlayCoverage::Absent;
         for entry in line_overlays {
             if entry.contains(bytepos) {
-                saw_any_covering = true;
-                if entry.face_hint() != LineOverlayFaceHint::NoFace {
-                    has_face_candidate = true;
+                if entry.face_hint().may_affect_face() {
+                    coverage = LineOverlayCoverage::PresentWithCandidates;
                     break;
                 }
+                coverage = LineOverlayCoverage::PresentNoFace;
             }
         }
-        if !saw_any_covering {
-            return OverlayFacesAtPosition {
-                faces: Vec::new(),
-                presence: OverlayPresence::Absent,
-            };
+        match coverage {
+            LineOverlayCoverage::Absent => {
+                return OverlayFacesAtPosition {
+                    faces: Vec::new(),
+                    presence: OverlayPresence::Absent,
+                };
+            }
+            LineOverlayCoverage::PresentNoFace => {
+                return OverlayFacesAtPosition {
+                    faces: Vec::new(),
+                    presence: OverlayPresence::Present,
+                };
+            }
+            LineOverlayCoverage::PresentWithCandidates => {}
         }
-        if !has_face_candidate || !self.overlays_may_carry_property_at(overlays, bytepos) {
+        if !self.overlays_may_carry_property_at(overlays, bytepos) {
             return OverlayFacesAtPosition {
                 faces: Vec::new(),
                 presence: OverlayPresence::Present,
             };
         }
         let face_candidates = line_overlays.iter().filter_map(|entry| {
-            (entry.contains(bytepos) && entry.face_hint() != LineOverlayFaceHint::NoFace)
+            (entry.contains(bytepos) && entry.face_hint().may_affect_face())
                 .then_some(entry.overlay())
         });
         self.overlay_faces_from_ids(

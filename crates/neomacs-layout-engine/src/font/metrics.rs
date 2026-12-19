@@ -1008,10 +1008,27 @@ pub(crate) struct RealizedFaceAsciiMetrics {
 /// advances stored alongside a face's [`CachedFaceMetricsSlot`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PrintableAsciiAdvanceKey {
-    pub(crate) column_advance_bits: u32,
-    pub(crate) fallback_width_bits: u32,
-    pub(crate) mode: crate::display_row::face_state::DisplayRowMeasurementMode,
-    pub(crate) quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+    column_advance_bits: u32,
+    fallback_width_bits: u32,
+    mode: crate::display_row::face_state::DisplayRowMeasurementMode,
+    quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+}
+
+impl PrintableAsciiAdvanceKey {
+    #[inline]
+    pub(crate) fn new(
+        column_advance: f32,
+        fallback_width: f32,
+        mode: crate::display_row::face_state::DisplayRowMeasurementMode,
+        quantization: crate::glyph_advance::GlyphAdvanceQuantization,
+    ) -> Self {
+        Self {
+            column_advance_bits: column_advance.to_bits(),
+            fallback_width_bits: fallback_width.to_bits(),
+            mode,
+            quantization,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4835,57 +4852,21 @@ impl FontMetricsService {
         crate::display_row::builder::PrintableAsciiAdvances,
         Option<Option<FontVerticalMetrics>>,
     ) {
-        if let Some(idx) = self.find_face_metrics_mru(selection) {
-            let vertical = if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
-                Some(vertical)
-            } else if let Some(cached) = self
-                .resolved_face_font_cache
-                .get(&self.face_metrics_mru[idx].key)
-            {
-                let vertical = cached
-                    .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
-                self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
-                Some(vertical)
-            } else {
-                None
-            };
-            if let Some(cached) = self.face_metrics_mru[idx].printable_ascii
-                && cached.key == advance_key
-            {
-                return (cached.advances, vertical);
-            }
-            let widths = if let Some(widths) = self.face_metrics_mru[idx].ascii_widths {
-                widths
-            } else {
-                let cached = self
-                    .ascii_cache
-                    .get(&self.face_metrics_mru[idx].key)
-                    .copied();
-                let widths = match cached {
-                    Some(widths) => widths,
-                    None => {
-                        let widths = self.fill_ascii_widths_for_selection(selection);
-                        let key = self.face_metrics_mru[idx].key.clone();
-                        self.ascii_cache.insert(key, widths);
-                        widths
-                    }
-                };
-                self.face_metrics_mru[idx].ascii_widths = Some(widths);
-                widths
-            };
-            let advances = compute(&widths);
-            self.face_metrics_mru[idx].printable_ascii = Some(CachedPrintableAsciiSlot {
-                key: advance_key,
-                advances,
-            });
-            return (advances, vertical);
+        if let Some(idx) = self.find_face_metrics_mru(selection)
+            && let Some(cached) = self.face_metrics_mru[idx].printable_ascii
+            && cached.key == advance_key
+            && let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical
+        {
+            return (cached.advances, Some(vertical));
         }
 
+        // Delegate backfill to `resolved_face_ascii_metrics` so `ascii_widths`
+        // is populated before `ascii_vertical` and any MRU shift during font
+        // materialization is reflected before storing the quantized table.
         let resolved = self.resolved_face_ascii_metrics(selection);
         let advances = compute(&resolved.ascii_widths);
-        if let Some(slot) = self.face_metrics_mru.first_mut() {
-            slot.printable_ascii = Some(CachedPrintableAsciiSlot {
+        if let Some(idx) = self.find_face_metrics_mru(selection) {
+            self.face_metrics_mru[idx].printable_ascii = Some(CachedPrintableAsciiSlot {
                 key: advance_key,
                 advances,
             });

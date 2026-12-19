@@ -1532,16 +1532,15 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     append_slots(progress.into_slots());
                 }
                 DisplayRowAppendStatus::Clipped => {
-                    let stop_clipped = match policy.clipped_behavior(render_item.source_item()) {
+                    match policy.clipped_behavior(render_item.source_item()) {
                         DisplayRowRenderClipBehavior::PreserveRemainderAndStop => {
                             state.remember_pending_item(render_item.clipped_remainder(&progress));
-                            true
+                            append_slots(progress.into_slots());
+                            break DisplayRowRenderStop::Clipped;
                         }
-                        DisplayRowRenderClipBehavior::Continue => false,
-                    };
-                    append_slots(progress.into_slots());
-                    if stop_clipped {
-                        break DisplayRowRenderStop::Clipped;
+                        DisplayRowRenderClipBehavior::Continue => {
+                            append_slots(progress.into_slots());
+                        }
                     }
                 }
                 DisplayRowAppendStatus::RowBreak => {

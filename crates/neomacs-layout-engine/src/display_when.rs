@@ -1026,22 +1026,22 @@ fn collect_when_form_run_sites(
     // Declared: a prefix from an overlay is bound to the overlay's start; GNU
     // reads the prefix at each row start (src/xdisp.c:25131-25132, 25180).
     let overlays = buffer.overlays();
-    let overlays_may_carry_when_props = !overlays.is_empty()
-        && [
-            Value::symbol(&crate::fixed_symbols::DISPLAY),
-            Value::symbol(WellKnown::LinePrefix),
-            Value::symbol(WellKnown::WrapPrefix),
-        ]
-        .into_iter()
-        .any(|prop| overlays.may_contain_property(prop));
-    let overlays_may_carry_strings = !overlays.is_empty()
-        && [
-            Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
-            Value::symbol(&crate::fixed_symbols::AFTER_STRING),
-            Value::symbol(&crate::fixed_symbols::CATEGORY),
-        ]
-        .into_iter()
-        .any(|prop| overlays.may_contain_property(prop));
+    let overlays_may_contain_any = |props: &[Value]| -> bool {
+        !overlays.is_empty()
+            && props
+                .iter()
+                .any(|&prop| overlays.may_contain_property(prop))
+    };
+    let overlays_may_carry_when_props = overlays_may_contain_any(&[
+        Value::symbol(&crate::fixed_symbols::DISPLAY),
+        Value::symbol(WellKnown::LinePrefix),
+        Value::symbol(WellKnown::WrapPrefix),
+    ]);
+    let overlays_may_carry_strings = overlays_may_contain_any(&[
+        Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
+        Value::symbol(&crate::fixed_symbols::AFTER_STRING),
+        Value::symbol(&crate::fixed_symbols::CATEGORY),
+    ]);
     if overlays_may_carry_when_props || overlays_may_carry_strings {
         let mut boundaries: Vec<CharPos0> = Vec::new();
         for (overlay, range) in

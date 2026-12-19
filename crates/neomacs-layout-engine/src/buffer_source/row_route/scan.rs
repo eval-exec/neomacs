@@ -573,31 +573,77 @@ impl OverlayAliasPolicy {
             refused_aliases,
         }
     }
+}
 
-    fn classify(&self, prop: Value) -> Option<OverlayPropEffect> {
+#[derive(Clone, Copy, Debug)]
+struct ClassifiedOverlayProp {
+    effect: OverlayPropEffect,
+    /// True when this property key can contribute a `face` value (directly or
+    /// through `char-property-alias-alist`), tracked independently of string or
+    /// category effects.
+    affects_face: bool,
+}
+
+impl OverlayAliasPolicy {
+    /// True when `char-property-alias-alist` was completely parsed so a
+    /// `face`-free classification can soundly emit `LineOverlayFaceHint::NoFace`.
+    #[inline]
+    fn can_prove_no_face(&self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
+
+    fn classify(&self, prop: Value) -> Option<ClassifiedOverlayProp> {
         let name = prop.as_bare_symbol_name()?;
         match self {
             Self::Unsupported => {
                 if !ROUTE_FALLBACK_ALLOW_OVERLAY_PROPS.contains(&name) {
-                    return Some(OverlayPropEffect::Refuse);
+                    return Some(ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Refuse,
+                        affects_face: false,
+                    });
                 }
                 Some(match name {
-                    "face" => OverlayPropEffect::Face,
-                    "before-string" | "after-string" => OverlayPropEffect::OverlayString,
-                    _ => OverlayPropEffect::Metadata,
+                    "face" => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Face,
+                        affects_face: true,
+                    },
+                    "before-string" | "after-string" => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::OverlayString,
+                        affects_face: false,
+                    },
+                    _ => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Metadata,
+                        affects_face: false,
+                    },
                 })
             }
             Self::Standard {
                 font_lock_face_is_face,
             } => Some(match name {
-                "face" | "charset" => OverlayPropEffect::Face,
-                "font-lock-face" if *font_lock_face_is_face => OverlayPropEffect::Face,
-                "before-string" | "after-string" => OverlayPropEffect::OverlayString,
-                "category" => OverlayPropEffect::Category,
-                _ if ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name) => {
-                    OverlayPropEffect::Refuse
-                }
-                _ => OverlayPropEffect::Metadata,
+                "face" | "charset" => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::Face,
+                    affects_face: true,
+                },
+                "font-lock-face" if *font_lock_face_is_face => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::Face,
+                    affects_face: true,
+                },
+                "before-string" | "after-string" => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::OverlayString,
+                    affects_face: false,
+                },
+                "category" => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::Category,
+                    affects_face: false,
+                },
+                _ if ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name) => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::Refuse,
+                    affects_face: false,
+                },
+                _ => ClassifiedOverlayProp {
+                    effect: OverlayPropEffect::Metadata,
+                    affects_face: false,
+                },
             }),
             Self::Custom {
                 face_aliases,
@@ -607,14 +653,33 @@ impl OverlayAliasPolicy {
                 if ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name)
                     || refused_aliases.contains(&id)
                 {
-                    return Some(OverlayPropEffect::Refuse);
+                    return Some(ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Refuse,
+                        affects_face: false,
+                    });
                 }
+                let is_face_alias = face_aliases.contains(&id);
                 Some(match name {
-                    "face" | "charset" => OverlayPropEffect::Face,
-                    "before-string" | "after-string" => OverlayPropEffect::OverlayString,
-                    "category" => OverlayPropEffect::Category,
-                    _ if face_aliases.contains(&id) => OverlayPropEffect::Face,
-                    _ => OverlayPropEffect::Metadata,
+                    "face" | "charset" => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Face,
+                        affects_face: true,
+                    },
+                    "before-string" | "after-string" => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::OverlayString,
+                        affects_face: is_face_alias,
+                    },
+                    "category" => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Category,
+                        affects_face: is_face_alias,
+                    },
+                    _ if is_face_alias => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Face,
+                        affects_face: true,
+                    },
+                    _ => ClassifiedOverlayProp {
+                        effect: OverlayPropEffect::Metadata,
+                        affects_face: false,
+                    },
                 })
             }
         }
@@ -647,7 +712,9 @@ fn inspect_category_symbol_plist<B: LayoutBufferView + ?Sized>(
         if !rest.is_cons() {
             return None;
         }
-        match aliases.classify(prop)? {
+        let classified = aliases.classify(prop)?;
+        affects_face |= classified.affects_face;
+        match classified.effect {
             OverlayPropEffect::Face => affects_face = true,
             OverlayPropEffect::Metadata => {}
             // Overlay strings inside `category` are not collected by
@@ -858,7 +925,10 @@ impl OverlayPlistClass {
     }
 
     #[inline]
-    fn face_hint(self) -> crate::neovm_bridge::LineOverlayFaceHint {
+    fn face_hint(self, aliases: &OverlayAliasPolicy) -> crate::neovm_bridge::LineOverlayFaceHint {
+        if !aliases.can_prove_no_face() {
+            return crate::neovm_bridge::LineOverlayFaceHint::MayAffectFace;
+        }
         match self {
             Self::Allowed {
                 affects_face: false,
@@ -896,17 +966,21 @@ fn classify_overlay_plist<B: LayoutBufferView + ?Sized>(
             return OverlayPlistClass::Refused;
         }
         let val = rest.cons_car();
-        match aliases.classify(prop) {
-            Some(OverlayPropEffect::Face) => affects_face = true,
-            Some(OverlayPropEffect::OverlayString) => strings.note_property(val),
-            Some(OverlayPropEffect::Category) => {
+        let Some(classified) = aliases.classify(prop) else {
+            return OverlayPlistClass::Refused;
+        };
+        affects_face |= classified.affects_face;
+        match classified.effect {
+            OverlayPropEffect::Face => affects_face = true,
+            OverlayPropEffect::OverlayString => strings.note_property(val),
+            OverlayPropEffect::Category => {
                 match inspect_category_symbol_plist(buffer, val, aliases) {
                     Some(cat_face) => affects_face |= cat_face,
                     None => return OverlayPlistClass::Refused,
                 }
             }
-            Some(OverlayPropEffect::Metadata) => {}
-            Some(OverlayPropEffect::Refuse) | None => return OverlayPlistClass::Refused,
+            OverlayPropEffect::Metadata => {}
+            OverlayPropEffect::Refuse => return OverlayPlistClass::Refused,
         }
         tail = rest.cons_cdr();
     }
@@ -996,7 +1070,7 @@ impl ViewportOverlayEntry {
         }
         let class = classify_overlay_plist(buffer, overlays, self.line_overlay.overlay(), aliases);
         self.plist_class = Some(class);
-        self.line_overlay = self.line_overlay.with_face_hint(class.face_hint());
+        self.line_overlay = self.line_overlay.with_face_hint(class.face_hint(aliases));
         class
     }
 
@@ -1324,7 +1398,8 @@ pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
             anchor_bytes.push(range.start());
             anchor_bytes.push(range.end());
         }
-        entries.push(class.into_routed_entry(line_overlay.with_face_hint(class.face_hint())));
+        entries
+            .push(class.into_routed_entry(line_overlay.with_face_hint(class.face_hint(&aliases))));
     }
     let strings = collect_overlay_string_anchors(buffer, query, &mut anchor_bytes)?;
     Ok(RoutedLineOverlayScan { strings, entries })
@@ -1803,8 +1878,7 @@ pub(super) fn routed_row_elision_scan<B: LayoutBufferView>(
         buffer,
         Value::symbol(WellKnown::Invisible),
     );
-    if !invisible_lookup.text_props_may_carry(buffer) && invisible_lookup.default_value().is_none()
-    {
+    if !invisible_lookup.text_props_may_carry() && invisible_lookup.default_value().is_none() {
         return Some(Vec::new());
     }
     let text_props = crate::neovm_bridge::RustTextPropAccess::new(buffer);
