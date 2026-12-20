@@ -124,13 +124,8 @@ pub fn buffer_read_only_active_in_state<'a, Vars: EditVariableRead<'a>>(
 /// Whether `inhibit-read-only` lets a read-only BUF be changed.
 #[inline(never)]
 fn inhibit_read_only_in_state<'a, Vars: EditVariableRead<'a>>(vars: Vars, buf: &Buffer) -> bool {
-    let iro = inhibit_read_only_symbol();
-    if let Some(value) = buf.get_buffer_local_by_sym_id_gated(iro, vars.obarray().is_localized(iro))
-        && value.is_truthy()
-    {
-        return true;
-    }
-    vars.value_or_nil(iro).is_truthy()
+    vars.value_in_buffer(Some(buf), inhibit_read_only_symbol())
+        .is_some_and(|value| value.is_truthy())
 }
 
 #[doc(hidden)]

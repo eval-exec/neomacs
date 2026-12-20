@@ -105,11 +105,16 @@ pub fn initialize_unbound_minibuffer_history(
     Ok(())
 }
 
-fn minibuffer_history_limit(vars: VariableView<'_>, history_name: SymId) -> Option<usize> {
+fn minibuffer_history_limit(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    history_name: SymId,
+) -> Option<usize> {
     let obarray = vars.obarray();
     let configured = obarray
         .get_property_id(history_name, intern("history-length"))
-        .or_else(|| vars.value_by_name("history-length"));
+        .filter(|value| !value.is_nil())
+        .or_else(|| vars.value_in_buffer(buf, intern("history-length")));
 
     match configured {
         Some(value) if value == Value::T => None,
@@ -127,31 +132,37 @@ fn minibuffer_history_limit(vars: VariableView<'_>, history_name: SymId) -> Opti
 }
 
 fn add_to_minibuffer_history_variable(
-    vars: &mut crate::emacs_core::eval::VariableStore<'_>,
+    eval: &mut super::eval::Context,
     history_name: SymId,
     value: &neovm_value::heap_types::LispString,
-) {
+) -> Result<(), Flow> {
     if value.as_bytes().is_empty() {
-        return;
+        return Ok(());
     }
 
     let new_value = Value::heap_string(value.clone());
-    let current = vars.view().value_or_nil(history_name);
+    let current = eval
+        .variables()
+        .value_in_buffer(eval.edit.buffers.current_buffer(), history_name)
+        .unwrap_or(Value::NIL);
     let mut history_items = if current.is_nil() {
         Vec::new()
     } else if let Some(items) = list_to_vec(&current) {
         items
     } else {
-        return;
+        return Ok(());
     };
 
     if history_items.first().copied() == Some(new_value) {
-        return;
+        return Ok(());
     }
 
-    if vars
-        .view()
-        .value_by_name("history-delete-duplicates")
+    if eval
+        .variables()
+        .value_in_buffer(
+            eval.edit.buffers.current_buffer(),
+            intern("history-delete-duplicates"),
+        )
         .is_some_and(|value| value.is_truthy())
     {
         history_items.retain(|entry| *entry != new_value);
@@ -159,18 +170,30 @@ fn add_to_minibuffer_history_variable(
 
     history_items.insert(0, new_value);
 
-    match minibuffer_history_limit(vars.view(), history_name) {
+    match minibuffer_history_limit(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        history_name,
+    ) {
         Some(0) => history_items.clear(),
         Some(max) if history_items.len() > max => history_items.truncate(max),
         _ => {}
     }
 
-    vars.store(history_name, Value::list(history_items));
+    super::builtins::symbols::builtin_set_2(
+        eval,
+        Value::from_sym_id(history_name),
+        Value::list(history_items),
+    )?;
+    Ok(())
 }
 
 #[doc(hidden)]
-pub fn history_add_new_input_enabled(vars: VariableView<'_>) -> bool {
-    vars.value_by_name("history-add-new-input")
+pub fn history_add_new_input_enabled(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+) -> bool {
+    vars.value_in_buffer(buf, intern("history-add-new-input"))
         .is_none_or(|value| value.is_truthy())
 }
 
@@ -214,20 +237,16 @@ pub fn add_minibuffer_history_after_unwind(
     } else {
         // Interactive reads cannot normally precede subr.el, but retain a
         // bootstrap-safe fallback for deliberately minimal test contexts.
-        // SAFETY: the bootstrap helper only reads/stores the history value;
-        // it does not call Lisp, alter dispatch metadata, or replace storage.
-        let owner = &mut eval.owner;
-        unsafe {
-            eval.obarray.with_legacy_value_write(|obarray| {
-                let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, Some(owner));
-                add_to_minibuffer_history_variable(&mut vars, history_name, entry);
-            });
-        }
+        add_to_minibuffer_history_variable(eval, history_name, entry)?;
     }
 
     if !entry.as_bytes().is_empty() {
-        let max_length =
-            minibuffer_history_limit(eval.variables(), history_name).unwrap_or(usize::MAX);
+        let max_length = minibuffer_history_limit(
+            eval.variables(),
+            eval.edit.buffers.current_buffer(),
+            history_name,
+        )
+        .unwrap_or(usize::MAX);
         eval.minibuffers
             .add_to_history_lisp(history_name, entry.clone(), max_length);
     }

@@ -3674,8 +3674,11 @@ fn image_element_extent(
             live_frame.char_height,
             live_frame.font_cell_ascent(),
         );
-        let environment =
-            super::image_catalog::image_scale_environment(live_frame, eval.variables());
+        let environment = super::image_catalog::image_scale_environment(
+            live_frame,
+            eval.variables(),
+            eval.edit.buffers.get(buffer_id),
+        );
         let face_view = super::xfaces::FrameFaceView::new(eval, frame, false);
         let default_face = face_view.resolve_default(&crate::face::FaceRemapping::new());
         // Frame colors stay independent of the displaying face across font host hops.
@@ -5240,15 +5243,7 @@ fn mode_line_fixed_symbol_value_in_state(
     buffers: &neovm_edit::buffer::BufferManager,
     symbol: ModeLineSymbol,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let sym = symbol.id();
-    if let Some(buf) = buffers.current_buffer()
-        && let Some(value) = buf.get_buffer_local_by_sym_id_gated(sym, obarray.is_localized(sym))
-    {
-        return Some(value);
-    }
-
-    vars.value(sym)
+    vars.value_in_buffer(buffers.current_buffer(), symbol.id())
 }
 
 // Name-based baseline retained for fixed-key equivalence tests.
@@ -5259,15 +5254,7 @@ pub(crate) fn mode_line_symbol_value_in_state(
     buffers: &neovm_edit::buffer::BufferManager,
     name: &str,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let sym = neovm_value::intern::intern(name);
-    if let Some(buf) = buffers.current_buffer()
-        && let Some(value) = buf.get_buffer_local_by_sym_id_gated(sym, obarray.is_localized(sym))
-    {
-        return Some(value);
-    }
-
-    vars.value_by_name(name)
+    vars.value_in_buffer(buffers.current_buffer(), neovm_value::intern::intern(name))
 }
 
 fn mode_line_human_readable_size(mut quotient: usize) -> String {

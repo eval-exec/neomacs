@@ -1564,8 +1564,8 @@ impl Context {
                 Some(slot) => (Some(buffer.slot_value(slot)), false),
                 None => {
                     let is_localized = self.obarray.is_localized(entry.sym_id);
-                    if let Some(local_val) = buffer.local_binding(entry.sym_id, is_localized) {
-                        (Some(local_val), false)
+                    if let Some(local_binding) = buffer.local_binding(entry.sym_id, is_localized) {
+                        (local_binding.as_value(), false)
                     } else {
                         let owner = &self.owner;
                         let val = self.obarray.value_with(

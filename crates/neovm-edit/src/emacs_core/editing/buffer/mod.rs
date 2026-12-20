@@ -1795,8 +1795,10 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
     let Some(buf) = buffers.current_buffer() else {
         return false;
     };
-    let nil_var =
-        |sym: neovm_value::intern::SymId| vars.value(sym).is_some_and(|value| value.is_nil());
+    let nil_var = |sym: neovm_value::intern::SymId| {
+        vars.value_in_buffer(Some(buf), sym)
+            .is_some_and(|value| value.is_nil())
+    };
     buf.overlays.is_empty()
         && buf.text_props_property_names_are_absent(&[
             Value::from_sym_id(syms.field),

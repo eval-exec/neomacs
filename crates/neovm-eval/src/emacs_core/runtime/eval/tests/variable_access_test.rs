@@ -156,3 +156,173 @@ fn the_reader_shorthand_cell_read_falls_through_to_the_owner() {
     ev.unbind_to(count);
     assert_eq!(shorthands(&ev), "nil");
 }
+
+#[test]
+fn value_in_buffer_preserves_void_buffer_local_binding() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let void_buf = ev.edit.buffers.create_buffer("tva-void-local");
+    let other_buf = ev.edit.buffers.create_buffer("tva-other");
+    ev.edit.buffers.set_current(void_buf);
+    eval(
+        &mut ev,
+        "(progn
+           (makunbound 'tva-void-local-var)
+           (make-local-variable 'tva-void-local-var)
+           (set-default 'tva-void-local-var 'global-default))",
+    );
+    let sym = intern("tva-void-local-var");
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(void_buf), sym)
+        ),
+        "void"
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), sym)
+        ),
+        "global-default"
+    );
+}
+
+#[test]
+fn add_minibuffer_history_after_unwind_updates_buffer_local_binding_without_subr() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert!(!ev.obarray().fboundp("add-to-history"));
+    let local_buf = ev.edit.buffers.create_buffer("tva-local-history");
+    ev.edit.buffers.set_current(local_buf);
+    eval(
+        &mut ev,
+        r#"(progn
+             (defvar tva-hist '("global"))
+             (set (make-local-variable 'tva-hist) '("local")))"#,
+    );
+    let sym = intern("tva-hist");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("first"),
+    )
+    .expect("first history addition");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("second"),
+    )
+    .expect("second history addition");
+    assert_eq!(eval(&mut ev, "tva-hist"), r#"("second" "first" "local")"#);
+    assert_eq!(eval(&mut ev, "(default-value 'tva-hist)"), r#"("global")"#);
+
+    // A nil `history-length` property falls back to the buffer-local
+    // `history-length` variable (matching GNU `subr.el` `add-to-history`).
+    eval(
+        &mut ev,
+        r#"(progn
+             (put 'tva-hist 'history-length nil)
+             (set (make-local-variable 'history-length) 2))"#,
+    );
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("third"),
+    )
+    .expect("third history addition");
+    assert_eq!(eval(&mut ev, "tva-hist"), r#"("third" "second")"#);
+}
+
+#[test]
+fn value_in_buffer_and_history_fallback_follow_defvaralias_to_buffer_locals() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let local_buf = ev.edit.buffers.create_buffer("tva-alias-local");
+    let other_buf = ev.edit.buffers.create_buffer("tva-alias-other");
+    ev.edit.buffers.set_current(local_buf);
+    eval(
+        &mut ev,
+        r#"(progn
+             (defvar tva-alias-target '("global"))
+             (defvaralias 'tva-alias-name 'tva-alias-target)
+             (set (make-local-variable 'tva-alias-target) '("local"))
+             (defvaralias 'tva-cfs-alias 'case-fold-search)
+             (setq case-fold-search nil))"#,
+    );
+
+    let alias_sym = intern("tva-alias-name");
+    let cfs_alias = intern("tva-cfs-alias");
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), alias_sym)
+        ),
+        r#"("local")"#
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), alias_sym)
+        ),
+        r#"("global")"#
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), cfs_alias)
+        ),
+        "nil"
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), cfs_alias)
+        ),
+        "t"
+    );
+
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        alias_sym,
+        &neovm_value::heap_types::LispString::from_utf8("one"),
+    )
+    .expect("first aliased history addition");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        alias_sym,
+        &neovm_value::heap_types::LispString::from_utf8("two"),
+    )
+    .expect("second aliased history addition");
+    assert_eq!(
+        eval(&mut ev, "tva-alias-target"),
+        r#"("two" "one" "local")"#
+    );
+    assert_eq!(
+        eval(&mut ev, "(default-value 'tva-alias-target)"),
+        r#"("global")"#
+    );
+
+    // Acyclic alias chains longer than 50 links resolve consistently through
+    // buffer-aware, owner-routed, and canonical readers without an arbitrary
+    // hop cap.
+    let mut prev = "tva-alias-target".to_owned();
+    for i in 0..55 {
+        let next = format!("tva-alias-chain-{i}");
+        eval(&mut ev, &format!("(defvaralias '{next} '{prev})"));
+        prev = next;
+    }
+    let long_chain_sym = intern(&prev);
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), long_chain_sym)
+        ),
+        r#"("two" "one" "local")"#
+    );
+    assert_eq!(show(ev.variables().value(long_chain_sym)), r#"("global")"#);
+    assert_eq!(
+        show(
+            ev.obarray()
+                .canonical_value(CanonicalAccess::TEST, long_chain_sym)
+        ),
+        r#"("global")"#
+    );
+}

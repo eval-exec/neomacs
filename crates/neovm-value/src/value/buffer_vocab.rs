@@ -178,6 +178,10 @@ pub(crate) fn slot_meta(sym_id: SymId) -> Option<BufferSlotMeta> {
 pub trait BufferLocalView {
     fn buffer_id(&self) -> BufferId;
     fn slot_value(&self, slot: BufferSlot) -> Value;
-    fn local_binding(&self, id: SymId, localized: bool) -> Option<Value>;
+    fn local_binding(
+        &self,
+        id: SymId,
+        localized: bool,
+    ) -> Option<crate::value::RuntimeBindingValue>;
     fn local_binding_cell(&self, id: SymId) -> Option<Value>;
 }

@@ -1545,7 +1545,9 @@ fn get_load_suffixes_returns_list() {
     // secondary `.so` is therefore the FIRST startup suffix, and the build's
     // own table is the only correct expectation.
     let expected = load_suffixes_startup_values_for_os(std::env::consts::OS);
-    let result = builtin_get_load_suffixes(ev.variables(), vec![]).unwrap();
+    let result =
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
+            .unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), expected.len());
     for (item, suffix) in items.iter().zip(&expected) {
@@ -1566,7 +1568,9 @@ fn get_load_suffixes_cross_products_rep_suffixes() {
         Value::list(vec![Value::string(".gz")]),
     );
 
-    let result = builtin_get_load_suffixes(ev.variables(), vec![]).unwrap();
+    let result =
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
+            .unwrap();
     let rendered = list_to_vec(&result)
         .unwrap()
         .into_iter()
@@ -1601,7 +1605,9 @@ fn get_load_suffixes_returns_nil_when_representation_suffixes_are_nil() {
     ev.obarray_view_mut()
         .set_symbol_value("load-file-rep-suffixes", Value::NIL);
 
-    let result = builtin_get_load_suffixes(ev.variables(), vec![]).unwrap();
+    let result =
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
+            .unwrap();
 
     assert!(result.is_nil());
 }
@@ -1621,8 +1627,9 @@ fn get_load_suffixes_ignores_irrelevant_non_string_jka_members() {
         Value::list(vec![Value::symbol("not-a-string")]),
     );
 
-    let result = builtin_get_load_suffixes(ev.variables(), vec![])
-        .expect("GNU only consults jka members for represented module suffixes");
+    let result =
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
+            .expect("GNU only consults jka members for represented module suffixes");
 
     assert_eq!(
         list_to_vec(&result)
@@ -1638,7 +1645,11 @@ fn get_load_suffixes_ignores_irrelevant_non_string_jka_members() {
 fn get_load_suffixes_rejects_over_arity() {
     crate::test_utils::init_test_tracing();
     let ev = crate::test_utils::new_context();
-    let result = builtin_get_load_suffixes(ev.variables(), vec![Value::NIL]);
+    let result = builtin_get_load_suffixes(
+        ev.variables(),
+        ev.edit.buffers.current_buffer(),
+        vec![Value::NIL],
+    );
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"

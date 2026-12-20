@@ -1399,7 +1399,7 @@ fn lisp_directory_file_name(
 /// HOME for `expand-file-name`, as Emacs-internal-encoding bytes to feed the
 /// byte-native expansion core without a storage-String detour.
 pub(crate) fn home_directory_for_expand_file_name(eval: &Context) -> Option<Vec<u8>> {
-    home_directory_from_process_environment(eval.variables())
+    home_directory_from_process_environment(eval.variables(), eval.edit.buffers.current_buffer())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

@@ -440,8 +440,13 @@ impl neovm_value::value::buffer_vocab::BufferLocalView for ProjectionBufferProbe
         self.buffer.slots()[slot.index()]
     }
 
-    fn local_binding(&self, id: SymId, localized: bool) -> Option<Value> {
-        self.buffer.get_buffer_local_by_sym_id_gated(id, localized)
+    fn local_binding(
+        &self,
+        id: SymId,
+        localized: bool,
+    ) -> Option<neovm_value::value::RuntimeBindingValue> {
+        self.buffer
+            .get_buffer_local_binding_by_sym_id_gated(id, localized)
     }
 
     fn local_binding_cell(&self, id: SymId) -> Option<Value> {

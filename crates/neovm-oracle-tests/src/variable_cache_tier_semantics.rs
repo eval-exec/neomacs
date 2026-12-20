@@ -293,3 +293,95 @@ fn oracle_bytecode_var_ops_on_void_and_aliased_variables() {
     let expect = expect_test::expect![[r#""OK (1 2 void-variable (5 1 5) (6 6) (5 5))""#]];
     crate::common::assert_oracle_parity_under_envs_expect(form, KNOB_MATRIX, expect);
 }
+
+/// Rust builtins that read GNU `DEFVAR_LISP` control variables must consult the
+/// current buffer's local binding before falling back to the global/default
+/// value (`setq-local` of `inhibit-read-only`, `completion-ignored-extensions`,
+/// `process-environment`, `load-path`, `load-suffixes`, `current-prefix-arg`,
+/// and `char-property-alias-alist` / `default-text-properties` in
+/// `constrain-to-field`).
+#[test]
+fn oracle_buffer_local_defvar_lisp_builtin_readers() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
+       (dired-dir (expand-file-name "dired-local" dir))
+       (load-dir (expand-file-name "load-local" dir)))
+  (make-directory dired-dir t)
+  (make-directory load-dir t)
+  (with-temp-file (expand-file-name "keep.txt" dired-dir) (insert "a"))
+  (with-temp-file (expand-file-name "keep.foo" dired-dir) (insert "b"))
+  (with-temp-file (expand-file-name "bl-mod-test.el" load-dir)
+    (insert ";;; -*- lexical-binding: t; -*-\n(defvar bl-mod-test-loaded 'yes)\n"))
+  (let ((r-iro
+         (let ((inhibit-read-only t))
+           (with-temp-buffer
+             (insert "abc")
+             (setq buffer-read-only t)
+             (setq-local inhibit-read-only nil)
+             (condition-case _err
+                 (progn (insert "x") 'inserted)
+               (buffer-read-only 'blocked)))))
+        (r-dired
+         (list (with-temp-buffer (file-name-completion "keep" dired-dir))
+               (with-temp-buffer
+                 (setq-local completion-ignored-extensions '(".foo"))
+                 (file-name-completion "keep" dired-dir))))
+        (r-home
+         (with-temp-buffer
+           (setq-local process-environment
+                       (cons "HOME=/tmp/neomacs-local-home" process-environment))
+           (expand-file-name "~/foo")))
+        (r-load
+         (with-temp-buffer
+           (setq-local load-path (cons load-dir load-path))
+           (load "bl-mod-test" nil t)
+           bl-mod-test-loaded))
+        (r-suffixes
+         (with-temp-buffer
+           (setq-local load-suffixes '(".custom-el"))
+           (setq-local load-file-rep-suffixes '("" ".custom-gz"))
+           (get-load-suffixes)))
+        (r-prefix
+         (let ((captured nil))
+           (fset 'bl-prefix-cmd (lambda (arg) (interactive "P") (setq captured arg)))
+           (unwind-protect
+               (with-temp-buffer
+                 (setq-local current-prefix-arg '(16))
+                 (call-interactively 'bl-prefix-cmd)
+                 captured)
+             (fmakunbound 'bl-prefix-cmd))))
+        (r-field
+         (with-temp-buffer
+           (insert "abcdef")
+           (put-text-property 3 5 'my-field 'f1)
+           (setq-local char-property-alias-alist '((field my-field)))
+           (constrain-to-field 1 4)))
+        (r-alias
+         (progn
+           (defvar bl-alias-hist-target '("global"))
+           (defvaralias 'bl-alias-hist 'bl-alias-hist-target)
+           (defvaralias 'bl-alias-cfs 'case-fold-search)
+           (let ((b1 (generate-new-buffer "bl-alias-1"))
+                 (b2 (generate-new-buffer "bl-alias-2")))
+             (unwind-protect
+                 (let ((in-b1
+                        (with-current-buffer b1
+                          (setq-local bl-alias-hist-target '("local"))
+                          (setq case-fold-search nil)
+                          (add-to-history 'bl-alias-hist "one")
+                          (add-to-history 'bl-alias-hist "two")
+                          (list bl-alias-hist
+                                (default-value 'bl-alias-hist-target)
+                                bl-alias-cfs)))
+                       (in-b2
+                        (with-current-buffer b2
+                          (list bl-alias-hist bl-alias-cfs))))
+                   (list in-b1 in-b2))
+               (kill-buffer b1)
+               (kill-buffer b2))))))
+    (list r-iro r-dired r-home r-load r-suffixes r-prefix r-field r-alias)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (blocked (\"keep.\" \"keep.txt\") \"/tmp/neomacs-local-home/foo\" yes (\".custom-el\" \".custom-el.custom-gz\") (16) 3 (((\"two\" \"one\" \"local\") (\"global\") nil) ((\"global\") t)))""#
+    ]];
+    crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
+}

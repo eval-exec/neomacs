@@ -1141,7 +1141,7 @@ pub fn frame_params_from_neovm(
         char_width: frame.char_width,
         char_height: frame.char_height,
         font_pixel_size: frame.font_pixel_size,
-        image_scale_environment: image_scale_environment(frame, vars),
+        image_scale_environment: image_scale_environment(frame, vars, None),
         window_system: frame.effective_window_system().is_some(),
         background: bg,
         vertical_border_fg: face_fg_pixel(face_table, FixedFace::VerticalBorder, fg),
@@ -2944,7 +2944,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         glyph_matrix_rows: glyph_matrix_input.allocated_rows(),
         smallest_opened_font_height: frame.layout_inputs().smallest_opened_font_height,
         font_pixel_size: frame.font_pixel_size,
-        image_scale_environment: image_scale_environment(frame, vars),
+        image_scale_environment: image_scale_environment(frame, vars, Some(buffer)),
         font_ascent: if is_window_system {
             default_font_ascent
                 .filter(|ascent| *ascent > 0.0)

@@ -79,13 +79,7 @@ impl TextPropertyControlVariable {
         vars: Vars,
         buf: &Buffer,
     ) -> Option<Value> {
-        let obarray = vars.obarray();
-        let symbol_id = self.symbol_id();
-        let localized = obarray.is_localized(symbol_id);
-        if let Some(binding) = buf.get_buffer_local_binding_by_sym_id_gated(symbol_id, localized) {
-            return binding.as_value();
-        }
-        vars.value(symbol_id)
+        vars.value_in_buffer(Some(buf), self.symbol_id())
     }
 }
 
@@ -1529,10 +1523,9 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
     if buf.text_props_is_empty() {
         return Ok(());
     }
-    let iro = inhibit_read_only_sym();
-    let inhibit = buf
-        .get_buffer_local_by_sym_id_gated(iro, obarray.is_localized(iro))
-        .unwrap_or_else(|| vars.value(iro).unwrap_or(Value::NIL));
+    let inhibit = vars
+        .value_in_buffer(Some(buf), inhibit_read_only_sym())
+        .unwrap_or(Value::NIL);
     // INTERVAL_GENERALLY_WRITABLE_P: when inhibit-read-only is non-nil
     // and not a list, every interval is writable regardless of its
     // read-only property.  GNU intervals.h:210.
@@ -1652,14 +1645,12 @@ pub(crate) fn verify_text_read_only_for_insert_in_state<'a, Vars: EditVariableRe
     buf_id: BufferId,
     byte_pos: EmacsBytePos,
 ) -> Result<(), Flow> {
-    let obarray = vars.obarray();
     let Some(buf) = buffers.get(buf_id) else {
         return Ok(());
     };
-    let iro = inhibit_read_only_sym();
-    let inhibit = buf
-        .get_buffer_local_by_sym_id_gated(iro, obarray.is_localized(iro))
-        .unwrap_or_else(|| vars.value(iro).unwrap_or(Value::NIL));
+    let inhibit = vars
+        .value_in_buffer(Some(buf), inhibit_read_only_sym())
+        .unwrap_or(Value::NIL);
     // inhibit-read-only non-nil and not a list: every modification is allowed.
     if !inhibit.is_nil() && !inhibit.is_cons() {
         return Ok(());
