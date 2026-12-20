@@ -131,7 +131,7 @@ fn expect_register(value: &Value) -> Result<char, Flow> {
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_copy_to_register(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("copy-to-register", &args, 2)?;
     expect_max_args("copy-to-register", &args, 5)?;
@@ -149,7 +149,7 @@ pub(crate) fn builtin_copy_to_register(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_insert_register(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("insert-register", &args, 1)?;
     expect_max_args("insert-register", &args, 2)?;
@@ -184,7 +184,7 @@ pub(crate) fn builtin_insert_register(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_point_to_register(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("point-to-register", &args, 1)?;
     let reg = expect_register(&args[0])?;
@@ -211,7 +211,7 @@ pub(crate) fn builtin_point_to_register(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_number_to_register(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("number-to-register", &args, 2)?;
     let num = expect_int(&args[0])?;
@@ -228,7 +228,7 @@ pub(crate) fn builtin_number_to_register(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_increment_register(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("increment-register", &args, 2)?;
     let inc = expect_int(&args[0])?;
@@ -264,10 +264,7 @@ pub(crate) fn builtin_increment_register(
 ///
 /// Return a human-readable description of the register's contents.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_view_register(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_view_register(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("view-register", &args, 1)?;
     let reg = expect_register(&args[0])?;
     match eval.registers().get(reg) {
@@ -333,10 +330,7 @@ pub(crate) fn builtin_view_register(
 /// Return the content of a register as a Lisp value.
 /// Text -> string, Number -> integer, Marker -> marker, otherwise nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_get_register(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_get_register(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("get-register", &args, 1)?;
     let reg = expect_register(&args[0])?;
     match eval.registers().get(reg) {
@@ -360,7 +354,7 @@ pub(crate) fn builtin_get_register(
 #[cfg(test)]
 pub(crate) fn builtin_register_to_string(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("register-to-string", &args, 1)?;
     let reg = expect_register(&args[0])?;
@@ -376,10 +370,7 @@ pub(crate) fn builtin_register_to_string(
 /// Low-level: store an arbitrary Lisp value.  Strings become Text,
 /// integers become Number, otherwise stored as FrameConfig (opaque).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_set_register(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_set_register(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("set-register", &args, 2)?;
     let reg = expect_register(&args[0])?;
     let content = match args[1].kind() {

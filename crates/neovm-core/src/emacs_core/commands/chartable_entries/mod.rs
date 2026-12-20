@@ -25,16 +25,7 @@ fn char_code_property_cell(eval: &Context, prop: Value) -> Result<Value, Flow> {
 /// the alist cdr even for property tables whose decoder is Lisp rather than the
 /// C fast-path decoder.  That distinction matters for `name`/`old-name`, whose
 /// generated tables use byte-code decoder functions in extra slots.
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_unicode_property_table_internal(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_unicode_property_table_internal_slice(eval, &args)
-}
-
-pub(crate) fn builtin_unicode_property_table_internal_slice(
     eval: &mut Context,
     args: &[Value],
 ) -> EvalResult {

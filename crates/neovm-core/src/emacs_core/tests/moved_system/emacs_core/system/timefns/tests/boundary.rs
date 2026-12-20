@@ -84,20 +84,19 @@ fn nul_time_zone_matches_gnu() {
     reset_tz_rule();
     let zero = Value::fixnum(0);
     let values = vec![
-        builtin_decode_time(vec![zero, Value::string("UTC\0junk")]).unwrap(),
+        builtin_decode_time(&[zero, Value::string("UTC\0junk")]).unwrap(),
         builtin_format_time_string_in_context(
             &mut _ctx,
-            vec![Value::string("%Z %H"), zero, Value::string("EST5\0x")],
+            &[Value::string("%Z %H"), zero, Value::string("EST5\0x")],
         )
         .unwrap(),
-        builtin_current_time_zone_in_context(&mut _ctx, vec![zero, Value::string("JST-9\0")])
-            .unwrap(),
-        builtin_decode_time(vec![
+        builtin_current_time_zone_in_context(&mut _ctx, &[zero, Value::string("JST-9\0")]).unwrap(),
+        builtin_decode_time(&[
             zero,
             Value::list(vec![Value::fixnum(3600), Value::string("AB\0C")]),
         ])
         .unwrap(),
-        builtin_encode_time(vec![
+        builtin_encode_time(&[
             zero,
             zero,
             zero,
@@ -107,7 +106,7 @@ fn nul_time_zone_matches_gnu() {
             Value::string("UTC\0junk"),
         ])
         .unwrap(),
-        builtin_current_time_string(vec![zero, Value::string("UTC\0junk")]).unwrap(),
+        builtin_current_time_string(&[zero, Value::string("UTC\0junk")]).unwrap(),
     ];
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&Value::list(values)),
@@ -136,7 +135,7 @@ fn calendar_field_overflow_matches_gnu() {
         Value::fixnum(2000),
         Value::T,
     ];
-    assert_eq!(condition_case_print(builtin_encode_time(args)), expected);
+    assert_eq!(condition_case_print(builtin_encode_time(&args)), expected);
 }
 
 #[test]
@@ -152,7 +151,7 @@ fn legacy_time_seconds_overflow_matches_gnu() {
     let _lock = tz_test_lock();
     reset_tz_rule();
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::list(vec![
                 Value::fixnum(2_305_843_009_213_693_951),
                 Value::fixnum(0)
@@ -176,7 +175,7 @@ fn encode_time_clamps_numeric_zone_like_gnu() {
     let _lock = tz_test_lock();
     reset_tz_rule();
     let values = [2_305_843_009_213_693_951, -2_305_843_009_213_693_952].map(|zone| {
-        builtin_encode_time(vec![
+        builtin_encode_time(&[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::fixnum(0),
@@ -212,7 +211,7 @@ fn encode_time_extreme_year_matches_gnu_without_hanging() {
     ])];
     let _cpu_limit = super::cpu_soft_limit::CpuSoftLimit::two_more_seconds()
         .expect("bound only this isolated nextest test process");
-    assert_eq!(condition_case_print(builtin_encode_time(args)), expected);
+    assert_eq!(condition_case_print(builtin_encode_time(&args)), expected);
 }
 
 #[cfg(unix)]
@@ -232,5 +231,5 @@ fn encode_time_extreme_month_matches_gnu_without_hanging() {
     ])];
     let _cpu_limit = super::cpu_soft_limit::CpuSoftLimit::two_more_seconds()
         .expect("bound only this isolated nextest test process");
-    assert_eq!(condition_case_print(builtin_encode_time(args)), expected);
+    assert_eq!(condition_case_print(builtin_encode_time(&args)), expected);
 }

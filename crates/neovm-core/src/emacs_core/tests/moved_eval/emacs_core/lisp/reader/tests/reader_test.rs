@@ -177,7 +177,7 @@ fn read_accepts_a_nul_padded_decimal_wire_field_like_gnu() {
     bytes.resize(31, 0);
     let field = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(bytes));
 
-    let value = builtin_read(&mut ev, vec![field]).expect("read fixed-width decimal field");
+    let value = builtin_read(&mut ev, &[field]).expect("read fixed-width decimal field");
     assert!(value.is_float());
     assert_eq!(value.as_number_f64(), Some(19.875));
 
@@ -228,7 +228,7 @@ fn read_from_buffer_applies_read_symbol_shorthands() {
     ev.edit
         .buffers
         .goto_buffer_emacs_byte_pos(buf_id, neovm_edit::buffer::EmacsBytePos::new(0));
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).unwrap();
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).unwrap();
     assert_eq!(
         result.as_bare_symbol_name(),
         Some("icalendar-foo"),
@@ -308,7 +308,7 @@ fn read_from_marker_advances_marker_without_moving_buffer_point_like_gnu() {
         false,
     );
 
-    let first = builtin_read(&mut ev, vec![marker]).expect("read list from marker stream");
+    let first = builtin_read(&mut ev, &[marker]).expect("read list from marker stream");
     assert_eq!(print_value(&first), "(alpha β)");
     assert_eq!(
         neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(
@@ -327,7 +327,7 @@ fn read_from_marker_advances_marker_without_moving_buffer_point_like_gnu() {
         LispCharPos1::new(4)
     );
 
-    let second = builtin_read(&mut ev, vec![marker]).expect("read symbol from marker stream");
+    let second = builtin_read(&mut ev, &[marker]).expect("read symbol from marker stream");
     assert_eq!(second.as_bare_symbol_name(), Some("tail"));
     assert_eq!(
         neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(
@@ -369,7 +369,7 @@ fn read_from_marker_advances_marker_without_moving_buffer_point_like_gnu() {
             LispCharPos1::new(1),
             false,
         );
-        let result = builtin_read(&mut ev, vec![error_marker]);
+        let result = builtin_read(&mut ev, &[error_marker]);
         let signal = match result.kinded_ref() {
             Err(FlowRef::Signal(signal)) if signal.symbol_name() == expected_signal => signal,
             _ => panic!(
@@ -912,7 +912,7 @@ fn read_from_string_unibyte_out_of_range_uses_character_count() {
 fn read_from_string_stream() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read(&mut ev, vec![Value::string("42")]).unwrap();
+    let result = builtin_read(&mut ev, &[Value::string("42")]).unwrap();
     assert!(result.is_fixnum());
 }
 
@@ -939,7 +939,7 @@ fn read_nil_stream_uses_string_valued_standard_input() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("standard-input", Value::string("(LBRACE RBRACE)"));
-    let result = builtin_read(&mut ev, vec![Value::NIL]).unwrap();
+    let result = builtin_read(&mut ev, &[Value::NIL]).unwrap();
     assert_eq!(print_value(&result), "(LBRACE RBRACE)");
 }
 
@@ -948,7 +948,7 @@ fn read_no_args_uses_string_valued_standard_input() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("standard-input", Value::string("(LBRACE RBRACE)"));
-    let result = builtin_read(&mut ev, vec![]).unwrap();
+    let result = builtin_read(&mut ev, &[]).unwrap();
     assert_eq!(print_value(&result), "(LBRACE RBRACE)");
 }
 
@@ -956,8 +956,7 @@ fn read_no_args_uses_string_valued_standard_input() {
 fn read_interns_symbols_in_global_obarray() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result =
-        builtin_read(&mut ev, vec![Value::string("reader-stream-obarray-symbol")]).unwrap();
+    let result = builtin_read(&mut ev, &[Value::string("reader-stream-obarray-symbol")]).unwrap();
     assert_eq!(
         result.as_bare_symbol_name(),
         Some("reader-stream-obarray-symbol")
@@ -973,7 +972,7 @@ fn read_interns_symbols_in_global_obarray() {
 fn read_nil_stream() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read(&mut ev, vec![Value::NIL]);
+    let result = builtin_read(&mut ev, &[Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -981,7 +980,7 @@ fn read_nil_stream() {
 fn read_no_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read(&mut ev, vec![]);
+    let result = builtin_read(&mut ev, &[]);
     assert!(result.is_err());
 }
 
@@ -989,7 +988,7 @@ fn read_no_args() {
 fn read_rejects_extra_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read(&mut ev, vec![Value::string("a"), Value::NIL]);
+    let result = builtin_read(&mut ev, &[Value::string("a"), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -997,7 +996,7 @@ fn read_rejects_extra_args() {
 fn read_non_stream_type_is_invalid_function() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read(&mut ev, vec![Value::fixnum(1)]);
+    let result = builtin_read(&mut ev, &[Value::fixnum(1)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "invalid-function"),
         other => panic!("expected invalid-function signal, got {other:?}"),
@@ -1012,7 +1011,7 @@ fn read_non_stream_type_is_invalid_function() {
 fn read_from_minibuffer_signals_end_of_file() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_minibuffer(&mut ev, vec![Value::string("Prompt: ")]);
+    let result = builtin_read_from_minibuffer(&mut ev, &[Value::string("Prompt: ")]);
     assert!(result.is_err());
 }
 
@@ -1024,7 +1023,7 @@ fn read_from_minibuffer_non_character_event_stays_queued_and_signals_end_of_file
         "unread-command-events",
         Value::list(vec![Value::symbol("foo")]),
     );
-    let result = builtin_read_from_minibuffer(&mut ev, vec![Value::string("Prompt: ")]);
+    let result = builtin_read_from_minibuffer(&mut ev, &[Value::string("Prompt: ")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file")
         {
@@ -1046,7 +1045,7 @@ fn read_from_minibuffer_ignores_initial_and_signals_end_of_file() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_from_minibuffer(
         &mut ev,
-        vec![Value::string("Prompt: "), Value::string("initial")],
+        &[Value::string("Prompt: "), Value::string("initial")],
     );
     assert!(result.is_err());
 }
@@ -1056,7 +1055,7 @@ fn read_from_minibuffer_rejects_non_stringish_initial_input() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let result =
-        builtin_read_from_minibuffer(&mut ev, vec![Value::string("Prompt: "), Value::fixnum(1)]);
+        builtin_read_from_minibuffer(&mut ev, &[Value::string("Prompt: "), Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1073,8 +1072,7 @@ fn read_from_minibuffer_rejects_cons_initial_with_non_string_car() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let cons_initial = Value::cons(Value::fixnum(1), Value::fixnum(1));
-    let result =
-        builtin_read_from_minibuffer(&mut ev, vec![Value::string("Prompt: "), cons_initial]);
+    let result = builtin_read_from_minibuffer(&mut ev, &[Value::string("Prompt: "), cons_initial]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1092,7 +1090,7 @@ fn read_from_minibuffer_rejects_more_than_seven_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_from_minibuffer(
         &mut ev,
-        vec![
+        &[
             Value::string("Prompt: "),
             Value::NIL,
             Value::NIL,
@@ -2386,7 +2384,7 @@ fn active_minibuffer_window_sync_keeps_live_buffer_point() {
 fn read_string_signals_end_of_file() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_string(&mut ev, vec![Value::string("Prompt: ")]);
+    let result = builtin_read_string(&mut ev, &[Value::string("Prompt: ")]);
     assert!(result.is_err());
 }
 
@@ -2398,7 +2396,7 @@ fn read_string_non_character_event_stays_queued_and_signals_end_of_file() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo")]),
     );
-    let result = builtin_read_string(&mut ev, vec![Value::string("Prompt: ")]);
+    let result = builtin_read_string(&mut ev, &[Value::string("Prompt: ")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file")
         {
@@ -2420,7 +2418,7 @@ fn read_string_ignores_initial_and_signals_end_of_file() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_string(
         &mut ev,
-        vec![Value::string("Prompt: "), Value::string("initial")],
+        &[Value::string("Prompt: "), Value::string("initial")],
     );
     assert!(result.is_err());
 }
@@ -2429,7 +2427,7 @@ fn read_string_ignores_initial_and_signals_end_of_file() {
 fn read_string_rejects_non_stringish_initial_input() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_string(&mut ev, vec![Value::string("Prompt: "), Value::fixnum(1)]);
+    let result = builtin_read_string(&mut ev, &[Value::string("Prompt: "), Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -2446,7 +2444,7 @@ fn read_string_rejects_cons_initial_with_non_string_car() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let cons_initial = Value::cons(Value::fixnum(1), Value::fixnum(1));
-    let result = builtin_read_string(&mut ev, vec![Value::string("Prompt: "), cons_initial]);
+    let result = builtin_read_string(&mut ev, &[Value::string("Prompt: "), cons_initial]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -2464,7 +2462,7 @@ fn read_string_rejects_more_than_five_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_string(
         &mut ev,
-        vec![
+        &[
             Value::string("Prompt: "),
             Value::NIL,
             Value::NIL,
@@ -2795,7 +2793,7 @@ fn read_passwd_loaded_rejects_wrong_arity() {
 fn completing_read_signals_end_of_file() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_completing_read(&mut ev, vec![Value::string("Choose: "), Value::NIL]);
+    let result = builtin_completing_read(&mut ev, &[Value::string("Choose: "), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -2859,7 +2857,7 @@ fn read_char_consumes_executing_keyboard_macro_event_without_input_receiver() {
     batch.set_read_command_keys(prefix.clone());
     batch.begin_executing_kbd_macro_runtime(vec![Value::char('a')]);
 
-    let result = builtin_read_char(&mut batch, vec![]).expect("read-char");
+    let result = builtin_read_char(&mut batch, &[]).expect("read-char");
 
     assert_eq!(result, Value::fixnum('a' as i64));
     assert_eq!(
@@ -2923,7 +2921,7 @@ fn completing_read_non_character_event_stays_queued_and_signals_end_of_file() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo")]),
     );
-    let result = builtin_completing_read(&mut ev, vec![Value::string("Choose: "), Value::NIL]);
+    let result = builtin_completing_read(&mut ev, &[Value::string("Choose: "), Value::NIL]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file")
         {
@@ -2945,7 +2943,7 @@ fn completing_read_ignores_default_and_signals_end_of_file() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -2962,7 +2960,7 @@ fn completing_read_rejects_non_stringish_initial_input() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -2988,7 +2986,7 @@ fn completing_read_accepts_cons_initial_with_string_and_position() {
     let cons_initial = Value::cons(Value::string("x"), Value::fixnum(1));
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -3014,7 +3012,7 @@ fn completing_read_rejects_cons_initial_with_non_string_car() {
     let cons_initial = Value::cons(Value::fixnum(1), Value::fixnum(1));
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -3040,7 +3038,7 @@ fn completing_read_rejects_cons_initial_with_non_numeric_position() {
     let cons_initial = Value::cons(Value::string("x"), Value::NIL);
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -3065,7 +3063,7 @@ fn completing_read_rejects_more_than_eight_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_completing_read(
         &mut ev,
-        vec![
+        &[
             Value::string("Choose: "),
             Value::NIL,
             Value::NIL,
@@ -3092,7 +3090,7 @@ fn completing_read_rejects_more_than_eight_args() {
 fn yes_or_no_p_signals_end_of_file() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]);
     assert!(result.is_err());
 }
 
@@ -3100,7 +3098,7 @@ fn yes_or_no_p_signals_end_of_file() {
 fn yes_or_no_p_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::fixnum(123)]);
     assert!(result.is_err());
 }
 
@@ -3108,7 +3106,7 @@ fn yes_or_no_p_rejects_non_string_prompt() {
 fn yes_or_no_p_rejects_extra_arg() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? "), Value::NIL]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? "), Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -3149,7 +3147,7 @@ fn yes_or_no_p_uses_dialog_path_for_cons_last_input_event() {
     })
     .unwrap();
 
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]).unwrap();
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]).unwrap();
     assert_eq!(result, Value::T);
     let shown = shown.lock().unwrap();
     assert_eq!(shown.len(), 1);
@@ -3174,7 +3172,7 @@ fn yes_or_no_p_respects_use_dialog_box_nil() {
     ev.obarray_mut()
         .set_symbol_value("use-dialog-box", Value::NIL);
 
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file"
@@ -3211,7 +3209,7 @@ fn yes_or_no_p_uses_dialog_before_short_answers() {
     })
     .unwrap();
 
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]).unwrap();
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]).unwrap();
 
     assert_eq!(result, Value::NIL);
     let shown = shown.lock().unwrap();
@@ -3227,7 +3225,7 @@ fn yes_or_no_p_ignores_unread_events_and_eofs() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(89)]),
     );
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file"
@@ -3251,7 +3249,7 @@ fn yes_or_no_p_unread_events_do_not_change() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(110)]),
     );
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file"
@@ -3275,7 +3273,7 @@ fn yes_or_no_p_rejects_invalid_character_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(48)]),
     );
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::string("Confirm? ")]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::string("Confirm? ")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file")
         {
@@ -3295,7 +3293,7 @@ fn yes_or_no_p_rejects_invalid_character_event() {
 fn yes_or_no_p_rejects_nil_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_yes_or_no_p(&mut ev, vec![Value::NIL]);
+    let result = builtin_yes_or_no_p(&mut ev, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -3331,7 +3329,7 @@ fn finish_yes_or_no_p_with_minibuffer_retries_until_valid_answer() {
 fn input_pending_p_returns_nil_without_events() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3343,7 +3341,7 @@ fn input_pending_p_returns_t_with_unread_events() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::T);
 }
 
@@ -3358,7 +3356,7 @@ fn input_pending_p_returns_t_with_non_nil_requeued_input_method_events() {
         let mut ev = crate::test_utils::new_context();
         ev.obarray_mut()
             .set_symbol_value(queue, Value::symbol("pending-input-method-event"));
-        let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+        let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
         assert_eq!(result, Value::T, "{queue} must count as pending input");
     }
 }
@@ -3387,7 +3385,7 @@ fn input_pending_p_returns_nil_for_non_list_unread_command_events() {
     let mut ev = crate::test_utils::new_context();
     ev.obarray_mut()
         .set_symbol_value("unread-command-events", Value::fixnum(7));
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3399,7 +3397,7 @@ fn input_pending_p_accepts_optional_check_timers_arg() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo")]),
     );
-    let result = builtin_input_pending_p(&mut ev, vec![Value::symbol("timers")]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[Value::symbol("timers")]).unwrap();
     assert_eq!(result, Value::T);
 }
 
@@ -3413,7 +3411,7 @@ fn input_pending_p_returns_t_with_host_keypress() {
     ))
     .expect("queue keypress");
 
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::T);
 
     let event = ev.read_char().expect("keypress should remain available");
@@ -3431,7 +3429,7 @@ fn input_pending_p_ignores_focus_events_by_default() {
     })
     .expect("queue focus event");
 
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3444,7 +3442,7 @@ fn input_pending_p_ignores_deferred_switch_frame_event_like_gnu() {
         .keyboard
         .set_unread_selection_event(switch_frame);
 
-    let pending = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let pending = builtin_input_pending_p(&mut ev, &[]).unwrap();
 
     assert!(
         pending.is_nil(),
@@ -3467,7 +3465,7 @@ fn input_pending_p_filters_configured_low_level_special_events_like_gnu() {
         Value::fixnum(7),
     ]));
 
-    let pending = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let pending = builtin_input_pending_p(&mut ev, &[]).unwrap();
 
     assert!(
         pending.is_nil(),
@@ -3488,7 +3486,7 @@ fn input_pending_p_ignores_mouse_move_without_track_mouse() {
     })
     .expect("queue mouse move");
 
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3506,7 +3504,7 @@ fn input_pending_p_reports_mouse_move_with_track_mouse() {
     })
     .expect("queue mouse move");
 
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::T);
 }
 
@@ -3577,7 +3575,7 @@ fn read_char_mouse_move_updates_mouse_position_even_without_track_mouse() {
     let result = ev.read_char().expect("keypress should remain readable");
     assert_eq!(result, Value::fixnum('a' as i64));
 
-    let pixel = crate::emacs_core::display_entries::builtin_mouse_pixel_position(&mut ev, vec![])
+    let pixel = crate::emacs_core::display_entries::builtin_mouse_pixel_position(&mut ev, &[])
         .expect("mouse-pixel-position should succeed");
     if !pixel.is_cons() {
         panic!("expected dotted mouse pixel position");
@@ -3766,11 +3764,11 @@ fn input_pending_p_ignores_internal_help_echo_events() {
     let frame = install_mouse_help_echo_snapshot(&mut ev, "tip");
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3783,7 +3781,7 @@ fn display_update_for_mouse_movement_shows_help_echo_via_read_char() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -3803,7 +3801,7 @@ fn display_update_for_mouse_movement_clears_help_echo_when_leaving_region() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
     ev.read_char_with_timeout(Some(Duration::ZERO))
@@ -3812,7 +3810,7 @@ fn display_update_for_mouse_movement_clears_help_echo_when_leaving_region() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(40)],
+        &[frame, Value::fixnum(12), Value::fixnum(40)],
     )
     .expect("display update should succeed");
     ev.read_char_with_timeout(Some(Duration::ZERO))
@@ -3839,7 +3837,7 @@ fn display_update_for_mouse_movement_respects_help_echo_inhibit_substitution() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -3868,7 +3866,7 @@ fn display_update_for_mouse_movement_runs_mouse_fixup_before_echo_message() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -3893,7 +3891,7 @@ fn display_update_for_mouse_movement_runs_mouse_fixup_without_input_receiver() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -3916,7 +3914,7 @@ fn display_update_for_mouse_movement_preserves_raw_unibyte_help_echo() {
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -3947,7 +3945,7 @@ fn display_update_for_mouse_movement_runs_mouse_fixup_before_show_help_function(
 
     crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
         &mut ev,
-        vec![frame, Value::fixnum(12), Value::fixnum(4)],
+        &[frame, Value::fixnum(12), Value::fixnum(4)],
     )
     .expect("display update should succeed");
 
@@ -4023,7 +4021,7 @@ fn input_pending_p_check_timers_does_not_run_timer_when_input_is_already_pending
     ))
     .expect("queue keypress");
 
-    let result = builtin_input_pending_p(&mut ev, vec![Value::T]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[Value::T]).unwrap();
     assert_eq!(result, Value::T);
     assert!(
         ev.eval_symbol("input-pending-timer-fired")
@@ -4077,7 +4075,7 @@ fn input_pending_p_reloads_event_filter_after_timer_callbacks() {
         ])]),
     );
 
-    let pending = builtin_input_pending_p(&mut ev, vec![Value::T]).unwrap();
+    let pending = builtin_input_pending_p(&mut ev, &[Value::T]).unwrap();
 
     assert_eq!(
         pending,
@@ -4095,7 +4093,7 @@ fn input_pending_p_returns_t_when_quit_flag_is_set() {
     // points can reach that query instead of signaling first.
     ev.set_variable("inhibit-quit", Value::T);
     ev.set_quit_flag_value(Value::T);
-    let result = builtin_input_pending_p(&mut ev, vec![]).unwrap();
+    let result = builtin_input_pending_p(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::T);
     assert_eq!(ev.quit_flag_value(), Value::T);
 }
@@ -4121,7 +4119,7 @@ fn input_pending_p_signals_uninhibited_quit_like_gnu() {
 fn input_pending_p_rejects_more_than_one_arg() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_input_pending_p(&mut ev, vec![Value::NIL, Value::NIL]);
+    let result = builtin_input_pending_p(&mut ev, &[Value::NIL, Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4137,7 +4135,7 @@ fn input_pending_p_rejects_more_than_one_arg() {
 fn discard_input_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_discard_input(&mut ev, vec![]).unwrap();
+    let result = builtin_discard_input(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -4149,7 +4147,7 @@ fn discard_input_clears_unread_command_events() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_discard_input(&mut ev, vec![]).unwrap();
+    let result = builtin_discard_input(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -4179,7 +4177,7 @@ fn discard_input_uses_dynamic_unread_command_events_binding() {
 fn discard_input_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_discard_input(&mut ev, vec![Value::NIL]);
+    let result = builtin_discard_input(&mut ev, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4195,7 +4193,7 @@ fn discard_input_rejects_args() {
 fn current_input_mode_returns_batch_tuple() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_current_input_mode(&mut ev, vec![]).unwrap();
+    let result = builtin_current_input_mode(&mut ev, &[]).unwrap();
     assert_eq!(
         result,
         Value::list(vec![Value::T, Value::NIL, Value::T, Value::fixnum(7)])
@@ -4206,7 +4204,7 @@ fn current_input_mode_returns_batch_tuple() {
 fn current_input_mode_rejects_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_current_input_mode(&mut ev, vec![Value::NIL]);
+    let result = builtin_current_input_mode(&mut ev, &[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4224,21 +4222,21 @@ fn set_input_mode_toggles_interrupt_only() {
     let mut ev = crate::test_utils::new_context();
     let _ = builtin_set_input_mode(
         &mut ev,
-        vec![Value::NIL, Value::T, Value::NIL, Value::fixnum(65)],
+        &[Value::NIL, Value::T, Value::NIL, Value::fixnum(65)],
     )
     .unwrap();
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::NIL, Value::NIL, Value::T, Value::fixnum(65)])
     );
 
     let _ = builtin_set_input_mode(
         &mut ev,
-        vec![Value::symbol("x"), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::symbol("x"), Value::NIL, Value::NIL, Value::NIL],
     )
     .unwrap();
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::T, Value::NIL, Value::T, Value::fixnum(65)])
     );
 }
@@ -4247,7 +4245,7 @@ fn set_input_mode_toggles_interrupt_only() {
 fn set_input_mode_rejects_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let too_few = builtin_set_input_mode(&mut ev, vec![Value::NIL, Value::NIL]);
+    let too_few = builtin_set_input_mode(&mut ev, &[Value::NIL, Value::NIL]);
     assert!(if matches!(
         too_few.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4260,7 +4258,7 @@ fn set_input_mode_rejects_wrong_arity() {
 
     let too_many = builtin_set_input_mode(
         &mut ev,
-        vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
+        &[Value::NIL, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         too_many.kinded_ref(),
@@ -4277,11 +4275,11 @@ fn set_input_mode_rejects_wrong_arity() {
 fn set_input_mode_accepts_three_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_set_input_mode(&mut ev, vec![Value::NIL, Value::T, Value::T])
+    let result = builtin_set_input_mode(&mut ev, &[Value::NIL, Value::T, Value::T])
         .expect("set-input-mode should accept 3 args");
     assert!(result.is_nil());
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::NIL, Value::NIL, Value::T, Value::fixnum(7)])
     );
 }
@@ -4290,14 +4288,14 @@ fn set_input_mode_accepts_three_args() {
 fn set_input_interrupt_mode_toggles_interrupt_state() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let _ = builtin_set_input_interrupt_mode(&mut ev, vec![Value::NIL]).unwrap();
+    let _ = builtin_set_input_interrupt_mode(&mut ev, &[Value::NIL]).unwrap();
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::NIL, Value::NIL, Value::T, Value::fixnum(7)])
     );
-    let _ = builtin_set_input_interrupt_mode(&mut ev, vec![Value::symbol("x")]).unwrap();
+    let _ = builtin_set_input_interrupt_mode(&mut ev, &[Value::symbol("x")]).unwrap();
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::T, Value::NIL, Value::T, Value::fixnum(7)])
     );
 }
@@ -4306,7 +4304,7 @@ fn set_input_interrupt_mode_toggles_interrupt_state() {
 fn set_input_interrupt_mode_rejects_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_set_input_interrupt_mode(&mut ev, vec![Value::NIL, Value::NIL]);
+    let result = builtin_set_input_interrupt_mode(&mut ev, &[Value::NIL, Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4321,21 +4319,21 @@ fn set_input_interrupt_mode_rejects_wrong_arity() {
 #[test]
 fn set_input_meta_mode_accepts_one_arg_and_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_input_meta_mode(vec![Value::NIL]).unwrap();
+    let result = builtin_set_input_meta_mode(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn set_input_meta_mode_accepts_optional_terminal_arg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_input_meta_mode(vec![Value::symbol("encoded"), Value::NIL]).unwrap();
+    let result = builtin_set_input_meta_mode(&[Value::symbol("encoded"), Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn set_input_meta_mode_rejects_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_input_meta_mode(vec![]);
+    let result = builtin_set_input_meta_mode(&[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4345,7 +4343,7 @@ fn set_input_meta_mode_rejects_wrong_arity() {
     } else {
         false
     });
-    let result = builtin_set_input_meta_mode(vec![Value::NIL, Value::NIL, Value::NIL]);
+    let result = builtin_set_input_meta_mode(&[Value::NIL, Value::NIL, Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4360,21 +4358,21 @@ fn set_input_meta_mode_rejects_wrong_arity() {
 #[test]
 fn set_output_flow_control_accepts_one_arg_and_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_output_flow_control(vec![Value::T]).unwrap();
+    let result = builtin_set_output_flow_control(&[Value::T]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn set_output_flow_control_accepts_two_args_and_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_output_flow_control(vec![Value::T, Value::NIL]).unwrap();
+    let result = builtin_set_output_flow_control(&[Value::T, Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn set_output_flow_control_rejects_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_set_output_flow_control(vec![]);
+    let result = builtin_set_output_flow_control(&[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4390,10 +4388,10 @@ fn set_output_flow_control_rejects_wrong_arity() {
 fn set_quit_char_accepts_one_arg_and_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_set_quit_char(&mut ev, vec![Value::fixnum(65)]).unwrap();
+    let result = builtin_set_quit_char(&mut ev, &[Value::fixnum(65)]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
-        builtin_current_input_mode(&mut ev, vec![]).unwrap(),
+        builtin_current_input_mode(&mut ev, &[]).unwrap(),
         Value::list(vec![Value::T, Value::NIL, Value::T, Value::fixnum(65)])
     );
 }
@@ -4402,7 +4400,7 @@ fn set_quit_char_accepts_one_arg_and_returns_nil() {
 fn set_quit_char_rejects_non_ascii_values() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_set_quit_char(&mut ev, vec![Value::fixnum(0o401)]);
+    let result = builtin_set_quit_char(&mut ev, &[Value::fixnum(0o401)]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "error")
         {
@@ -4418,7 +4416,7 @@ fn set_quit_char_rejects_non_ascii_values() {
 fn set_quit_char_rejects_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_set_quit_char(&mut ev, vec![]);
+    let result = builtin_set_quit_char(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4433,7 +4431,7 @@ fn set_quit_char_rejects_wrong_arity() {
 #[test]
 fn waiting_for_user_input_p_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_waiting_for_user_input_p(vec![]).unwrap();
+    let result = builtin_waiting_for_user_input_p(&[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -4449,7 +4447,7 @@ fn waiting_for_user_input_p_eval_tracks_runtime_flag() {
 #[test]
 fn waiting_for_user_input_p_rejects_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_waiting_for_user_input_p(vec![Value::NIL]);
+    let result = builtin_waiting_for_user_input_p(&[Value::NIL]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -4465,7 +4463,7 @@ fn waiting_for_user_input_p_rejects_args() {
 fn read_char_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -4473,7 +4471,7 @@ fn read_char_returns_nil() {
 fn read_char_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_char(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -4493,7 +4491,7 @@ fn read_char_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_char(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(97)]);
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
@@ -4507,8 +4505,7 @@ fn read_char_with_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result =
-        builtin_read_char(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
+    let result = builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[]);
 }
@@ -4521,7 +4518,7 @@ fn read_char_with_nil_seconds_sets_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_char(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL]).unwrap();
+    let result = builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::NIL]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -4533,11 +4530,8 @@ fn read_char_with_interactive_timeout_returns_nil() {
     let tx = HostInputPublisher::install(&mut ev);
 
     let start = std::time::Instant::now();
-    let result = builtin_read_char(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.01)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.01)]).unwrap();
     drop(tx);
 
     assert!(result.is_nil());
@@ -4550,11 +4544,8 @@ fn read_char_with_timeout_waits_without_input_source() {
     let mut ev = crate::test_utils::new_context();
 
     let start = std::time::Instant::now();
-    let result = builtin_read_char(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.02)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.02)]).unwrap();
 
     assert!(result.is_nil());
     assert!(start.elapsed() >= std::time::Duration::from_millis(10));
@@ -4570,8 +4561,7 @@ fn read_char_preserves_existing_command_keys_context() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(98)]),
     );
-    let result =
-        builtin_read_char(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
+    let result = builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(98));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -4586,7 +4576,7 @@ fn read_char_host_quit_char_returns_event_and_sets_quit_flag() {
     ))
     .expect("queue C-g");
 
-    let result = builtin_read_char(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::fixnum(7));
     assert_eq!(ev.quit_flag_value(), Value::T);
 }
@@ -4599,7 +4589,7 @@ fn read_char_signals_error_on_non_character_event() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo")]),
     );
-    let result = builtin_read_char(&mut ev, vec![]);
+    let result = builtin_read_char(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -4626,7 +4616,7 @@ fn read_char_non_character_truncates_unread_tail_to_offending_event() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
-    let result = builtin_read_char(&mut ev, vec![]);
+    let result = builtin_read_char(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -4653,7 +4643,7 @@ fn read_char_consumes_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97), Value::symbol("foo")]),
     );
-    let result = builtin_read_char(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -4667,7 +4657,7 @@ fn read_char_rejects_more_than_three_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_char(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::fixnum(0),
@@ -4693,7 +4683,7 @@ fn read_key_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key(&mut ev, vec![]).unwrap();
+    let result = builtin_read_key(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -4702,7 +4692,7 @@ fn read_key_consumes_unread_command_event() {
 fn read_key_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_key(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_key(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -4722,7 +4712,7 @@ fn read_key_accepts_second_optional_arg() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key(&mut ev, vec![Value::string("key: "), Value::fixnum(1)]).unwrap();
+    let result = builtin_read_key(&mut ev, &[Value::string("key: "), Value::fixnum(1)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
 }
 
@@ -4732,7 +4722,7 @@ fn read_key_rejects_more_than_two_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_key(
         &mut ev,
-        vec![Value::string("key: "), Value::NIL, Value::fixnum(123)],
+        &[Value::string("key: "), Value::NIL, Value::fixnum(123)],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -4752,7 +4742,7 @@ fn read_key_returns_non_integer_event() {
     let event = Value::symbol("f");
     ev.obarray_mut()
         .set_symbol_value("unread-command-events", Value::list(vec![event]));
-    let result = builtin_read_key(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key(&mut ev, &[Value::string("key: ")]).unwrap();
     assert_eq!(result, event);
     assert_eq!(ev.read_command_keys(), std::slice::from_ref(&event));
 }
@@ -4766,7 +4756,7 @@ fn read_key_consumes_unread_character_and_keeps_tail() {
         "unread-command-events",
         Value::list(vec![event, Value::fixnum(97)]),
     );
-    let result = builtin_read_key(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key(&mut ev, &[Value::string("key: ")]).unwrap();
     assert_eq!(result, event);
     assert_eq!(ev.read_command_keys(), std::slice::from_ref(&event));
     assert_eq!(
@@ -4784,7 +4774,7 @@ fn read_key_consumes_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97), event]),
     );
-    let result = builtin_read_key(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key(&mut ev, &[Value::string("key: ")]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
     assert_eq!(
@@ -4952,7 +4942,7 @@ fn read_key_sequence_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::string("key: ")]).unwrap();
     assert!(result.is_string() && result.as_utf8_str() == Some("a"));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -4964,7 +4954,7 @@ fn read_key_sequence_consumes_non_character_event() {
     let event = Value::symbol("f");
     ev.obarray_mut()
         .set_symbol_value("unread-command-events", Value::list(vec![event]));
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -4985,7 +4975,7 @@ fn read_key_sequence_consumes_non_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![event, Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5010,7 +5000,7 @@ fn read_key_sequence_consumes_character_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97), event]),
     );
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::string("key: ")]).unwrap();
     assert!(result.is_string() && result.as_utf8_str() == Some("a"));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
     assert_eq!(
@@ -5027,7 +5017,7 @@ fn read_key_sequence_accepts_nil_prompt() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::NIL]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::NIL]).unwrap();
     assert!(result.is_string() && result.as_utf8_str() == Some("a"));
 }
 
@@ -5041,7 +5031,7 @@ fn read_key_sequence_treats_host_quit_char_as_ordinary_input() {
     ))
     .expect("queue C-g");
 
-    let result = builtin_read_key_sequence(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence(&mut ev, &[Value::string("key: ")]).unwrap();
     assert!(result.is_string() && result.as_utf8_str() == Some("\u{7}"));
     assert!(ev.quit_flag_value().is_nil());
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(7)]);
@@ -5057,7 +5047,7 @@ fn read_key_sequence_rejects_more_than_six_args() {
     );
     let result = builtin_read_key_sequence(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::NIL,
@@ -5232,7 +5222,7 @@ fn read_key_sequence_vector_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5251,7 +5241,7 @@ fn read_key_sequence_vector_consumes_non_character_event() {
     let event = Value::symbol("x");
     ev.obarray_mut()
         .set_symbol_value("unread-command-events", Value::list(vec![event]));
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5272,7 +5262,7 @@ fn read_key_sequence_vector_consumes_non_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![event, Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5297,7 +5287,7 @@ fn read_key_sequence_vector_consumes_character_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97), event]),
     );
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::string("key: ")]).unwrap();
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::string("key: ")]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5321,7 +5311,7 @@ fn read_key_sequence_vector_accepts_nil_prompt() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::NIL]).unwrap();
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::NIL]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -5343,7 +5333,7 @@ fn read_key_sequence_vector_blocks_for_interactive_input_when_receiver_present()
     .expect("queue !");
     drop(tx);
 
-    let result = builtin_read_key_sequence_vector(&mut ev, vec![Value::string("key: ")])
+    let result = builtin_read_key_sequence_vector(&mut ev, &[Value::string("key: ")])
         .expect("interactive read-key-sequence-vector should block for input");
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
@@ -5365,7 +5355,7 @@ fn read_key_sequence_vector_rejects_more_than_six_args() {
     );
     let result = builtin_read_key_sequence_vector(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::NIL,
@@ -6020,7 +6010,7 @@ fn read_buffer_hash_table_literal_returns_hash_table() {
         buf.insert("#s(hash-table size 3 test equal data (\"a\" 1 \"b\" 2))");
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
-    let value = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("read from buffer");
+    let value = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("read from buffer");
     if !value.is_hash_table() {
         panic!("expected hash table object");
     };
@@ -6050,7 +6040,7 @@ fn read_from_buffer_advances_point_across_multiple_forms() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let first = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("first form");
+    let first = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("first form");
     ev.eval_value(&first).expect("first eval");
     let after_first = ev
         .edit
@@ -6061,7 +6051,7 @@ fn read_from_buffer_advances_point_across_multiple_forms() {
         .get();
     assert!(after_first > 0, "first read should advance point");
 
-    let second = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("second form");
+    let second = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("second form");
     ev.eval_value(&second).expect("second eval");
     let after_second = ev
         .edit
@@ -6076,7 +6066,7 @@ fn read_from_buffer_advances_point_across_multiple_forms() {
         "second read should stop after the form, leaving trailing whitespace unread"
     );
 
-    let eof = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let eof = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     assert!(
         if matches!(eof.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file")
         {
@@ -6120,7 +6110,7 @@ fn read_from_unibyte_buffer_preserves_unibyte_string_literals() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let value = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("read from buffer");
+    let value = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("read from buffer");
     let text = value
         .as_lisp_string()
         .expect("reader should return a string object");
@@ -6151,7 +6141,7 @@ fn read_from_unibyte_buffer_preserves_valid_utf8_runs_as_bytes() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let value = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("read from buffer");
+    let value = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("read from buffer");
     let text = value
         .as_lisp_string()
         .expect("reader should return a string object");
@@ -6183,7 +6173,7 @@ fn read_from_buffer_preserves_string_literals_during_eval() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let form = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]).expect("read form");
+    let form = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]).expect("read form");
     let result = ev.eval_value(&form).expect("eval form");
     assert_eq!(result.as_utf8_str(), Some("abc"));
 }
@@ -6199,7 +6189,7 @@ fn read_from_buffer_incomplete_list_signals_source_buffer_like_gnu_emacs() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -6224,7 +6214,7 @@ fn read_from_buffer_invalid_read_syntax_reports_line_and_column_like_gnu_emacs()
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -6251,7 +6241,7 @@ fn read_from_buffer_unmatched_close_paren_reports_post_consumption_column_like_g
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -6278,7 +6268,7 @@ fn read_from_buffer_invalid_hash_dispatch_reports_post_consumption_column_like_g
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -6302,7 +6292,7 @@ fn read_from_buffer_empty_dotted_list_reports_post_dot_column_like_gnu_emacs() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+    let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -6565,7 +6555,7 @@ fn failed_read_from_buffer_leaves_point_where_reading_stopped() {
             buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
         }
 
-        let result = builtin_read(&mut ev, vec![Value::make_buffer(buf_id)]);
+        let result = builtin_read(&mut ev, &[Value::make_buffer(buf_id)]);
         match result.kinded() {
             Err(FlowKind::Signal(sig)) => assert_eq!(
                 sig.symbol_name(),

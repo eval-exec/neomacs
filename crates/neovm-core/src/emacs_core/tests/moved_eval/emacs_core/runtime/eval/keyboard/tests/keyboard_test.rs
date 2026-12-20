@@ -1560,7 +1560,7 @@ fn pointer_before_retirement_resolves_before_snapshot_is_released() {
     );
 
     assert_eq!(
-        builtin_input_pending_p(&mut eval, vec![]).expect("retirement service"),
+        builtin_input_pending_p(&mut eval, &[]).expect("retirement service"),
         Value::NIL
     );
     assert_eq!(

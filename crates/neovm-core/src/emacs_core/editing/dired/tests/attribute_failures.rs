@@ -11,7 +11,7 @@ fn file_attributes_signals_errors_other_than_missing_metadata() {
     let path = dir.path().join("loop/entry");
     let mut ctx = crate::test_utils::new_context();
     let error =
-        builtin_file_attributes(&mut ctx, vec![Value::string(path.to_str().unwrap())]).unwrap_err();
+        builtin_file_attributes(&mut ctx, &[Value::string(path.to_str().unwrap())]).unwrap_err();
     match error.into_kind() {
         FlowKind::Signal(signal) => {
             assert_eq!(signal.symbol_name(), "file-error");
@@ -26,7 +26,7 @@ fn file_attributes_signals_errors_other_than_missing_metadata() {
     assert!(
         builtin_file_attributes(
             &mut ctx,
-            vec![Value::string(dir.path().join("missing").to_str().unwrap())]
+            &[Value::string(dir.path().join("missing").to_str().unwrap())]
         )
         .unwrap()
         .is_nil()
@@ -47,7 +47,7 @@ fn directory_attribute_permission_failure_is_signalled_before_count() {
     let mut ctx = crate::test_utils::new_context();
     let result = builtin_directory_files_and_attributes(
         &mut ctx,
-        vec![
+        &[
             Value::string(dir.path().to_str().unwrap()),
             Value::NIL,
             Value::string("\\`entry\\'"),

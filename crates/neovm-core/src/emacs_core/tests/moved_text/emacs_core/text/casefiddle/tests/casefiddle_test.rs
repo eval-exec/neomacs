@@ -65,7 +65,7 @@ fn eval_upcase_region_noncontiguous_uses_region_extract_bounds() {
         .expect("region-extract-function setup");
     ev.edit.buffers.insert_into_buffer(buffer_id, "abcde");
 
-    super::builtin_upcase_region(&mut ev, vec![Value::fixnum(1), Value::fixnum(5), Value::T])
+    super::builtin_upcase_region(&mut ev, &[Value::fixnum(1), Value::fixnum(5), Value::T])
         .expect("upcase-region");
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
@@ -86,7 +86,7 @@ fn eval_upcase_region_preserves_raw_unibyte_bytes() {
         &neovm_value::heap_types::LispString::from_unibyte(vec![0xFF, b'a', b'b']),
     );
 
-    super::builtin_upcase_region(&mut ev, vec![Value::fixnum(1), Value::fixnum(4)])
+    super::builtin_upcase_region(&mut ev, &[Value::fixnum(1), Value::fixnum(4)])
         .expect("upcase-region");
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
@@ -112,7 +112,7 @@ fn eval_capitalize_word_preserves_raw_unibyte_bytes() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    super::builtin_capitalize_word(&mut ev, vec![Value::fixnum(1)]).expect("capitalize-word");
+    super::builtin_capitalize_word(&mut ev, &[Value::fixnum(1)]).expect("capitalize-word");
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     let text = buffer.buffer_substring_lisp_string_range(buffer.accessible_emacs_byte_range());
@@ -130,7 +130,7 @@ fn eval_capitalize_word_updates_buffer_text() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    super::builtin_capitalize_word(&mut ev, vec![Value::fixnum(1)]).expect("capitalize-word");
+    super::builtin_capitalize_word(&mut ev, &[Value::fixnum(1)]).expect("capitalize-word");
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.buffer_string(), "Hello world");

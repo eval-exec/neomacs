@@ -738,7 +738,7 @@ fn dump_emacs_portable_writes_reloadable_snapshot() {
     let dump_path = dir.path().join("portable-test.pdump");
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
     drop(eval);
@@ -763,14 +763,14 @@ fn dump_emacs_portable_overwrites_existing_target() {
     eval.set_variable("dump-portable-test-var", Value::fixnum(1));
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("first dump-emacs-portable should succeed");
 
     eval.set_variable("dump-portable-test-var", Value::fixnum(2));
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("second dump-emacs-portable should overwrite");
     drop(eval);
@@ -800,7 +800,7 @@ fn dump_emacs_portable_expands_relative_target_against_default_directory() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("relative-portable-test.pdump")],
+        &[Value::string("relative-portable-test.pdump")],
     )
     .expect("relative dump-emacs-portable should succeed");
 
@@ -829,7 +829,7 @@ fn dump_emacs_portable_requires_batch_mode() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("/tmp/portable-batch-mode-test.pdump")],
+        &[Value::string("/tmp/portable-batch-mode-test.pdump")],
     )
     .expect_err("interactive dump-emacs-portable should fail");
 
@@ -862,7 +862,7 @@ fn dump_emacs_portable_rejects_other_live_lisp_threads() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string("/tmp/portable-thread-test.pdump")],
+        &[Value::string("/tmp/portable-thread-test.pdump")],
     )
     .expect_err("dump-emacs-portable should reject other live threads");
 
@@ -895,7 +895,7 @@ fn dump_emacs_portable_signals_error_for_live_finalizer() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("dump-emacs-portable must refuse a live finalizer with an error, not a panic");
 
@@ -942,7 +942,7 @@ fn dump_emacs_portable_succeeds_after_finalizer_is_collected() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed once the finalizer is collected");
     drop(eval);
@@ -970,7 +970,7 @@ fn dump_emacs_portable_runs_pending_finalizers_before_dumping() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should collect pending finalizers and succeed");
 
@@ -5353,9 +5353,8 @@ fn bootstrap_builtin_read_key_sequence_follows_unread_help_map_prefix() {
         Value::list(vec![Value::fixnum(8), Value::fixnum('i' as i64)]),
     );
 
-    let result =
-        crate::emacs_core::keyboard::builtin_read_key_sequence(&mut eval, vec![Value::NIL])
-            .expect("read C-h i key sequence");
+    let result = crate::emacs_core::keyboard::builtin_read_key_sequence(&mut eval, &[Value::NIL])
+        .expect("read C-h i key sequence");
 
     assert_eq!(result, Value::string("\u{8}i"));
     assert_eq!(
@@ -17109,7 +17108,7 @@ fn dump_emacs_portable_under_umask_077_writes_owner_only() {
     let previous = unsafe { libc::umask(0o077) };
     let dumped = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     );
     unsafe { libc::umask(previous) };
     dumped.expect("dump-emacs-portable should succeed");
@@ -17140,7 +17139,7 @@ fn dump_emacs_portable_under_umask_022_writes_world_readable() {
     let previous = unsafe { libc::umask(0o022) };
     let dumped = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     );
     unsafe { libc::umask(previous) };
     dumped.expect("dump-emacs-portable should succeed");
@@ -17178,7 +17177,7 @@ fn dump_emacs_portable_keeps_an_existing_targets_mode() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
 
@@ -17210,7 +17209,7 @@ fn dump_emacs_portable_writes_through_a_symlink() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(link.to_string_lossy().into_owned())],
+        &[Value::string(link.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should follow the symlink");
 
@@ -17242,7 +17241,7 @@ fn dump_emacs_portable_creates_through_a_dangling_symlink() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(link.to_string_lossy().into_owned())],
+        &[Value::string(link.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should create the link target");
 
@@ -17287,7 +17286,7 @@ fn dump_emacs_portable_refuses_a_read_only_target_like_gnu() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a 0444 target must fail GNU's O_RDWR open");
 
@@ -17335,7 +17334,7 @@ fn dump_emacs_portable_drops_setuid_like_gnu() {
 
     crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect("dump-emacs-portable should succeed");
 
@@ -17378,7 +17377,7 @@ fn dump_emacs_portable_write_failure_worker() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a write past RLIMIT_FSIZE must fail the dump");
 
@@ -17587,7 +17586,7 @@ fn dump_emacs_portable_enospc_worker() {
 
     let err = crate::emacs_core::system_entries::builtin_dump_emacs_portable(
         &mut eval,
-        vec![Value::string(dump_path.to_string_lossy().into_owned())],
+        &[Value::string(dump_path.to_string_lossy().into_owned())],
     )
     .expect_err("a full tmpfs must fail the dump write");
 

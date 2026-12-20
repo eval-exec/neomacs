@@ -22,22 +22,22 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
         for (operation, result) in [
             (
                 "file-exists-p",
-                builtin_file_exists_p(&mut eval, vec![Value::string(&full_name)]),
+                builtin_file_exists_p(&mut eval, &[Value::string(&full_name)]),
             ),
             (
                 "file-attributes",
                 crate::emacs_core::dired::builtin_file_attributes(
                     &mut eval,
-                    vec![Value::string(&full_name)],
+                    &[Value::string(&full_name)],
                 ),
             ),
             (
                 "file-directory-p",
-                builtin_file_directory_p(&mut eval, vec![Value::string(&full_name)]),
+                builtin_file_directory_p(&mut eval, &[Value::string(&full_name)]),
             ),
             (
                 "file-symlink-p",
-                builtin_file_symlink_p(&mut eval, vec![Value::string(&full_name)]),
+                builtin_file_symlink_p(&mut eval, &[Value::string(&full_name)]),
             ),
         ] {
             assert_eq!(
@@ -47,7 +47,7 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
             );
         }
         let expanded =
-            builtin_expand_file_name(&mut eval, vec![Value::string(&full_name), Value::NIL])
+            builtin_expand_file_name(&mut eval, &[Value::string(&full_name), Value::NIL])
                 .expect("expand-file-name is a spelling operation, not a stat");
         assert!(expanded.as_utf8_str().unwrap().ends_with(prefix));
         eprintln!(
@@ -62,7 +62,7 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
         "greater>",
         "quote\"",
     ] {
-        let name = builtin_make_temp_name(&eval, vec![Value::string(prefix)])
+        let name = builtin_make_temp_name(&eval, &[Value::string(prefix)])
             .expect("make-temp-name must preserve a non-file prefix")
             .as_utf8_str()
             .expect("ASCII prefix and suffix")
@@ -79,7 +79,7 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
         let suffix = ".suffix";
         let result = builtin_make_temp_file_internal(
             &mut eval,
-            vec![
+            &[
                 Value::string(&full_prefix),
                 Value::fixnum(0),
                 Value::string(suffix),
@@ -96,7 +96,7 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
         for kind in [Value::NIL, Value::T] {
             builtin_make_temp_file_internal(
                 &mut eval,
-                vec![
+                &[
                     Value::string(&full_prefix),
                     kind,
                     Value::string(""),
@@ -134,20 +134,20 @@ fn windows_set_file_times_does_not_require_content_write_access() {
     let file_name = Value::string(file.display().to_string());
     builtin_set_file_modes(
         &mut eval,
-        vec![file_name, Value::fixnum(0), Value::symbol("nofollow")],
+        &[file_name, Value::fixnum(0), Value::symbol("nofollow")],
     )
     .expect("make fixture read-only");
 
     let result = builtin_set_file_times(
         &mut eval,
-        vec![file_name, Value::fixnum(0), Value::symbol("nofollow")],
+        &[file_name, Value::fixnum(0), Value::symbol("nofollow")],
     );
 
     // Restore writability before asserting so a red test still cleans up on
     // Windows, where deleting a read-only file can otherwise fail.
     builtin_set_file_modes(
         &mut eval,
-        vec![file_name, Value::fixnum(0o600), Value::symbol("nofollow")],
+        &[file_name, Value::fixnum(0o600), Value::symbol("nofollow")],
     )
     .expect("restore fixture writability");
     assert_eq!(result.expect("set times on read-only file"), Value::T);
@@ -168,7 +168,7 @@ fn windows_file_writable_p_accepts_existing_directory_forms() {
         directory.path().display().to_string(),
         format!("{}/", directory.path().display()),
     ] {
-        let result = builtin_file_writable_p(&mut eval, vec![Value::string(directory_name)])
+        let result = builtin_file_writable_p(&mut eval, &[Value::string(directory_name)])
             .expect("query directory writability");
         assert_eq!(result, Value::T);
     }
@@ -201,7 +201,7 @@ fn windows_copy_file_without_keep_time_refreshes_timestamps() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     builtin_copy_file(
         &mut eval,
-        vec![
+        &[
             Value::string(source.display().to_string()),
             Value::string(destination.display().to_string()),
         ],
@@ -284,7 +284,7 @@ fn windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback() 
     }
     let builtin_err = builtin_rename_file(
         &mut eval,
-        vec![
+        &[
             Value::string(src_blocked.display().to_string()),
             Value::string(dst.display().to_string()),
         ],

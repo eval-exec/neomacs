@@ -1754,7 +1754,7 @@ fn unicode_property_table_internal_returns_alist_char_table() {
         Value::list(vec![Value::cons(prop, table)]),
     );
 
-    let returned = builtin_unicode_property_table_internal(&mut eval, vec![prop])
+    let returned = builtin_unicode_property_table_internal(&mut eval, &[prop])
         .expect("unicode-property-table-internal should return the table");
     assert!(is_char_table(&returned));
 

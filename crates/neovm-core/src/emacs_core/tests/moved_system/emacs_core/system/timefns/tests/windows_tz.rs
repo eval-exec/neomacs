@@ -188,7 +188,7 @@ fn win32_expected_offset_name_dst(
 }
 
 fn encode_roundtrip_seconds(decoded: Value) -> i64 {
-    let encoded = builtin_encode_time(vec![decoded]).expect("encode-time roundtrip succeeds");
+    let encoded = builtin_encode_time(&[decoded]).expect("encode-time roundtrip succeeds");
     parse_time(&encoded)
         .expect("encoded time parses cleanly")
         .secs
@@ -209,7 +209,7 @@ fn windows_timefns_system_zone_when_tz_unset() {
     // `(current-time-zone 0)` must match the live Windows system time zone,
     // never a hard-coded `(0 "UTC")` stub. The name is GNU `%Z`, not the
     // UI-language Win32 display name and not a `?` fill.
-    let tz_0 = builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0)]).unwrap();
+    let tz_0 = builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0)]).unwrap();
     let items_tz_0 = list_to_vec(&tz_0).unwrap();
     assert_eq!(items_tz_0[0], Value::fixnum(exp_off_0));
     let exp_name_0 = zone_name_of(&tz_0);
@@ -217,11 +217,11 @@ fn windows_timefns_system_zone_when_tz_unset() {
 
     // Explicit UTC zone `t` returns `(0 "UTC")` matching GNU `lib/strftime.c:1101-1102`.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0), Value::T]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0), Value::T]).unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("UTC")])
     );
 
-    let decoded_0 = builtin_decode_time(vec![Value::fixnum(0)]).unwrap();
+    let decoded_0 = builtin_decode_time(&[Value::fixnum(0)]).unwrap();
     let items_0 = list_to_vec(&decoded_0).unwrap();
     assert_eq!(items_0[7], if exp_dst_0 { Value::T } else { Value::NIL });
     assert_eq!(items_0[8], Value::fixnum(exp_off_0));
@@ -240,13 +240,13 @@ fn windows_timefns_system_zone_when_tz_unset() {
             assert_eq!(exp_name_0, "China Standard Time");
         }
         assert_eq!(
-            builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap(),
+            builtin_current_time_zone_in_context(&mut eval, &[]).unwrap(),
             Value::list(vec![Value::fixnum(28_800), Value::string(&exp_name_0)])
         );
         assert_eq!(
             builtin_format_time_string_in_context(
                 &mut eval,
-                vec![Value::string("%Y-%m-%d %H:%M:%S %z %Z"), Value::fixnum(0),]
+                &[Value::string("%Y-%m-%d %H:%M:%S %z %Z"), Value::fixnum(0),]
             )
             .unwrap(),
             Value::string(format!("1970-01-01 08:00:00 +0800 {exp_name_0}"))
@@ -275,12 +275,12 @@ fn windows_timefns_system_zone_dst_transitions() {
     for instant in [WINTER_2024, SUMMER_2024] {
         let (exp_off, _win32_name, exp_dst) = win32_expected_offset_name_dst(&dtzi, instant);
         let got =
-            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(instant)]).unwrap();
+            builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(instant)]).unwrap();
         let got_items = list_to_vec(&got).unwrap();
         assert_eq!(got_items[0], Value::fixnum(exp_off));
         let got_name = zone_name_of(&got);
         assert!(!is_question_mark_fill(&got_name), "{got_name:?}");
-        let decoded = builtin_decode_time(vec![Value::fixnum(instant)]).unwrap();
+        let decoded = builtin_decode_time(&[Value::fixnum(instant)]).unwrap();
         let items = list_to_vec(&decoded).unwrap();
         assert_eq!(items[7], if exp_dst { Value::T } else { Value::NIL });
         assert_eq!(items[8], Value::fixnum(exp_off));
@@ -304,17 +304,17 @@ fn windows_timefns_system_zone_dst_transitions() {
     };
     assert_ne!(expect_winter, expect_summer);
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         zone(-18_000, expect_winter)
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(SUMMER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(SUMMER_2024)]).unwrap(),
         zone(-14_400, expect_summer)
     );
     assert_eq!(
         builtin_format_time_string_in_context(
             &mut eval,
-            vec![
+            &[
                 Value::string("%Y-%m-%d %H:%M:%S %z %Z"),
                 Value::fixnum(WINTER_2024),
             ]
@@ -325,7 +325,7 @@ fn windows_timefns_system_zone_dst_transitions() {
     assert_eq!(
         builtin_format_time_string_in_context(
             &mut eval,
-            vec![
+            &[
                 Value::string("%Y-%m-%d %H:%M:%S %z %Z"),
                 Value::fixnum(SUMMER_2024),
             ]
@@ -344,13 +344,11 @@ fn windows_timefns_system_zone_dst_transitions() {
     if console_cp == 437 {
         set_locale_coding_system(&mut eval, "cp437");
         assert_eq!(
-            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)])
-                .unwrap(),
+            builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
             zone(-18_000, ATTESTED_EST_WINTER_CP437)
         );
         assert_eq!(
-            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(SUMMER_2024)])
-                .unwrap(),
+            builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(SUMMER_2024)]).unwrap(),
             zone(-14_400, ATTESTED_EST_SUMMER_CP437)
         );
     }
@@ -364,22 +362,22 @@ fn windows_timefns_honors_tz_env_cst_minus_8() {
     let _tz = ScopedProcessTz::set(Some("CST-8"));
 
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(28_800), Value::string("CST")])
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0)]).unwrap(),
         Value::list(vec![Value::fixnum(28_800), Value::string("CST")])
     );
     assert_eq!(
         builtin_format_time_string_in_context(
             &mut eval,
-            vec![Value::string("%Y-%m-%d %H:%M:%S %z %Z"), Value::fixnum(0),]
+            &[Value::string("%Y-%m-%d %H:%M:%S %z %Z"), Value::fixnum(0),]
         )
         .unwrap(),
         Value::string("1970-01-01 08:00:00 +0800 CST")
     );
-    let decoded = builtin_decode_time(vec![Value::fixnum(WINTER_2024)]).unwrap();
+    let decoded = builtin_decode_time(&[Value::fixnum(WINTER_2024)]).unwrap();
     let items = list_to_vec(&decoded).unwrap();
     assert_eq!(items[2], Value::fixnum(20));
     assert_eq!(items[7], Value::NIL);
@@ -398,22 +396,22 @@ fn windows_timefns_honors_tz_env_dst_with_w32_fix_tzset() {
     let _tz = ScopedProcessTz::set(Some("EST5EDT"));
 
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(-18_000), Value::string("EST")])
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(SUMMER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(SUMMER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(-14_400), Value::string("EDT")])
     );
 
-    let decoded_winter = builtin_decode_time(vec![Value::fixnum(WINTER_2024)]).unwrap();
+    let decoded_winter = builtin_decode_time(&[Value::fixnum(WINTER_2024)]).unwrap();
     let winter_items = list_to_vec(&decoded_winter).unwrap();
     assert_eq!(winter_items[2], Value::fixnum(7));
     assert_eq!(winter_items[7], Value::NIL);
     assert_eq!(winter_items[8], Value::fixnum(-18_000));
     assert_eq!(encode_roundtrip_seconds(decoded_winter), WINTER_2024);
 
-    let decoded_summer = builtin_decode_time(vec![Value::fixnum(SUMMER_2024)]).unwrap();
+    let decoded_summer = builtin_decode_time(&[Value::fixnum(SUMMER_2024)]).unwrap();
     let summer_items = list_to_vec(&decoded_summer).unwrap();
     assert_eq!(summer_items[2], Value::fixnum(8));
     assert_eq!(summer_items[7], Value::T);
@@ -423,7 +421,7 @@ fn windows_timefns_honors_tz_env_dst_with_w32_fix_tzset() {
     assert_eq!(
         builtin_format_time_string_in_context(
             &mut eval,
-            vec![
+            &[
                 Value::string("%Y-%m-%d %H:%M:%S %z %Z"),
                 Value::fixnum(SUMMER_2024),
             ]
@@ -435,10 +433,10 @@ fn windows_timefns_honors_tz_env_dst_with_w32_fix_tzset() {
     // Epoch 0 in EST5EDT falls on 1969-12-31 19:00:00 (rejected by UCRT
     // `_localtime64_s` with EINVAL); verify the `_get_timezone` fallback.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0)]).unwrap(),
         Value::list(vec![Value::fixnum(-18_000), Value::string("EST")])
     );
-    let decoded_0 = builtin_decode_time(vec![Value::fixnum(0)]).unwrap();
+    let decoded_0 = builtin_decode_time(&[Value::fixnum(0)]).unwrap();
     let items_0 = list_to_vec(&decoded_0).unwrap();
     assert_eq!(items_0[5], Value::fixnum(1969));
     assert_eq!(items_0[4], Value::fixnum(12));
@@ -455,29 +453,29 @@ fn windows_timefns_set_time_zone_rule_and_wall() {
     let _tz = ScopedProcessTz::set(None);
 
     let wall_tz =
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap();
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap();
 
-    builtin_set_time_zone_rule(vec![Value::string("CST-8")]).unwrap();
+    builtin_set_time_zone_rule(&[Value::string("CST-8")]).unwrap();
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(28_800), Value::string("CST")])
     );
     assert_eq!(
         builtin_format_time_string_in_context(
             &mut eval,
-            vec![Value::string("%z %Z"), Value::fixnum(WINTER_2024),]
+            &[Value::string("%z %Z"), Value::fixnum(WINTER_2024),]
         )
         .unwrap(),
         Value::string("+0800 CST")
     );
 
-    builtin_set_time_zone_rule(vec![Value::string("EST5EDT")]).unwrap();
+    builtin_set_time_zone_rule(&[Value::string("EST5EDT")]).unwrap();
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(-18_000), Value::string("EST")])
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(SUMMER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(SUMMER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(-14_400), Value::string("EDT")])
     );
 
@@ -485,23 +483,23 @@ fn windows_timefns_set_time_zone_rule_and_wall() {
     assert_eq!(
         builtin_current_time_zone_in_context(
             &mut eval,
-            vec![Value::fixnum(WINTER_2024), Value::symbol("wall")]
+            &[Value::fixnum(WINTER_2024), Value::symbol("wall")]
         )
         .unwrap(),
         wall_tz
     );
 
     // `(set-time-zone-rule t)` switches to UTC.
-    builtin_set_time_zone_rule(vec![Value::T]).unwrap();
+    builtin_set_time_zone_rule(&[Value::T]).unwrap();
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("UTC")])
     );
 
     // `(set-time-zone-rule nil)` restores system wall-clock time.
-    builtin_set_time_zone_rule(vec![Value::NIL]).unwrap();
+    builtin_set_time_zone_rule(&[Value::NIL]).unwrap();
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         wall_tz
     );
 
@@ -510,20 +508,20 @@ fn windows_timefns_set_time_zone_rule_and_wall() {
     drop(_tz);
     let _tz_ambient = ScopedProcessTz::set(Some("EST5EDT"));
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         Value::list(vec![Value::fixnum(-18_000), Value::string("EST")])
     );
     assert_eq!(
         builtin_current_time_zone_in_context(
             &mut eval,
-            vec![Value::fixnum(WINTER_2024), Value::symbol("wall")]
+            &[Value::fixnum(WINTER_2024), Value::symbol("wall")]
         )
         .unwrap(),
         wall_tz
     );
-    builtin_set_time_zone_rule(vec![Value::NIL]).unwrap();
+    builtin_set_time_zone_rule(&[Value::NIL]).unwrap();
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(WINTER_2024)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(WINTER_2024)]).unwrap(),
         wall_tz
     );
 }

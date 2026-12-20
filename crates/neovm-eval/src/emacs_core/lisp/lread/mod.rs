@@ -1307,11 +1307,14 @@ fn locate_file_expand_name(
     name: &LispString,
     default_dir: Option<&LispString>,
 ) -> Result<LispString, Flow> {
-    let mut args = vec![Value::heap_string(name.clone())];
-    if let Some(dir) = default_dir {
-        args.push(Value::heap_string(dir.clone()));
-    }
-    let expanded = crate::emacs_core::eval::lifecycle::expand_file_name_entry(eval, args)?;
+    let name_val = Value::heap_string(name.clone());
+    let expanded = match default_dir {
+        Some(dir) => crate::emacs_core::eval::lifecycle::expand_file_name_entry(
+            eval,
+            &[name_val, Value::heap_string(dir.clone())],
+        )?,
+        None => crate::emacs_core::eval::lifecycle::expand_file_name_entry(eval, &[name_val])?,
+    };
     Ok(expanded
         .as_lisp_string()
         .expect("expand-file-name should return a string")

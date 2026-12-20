@@ -24,16 +24,7 @@ use neovm_value::value::{Value, ValueKind};
 /// constructs. Returns `t` if all COUNT were successfully skipped, `nil`
 /// if scanning stopped early (hit non-comment/non-whitespace or buffer
 /// boundary).
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_forward_comment(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_forward_comment_slice(eval, &args)
-}
-
-pub(crate) fn builtin_forward_comment_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {

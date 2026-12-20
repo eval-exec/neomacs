@@ -29,16 +29,7 @@ use neovm_value::value::*;
 /// If TIME is nil, uses current system time.  ZONE follows GNU Emacs
 /// `format-time-string`. The `%Z` abbreviation reaches the format decoded
 /// with `locale-coding-system` (`src/timefns.c:1411`).
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_format_time_string_in_context(
-    ctx: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_format_time_string_in_context_slice(ctx, &args)
-}
-
-pub(crate) fn builtin_format_time_string_in_context_slice(
     ctx: &mut Context,
     args: &[Value],
 ) -> EvalResult {

@@ -9,7 +9,7 @@ fn session_bus_unique_name_has_gnu_shape() {
     let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
     let refs = match crate::emacs_core::dbusbind::test_support::init_bus(
         &mut ctx,
-        vec![Value::keyword_by_name(":session")],
+        &[Value::keyword_by_name(":session")],
     )
     .kinded()
     {
@@ -19,7 +19,7 @@ fn session_bus_unique_name_has_gnu_shape() {
     };
     assert_eq!(refs, Value::fixnum(1));
     let name =
-        crate::emacs_core::dbusbind::test_support::get_unique_name(vec![Value::keyword_by_name(
+        crate::emacs_core::dbusbind::test_support::get_unique_name(&[Value::keyword_by_name(
             ":session",
         )])
         .expect("unique name");

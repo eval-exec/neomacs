@@ -715,12 +715,12 @@ mod unit_runtime {
             // same functions core publishes (`minibuffer::*` re-exports them)
             // and production registers as `try-completion`,
             // `all-completions`, and `test-completion`.
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion,
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice,
             // The real completion seam, not a stand-in: this is the same
             // function core publishes (`minibuffer::builtin_test_completion`
             // re-exports it) and production registers as `test-completion`.
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice,
             s::command_menu_bar_top_level_items,
             s::command_key_binding,
             s::command_where_is_internal,

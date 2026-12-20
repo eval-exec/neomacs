@@ -268,7 +268,7 @@ fn expect_abbrev_table(eval: &super::eval::Context, value: &Value) -> Result<Val
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_make_abbrev_table(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let table = Value::obarray(ABBREV_TABLE_DEFAULT_SIZE);
@@ -309,7 +309,7 @@ pub(crate) fn builtin_make_abbrev_table(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_abbrev_table_p(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("abbrev-table-p", &args, 1)?;
     Ok(Value::bool_val(is_abbrev_table(eval, &args[0])))
@@ -320,10 +320,7 @@ pub(crate) fn builtin_abbrev_table_p(
 /// TABLE is an abbrev table (obarray).
 /// NAME is a string. EXPANSION is a string or nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_define_abbrev(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_define_abbrev(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("define-abbrev", &args, 3)?;
     let vec_val = expect_abbrev_table(eval, &args[0])?;
@@ -417,10 +414,7 @@ pub(crate) fn builtin_define_abbrev(
 ///
 /// Look up ABBREV in TABLE (or the local/global abbrev tables).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_abbrev_symbol(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_abbrev_symbol(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("abbrev-symbol", &args, 1)?;
     let name = expect_string(&args[0], symbol_mode)?;
@@ -454,7 +448,7 @@ pub(crate) fn builtin_abbrev_symbol(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_abbrev_expansion(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("abbrev-expansion", &args, 1)?;
@@ -493,7 +487,7 @@ pub(crate) fn builtin_abbrev_expansion(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_clear_abbrev_table(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("clear-abbrev-table", &args, 1)?;
@@ -518,7 +512,7 @@ pub(crate) fn builtin_clear_abbrev_table(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_abbrev_table_get(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("abbrev-table-get", &args, 2)?;
@@ -607,7 +601,7 @@ fn find_abbrev_symbol_in_table(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_define_abbrev_table(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("define-abbrev-table", &args, 2)?;
@@ -626,10 +620,10 @@ pub(crate) fn builtin_define_abbrev_table(
             existing
         } else {
             // Create new table
-            builtin_make_abbrev_table(eval, vec![])?
+            builtin_make_abbrev_table(eval, &[])?
         }
     } else {
-        builtin_make_abbrev_table(eval, vec![])?
+        builtin_make_abbrev_table(eval, &[])?
     };
 
     let header_id = table_header_symbol(table)
@@ -713,7 +707,7 @@ pub(crate) fn builtin_define_abbrev_table(
                     da_args.extend_from_slice(&def_items[3..]);
                 }
 
-                builtin_define_abbrev(eval, da_args)?;
+                builtin_define_abbrev(eval, &da_args)?;
             }
         }
     }
@@ -727,7 +721,7 @@ pub(crate) fn builtin_define_abbrev_table(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_expand_abbrev(
     _eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("expand-abbrev", &args, 0)?;
     Ok(Value::NIL)
@@ -740,7 +734,7 @@ pub(crate) fn builtin_expand_abbrev(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_insert_abbrev_table_description(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("insert-abbrev-table-description", &args, 1)?;

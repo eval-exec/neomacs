@@ -1008,7 +1008,7 @@ fn eval_region_preserves_utf8_bom_reader_error_shape() {
 fn read_event_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1024,8 +1024,8 @@ fn read_event_without_inherited_input_method_preserves_raw_tty_bytes() {
     ))
     .expect("queue UTF-8 terminal bytes");
 
-    let first = builtin_read_event(&mut ev, vec![]).expect("read first raw terminal event");
-    let second = builtin_read_event(&mut ev, vec![]).expect("read second raw terminal event");
+    let first = builtin_read_event(&mut ev, &[]).expect("read first raw terminal event");
+    let second = builtin_read_event(&mut ev, &[]).expect("read second raw terminal event");
 
     assert_eq!([first, second], [Value::fixnum(0xc3), Value::fixnum(0xa9)]);
 }
@@ -1046,7 +1046,7 @@ fn read_event_with_inherited_input_method_decodes_tty_bytes() {
     ))
     .expect("queue UTF-8 terminal bytes");
 
-    let event = builtin_read_event(&mut ev, vec![Value::NIL, Value::T])
+    let event = builtin_read_event(&mut ev, &[Value::NIL, Value::T])
         .expect("read keyboard-decoded terminal event");
 
     assert_eq!(event, Value::fixnum('é' as i64));
@@ -1058,7 +1058,7 @@ fn read_event_consumes_executing_keyboard_macro_event_without_input_receiver() {
     let mut ev = crate::test_utils::new_context();
     ev.begin_executing_kbd_macro_runtime(vec![Value::char('a')]);
 
-    let result = builtin_read_event(&mut ev, vec![]).expect("read-event");
+    let result = builtin_read_event(&mut ev, &[]).expect("read-event");
 
     assert_eq!(result, Value::fixnum('a' as i64));
     assert_eq!(ev.read_command_keys(), &[Value::char('a')]);
@@ -1068,7 +1068,7 @@ fn read_event_consumes_executing_keyboard_macro_event_without_input_receiver() {
 fn read_event_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_event(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_event(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1088,7 +1088,7 @@ fn read_event_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(97)]);
 }
@@ -1101,7 +1101,7 @@ fn read_event_sets_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1114,7 +1114,7 @@ fn read_event_preserves_existing_command_keys_context() {
         "unread-command-events",
         Value::list(vec![Value::list(vec![Value::symbol("mouse-1")])]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert!(result.is_cons());
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1145,7 +1145,7 @@ fn read_event_echoes_invoking_keys_and_new_event_after_gnu_delay() {
         }
     });
 
-    let event = builtin_read_event(&mut ev, vec![]);
+    let event = builtin_read_event(&mut ev, &[]);
     let observed = publication
         .finish()
         .expect("required observed wait publication");
@@ -1179,7 +1179,7 @@ fn read_event_with_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1191,7 +1191,7 @@ fn read_event_with_positive_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(1)]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(1)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1203,11 +1203,8 @@ fn read_event_with_float_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.25)],
-    )
-    .unwrap();
+    let _ =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.25)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1218,11 +1215,8 @@ fn read_event_with_interactive_timeout_returns_nil() {
     let tx = HostInputPublisher::install(&mut ev);
 
     let start = std::time::Instant::now();
-    let result = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.01)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.01)]).unwrap();
     drop(tx);
 
     assert!(result.is_nil());
@@ -1235,11 +1229,8 @@ fn read_event_with_timeout_waits_without_input_source() {
     let mut ev = crate::test_utils::new_context();
 
     let start = std::time::Instant::now();
-    let result = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.02)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.02)]).unwrap();
 
     assert!(result.is_nil());
     assert!(start.elapsed() >= std::time::Duration::from_millis(10));
@@ -1255,11 +1246,8 @@ fn read_event_with_non_nil_seconds_preserves_existing_command_keys_context() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(98)]),
     );
-    let _ = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.25)],
-    )
-    .unwrap();
+    let _ =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.25)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1271,7 +1259,7 @@ fn read_event_with_nil_seconds_sets_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::NIL]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1283,7 +1271,7 @@ fn read_event_consumes_non_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::symbol("foo"));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1297,7 +1285,7 @@ fn read_event_consumes_character_event() {
     let mut ev = crate::test_utils::new_context();
     ev.obarray_view_mut()
         .set_symbol_value("unread-command-events", Value::list(vec![Value::char('a')]));
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1313,7 +1301,7 @@ fn read_event_preserves_trailing_events_after_non_character() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::char('a')]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::symbol("foo"));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1327,7 +1315,7 @@ fn read_event_rejects_more_than_three_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_event(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::fixnum(0),
@@ -1349,7 +1337,7 @@ fn read_event_rejects_more_than_three_args() {
 fn read_char_exclusive_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1359,7 +1347,7 @@ fn read_char_exclusive_consumes_executing_keyboard_macro_event_without_input_rec
     let mut ev = crate::test_utils::new_context();
     ev.begin_executing_kbd_macro_runtime(vec![Value::char('a')]);
 
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).expect("read-char-exclusive");
+    let result = builtin_read_char_exclusive(&mut ev, &[]).expect("read-char-exclusive");
 
     assert_eq!(result, Value::fixnum('a' as i64));
     assert_eq!(ev.read_command_keys(), &[Value::char('a')]);
@@ -1369,7 +1357,7 @@ fn read_char_exclusive_consumes_executing_keyboard_macro_event_without_input_rec
 fn read_char_exclusive_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char_exclusive(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_char_exclusive(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1389,7 +1377,7 @@ fn read_char_exclusive_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1403,8 +1391,7 @@ fn read_char_exclusive_with_seconds_does_not_set_command_keys_when_empty() {
         Value::list(vec![Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[]);
 }
@@ -1415,11 +1402,9 @@ fn read_char_exclusive_with_timeout_waits_without_input_source() {
     let mut ev = crate::test_utils::new_context();
 
     let start = std::time::Instant::now();
-    let result = builtin_read_char_exclusive(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.02)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.02)])
+            .unwrap();
 
     assert!(result.is_nil());
     assert!(start.elapsed() >= std::time::Duration::from_millis(10));
@@ -1435,7 +1420,7 @@ fn read_char_exclusive_with_nil_seconds_sets_command_keys_when_empty() {
         Value::list(vec![Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL]).unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::NIL]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1450,8 +1435,7 @@ fn read_char_exclusive_preserves_existing_command_keys_context() {
         Value::list(vec![Value::fixnum(98)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(98));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1462,7 +1446,7 @@ fn read_char_exclusive_rejects_more_than_three_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_char_exclusive(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::fixnum(0),
@@ -1488,7 +1472,7 @@ fn read_char_exclusive_skips_non_character_events() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.recent_input_events(),
@@ -1505,8 +1489,7 @@ fn read_char_exclusive_skips_non_character_and_empty_tail() {
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1527,8 +1510,7 @@ fn read_char_exclusive_skips_non_character_and_leaves_tail() {
         ]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -2098,7 +2080,7 @@ fn read_coding_system_signals_batch_eof() {
     // `read_minibuf_noninteractive`, which on empty stdin signals end-of-file
     // (the harness redirects stdin from /dev/null under test).
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_read_coding_system(&mut eval, vec![Value::string("")]);
+    let result = builtin_read_coding_system(&mut eval, &[Value::string("")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2116,7 +2098,7 @@ fn read_coding_system_signals_batch_eof() {
 fn read_coding_system_validates_prompt_type_and_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let bad_prompt = builtin_read_coding_system(&mut eval, vec![Value::fixnum(1)]);
+    let bad_prompt = builtin_read_coding_system(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_prompt.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2129,8 +2111,7 @@ fn read_coding_system_validates_prompt_type_and_arity() {
         false
     });
 
-    let arity =
-        builtin_read_coding_system(&mut eval, vec![Value::string(""), Value::NIL, Value::NIL]);
+    let arity = builtin_read_coding_system(&mut eval, &[Value::string(""), Value::NIL, Value::NIL]);
     assert!(if matches!(
         arity.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2148,7 +2129,7 @@ fn read_coding_system_validates_prompt_type_and_arity() {
 fn read_non_nil_coding_system_signals_batch_eof() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_read_non_nil_coding_system(&mut eval, vec![Value::string("")]);
+    let result = builtin_read_non_nil_coding_system(&mut eval, &[Value::string("")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2166,7 +2147,7 @@ fn read_non_nil_coding_system_signals_batch_eof() {
 fn read_non_nil_coding_system_validates_prompt_type_and_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let bad_prompt = builtin_read_non_nil_coding_system(&mut eval, vec![Value::fixnum(1)]);
+    let bad_prompt = builtin_read_non_nil_coding_system(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_prompt.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2179,7 +2160,7 @@ fn read_non_nil_coding_system_validates_prompt_type_and_arity() {
         false
     });
 
-    let arity = builtin_read_non_nil_coding_system(&mut eval, vec![Value::string(""), Value::NIL]);
+    let arity = builtin_read_non_nil_coding_system(&mut eval, &[Value::string(""), Value::NIL]);
     assert!(if matches!(
         arity.kinded_ref(),
         Err(FlowRef::Signal(sig))

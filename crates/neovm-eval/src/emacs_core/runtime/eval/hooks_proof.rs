@@ -149,9 +149,9 @@ pub struct DisplayServiceHooks {
 /// watch add; a missing table is refused at the call site).
 #[derive(Clone, Copy)]
 pub struct FileNotifyHostQueries {
-    pub expand_file_name: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
-    pub directory_file_name: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
-    pub file_exists_p: fn(&mut Context, Vec<Value>) -> neovm_value::error::EvalResult,
+    pub expand_file_name: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
+    pub directory_file_name: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
+    pub file_exists_p: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
 }
 
 impl EvalHookSet {

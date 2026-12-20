@@ -2421,7 +2421,7 @@ fn read_char_prefers_ready_keypress_over_process_filter_callback() {
         .expect("spawn process priority child");
     crate::emacs_core::process::builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("read-char-priority-filter"),
         ],
@@ -2448,7 +2448,7 @@ fn read_char_prefers_ready_keypress_over_process_filter_callback() {
 
     crate::emacs_core::process::builtin_accept_process_output(
         &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
+        &[Value::make_process(pid), Value::make_float(0.1)],
     )
     .expect("accept-process-output should service process callback afterwards");
     assert_eq!(
@@ -3598,7 +3598,7 @@ fn input_pending_services_presentation_retirement_without_redisplay() {
         *redisplays_in_callback.borrow_mut() += 1;
     }));
 
-    let pending = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let pending = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("input-pending-p should service internal events");
 
     assert_eq!(pending, Value::NIL);
@@ -13546,7 +13546,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
     );
 
     ev.switch_current_buffer(buf1).expect("restore buf1");
-    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, vec![])
+    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, &[])
         .expect("run window-configuration-change-hook");
 
     let hook_log = ev.eval_symbol("hook-log").expect("hook log");
@@ -13590,7 +13590,7 @@ fn run_window_configuration_change_hook_ignores_sides_inhibit_check() {
              (set-default 'window-configuration-change-hook '(wcch-count)))"#,
     )
     .expect("setup");
-    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, vec![])
+    crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(&mut ev, &[])
         .expect("run window-configuration-change-hook");
     let fired = ev.eval_symbol("wcch-fired").expect("wcch-fired");
     assert_eq!(
@@ -16459,13 +16459,13 @@ fn input_pending_p_filters_default_ignored_events_like_gnu() {
         .pending_input_events
         .push_back(crate::emacs_core::eval::keyboard::InputEvent::SelectWindow { window_id });
 
-    let filtered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let filtered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("default input-pending-p should succeed");
     assert_eq!(filtered, Value::NIL);
 
     ev.obarray_mut()
         .set_symbol_value("input-pending-p-filter-events", Value::NIL);
-    let unfiltered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, vec![])
+    let unfiltered = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ev, &[])
         .expect("unfiltered input-pending-p should succeed");
     assert_eq!(unfiltered, Value::T);
 }

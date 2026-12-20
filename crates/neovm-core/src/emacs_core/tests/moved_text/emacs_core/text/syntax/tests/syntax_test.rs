@@ -721,7 +721,7 @@ fn forward_comment_skips_whitespace_and_returns_nil() {
         ));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(out, Value::NIL);
     let point_1 = eval
         .edit
@@ -791,7 +791,7 @@ fn forward_comment_two_char_end_style_uses_first_ender_char() {
         ));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(out, Value::T);
     let point_1 = eval
         .edit
@@ -811,7 +811,7 @@ fn forward_comment_closes_haskell_nested_comment_when_ender_starts_with_comment_
     replace_current_buffer_text(&mut eval, "{-# pragma #-}module");
     install_haskell_nested_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 15);
@@ -827,7 +827,7 @@ fn forward_comment_gives_dual_role_nested_marker_ender_precedence() {
     replace_current_buffer_text(&mut eval, "|| body ||");
     install_dual_role_nested_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -848,7 +848,7 @@ fn forward_comment_preserves_single_opener_before_pair_ender_order() {
     )
     .expect("install nested single-opener and dual-role pair syntax");
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -869,7 +869,7 @@ fn forward_comment_classifies_two_char_opener_before_base_syntax() {
         .expect("install two-character comment syntax");
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -885,7 +885,7 @@ fn forward_comment_fence_honors_comment_end_escape_policy() {
         install_comment_fence_syntax(&mut eval);
         set_comment_end_can_be_escaped(&mut eval, policy);
 
-        let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+        let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
         assert_eq!(moved, Value::T);
         assert_eq!(current_point_lisp_pos(&eval), expected_point);
@@ -907,7 +907,7 @@ fn backward_comment_fence_ignores_quoted_fence_candidate() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -931,7 +931,7 @@ fn backward_comment_two_char_end_style_uses_first_ender_char() {
         )));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(out, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 6);
 }
@@ -954,7 +954,7 @@ fn backward_comment_rejects_escaped_two_char_opener() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -984,7 +984,7 @@ fn backward_comment_escaped_pair_opener_overrides_raw_ender_class() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -1028,7 +1028,7 @@ fn backward_comment_classifies_two_char_opener_before_base_syntax() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -1051,7 +1051,7 @@ fn backward_comment_treats_first_ambiguous_two_char_delimiter_as_opener() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(8));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-100)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-100)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1082,7 +1082,7 @@ fn backward_comment_reparses_base_opener_overlapping_left_ender() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -1117,7 +1117,7 @@ fn backward_comment_honors_escaped_comment_ender_policy() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 6);
@@ -1172,7 +1172,7 @@ fn backward_comment_applies_escape_policy_to_two_char_ender_second_character() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 8);
@@ -1194,7 +1194,7 @@ fn backward_comment_stops_at_quoted_whitespace() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1227,7 +1227,7 @@ fn backward_comment_failed_two_char_newline_ender_resumes_before_pair() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -1298,7 +1298,7 @@ fn backward_sexp_recognizes_two_char_ender_with_quoted_first_character() {
             .expect("current buffer");
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
 }
@@ -1421,7 +1421,7 @@ fn backward_comment_rejects_comment_start_inside_string() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -1446,7 +1446,7 @@ fn backward_comment_rejects_comment_start_inside_string_with_escaped_quotes() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 15);
@@ -1471,7 +1471,7 @@ fn backward_comment_finds_comment_start_through_forward_reparse() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1482,7 +1482,7 @@ fn forward_comment_validates_arity_and_type() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    match builtin_forward_comment(&mut eval, vec![]).kinded() {
+    match builtin_forward_comment(&mut eval, &[]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
             assert_eq!(sig.data.first(), Some(&Value::symbol("forward-comment")));
@@ -1490,7 +1490,7 @@ fn forward_comment_validates_arity_and_type() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_forward_comment(&mut eval, vec![Value::symbol("x")]).kinded() {
+    match builtin_forward_comment(&mut eval, &[Value::symbol("x")]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("integerp")));
@@ -1540,7 +1540,7 @@ fn forward_comment_backward_single_line_comments() {
     }
 
     // forward-comment -1 from point-max: skip back one comment
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(out, Value::T, "forward-comment -1 should return t");
     let point_1based = eval
         .edit
@@ -1566,7 +1566,7 @@ fn forward_comment_backward_single_line_comments() {
             buf.point_max_emacs_byte_pos().get(),
         ));
     }
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-3)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-3)]).unwrap();
     assert_eq!(out, Value::T, "forward-comment -3 should return t");
     let point_1based = eval
         .edit
@@ -1589,7 +1589,7 @@ fn forward_comment_keeps_style_c_distinct_from_style_a() {
     replace_current_buffer_text(&mut eval, "@first\nsecond!code");
     install_single_character_style_c_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(
@@ -1614,7 +1614,7 @@ fn backward_comment_keeps_style_c_distinct_from_style_a() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(
@@ -1672,7 +1672,7 @@ fn forward_comment_backward_stops_at_non_comment() {
     }
 
     // forward-comment -100 from point-max: try to skip more comments than exist
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-100)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-100)]).unwrap();
     assert_eq!(
         out,
         Value::NIL,
@@ -3981,7 +3981,7 @@ fn backward_single_char_comment_with_syntax(
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     (moved, current_point_lisp_pos(&eval))
 }
 

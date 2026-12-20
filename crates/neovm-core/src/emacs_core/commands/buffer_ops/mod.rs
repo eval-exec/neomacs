@@ -26,15 +26,7 @@ use crate::emacs_core::error::{
 use crate::emacs_core::value::{Value, ValueKind, VecLikeType};
 use neovm_edit::emacs_core::edit_host::EditHost;
 
-#[inline]
 pub(crate) fn builtin_replace_region_contents(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_replace_region_contents_slice(eval, &args)
-}
-
-pub(crate) fn builtin_replace_region_contents_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -310,7 +302,7 @@ pub(crate) fn builtin_replace_region_contents_slice(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_replace_buffer_contents(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("replace-buffer-contents", &args, 1, 3)?;
     // GNU 31's `replace-buffer-contents` (subr.el) is a thin wrapper:
@@ -351,19 +343,10 @@ pub(crate) fn builtin_replace_buffer_contents(
         }
     }
 
-    builtin_replace_region_contents(eval, region_args)
+    builtin_replace_region_contents(eval, &region_args)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_set_buffer_multibyte(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_buffer_multibyte_slice(eval, &args)
-}
-
-pub(crate) fn builtin_set_buffer_multibyte_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -701,16 +684,7 @@ pub(crate) fn builtin_set_buffer_multibyte_slice(
     Ok(flag)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_buffer_list(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_buffer_list_slice(eval, &args)
-}
-
-pub(crate) fn builtin_buffer_list_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -753,16 +727,7 @@ pub(crate) fn builtin_buffer_list_slice(
     Ok(Value::list(vals))
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_other_buffer(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_other_buffer_slice(eval, &args)
-}
-
-pub(crate) fn builtin_other_buffer_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

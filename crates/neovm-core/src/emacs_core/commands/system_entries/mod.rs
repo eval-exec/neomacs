@@ -12,17 +12,8 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::symbol::CanonicalAccess;
 use crate::emacs_core::value::Value;
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_make_temp_file_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_make_temp_file_internal_slice(eval, &args)
-}
-
-pub(crate) fn builtin_make_temp_file_internal_slice(
-    eval: &mut Context,
-    args: &[Value],
-) -> EvalResult {
-    crate::emacs_core::fileio::builtin_make_temp_file_internal_slice(eval, args)
+pub(crate) fn builtin_make_temp_file_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
+    crate::emacs_core::fileio::builtin_make_temp_file_internal(eval, args)
 }
 
 /// `(open-dribble-file FILE)` -> nil
@@ -64,16 +55,7 @@ pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: &[Value]) -> E
     Ok(Value::NIL)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_redirect_debugging_output(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_redirect_debugging_output_slice(eval, &args)
-}
-
-pub(crate) fn builtin_redirect_debugging_output_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -83,7 +65,7 @@ pub(crate) fn builtin_redirect_debugging_output_slice(
         return Ok(Value::NIL);
     }
     let expanded =
-        crate::emacs_core::fileio::builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+        crate::emacs_core::fileio::builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
     let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
         eval.expect_lisp_string(expanded)?,
     );
@@ -116,16 +98,7 @@ pub(crate) fn builtin_module_load(ctx: &mut Context, args: &[Value]) -> EvalResu
     crate::emacs_core::dynamic_module::load_module(ctx, path)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_dump_emacs_portable(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_dump_emacs_portable_slice(ctx, &args)
-}
-
-pub(crate) fn builtin_dump_emacs_portable_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

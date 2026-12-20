@@ -36,15 +36,15 @@ fn directory_errors_use_separate_action_errno_and_filename_data() {
             Operation::AllCompletions,
         ] {
             let error = match operation {
-                Operation::Names => builtin_directory_files(&mut ctx, vec![filename]),
+                Operation::Names => builtin_directory_files(&mut ctx, &[filename]),
                 Operation::Attributes => {
-                    builtin_directory_files_and_attributes(&mut ctx, vec![filename])
+                    builtin_directory_files_and_attributes(&mut ctx, &[filename])
                 }
                 Operation::Completion => {
-                    builtin_file_name_completion(&mut ctx, vec![Value::string(""), filename])
+                    builtin_file_name_completion(&mut ctx, &[Value::string(""), filename])
                 }
                 Operation::AllCompletions => {
-                    builtin_file_name_all_completions(&mut ctx, vec![Value::string(""), filename])
+                    builtin_file_name_all_completions(&mut ctx, &[Value::string(""), filename])
                 }
             }
             .unwrap_err();

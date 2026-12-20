@@ -5446,14 +5446,14 @@ pub fn builtin_internal_complete_buffer_slice(
     if flag.is_nil() {
         return crate::emacs_core::eval::lifecycle::try_completion(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         );
     }
 
     if eq_value_swp(&flag, &Value::T, ctx.symbols_with_pos_enabled) {
         let completions = crate::emacs_core::eval::lifecycle::all_completions(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         )?;
         if string.schars() > 0 {
             return Ok(completions);
@@ -5471,7 +5471,7 @@ pub fn builtin_internal_complete_buffer_slice(
     ) {
         return crate::emacs_core::eval::lifecycle::test_completion(
             ctx,
-            vec![args[0], buffer_alist, predicate],
+            &[args[0], buffer_alist, predicate],
         );
     }
 

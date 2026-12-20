@@ -351,11 +351,8 @@ fn redirect_debugging_output_captures_external_debugging_output() {
     let path = output.path();
     let path_value = Value::string(path.to_string_lossy().as_ref());
 
-    crate::emacs_core::system_entries::builtin_redirect_debugging_output(
-        &mut eval,
-        vec![path_value],
-    )
-    .expect("redirect debug output to temp file");
+    crate::emacs_core::system_entries::builtin_redirect_debugging_output(&mut eval, &[path_value])
+        .expect("redirect debug output to temp file");
     crate::emacs_core::builtins::builtin_external_debugging_output(
         &mut eval,
         vec![Value::fixnum('A' as i64)],
@@ -366,11 +363,8 @@ fn redirect_debugging_output_captures_external_debugging_output() {
         vec![Value::fixnum('B' as i64)],
     )
     .expect("write B");
-    crate::emacs_core::system_entries::builtin_redirect_debugging_output(
-        &mut eval,
-        vec![Value::NIL],
-    )
-    .expect("reset debug output");
+    crate::emacs_core::system_entries::builtin_redirect_debugging_output(&mut eval, &[Value::NIL])
+        .expect("reset debug output");
 
     let contents = std::fs::read_to_string(path).expect("debug output file contents");
     assert_eq!(contents, "AB");
@@ -388,11 +382,8 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
     let path = output.path();
     let path_value = Value::string(path.to_string_lossy().as_ref());
 
-    crate::emacs_core::system_entries::builtin_redirect_debugging_output(
-        &mut eval,
-        vec![path_value],
-    )
-    .expect("redirect debug output to workspace-local file");
+    crate::emacs_core::system_entries::builtin_redirect_debugging_output(&mut eval, &[path_value])
+        .expect("redirect debug output to workspace-local file");
     let payload = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![
         0xCE, 0xBB,
     ]));
@@ -404,11 +395,8 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
         ],
     )
     .expect("print unibyte payload through external-debugging-output");
-    crate::emacs_core::system_entries::builtin_redirect_debugging_output(
-        &mut eval,
-        vec![Value::NIL],
-    )
-    .expect("reset debug output");
+    crate::emacs_core::system_entries::builtin_redirect_debugging_output(&mut eval, &[Value::NIL])
+        .expect("reset debug output");
 
     assert_eq!(
         std::fs::read(path).expect("debug output bytes"),
@@ -771,7 +759,7 @@ fn frame_set_was_invisible_returns_new_state() {
     let mut eval = crate::test_utils::runtime_startup_context();
     let out = crate::emacs_core::display_entries::builtin_frame_set_was_invisible(
         &mut eval,
-        vec![Value::NIL, Value::T],
+        &[Value::NIL, Value::T],
     )
     .unwrap();
     assert_eq!(out, Value::T);
@@ -882,7 +870,7 @@ fn garbage_collect_maybe_collects_when_factor_scaled_threshold_exceeded() {
 fn gnutls_error_string_zero_is_success() {
     crate::test_utils::init_test_tracing();
     let out = crate::emacs_core::gnutls_entries::builtin_gnutls_error_string(
-        vec![Value::fixnum(0)],
+        &[Value::fixnum(0)],
         crate::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -893,7 +881,7 @@ fn gnutls_error_string_zero_is_success() {
 fn gnutls_peer_status_warning_describe_rejects_non_symbol() {
     crate::test_utils::init_test_tracing();
     let err = crate::emacs_core::gnutls_entries::builtin_gnutls_peer_status_warning_describe(
-        vec![Value::fixnum(0)],
+        &[Value::fixnum(0)],
         crate::tagged::value::SymbolMode::Bare,
     )
     .unwrap_err();
@@ -961,9 +949,8 @@ fn inotify_rm_watch_invalid_descriptor_signals() {
 fn gnutls_bye_requires_process() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err =
-        crate::emacs_core::process::builtin_gnutls_bye(&mut eval, vec![Value::NIL, Value::NIL])
-            .unwrap_err();
+    let err = crate::emacs_core::process::builtin_gnutls_bye(&mut eval, &[Value::NIL, Value::NIL])
+        .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -973,9 +960,8 @@ fn gnutls_bye_requires_process() {
 #[test]
 fn gnutls_format_certificate_requires_string() {
     crate::test_utils::init_test_tracing();
-    let err =
-        crate::emacs_core::gnutls_entries::builtin_gnutls_format_certificate(vec![Value::NIL])
-            .unwrap_err();
+    let err = crate::emacs_core::gnutls_entries::builtin_gnutls_format_certificate(&[Value::NIL])
+        .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -986,7 +972,7 @@ fn gnutls_format_certificate_requires_string() {
 fn gnutls_hash_digest_nil_method_signals_error() {
     crate::test_utils::init_test_tracing();
     let err = crate::emacs_core::gnutls_entries::builtin_gnutls_hash_digest(
-        vec![Value::NIL, Value::string("a")],
+        &[Value::NIL, Value::string("a")],
         crate::tagged::value::SymbolMode::Bare,
     )
     .unwrap_err();
@@ -1000,7 +986,7 @@ fn gnutls_hash_digest_nil_method_signals_error() {
 fn gnutls_hash_mac_returns_raw_hmac_bytes() {
     crate::test_utils::init_test_tracing();
     let mac = crate::emacs_core::gnutls_entries::builtin_gnutls_hash_mac(
-        vec![
+        &[
             Value::symbol("SHA256"),
             Value::string("k"),
             Value::string("a"),
@@ -1024,7 +1010,7 @@ fn gnutls_hash_mac_returns_raw_hmac_bytes() {
 fn gnutls_symmetric_encrypt_requires_gnutls_support() {
     crate::test_utils::init_test_tracing();
     let err = crate::emacs_core::gnutls_entries::builtin_gnutls_symmetric_encrypt(
-        vec![
+        &[
             Value::symbol("AES-128-GCM"),
             Value::string("k"),
             Value::string("iv"),
@@ -1080,8 +1066,7 @@ fn interactive_form_for_a_c_subr_returns_interactive_list() {
 fn lock_file_requires_string_argument() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err =
-        crate::emacs_core::builtins::builtin_lock_file(&mut eval, vec![Value::NIL]).unwrap_err();
+    let err = crate::emacs_core::builtins::builtin_lock_file(&mut eval, &[Value::NIL]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -1093,7 +1078,7 @@ fn unlock_file_requires_string_argument() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let err =
-        crate::emacs_core::builtins::builtin_unlock_file(&mut eval, vec![Value::NIL]).unwrap_err();
+        crate::emacs_core::builtins::builtin_unlock_file(&mut eval, &[Value::NIL]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),

@@ -107,7 +107,7 @@ impl SavedWindowConfiguration {
     #[doc(hidden)]
     pub fn capture(eval: &mut super::eval::Context, frame: Value) -> Result<Self, Flow> {
         let configuration =
-            crate::emacs_core::eval::lifecycle::window_configuration_capture(eval, vec![frame])?;
+            crate::emacs_core::eval::lifecycle::window_configuration_capture(eval, &[frame])?;
         debug_assert!(configuration.is_window_configuration());
         Ok(Self(configuration))
     }

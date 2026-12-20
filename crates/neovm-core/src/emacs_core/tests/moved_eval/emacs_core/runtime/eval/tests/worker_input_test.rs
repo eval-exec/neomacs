@@ -1547,7 +1547,7 @@ fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
     neovm_value::quit::install_quit_requested_tls(ctx.quit_requested.clone());
     ctx.quit_requested.request();
     assert_eq!(ctx.quit_requested.owned_pending(), 0);
-    let deferred = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+    let deferred = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, &[])
         .expect("input-pending-p on deferred worker");
     assert!(
         deferred.is_nil(),
@@ -1556,7 +1556,7 @@ fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
     // Once Main yields keyboard-quit ownership, the same non-Main owner sees t.
     ctx.quit_requested.set_main_owns_keyboard_quit(false);
     assert_eq!(ctx.quit_requested.owned_pending(), 1);
-    let owned = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+    let owned = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, &[])
         .expect("input-pending-p once worker owns C-g");
     assert!(
         owned.is_t(),
