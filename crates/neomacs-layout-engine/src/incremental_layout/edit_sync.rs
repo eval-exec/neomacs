@@ -48,8 +48,9 @@ mod candidate_rows;
 mod dense_index;
 mod prepared_suffix;
 pub(crate) use prepared_suffix::{
-    EditSyncBodyRowIndex, EditSyncRowIndex, EditSyncRowLimit, EditSyncWindowY, PreparedEditSuffix,
-    RestartFrontierRefusal, RestartInterest, RestartSelection, RetainedEditBody, SelectedEditSync,
+    BackwardScrollSyncCheck, EditSyncBodyRowIndex, EditSyncRowIndex, EditSyncRowLimit,
+    EditSyncWindowY, PreparedEditSuffix, RestartFrontierRefusal, RestartInterest, RestartSelection,
+    RetainedEditBody, SelectedEditSync,
 };
 
 use candidate_rows::CandidateRows;
@@ -352,6 +353,54 @@ pub(crate) fn backward_scroll_plan(
     })
 }
 
+/// Prepare a backward-scroll synchronization plan together with all admissible
+/// fallback target rows below `body[0]` (GNU `try_window_reusing_current_matrix`,
+/// `src/xdisp.c:21872-21897`). When the old top row began after an invisible
+/// prefix that is now absorbed into a newly exposed row, the walk overshoots
+/// `body[0].start_charpos` and synchronizes cleanly at `body[1]` (or the next
+/// aligned retained row) instead of walking the entire window and falling back
+/// to a second full layout.
+pub(crate) fn prepare_backward_scroll(
+    prev: &RetainedWindowMatrix,
+    body: &[(usize, &MatrixRow)],
+) -> Option<PreparedEditSuffix> {
+    let plan = backward_scroll_plan(prev, body)?;
+    let &(first_index, first_row) = body.first()?;
+    let first_y = EditSyncWindowY::new(first_row.pixel_y)?;
+    let mut origins = Vec::with_capacity(body.len());
+    let mut last_source = first_row.start_charpos;
+    origins.push(prepared_suffix::SuffixOrigin::new(
+        neovm_core::buffer::CharPos0::new(last_source),
+        EditSyncRowIndex::new(first_index),
+        first_y,
+    ));
+    // Mirror GNU `xdisp.c:21878-21880`: stop advancing before the final row
+    // (which may be partially visible or leaves no suffix worth shifting) and
+    // skip EOB/non-text rows or non-increasing positions.
+    if body.len() > 2 {
+        for &(index, row) in &body[1..body.len() - 1] {
+            if !row.displays_text
+                || row.ends_at_zv
+                || row.continued
+                || row.truncated_left
+                || row.start_charpos <= last_source
+            {
+                continue;
+            }
+            let Some(y) = EditSyncWindowY::new(row.pixel_y) else {
+                continue;
+            };
+            last_source = row.start_charpos;
+            origins.push(prepared_suffix::SuffixOrigin::new(
+                neovm_core::buffer::CharPos0::new(last_source),
+                EditSyncRowIndex::new(index),
+                y,
+            ));
+        }
+    }
+    Some(PreparedEditSuffix::for_backward_scroll(plan, origins))
+}
+
 /// How an edit replay may reuse the rows below the edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BelowReuse {
@@ -403,7 +452,7 @@ pub struct EditSyncPlan {
 /// builder for the duration of one replay walk. Placements are
 /// window-relative (the retained rows' `pixel_y`); the walker's absolute y is
 /// converted with the window origin the builder already knows.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EditSyncStop {
     stop_charpos: usize,
     first_unchanged_y: f32,
@@ -433,6 +482,11 @@ impl EditSyncPlan {
 }
 
 impl EditSyncStop {
+    #[inline]
+    pub(crate) const fn stop_charpos(self) -> usize {
+        self.stop_charpos
+    }
+
     /// Whether a row about to begin at `start` (window-relative `y`, matrix
     /// index `display_row_index`) is where the walk synchronizes.
     ///

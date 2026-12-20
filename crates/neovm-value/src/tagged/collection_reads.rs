@@ -481,6 +481,7 @@ struct Capture {
     reads: capture_storage::CaptureReads,
     started: LispCollectionRevision,
     category_watched_tick: Option<u64>,
+    text_prop_watched_tick: Option<u64>,
     exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
     overflow: CaptureOverflowReason,
     // Each entry has a completed Observed-mode projection or a validated
@@ -651,6 +652,7 @@ impl CollectionReads {
         self.reads.validate(
             self.owner.store(),
             self.owner.category_watched_tick(),
+            self.owner.text_prop_watched_tick(),
             super::gc::current_exposed_plist_mutation_epoch(),
         )
     }
@@ -682,6 +684,9 @@ impl CollectionReads {
         if ACTIVE.with(Cell::get) != ActiveFlag::Inactive {
             if self.reads.has_category_watched_dependency() {
                 record_category_watched_dependency();
+            }
+            if self.reads.has_text_prop_watched_dependency() {
+                record_text_prop_watched_dependency();
             }
             if let Some(epoch) = self.reads.exposed_plist_epoch_dependency() {
                 record_exposed_plist_epoch_dependency(epoch);
@@ -778,6 +783,7 @@ impl CollectionReadScope {
                 reads,
                 started: LispCollectionRevision::current(),
                 category_watched_tick: None,
+                text_prop_watched_tick: None,
                 exposed_plist_epoch: None,
                 overflow: CaptureOverflowReason::None,
                 publication_epoch: recent_publication_epoch(),
@@ -869,6 +875,9 @@ impl CollectionReadScope {
                 .category_watched_tick
                 .is_some_and(|tick| tick != self.owner.category_watched_tick())
             || capture
+                .text_prop_watched_tick
+                .is_some_and(|tick| tick != self.owner.text_prop_watched_tick())
+            || capture
                 .exposed_plist_epoch
                 .is_some_and(|epoch| epoch != super::gc::current_exposed_plist_mutation_epoch())
         {
@@ -881,6 +890,7 @@ impl CollectionReadScope {
                 &capture.reads,
                 now,
                 capture.category_watched_tick,
+                capture.text_prop_watched_tick,
                 capture.exposed_plist_epoch,
                 holder,
             )
@@ -974,6 +984,61 @@ fn record_category_watched_dependency_active() {
 #[inline]
 pub(crate) fn bump_category_watched_write_tick() {
     store_state::bump_current_category_watched_tick();
+}
+
+/// Record a per-World dependency on mutations to text-property tables whose
+/// private or unmutated exposed interval plist spines were read unobserved
+/// during this capture. Avoids recording per-cons-cell reads while preserving
+/// exact invalidation on any typed `TextPropertyTable` mutation.
+#[inline]
+pub(crate) fn record_text_prop_watched_dependency() {
+    if ACTIVE.with(Cell::get) == ActiveFlag::Inactive {
+        return;
+    }
+    record_text_prop_watched_dependency_active();
+}
+
+#[cold]
+#[inline(never)]
+fn record_text_prop_watched_dependency_active() {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    let tick = store_state::current_text_prop_watched_tick();
+    store_state::with_state(|state| {
+        for capture in &mut state.borrow_mut().captures {
+            capture.text_prop_watched_tick.get_or_insert(tick);
+        }
+    });
+}
+
+/// Advance the current World's text-property watched tick after mutating a
+/// `TextPropertyTable` whose interval plist spines were read unobserved during
+/// an earlier capture.
+#[inline]
+pub(crate) fn bump_text_prop_watched_write_tick() {
+    store_state::bump_current_text_prop_watched_tick();
+}
+
+/// Combined O(1) dependency recorder for unobserved private / clean-exposed
+/// interval plist spine reads during an active capture: records both
+/// `text_prop_watched_tick` (for typed `TextPropertyTable` writes) and
+/// `exposed_plist_epoch` (for external Lisp `setcar`/`setcdr` on any exposed
+/// interval plist) in a single TLS borrow.
+#[inline]
+pub(crate) fn record_text_prop_and_exposed_plist_dependency(epoch: ExposedPlistMutationEpoch) {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    store_state::record_text_prop_and_exposed_plist_in_current_world(epoch);
 }
 
 /// Record that the active capture(s) relied on exposed text-property interval
@@ -1803,6 +1868,7 @@ pub(crate) fn capture_live_plist<T>(read: impl FnOnce() -> T) -> (T, Option<Live
     let stamp = certificate.and_then(|certificate| {
         if !certificate.owner.is_current()
             || certificate.reads.has_category_watched_dependency()
+            || certificate.reads.has_text_prop_watched_dependency()
             || certificate.reads.exposed_plist_epoch_dependency().is_some()
         {
             return None;
@@ -1866,6 +1932,9 @@ fn capture_normalized_with_holder<S, T>(
             capture.reads.rebase(now);
             if capture.category_watched_tick.is_some() {
                 capture.category_watched_tick = Some(scope.owner.category_watched_tick());
+            }
+            if capture.text_prop_watched_tick.is_some() {
+                capture.text_prop_watched_tick = Some(scope.owner.text_prop_watched_tick());
             }
             if capture.exposed_plist_epoch.is_some() {
                 capture.exposed_plist_epoch =

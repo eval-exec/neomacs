@@ -8825,7 +8825,7 @@ impl LayoutEngine {
         let prev = self.retained_window_matrices.get(&window_id)?;
         if curr_key.window_start < prev.key.window_start
             && (!crate::incremental_layout::edit_sync::scroll_back_enabled()
-                || !Self::small_backward_scroll(prev, curr_key, evaluator))
+                || !Self::small_backward_scroll(prev, curr_key, window_id, evaluator))
         {
             return None;
         }
@@ -8873,22 +8873,17 @@ impl LayoutEngine {
     fn small_backward_scroll(
         previous: &RetainedWindowMatrix,
         current: &RetainedWindowKey,
+        window_id: DisplayWindowId,
         evaluator: &neovm_core::emacs_core::Context,
     ) -> bool {
         use neovm_core::buffer::{BufferId, CharPos0, EmacsByteRange, LineIndexBuild};
         let Some(buffer) = evaluator.buffer_manager().get(BufferId(current.buffer_id)) else {
             return false;
         };
-        let from = buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(
-            current.window_start.max(0) as usize,
-        ));
-        let to = buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(
-            previous.key.window_start.max(0) as usize,
-        ));
-        if to.get().saturating_sub(from.get()) > 65_536 {
-            return false;
-        }
-        let range = EmacsByteRange::new(from, to);
+        let from_char = current.window_start.max(0) as usize;
+        let to_char = previous.key.window_start.max(0) as usize;
+        let from = buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(from_char));
+        let to = buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(to_char));
         let limit = previous
             .matrix
             .rows
@@ -8896,19 +8891,122 @@ impl LayoutEngine {
             .filter(|row| row.enabled && !RetainedWindowMatrix::is_chrome_role(row.role))
             .count()
             / 2;
-        // An estimate that only picks an optimization: an existing index may
-        // answer it, but it must not build one (the bounded scan below is the
-        // documented fallback).
-        if let Some(lines) = buffer.indexed_newline_count(range, LineIndexBuild::ExistingOnly) {
-            return lines <= limit;
+        if to.get().saturating_sub(from.get()) <= 65_536 {
+            let range = EmacsByteRange::new(from, to);
+            // An estimate that only picks an optimization: an existing index may
+            // answer it, but it must not build one (the bounded scan below is the
+            // documented fallback).
+            let raw_within_limit = if let Some(lines) =
+                buffer.indexed_newline_count(range, LineIndexBuild::ExistingOnly)
+            {
+                lines <= limit
+            } else {
+                let mut lines = 0;
+                buffer
+                    .try_for_each_emacs_byte_range_chunk(range, |chunk| {
+                        lines += chunk.iter().filter(|byte| **byte == b'\n').count();
+                        if lines > limit { Err(()) } else { Ok(()) }
+                    })
+                    .is_ok()
+            };
+            if raw_within_limit {
+                return true;
+            }
         }
-        let mut lines = 0;
-        buffer
-            .try_for_each_emacs_byte_range_chunk(range, |chunk| {
-                lines += chunk.iter().filter(|byte| **byte == b'\n').count();
-                if lines > limit { Err(()) } else { Ok(()) }
-            })
-            .is_ok()
+
+        // The raw newline count exceeded `limit`, which happens on a 1-line
+        // backward scroll whenever a folded/hidden span contains many invisible
+        // newlines (e.g. >90% invisible text or folded Org/chat blocks). Re-count
+        // visible newlines by skipping hidden spans under `buffer-invisibility-spec`.
+        let invis_spec = crate::neovm_bridge::visible_display_value(
+            evaluator,
+            BufferId(current.buffer_id),
+            crate::neovm_bridge::LayoutVar::BufferInvisibilitySpec.sym_id(),
+        )
+        .unwrap_or(neovm_core::emacs_core::value::Value::T);
+        if invis_spec.is_nil() {
+            return false;
+        }
+        let invisible_sym = neovm_core::emacs_core::value::Value::symbol(
+            neovm_core::emacs_core::intern::WellKnown::Invisible.id(),
+        );
+        if buffer.overlays().is_empty()
+            && buffer.text_props_can_prove_name_absent_without_plist_read(invisible_sym)
+        {
+            return false;
+        }
+        let window_scope = u64::try_from(window_id.get()).ok();
+        let max_spans = limit.saturating_mul(4).saturating_add(64);
+        let mut visible_lines = 0usize;
+        let mut visible_bytes = 0usize;
+        let mut pos_byte = from;
+        for _ in 0..max_spans {
+            if pos_byte >= to {
+                return true;
+            }
+            let prop = buffer
+                .overlays()
+                .highest_priority_overlay_property_value_at_emacs_byte_pos(
+                    pos_byte,
+                    invisible_sym,
+                    window_scope,
+                )
+                .or_else(|| {
+                    buffer.text_props_get_property_at_emacs_byte_pos(pos_byte, invisible_sym)
+                });
+            let hidden = prop.is_some_and(|value| {
+                crate::neovm_bridge::invisible_property_is_hidden(value, invis_spec)
+            });
+            let next_text_byte = buffer
+                .text_props_next_single_change_after_emacs_byte_pos_bounded(
+                    pos_byte,
+                    invisible_sym,
+                    to,
+                )
+                .unwrap_or(to)
+                .min(to);
+            let next_overlay_byte = buffer
+                .overlays()
+                .next_property_boundary_after_until_emacs_byte_pos(pos_byte, to, &[invisible_sym])
+                .unwrap_or(to)
+                .min(to);
+            let next_byte = next_text_byte.min(next_overlay_byte);
+            if next_byte <= pos_byte {
+                return false;
+            }
+            if !hidden {
+                let span_bytes = next_byte.get().saturating_sub(pos_byte.get());
+                visible_bytes = visible_bytes.saturating_add(span_bytes);
+                if visible_bytes > 65_536 {
+                    return false;
+                }
+                let span_range = EmacsByteRange::new(pos_byte, next_byte);
+                if let Some(lines) =
+                    buffer.indexed_newline_count(span_range, LineIndexBuild::ExistingOnly)
+                {
+                    visible_lines = visible_lines.saturating_add(lines);
+                    if visible_lines > limit {
+                        return false;
+                    }
+                } else {
+                    let ok = buffer
+                        .try_for_each_emacs_byte_range_chunk(span_range, |chunk| {
+                            visible_lines += chunk.iter().filter(|byte| **byte == b'\n').count();
+                            if visible_lines > limit {
+                                Err(())
+                            } else {
+                                Ok(())
+                            }
+                        })
+                        .is_ok();
+                    if !ok {
+                        return false;
+                    }
+                }
+            }
+            pos_byte = next_byte;
+        }
+        false
     }
 
     /// Source newlines in a dirty span, the mirror of GNU `find_newline` over
