@@ -360,7 +360,7 @@ pub fn builtin_list_slice(_eval: &mut super::eval::Context, args: &[Value]) -> E
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_length(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_length(args: &[Value]) -> EvalResult {
     expect_args("length", &args, 1)?;
     builtin_length_value(args[0])
 }
@@ -551,7 +551,7 @@ pub fn builtin_length_lt_2(seq: Value, target: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_length_lt(args: Vec<Value>) -> EvalResult {
+pub fn builtin_length_lt(args: &[Value]) -> EvalResult {
     expect_args("length<", &args, 2)?;
     builtin_length_lt_2(args[0], args[1])
 }
@@ -564,7 +564,7 @@ pub fn builtin_length_eq_2(seq: Value, target: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_length_eq(args: Vec<Value>) -> EvalResult {
+pub fn builtin_length_eq(args: &[Value]) -> EvalResult {
     expect_args("length=", &args, 2)?;
     builtin_length_eq_2(args[0], args[1])
 }
@@ -577,7 +577,7 @@ pub fn builtin_length_gt_2(seq: Value, target: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_length_gt(args: Vec<Value>) -> EvalResult {
+pub fn builtin_length_gt(args: &[Value]) -> EvalResult {
     expect_args("length>", &args, 2)?;
     builtin_length_gt_2(args[0], args[1])
 }
@@ -786,7 +786,7 @@ fn nthcdr_large_or_bignum_scan<const OBSERVED: bool>(
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_nthcdr(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_nthcdr(args: &[Value]) -> EvalResult {
     expect_args("nthcdr", &args, 2)?;
     builtin_nthcdr_values(args[0], args[1])
 }
@@ -983,13 +983,13 @@ pub fn builtin_reverse_1(seq: Value) -> EvalResult {
     }
 }
 
-pub fn builtin_reverse(args: Vec<Value>) -> EvalResult {
+pub fn builtin_reverse(args: &[Value]) -> EvalResult {
     expect_args("reverse", &args, 1)?;
     builtin_reverse_1(args[0])
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_nreverse(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_nreverse(args: &[Value]) -> EvalResult {
     expect_args("nreverse", &args, 1)?;
     nreverse_value(args[0])
 }
@@ -1041,7 +1041,7 @@ pub(crate) fn nreverse_value(arg: Value) -> EvalResult {
             super::boolvec::nreverse_bool_vector(&arg);
             Ok(arg)
         }
-        ValueKind::String => builtin_reverse(vec![arg]),
+        ValueKind::String => builtin_reverse(&[arg]),
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("arrayp"), arg],
@@ -1050,12 +1050,12 @@ pub(crate) fn nreverse_value(arg: Value) -> EvalResult {
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_member(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_member(args: &[Value]) -> EvalResult {
     builtin_member_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn builtin_member_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_member_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("member", &args, 2)?;
     builtin_member_values(args[0], args[1], symbols_with_pos_enabled)
 }
@@ -1295,7 +1295,7 @@ pub(crate) fn assq_exact_for_test(key: Value, list: Value, swp: bool) -> EvalRes
 }
 
 #[doc(hidden)]
-pub fn builtin_copy_sequence(args: Vec<Value>) -> EvalResult {
+pub fn builtin_copy_sequence(args: &[Value]) -> EvalResult {
     expect_args("copy-sequence", &args, 1)?;
     copy_sequence_value(args[0])
 }
@@ -1502,12 +1502,12 @@ fn builtin_delete_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delq(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_delq(args: &[Value]) -> EvalResult {
     builtin_delq_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn builtin_delq_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_delq_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("delq", &args, 2)?;
     builtin_delq_values(args[0], args[1], symbols_with_pos_enabled)
 }

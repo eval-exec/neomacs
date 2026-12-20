@@ -518,10 +518,8 @@ fn get_char_property_delegates() {
     )
     .unwrap();
 
-    let result = builtin_get_char_property(
-        &mut eval,
-        vec![Value::fixnum(3), Value::symbol("help-echo")],
-    );
+    let result =
+        builtin_get_char_property(&mut eval, &[Value::fixnum(3), Value::symbol("help-echo")]);
     assert!(result.unwrap().is_string());
 }
 
@@ -679,8 +677,7 @@ fn get_char_property_prefers_highest_priority_overlay() {
     .unwrap();
 
     let char_prop =
-        builtin_get_char_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")])
-            .unwrap();
+        builtin_get_char_property(&mut eval, &[Value::fixnum(2), Value::symbol("face")]).unwrap();
     assert_eq!(char_prop.as_bare_symbol_name(), Some("high"));
 
     let pair = builtin_get_char_property_and_overlay(
@@ -778,8 +775,7 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
     assert_eq!(list_to_vec(&repeated).unwrap(), sorted_ids);
 
     let result =
-        builtin_get_char_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")])
-            .unwrap();
+        builtin_get_char_property(&mut eval, &[Value::fixnum(2), Value::symbol("face")]).unwrap();
     assert_eq!(result.as_bare_symbol_name(), Some("second"));
 
     // A full collection must not change either the serials (they live in the
@@ -797,8 +793,7 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
         first_serial
     );
     let after_gc_prop =
-        builtin_get_char_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")])
-            .unwrap();
+        builtin_get_char_property(&mut eval, &[Value::fixnum(2), Value::symbol("face")]).unwrap();
     assert_eq!(after_gc_prop.as_bare_symbol_name(), Some("second"));
 }
 
@@ -897,15 +892,15 @@ fn get_pos_property_respects_overlay_advance_and_text_stickiness() {
     .unwrap();
 
     let start_face =
-        builtin_get_pos_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")]).unwrap();
+        builtin_get_pos_property(&mut eval, &[Value::fixnum(2), Value::symbol("face")]).unwrap();
     assert!(start_face.is_nil());
 
-    let carry = builtin_get_pos_property(&mut eval, vec![Value::fixnum(2), Value::symbol("carry")])
-        .unwrap();
+    let carry =
+        builtin_get_pos_property(&mut eval, &[Value::fixnum(2), Value::symbol("carry")]).unwrap();
     assert_eq!(carry.as_bare_symbol_name(), Some("after"));
 
     let inside_face =
-        builtin_get_pos_property(&mut eval, vec![Value::fixnum(3), Value::symbol("face")]).unwrap();
+        builtin_get_pos_property(&mut eval, &[Value::fixnum(3), Value::symbol("face")]).unwrap();
     assert_eq!(inside_face.as_bare_symbol_name(), Some("high"));
 }
 
@@ -926,7 +921,7 @@ fn get_pos_property_on_string_delegates_to_text_property() {
 
     let result = builtin_get_pos_property(
         &mut eval,
-        vec![Value::fixnum(3), Value::symbol("face"), string],
+        &[Value::fixnum(3), Value::symbol("face"), string],
     )
     .unwrap();
     assert_eq!(result.as_bare_symbol_name(), Some("bold"));
@@ -1053,7 +1048,7 @@ fn next_single_char_property_change_on_raw_unibyte_string_uses_lisp_length() {
 
     let result = neovm_eval::emacs_core::builtins::builtin_next_single_char_property_change(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("face"), string],
+        &[Value::fixnum(1), Value::symbol("face"), string],
     )
     .unwrap();
     assert_eq!(result, Value::fixnum(4));
@@ -2678,9 +2673,8 @@ fn get_char_property_coerces_non_fixnum_overlay_priority_to_zero_like_gnu() {
         builtin_overlay_put(&mut eval, &[o1, Value::symbol("priority"), p1_make()]).unwrap();
         builtin_overlay_put(&mut eval, &[o2, Value::symbol("face"), Value::symbol("b")]).unwrap();
         builtin_overlay_put(&mut eval, &[o2, Value::symbol("priority"), p2_make()]).unwrap();
-        let face =
-            builtin_get_char_property(&mut eval, vec![Value::fixnum(3), Value::symbol("face")])
-                .unwrap();
+        let face = builtin_get_char_property(&mut eval, &[Value::fixnum(3), Value::symbol("face")])
+            .unwrap();
         assert!(
             face.is_bare_symbol_named(expected),
             "expected face {expected}, got {face:?}"
@@ -3013,7 +3007,7 @@ fn get_char_property_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_get_char_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("face"),
             Value::NIL,

@@ -467,7 +467,7 @@ pub fn builtin_number_to_string_1(
 
 pub fn builtin_number_to_string(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("number-to-string", &args, 1)?;
     builtin_number_to_string_1(ctx, args[0])
@@ -630,7 +630,7 @@ fn downcase_with_word_pred(
 /// Pure form (tests + internal callers such as font-name normalization, where
 /// the Greek final-sigma word context does not apply); ignores final sigma.
 #[doc(hidden)]
-pub fn builtin_downcase(args: Vec<Value>) -> EvalResult {
+pub fn builtin_downcase(args: &[Value]) -> EvalResult {
     downcase_with_word_pred(
         &args,
         |_| false,

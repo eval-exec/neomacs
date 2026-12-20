@@ -26,7 +26,7 @@ fn gdn_reverse_ascii_multibyte_becomes_unibyte() {
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
         b"ab".to_vec(),
     ));
-    let result = builtin_reverse(vec![source]).unwrap();
+    let result = builtin_reverse(&[source]).unwrap();
     assert!(!result.as_lisp_string().unwrap().is_multibyte());
     assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"ba");
 }

@@ -198,8 +198,7 @@ fn registered_entries(
 
     let mut entries = Vec::new();
     for key in keys {
-        let value =
-            neovm_eval::emacs_core::builtins::builtin_gethash(vec![key, table, Value::NIL])?;
+        let value = neovm_eval::emacs_core::builtins::builtin_gethash(&[key, table, Value::NIL])?;
         let mut rest = value;
         while rest.is_cons() {
             entries.push(rest.cons_car());
@@ -215,7 +214,7 @@ fn monitor_handler(ctx: &mut Context, bus: Value) -> Result<Option<Value>, Flow>
         return Ok(None);
     };
     let key = Value::list(vec![Value::keyword_by_name(":monitor"), bus]);
-    let value = neovm_eval::emacs_core::builtins::builtin_gethash(vec![key, table, Value::NIL])?;
+    let value = neovm_eval::emacs_core::builtins::builtin_gethash(&[key, table, Value::NIL])?;
     if !value.is_cons() {
         return Ok(None);
     }
@@ -239,9 +238,9 @@ fn take_serial_handler(ctx: &mut Context, bus: Value, serial: u32) -> Result<Val
         bus,
         Value::fixnum(serial as i64),
     ]);
-    let handler = neovm_eval::emacs_core::builtins::builtin_gethash(vec![key, table, Value::NIL])?;
+    let handler = neovm_eval::emacs_core::builtins::builtin_gethash(&[key, table, Value::NIL])?;
     if !handler.is_nil() {
-        let _ = neovm_eval::emacs_core::builtins::builtin_remhash(vec![key, table]);
+        let _ = neovm_eval::emacs_core::builtins::builtin_remhash(&[key, table]);
     }
     Ok(if handler.is_cons() {
         handler.cons_car()

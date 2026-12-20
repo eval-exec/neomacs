@@ -1,7 +1,7 @@
 //! Buffer navigation, line operations, and mark/region management builtins.
 //!
-//! All functions here take `(eval: &mut Context, args: Vec<Value>) -> EvalResult`
-//! and are dispatched from `builtins.rs` via `dispatch_builtin`.
+//! Functions here take borrowed `&[Value]` slices or direct typed `Value`
+//! arguments and are registered through `SubrSpec::fixed*` / `SubrSpec::variadic`.
 
 use super::textprop::{buffer_overlay_property_at_byte_pos, lookup_buffer_text_property};
 use crate::buffer::syntax_class::{SyntaxClass, SyntaxTableView};

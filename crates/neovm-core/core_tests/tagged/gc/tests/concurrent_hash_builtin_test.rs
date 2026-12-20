@@ -12,14 +12,14 @@ fn tier_h_builtin_cold_mutation_paths_keep_deleted_and_inserted_children_live() 
             .map_err(|error| format!("{error:?}"))
     };
     let mut puthash = |args: Vec<TaggedValue>, symbols: bool| {
-        neovm_eval::test_support::authority::builtin_puthash_with_symbols_for_test(args, symbols)
+        neovm_eval::test_support::authority::builtin_puthash_with_symbols_for_test(&args, symbols)
             .map_err(|error| format!("{error:?}"))
     };
     let mut clrhash = |args: Vec<TaggedValue>| {
-        crate::emacs_core::builtins::builtin_clrhash(args).map_err(|error| format!("{error:?}"))
+        crate::emacs_core::builtins::builtin_clrhash(&args).map_err(|error| format!("{error:?}"))
     };
     let mut json_parse = |args: Vec<TaggedValue>| {
-        neovm_text::test_support::authority::builtin_json_parse_string_for_test(args)
+        neovm_text::test_support::authority::builtin_json_parse_string_for_test(&args)
             .map_err(|error| format!("{error:?}"))
     };
     run_concurrent_hash_builtin_test_for_test(

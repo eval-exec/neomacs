@@ -100,12 +100,12 @@ fn gethash_large_table_lookup_does_not_copy_table() {
     let entries = 20_000;
 
     for i in 0..entries {
-        builtin_puthash(vec![Value::fixnum(i), Value::fixnum(i * 2), table]).unwrap();
+        builtin_puthash(&[Value::fixnum(i), Value::fixnum(i * 2), table]).unwrap();
     }
 
     let start = std::time::Instant::now();
     for i in 0..entries {
-        let value = builtin_gethash(vec![Value::fixnum(i), table]).unwrap();
+        let value = builtin_gethash(&[Value::fixnum(i), table]).unwrap();
         assert_eq!(value, Value::fixnum(i * 2));
     }
 
@@ -122,9 +122,9 @@ fn remhash_unlinks_entry_slot_without_compacting_table_order() {
     let table = Value::hash_table(HashTableTest::Eq);
 
     for i in 0..16 {
-        builtin_puthash(vec![Value::fixnum(i), Value::fixnum(i * 10), table]).unwrap();
+        builtin_puthash(&[Value::fixnum(i), Value::fixnum(i * 10), table]).unwrap();
     }
-    builtin_remhash(vec![Value::fixnum(5), table]).unwrap();
+    builtin_remhash(&[Value::fixnum(5), table]).unwrap();
 
     let raw = table.as_hash_table().unwrap();
     assert_eq!(raw.data.len(), 15);
@@ -132,14 +132,14 @@ fn remhash_unlinks_entry_slot_without_compacting_table_order() {
     assert_eq!(raw.entry_slot_count(), 16);
     assert_eq!(raw.entries_in_slot_order().count(), 15);
 
-    builtin_puthash(vec![Value::fixnum(5), Value::fixnum(50), table]).unwrap();
+    builtin_puthash(&[Value::fixnum(5), Value::fixnum(50), table]).unwrap();
 
     let raw = table.as_hash_table().unwrap();
     assert_eq!(raw.data.len(), 16);
     assert_eq!(raw.entry_slot_count(), 16);
     assert_eq!(raw.entries_in_slot_order().count(), 16);
     assert_eq!(
-        builtin_gethash(vec![Value::fixnum(5), table]).unwrap(),
+        builtin_gethash(&[Value::fixnum(5), table]).unwrap(),
         Value::fixnum(50)
     );
 }
@@ -406,17 +406,17 @@ fn sxhash_float_signed_zero_and_nan_semantics_match_oracle() {
             Value::from_sym_id(intern(test_name)),
         ])
         .expect("hash table");
-        let _ = builtin_puthash(vec![Value::make_float(0.0), Value::symbol("zero"), table])
+        let _ = builtin_puthash(&[Value::make_float(0.0), Value::symbol("zero"), table])
             .expect("puthash zero");
         assert_eq!(
-            builtin_gethash(vec![Value::make_float(-0.0), table, Value::symbol("miss")])
+            builtin_gethash(&[Value::make_float(-0.0), table, Value::symbol("miss")])
                 .expect("gethash -0.0"),
             Value::symbol("miss")
         );
 
-        let _ = builtin_puthash(vec![nan, Value::symbol("nan"), table]).expect("puthash nan");
+        let _ = builtin_puthash(&[nan, Value::symbol("nan"), table]).expect("puthash nan");
         assert_eq!(
-            builtin_gethash(vec![nan, table, Value::symbol("miss")]).expect("gethash nan"),
+            builtin_gethash(&[nan, table, Value::symbol("miss")]).expect("gethash nan"),
             Value::symbol("nan")
         );
     }
@@ -448,18 +448,18 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
             Value::fixnum(5),
         ])
         .expect("hash table");
-        let _ = builtin_puthash(vec![nan_a, Value::symbol("a"), table]).expect("puthash nan-a");
-        let _ = builtin_puthash(vec![nan_b, Value::symbol("b"), table]).expect("puthash nan-b");
+        let _ = builtin_puthash(&[nan_a, Value::symbol("a"), table]).expect("puthash nan-a");
+        let _ = builtin_puthash(&[nan_b, Value::symbol("b"), table]).expect("puthash nan-b");
         assert_eq!(
-            builtin_hash_table_count(vec![table]).expect("hash-table-count"),
+            builtin_hash_table_count(&[table]).expect("hash-table-count"),
             Value::fixnum(2)
         );
         assert_eq!(
-            builtin_gethash(vec![nan_a, table, Value::symbol("miss")]).expect("gethash nan-a"),
+            builtin_gethash(&[nan_a, table, Value::symbol("miss")]).expect("gethash nan-a"),
             Value::symbol("a")
         );
         assert_eq!(
-            builtin_gethash(vec![nan_b, table, Value::symbol("miss")]).expect("gethash nan-b"),
+            builtin_gethash(&[nan_b, table, Value::symbol("miss")]).expect("gethash nan-b"),
             Value::symbol("b")
         );
 
@@ -527,13 +527,13 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
     crate::test_utils::init_test_tracing();
     let tiny = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
-    let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
+    let _ = builtin_puthash(&[Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(tiny).unwrap(),
         Value::fixnum(2)
     );
-    let _ = builtin_puthash(vec![Value::fixnum(2), Value::symbol("y"), tiny])
+    let _ = builtin_puthash(&[Value::fixnum(2), Value::symbol("y"), tiny])
         .expect("puthash for second tiny entry");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(tiny).unwrap(),
@@ -541,7 +541,7 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
     );
 
     let default_table = builtin_make_hash_table(&[]).expect("default table");
-    let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), default_table])
+    let _ = builtin_puthash(&[Value::fixnum(1), Value::symbol("x"), default_table])
         .expect("puthash for default table");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(default_table).unwrap(),
@@ -552,14 +552,14 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
         .expect("size 10 table");
     for i in 0..10 {
         let i = i as i64;
-        let _ = builtin_puthash(vec![Value::fixnum(i), Value::fixnum(i), mid])
+        let _ = builtin_puthash(&[Value::fixnum(i), Value::fixnum(i), mid])
             .expect("puthash while filling size 10 table");
     }
     assert_eq!(
         builtin_internal_hash_table_index_size_1(mid).unwrap(),
         Value::fixnum(16)
     );
-    let _ = builtin_puthash(vec![Value::fixnum(10), Value::fixnum(10), mid])
+    let _ = builtin_puthash(&[Value::fixnum(10), Value::fixnum(10), mid])
         .expect("puthash crossing size 10 threshold");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(mid).unwrap(),
@@ -572,15 +572,15 @@ fn hash_table_size_tracks_growth_boundaries() {
     crate::test_utils::init_test_tracing();
     let tiny = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
-    let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
+    let _ = builtin_puthash(&[Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
     assert_eq!(builtin_hash_table_size_1(tiny).unwrap(), Value::fixnum(1));
-    let _ = builtin_puthash(vec![Value::fixnum(2), Value::symbol("y"), tiny])
+    let _ = builtin_puthash(&[Value::fixnum(2), Value::symbol("y"), tiny])
         .expect("puthash for second tiny entry");
     assert_eq!(builtin_hash_table_size_1(tiny).unwrap(), Value::fixnum(24));
 
     let default_table = builtin_make_hash_table(&[]).expect("default table");
-    let _ = builtin_puthash(vec![
+    let _ = builtin_puthash(&[
         Value::fixnum(1),
         Value::symbol("default-value"),
         default_table,
@@ -595,7 +595,7 @@ fn hash_table_size_tracks_growth_boundaries() {
         .expect("size 10 table");
     for i in 0..11 {
         let i = i as i64;
-        let _ = builtin_puthash(vec![Value::fixnum(i), Value::fixnum(i), mid])
+        let _ = builtin_puthash(&[Value::fixnum(i), Value::fixnum(i), mid])
             .expect("puthash while filling size 10 table");
     }
     assert_eq!(builtin_hash_table_size_1(mid).unwrap(), Value::fixnum(40));
@@ -606,9 +606,9 @@ fn logical_hash_table_growth_does_not_eagerly_reserve_every_index() {
     crate::test_utils::init_test_tracing();
     let table = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
-    let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), table])
+    let _ = builtin_puthash(&[Value::fixnum(1), Value::symbol("x"), table])
         .expect("puthash for first tiny entry");
-    let _ = builtin_puthash(vec![Value::fixnum(2), Value::symbol("y"), table])
+    let _ = builtin_puthash(&[Value::fixnum(2), Value::symbol("y"), table])
         .expect("puthash crossing the logical growth boundary");
 
     table.with_hash_table_mut(|raw| {
@@ -684,8 +684,8 @@ fn internal_hash_table_buckets_match_oracle_small_string_hashes() {
         Value::fixnum(3),
     ])
     .expect("hash table");
-    let _ = builtin_puthash(vec![Value::string("a"), Value::fixnum(1), table]).expect("puthash a");
-    let _ = builtin_puthash(vec![Value::string("b"), Value::fixnum(2), table]).expect("puthash b");
+    let _ = builtin_puthash(&[Value::string("a"), Value::fixnum(1), table]).expect("puthash a");
+    let _ = builtin_puthash(&[Value::string("b"), Value::fixnum(2), table]).expect("puthash b");
 
     assert_eq!(
         builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
@@ -708,15 +708,15 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
             Value::fixnum(3),
         ])
         .expect("hash table");
-        let _ = builtin_puthash(vec![Value::char('A'), Value::symbol("char"), table])
+        let _ = builtin_puthash(&[Value::char('A'), Value::symbol("char"), table])
             .expect("puthash char");
         assert_eq!(
-            builtin_gethash(vec![Value::fixnum(65), table, Value::symbol("miss")])
+            builtin_gethash(&[Value::fixnum(65), table, Value::symbol("miss")])
                 .expect("gethash int"),
             Value::symbol("char")
         );
         assert_eq!(
-            builtin_gethash(vec![Value::char('A'), table, Value::symbol("miss")])
+            builtin_gethash(&[Value::char('A'), table, Value::symbol("miss")])
                 .expect("gethash char"),
             Value::symbol("char")
         );
@@ -737,8 +737,8 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
         Value::fixnum(3),
     ])
     .expect("hash table");
-    let _ = builtin_puthash(vec![Value::char('A'), Value::symbol("char"), table])
-        .expect("puthash char");
+    let _ =
+        builtin_puthash(&[Value::char('A'), Value::symbol("char"), table]).expect("puthash char");
     assert_eq!(
         builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists"),
@@ -761,18 +761,18 @@ fn internal_hash_table_buckets_eq_pointer_keys_keep_distinct_hashes() {
     .expect("hash table");
     let key_a = Value::string("x");
     let key_b = Value::string("x");
-    let _ = builtin_puthash(vec![key_a, Value::symbol("a"), table]).expect("puthash key-a");
-    let _ = builtin_puthash(vec![key_b, Value::symbol("b"), table]).expect("puthash key-b");
+    let _ = builtin_puthash(&[key_a, Value::symbol("a"), table]).expect("puthash key-a");
+    let _ = builtin_puthash(&[key_b, Value::symbol("b"), table]).expect("puthash key-b");
     assert_eq!(
-        builtin_hash_table_count(vec![table]).expect("hash-table-count"),
+        builtin_hash_table_count(&[table]).expect("hash-table-count"),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_gethash(vec![key_a, table, Value::symbol("miss")]).expect("gethash a"),
+        builtin_gethash(&[key_a, table, Value::symbol("miss")]).expect("gethash a"),
         Value::symbol("a")
     );
     assert_eq!(
-        builtin_gethash(vec![key_b, table, Value::symbol("miss")]).expect("gethash b"),
+        builtin_gethash(&[key_b, table, Value::symbol("miss")]).expect("gethash b"),
         Value::symbol("b")
     );
 
@@ -813,15 +813,14 @@ fn internal_hash_table_buckets_equal_preserve_first_key_identity_on_overwrite() 
     .expect("hash table");
     let key_a = Value::string("x");
     let key_b = Value::string("x");
-    let _ = builtin_puthash(vec![key_a, Value::symbol("a"), table]).expect("puthash key-a");
-    let _ =
-        builtin_puthash(vec![key_b, Value::symbol("b"), table]).expect("puthash key-b overwrite");
+    let _ = builtin_puthash(&[key_a, Value::symbol("a"), table]).expect("puthash key-a");
+    let _ = builtin_puthash(&[key_b, Value::symbol("b"), table]).expect("puthash key-b overwrite");
     assert_eq!(
-        builtin_hash_table_count(vec![table]).expect("hash-table-count"),
+        builtin_hash_table_count(&[table]).expect("hash-table-count"),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_gethash(vec![Value::string("x"), table, Value::symbol("miss")]).expect("gethash x"),
+        builtin_gethash(&[Value::string("x"), table, Value::symbol("miss")]).expect("gethash x"),
         Value::symbol("b")
     );
 
@@ -879,9 +878,9 @@ fn internal_hash_table_buckets_match_oracle_small_float_hashes() {
             Value::fixnum(3),
         ])
         .expect("hash table");
-        let _ = builtin_puthash(vec![Value::make_float(1.0), Value::fixnum(1), table])
+        let _ = builtin_puthash(&[Value::make_float(1.0), Value::fixnum(1), table])
             .expect("puthash 1.0");
-        let _ = builtin_puthash(vec![Value::make_float(2.0), Value::fixnum(2), table])
+        let _ = builtin_puthash(&[Value::make_float(2.0), Value::fixnum(2), table])
             .expect("puthash 2.0");
 
         assert_eq!(collect_float_hashes(table), expected);
@@ -922,16 +921,12 @@ fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
             Value::fixnum(5),
         ])
         .expect("hash table");
-        let _ = builtin_puthash(vec![Value::make_float(-0.0), Value::symbol("neg"), table])
+        let _ = builtin_puthash(&[Value::make_float(-0.0), Value::symbol("neg"), table])
             .expect("puthash -0.0");
-        let _ = builtin_puthash(vec![Value::make_float(0.0), Value::symbol("pos"), table])
+        let _ = builtin_puthash(&[Value::make_float(0.0), Value::symbol("pos"), table])
             .expect("puthash 0.0");
-        let _ = builtin_puthash(vec![
-            Value::make_float(f64::NAN),
-            Value::symbol("nan"),
-            table,
-        ])
-        .expect("puthash nan");
+        let _ = builtin_puthash(&[Value::make_float(f64::NAN), Value::symbol("nan"), table])
+            .expect("puthash nan");
         assert_eq!(collect_hashes(table), expected);
     }
 }

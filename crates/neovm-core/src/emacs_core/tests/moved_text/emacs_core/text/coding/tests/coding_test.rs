@@ -37,12 +37,12 @@ fn coding_system_plist_keyword_keys_work_with_builtin_plist_get() {
     )
     .unwrap();
 
-    let name = crate::emacs_core::builtins::builtin_plist_get(vec![plist, Value::keyword(":name")])
-        .unwrap();
+    let name =
+        crate::emacs_core::builtins::builtin_plist_get(&[plist, Value::keyword(":name")]).unwrap();
     assert_eq!(name, Value::symbol("utf-8"));
 
     let mnemonic =
-        crate::emacs_core::builtins::builtin_plist_get(vec![plist, Value::keyword(":mnemonic")])
+        crate::emacs_core::builtins::builtin_plist_get(&[plist, Value::keyword(":mnemonic")])
             .unwrap();
     assert_eq!(mnemonic, Value::fixnum('U' as i64));
 }

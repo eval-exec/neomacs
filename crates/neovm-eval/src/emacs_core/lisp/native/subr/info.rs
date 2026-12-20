@@ -168,7 +168,7 @@ pub fn builtin_subr_name(args: &[Value]) -> EvalResult {
 ///
 /// Reads arity from the canonical static subr registry (single source of truth).
 #[cfg(test)]
-pub(crate) fn builtin_subr_arity(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_subr_arity(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args("subr-arity", &args, 1)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_subr_arity_1(ctx, arg(0))
@@ -233,7 +233,7 @@ pub fn builtin_interpreted_function_p(args: &[Value]) -> EvalResult {
 /// contains a subr with max_args == UNEVALLED.  NeoVM checks the symbol
 /// name against the evaluator's special-form table.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_special_form_p(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_special_form_p(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args("special-form-p", &args, 1)?;
     let result = match symbol_mode.unwrap(args[0]).kind() {
         ValueKind::Symbol(id) => {
@@ -279,7 +279,7 @@ pub(crate) fn subr_is_callable_function_value(value: &Value) -> bool {
 /// treated as a potential command.  A more complete implementation would
 /// check for an `interactive` declaration.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_commandp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_commandp(args: &[Value]) -> EvalResult {
     expect_min_args("commandp", &args, 1)?;
     expect_max_args("commandp", &args, 2)?;
     Ok(Value::bool_val(args[0].is_function()))
@@ -289,10 +289,7 @@ pub(crate) fn builtin_commandp(args: Vec<Value>) -> EvalResult {
 ///
 /// Works for lambdas (reads `LambdaParams`), byte-code (reads `params`),
 /// and subrs (reads from the canonical static `SymId` registry entry).
-pub(crate) fn builtin_func_arity_ctx(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_func_arity_ctx(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_args("func-arity", &args, 1)?;
     let original = args[0];

@@ -528,7 +528,7 @@ fn commit_buffer_search_success(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_search_forward(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("search-forward", &args, 1, 4)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -1690,7 +1690,7 @@ pub fn builtin_search_backward(eval: &mut super::eval::Context, args: &[Value]) 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_re_search_forward(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("re-search-forward", &args, 1, 4)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -2419,7 +2419,7 @@ fn builtin_posix_search_backward_once(
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_looking_at(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_looking_at(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("looking-at", &args, 1, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_looking_at_2(eval, arg(0), arg(1))
@@ -2631,10 +2631,7 @@ fn builtin_looking_at_with_state_and_syntax_properties(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_looking_at_p(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_looking_at_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_looking_at_p_once(eval, &args, quit_ctrl)
     })
@@ -3368,10 +3365,7 @@ fn builtin_posix_string_match_once(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_match_string(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_match_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("match-string", &args, 1, 2)?;
     let group_index = expect_int(&args[0])?;
     if group_index < 0 {
@@ -3500,7 +3494,7 @@ pub(crate) fn builtin_match_beginning_with_state(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_match_beginning(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("match-beginning", &args, 1)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -3546,7 +3540,7 @@ pub(crate) fn builtin_match_end_with_state(
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_match_end(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_match_end(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("match-end", &args, 1)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_match_end_1(eval, arg(0))
@@ -3768,7 +3762,7 @@ fn expect_match_data_position_in_manager(
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_match_data(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_match_data(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args_range("match-data", &args, 0, 3)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_match_data_3(eval, arg(0), arg(1), arg(2))
@@ -3810,7 +3804,7 @@ impl SavedMatchData {
         {
             return Ok(Self::String(snapshot));
         }
-        builtin_match_data(eval, Vec::new()).map(|value| Self::MarkerList {
+        builtin_match_data(eval, &[]).map(|value| Self::MarkerList {
             value,
             _mutator: std::marker::PhantomData,
         })
@@ -3833,7 +3827,7 @@ impl SavedMatchData {
                 ));
                 Ok(Value::NIL)
             }
-            Self::MarkerList { value, .. } => builtin_set_match_data(eval, vec![value, Value::T]),
+            Self::MarkerList { value, .. } => builtin_set_match_data(eval, &[value, Value::T]),
         }
     }
 }
@@ -3997,7 +3991,7 @@ fn reseat_match_data_markers(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_set_match_data(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("set-match-data", &args, 1, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);

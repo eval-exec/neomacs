@@ -67,8 +67,8 @@ fn eql_hash_table_finds_equal_bignum_key() {
     crate::test_utils::init_test_tracing();
     // GNU: puthash then gethash of an *equal* (distinct alloc) bignum => v
     let table = make_table("eql");
-    builtin_puthash(vec![pow2(100), Value::symbol("v"), table]).unwrap();
-    let got = builtin_gethash(vec![pow2(100), table]).unwrap();
+    builtin_puthash(&[pow2(100), Value::symbol("v"), table]).unwrap();
+    let got = builtin_gethash(&[pow2(100), table]).unwrap();
     assert_eq!(got, Value::symbol("v"));
 }
 
@@ -78,8 +78,8 @@ fn eql_hash_table_finds_negative_bignum_key() {
     let table = make_table("eql");
     let key1 = Value::bignum(-(Integer::from(1u64) << 100u32));
     let key2 = Value::bignum(-(Integer::from(1u64) << 100u32));
-    builtin_puthash(vec![key1, Value::symbol("n"), table]).unwrap();
-    let got = builtin_gethash(vec![key2, table]).unwrap();
+    builtin_puthash(&[key1, Value::symbol("n"), table]).unwrap();
+    let got = builtin_gethash(&[key2, table]).unwrap();
     assert_eq!(got, Value::symbol("n"));
 }
 
@@ -88,8 +88,8 @@ fn equal_hash_table_finds_bignum_nested_in_list_key() {
     crate::test_utils::init_test_tracing();
     // GNU: (puthash (list (expt 2 70)) 'x h) ; (gethash (list (expt 2 70)) h) => x
     let table = make_table("equal");
-    builtin_puthash(vec![Value::list(vec![pow2(70)]), Value::symbol("x"), table]).unwrap();
-    let got = builtin_gethash(vec![Value::list(vec![pow2(70)]), table]).unwrap();
+    builtin_puthash(&[Value::list(vec![pow2(70)]), Value::symbol("x"), table]).unwrap();
+    let got = builtin_gethash(&[Value::list(vec![pow2(70)]), table]).unwrap();
     assert_eq!(got, Value::symbol("x"));
 }
 
@@ -98,8 +98,8 @@ fn eql_hash_table_distinguishes_different_bignum_keys() {
     crate::test_utils::init_test_tracing();
     // Distinct values must NOT collide; gethash of a different value misses.
     let table = make_table("eql");
-    builtin_puthash(vec![pow2(100), Value::symbol("a"), table]).unwrap();
-    let missing = builtin_gethash(vec![pow2(101), table]).unwrap();
+    builtin_puthash(&[pow2(100), Value::symbol("a"), table]).unwrap();
+    let missing = builtin_gethash(&[pow2(101), table]).unwrap();
     assert_eq!(missing, Value::NIL);
 }
 

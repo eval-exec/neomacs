@@ -593,7 +593,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::command.unwind_minibuffer_buffer (no unit path: NativeUnwindAction::run from core read_minibuf)");
             }
 
-            pub(crate) fn command_get_char_property(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn command_get_char_property(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER core::command.get_char_property (no unit path: adjust_point_for_property from core command_loop_1)");
             }
 

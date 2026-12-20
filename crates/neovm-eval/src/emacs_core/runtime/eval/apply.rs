@@ -6155,7 +6155,7 @@ impl Context {
     ) -> Result<NamedAutoloadCallStep, Flow> {
         let loaded = super::super::autoload::builtin_autoload_do_load(
             self,
-            vec![autoload_form, Value::from_sym_id(sym_id)],
+            &[autoload_form, Value::from_sym_id(sym_id)],
         )?;
 
         Ok(if loaded.is_nil() {

@@ -3404,7 +3404,7 @@ pub fn builtin_treesit_parser_tag(eval: &mut super::eval::Context, args: &[Value
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_treesit_pattern_expand(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_treesit_pattern_expand(args: &[Value]) -> EvalResult {
     builtin_treesit_pattern_expand_with_symbols(&args, SymbolMode::Bare)
 }
 
@@ -4006,7 +4006,7 @@ pub fn builtin_treesit_query_eagerly_compiled_p(
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_treesit_query_expand(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_treesit_query_expand(args: &[Value]) -> EvalResult {
     builtin_treesit_query_expand_with_symbols(&args, SymbolMode::Bare)
 }
 

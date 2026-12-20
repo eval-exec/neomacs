@@ -27,7 +27,7 @@ fn prefix_count_is_validated_before_the_list() {
         assert_eq!(signal.data, vec![predicate, original]);
     }
 
-    type PrefixBuiltin = fn(Vec<Value>) -> EvalResult;
+    type PrefixBuiltin = fn(&[Value]) -> EvalResult;
     let positive = Value::make_integer(Integer::from(1u64) << 100u64);
     let negative = Value::make_integer(-(Integer::from(1u64) << 100u64));
     let invalid_list = Value::symbol("not-a-list");
@@ -37,10 +37,10 @@ fn prefix_count_is_validated_before_the_list() {
     // new count-decoding type whose behavior it verifies.
     for (name, prefix) in [
         ("take", builtin_take as PrefixBuiltin),
-        ("ntake", (|args| builtin_ntake(&args)) as PrefixBuiltin),
+        ("ntake", builtin_ntake as PrefixBuiltin),
     ] {
         let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
-        let result = prefix(vec![positive, list]).expect("positive bignum retains the full list");
+        let result = prefix(&[positive, list]).expect("positive bignum retains the full list");
         assert!(result.is_cons(), "{name}: expected the first cell");
         assert_eq!(result.cons_car(), Value::fixnum(1), "{name}");
         let tail = result.cons_cdr();
@@ -48,20 +48,20 @@ fn prefix_count_is_validated_before_the_list() {
         assert_eq!(tail.cons_car(), Value::fixnum(2), "{name}");
         assert!(tail.cons_cdr().is_nil(), "{name}: no extra prefix elements");
         assert_eq!(
-            prefix(vec![positive, Value::NIL]).unwrap(),
+            prefix(&[positive, Value::NIL]).unwrap(),
             Value::NIL,
             "{name}"
         );
         for count in [negative, Value::fixnum(-1), Value::fixnum(0)] {
             assert_eq!(
-                prefix(vec![count, invalid_list]).unwrap(),
+                prefix(&[count, invalid_list]).unwrap(),
                 Value::NIL,
                 "{name}"
             );
         }
         // A noninteger count wins over the invalid list and reports itself.
         assert_wrong_type(
-            prefix(vec![float_count, invalid_list]),
+            prefix(&[float_count, invalid_list]),
             Value::symbol("integerp"),
             float_count,
         );
@@ -69,7 +69,7 @@ fn prefix_count_is_validated_before_the_list() {
         // error data, for both machine-size and bignum positive counts.
         for count in [Value::fixnum(1), positive] {
             assert_wrong_type(
-                prefix(vec![count, invalid_list]),
+                prefix(&[count, invalid_list]),
                 Value::symbol("listp"),
                 invalid_list,
             );

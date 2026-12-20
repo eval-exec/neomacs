@@ -1661,7 +1661,7 @@ fn locate_file_finds_first_matching_suffix() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el"), Value::string(".elc")]),
@@ -1701,7 +1701,7 @@ fn locate_file_respects_symbol_predicates() {
 
     let regular = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -1716,7 +1716,7 @@ fn locate_file_respects_symbol_predicates() {
 
     let directory = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -1759,7 +1759,7 @@ fn locate_file_respects_integer_access_predicates() {
 
     let executable = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("script"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::NIL,
@@ -1774,7 +1774,7 @@ fn locate_file_respects_integer_access_predicates() {
 
     let non_executable = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("data"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::NIL,
@@ -1814,7 +1814,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let non_list_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::fixnum(42),
             Value::NIL,
@@ -1826,7 +1826,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let invalid_entry_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::fixnum(42)]),
             Value::NIL,
@@ -1838,7 +1838,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let mixed_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![
                 Value::fixnum(42),
@@ -1880,7 +1880,7 @@ fn locate_file_unknown_predicate_defaults_to_truthy_match() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -2007,7 +2007,7 @@ fn locate_file_accepts_raw_unibyte_path_and_suffix_lists() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![raw_path]),
             Value::list(vec![raw_suffix]),
@@ -2024,7 +2024,7 @@ fn locate_file_rejects_over_arity() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),

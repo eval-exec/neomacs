@@ -487,7 +487,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     let prop = Value::symbol("face-documentation");
     crate::emacs_core::builtins::builtin_put(
         &mut eval,
-        vec![
+        &[
             face,
             prop,
             Value::cons(
@@ -499,7 +499,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     .expect("put absolute doc ref");
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref");
     assert_eq!(
         restored
@@ -516,7 +516,7 @@ fn preloaded_face_doc_ref_normalization_preserves_the_gnu_offset() {
     );
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored_again = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored_again = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref again");
     assert_eq!(
         restored_again
@@ -541,7 +541,7 @@ fn preloaded_face_doc_ref_relative_gnu_ref_is_untouched() {
     let prop = Value::symbol("face-documentation");
     crate::emacs_core::builtins::builtin_put(
         &mut eval,
-        vec![
+        &[
             face,
             prop,
             Value::cons(Value::string("simple.elc"), Value::fixnum(323099)),
@@ -550,7 +550,7 @@ fn preloaded_face_doc_ref_relative_gnu_ref_is_untouched() {
     .expect("put dumped doc ref");
 
     restore_gnu_stale_preloaded_face_doc_refs(&mut eval);
-    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, vec![face, prop])
+    let restored = crate::emacs_core::builtins::builtin_get(&mut eval, &[face, prop])
         .expect("get restored doc ref");
     assert_eq!(
         restored
@@ -15761,7 +15761,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
         "autoload form should be installed"
     );
 
-    let prefixes = crate::emacs_core::builtins::builtin_gethash(vec![
+    let prefixes = crate::emacs_core::builtins::builtin_gethash(&[
         Value::string("vm-generated-"),
         eval.obarray()
             .symbol_value_copied("definition-prefixes")
@@ -15774,7 +15774,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let custom_autoload = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("custom-autoload"),
         ],
@@ -15784,7 +15784,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let custom_loads = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("custom-loads"),
         ],
@@ -15796,7 +15796,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let safe_local = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-option"),
             Value::symbol("safe-local-variable"),
         ],
@@ -15806,7 +15806,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let interactive_only = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-fn"),
             Value::symbol("interactive-only"),
         ],
@@ -15822,7 +15822,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let obsolete_info = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-old"),
             Value::symbol("byte-obsolete-info"),
         ],
@@ -15841,7 +15841,7 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
 
     let old_doc = crate::emacs_core::builtins::builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-generated-old"),
             Value::symbol("function-documentation"),
         ],

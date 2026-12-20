@@ -120,7 +120,7 @@ pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
+pub fn builtin_copy_alist(args: &[Value]) -> EvalResult {
     expect_args("copy-alist", &args, 1)?;
     builtin_copy_alist_1(args[0])
 }
@@ -128,7 +128,7 @@ pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
 /// `(rassoc KEY ALIST)` -- find the first entry in ALIST whose cdr equals KEY
 /// (using `equal`).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_rassoc(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_rassoc(args: &[Value]) -> EvalResult {
     builtin_rassoc_with_symbols(&args, false)
 }
 
@@ -199,12 +199,12 @@ fn rassq_cdr<const OBSERVED: bool>(value: Value) -> Value {
 
 /// `(rassq KEY ALIST)` -- like rassoc but uses `eq` for comparison.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_rassq(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_rassq(args: &[Value]) -> EvalResult {
     builtin_rassq_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn builtin_rassq_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_rassq_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("rassq", &args, 2)?;
     builtin_rassq_values(args[0], args[1], symbols_with_pos_enabled)
 }
@@ -377,7 +377,7 @@ pub fn builtin_make_list(args: &[Value]) -> EvalResult {
 
 /// `(string-repeat STRING COUNT)` -- repeat STRING COUNT times.
 #[cfg(test)]
-pub(crate) fn builtin_string_repeat(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_string_repeat(args: &[Value]) -> EvalResult {
     expect_args("string-repeat", &args, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -402,7 +402,7 @@ pub(crate) fn builtin_string_repeat(args: Vec<Value>) -> EvalResult {
 
 /// `(safe-length LIST)` -- return the length of LIST without signaling.
 #[doc(hidden)]
-pub fn builtin_safe_length(args: Vec<Value>) -> EvalResult {
+pub fn builtin_safe_length(args: &[Value]) -> EvalResult {
     expect_args("safe-length", &args, 1)?;
     builtin_safe_length_1(args[0])
 }
@@ -448,7 +448,7 @@ pub fn builtin_safe_length_1(list: Value) -> EvalResult {
 /// replace all occurrences of FROMCHAR with TOCHAR in STRING.
 /// INPLACE is ignored (we always return a new string).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_subst_char_in_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_subst_char_in_string(args: &[Value]) -> EvalResult {
     expect_min_args("subst-char-in-string", &args, 3)?;
     expect_max_args("subst-char-in-string", &args, 4)?;
     let from_code = expect_character_code(&args[0])? as u32;
@@ -635,7 +635,7 @@ pub fn builtin_locale_info(args: &[Value]) -> EvalResult {
 
 /// `(display-line-numbers-update-width)` -- compatibility no-op in batch mode.
 #[cfg(test)]
-pub(crate) fn builtin_display_line_numbers_update_width(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_display_line_numbers_update_width(args: &[Value]) -> EvalResult {
     expect_args("display-line-numbers-update-width", &args, 0)?;
     Ok(Value::NIL)
 }

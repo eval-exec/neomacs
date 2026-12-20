@@ -1092,7 +1092,7 @@ pub(crate) fn path_has_module_suffix_for_os(path: &str, os: &str) -> bool {
 ///
 /// Search PATH for FILENAME with each suffix in SUFFIXES.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("locate-file", &args, 2)?;
     expect_max_args("locate-file", &args, 4)?;
     let filename = expect_lisp_string(&args[0])?;
@@ -1391,7 +1391,7 @@ pub mod test_support {
 
     pub fn builtin_locate_file(
         eval: &mut super::super::eval::Context,
-        args: Vec<neovm_value::value::Value>,
+        args: &[neovm_value::value::Value],
     ) -> neovm_value::error::EvalResult {
         super::builtin_locate_file(eval, args)
     }

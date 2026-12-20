@@ -9,7 +9,7 @@ use neovm_value::value::{LambdaData, LambdaParams};
 fn take_from_list() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = builtin_take(vec![Value::fixnum(2), list]).unwrap();
+    let result = builtin_take(&[Value::fixnum(2), list]).unwrap();
     let items = neovm_value::value::list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -93,12 +93,8 @@ fn proper_list_p() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     // proper-list-p returns the length of the list (2), not t
-    assert_eq!(builtin_proper_list_p(vec![list]).unwrap(), Value::fixnum(2),);
-    assert!(
-        builtin_proper_list_p(vec![Value::fixnum(5)])
-            .unwrap()
-            .is_nil(),
-    );
+    assert_eq!(builtin_proper_list_p(&[list]).unwrap(), Value::fixnum(2),);
+    assert!(builtin_proper_list_p(&[Value::fixnum(5)]).unwrap().is_nil(),);
 }
 
 #[test]
@@ -112,41 +108,37 @@ fn closurep_true_for_lambda_values() {
         doc_form: None,
         interactive: None,
     });
-    assert!(builtin_closurep(vec![lambda]).unwrap().is_truthy());
-    assert!(builtin_closurep(vec![Value::fixnum(1)]).unwrap().is_nil());
+    assert!(builtin_closurep(&[lambda]).unwrap().is_truthy());
+    assert!(builtin_closurep(&[Value::fixnum(1)]).unwrap().is_nil());
 }
 
 #[test]
 fn bare_symbol_and_predicate_semantics() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_bare_symbol(vec![Value::symbol("alpha")]).unwrap(),
+        builtin_bare_symbol(&[Value::symbol("alpha")]).unwrap(),
         Value::symbol("alpha")
     );
     assert_eq!(
-        builtin_bare_symbol(vec![Value::keyword(":k")]).unwrap(),
+        builtin_bare_symbol(&[Value::keyword(":k")]).unwrap(),
         Value::keyword(":k")
     );
-    assert_eq!(builtin_bare_symbol(vec![Value::NIL]).unwrap(), Value::NIL);
+    assert_eq!(builtin_bare_symbol(&[Value::NIL]).unwrap(), Value::NIL);
 
     assert!(
-        builtin_bare_symbol_p(vec![Value::symbol("alpha")])
+        builtin_bare_symbol_p(&[Value::symbol("alpha")])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_bare_symbol_p(vec![Value::keyword(":k")])
+        builtin_bare_symbol_p(&[Value::keyword(":k")])
             .unwrap()
             .is_truthy()
     );
-    assert!(builtin_bare_symbol_p(vec![Value::NIL]).unwrap().is_truthy());
-    assert!(
-        builtin_bare_symbol_p(vec![Value::fixnum(1)])
-            .unwrap()
-            .is_nil()
-    );
+    assert!(builtin_bare_symbol_p(&[Value::NIL]).unwrap().is_truthy());
+    assert!(builtin_bare_symbol_p(&[Value::fixnum(1)]).unwrap().is_nil());
 
-    let err = builtin_bare_symbol(vec![Value::fixnum(1)]).unwrap_err();
+    let err = builtin_bare_symbol(&[Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -159,10 +151,10 @@ fn bare_symbol_and_predicate_semantics() {
 #[test]
 fn byteorder_shape_and_arity() {
     crate::test_utils::init_test_tracing();
-    let byteorder = builtin_byteorder(vec![]).unwrap();
+    let byteorder = builtin_byteorder(&[]).unwrap();
     assert!(byteorder.is_fixnum() || byteorder.is_fixnum());
 
-    let err = builtin_byteorder(vec![Value::NIL]).unwrap_err();
+    let err = builtin_byteorder(&[Value::NIL]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
@@ -259,7 +251,7 @@ fn assoc_string_and_car_less_than_car_semantics() {
     );
 
     assert!(
-        builtin_car_less_than_car(vec![
+        builtin_car_less_than_car(&[
             Value::cons(Value::fixnum(1), Value::symbol("a")),
             Value::cons(Value::fixnum(2), Value::symbol("b")),
         ])
@@ -267,7 +259,7 @@ fn assoc_string_and_car_less_than_car_semantics() {
         .is_truthy()
     );
     assert!(
-        builtin_car_less_than_car(vec![
+        builtin_car_less_than_car(&[
             Value::cons(Value::make_float(3.0), Value::symbol("a")),
             Value::cons(Value::fixnum(2), Value::symbol("b")),
         ])
@@ -285,7 +277,7 @@ fn assoc_string_and_car_less_than_car_semantics() {
         false,
     );
     assert!(
-        builtin_car_less_than_car(vec![
+        builtin_car_less_than_car(&[
             Value::cons(left_marker, Value::symbol("a")),
             Value::cons(right_marker, Value::symbol("b")),
         ])
@@ -293,17 +285,15 @@ fn assoc_string_and_car_less_than_car_semantics() {
         .is_truthy()
     );
 
-    let list_err = builtin_car_less_than_car(vec![
-        Value::fixnum(1),
-        Value::cons(Value::fixnum(2), Value::NIL),
-    ])
-    .unwrap_err();
+    let list_err =
+        builtin_car_less_than_car(&[Value::fixnum(1), Value::cons(Value::fixnum(2), Value::NIL)])
+            .unwrap_err();
     match list_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let number_err = builtin_car_less_than_car(vec![
+    let number_err = builtin_car_less_than_car(&[
         Value::cons(Value::symbol("x"), Value::NIL),
         Value::cons(Value::fixnum(1), Value::NIL),
     ])
@@ -376,17 +366,17 @@ fn assoc_string_matches_gnu_atom_entries_and_deferred_key_errors() {
 #[test]
 fn number_predicates() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_zerop(vec![Value::fixnum(0)]).unwrap().is_t());
-    assert!(builtin_zerop(vec![Value::fixnum(1)]).unwrap().is_nil());
-    assert!(builtin_natnump(vec![Value::fixnum(5)]).unwrap().is_t());
-    assert!(builtin_natnump(vec![Value::fixnum(-1)]).unwrap().is_nil());
+    assert!(builtin_zerop(&[Value::fixnum(0)]).unwrap().is_t());
+    assert!(builtin_zerop(&[Value::fixnum(1)]).unwrap().is_nil());
+    assert!(builtin_natnump(&[Value::fixnum(5)]).unwrap().is_t());
+    assert!(builtin_natnump(&[Value::fixnum(-1)]).unwrap().is_nil());
     assert!(
-        builtin_natnump(vec![Value::make_integer((i128::from(i64::MAX) + 1).into())])
+        builtin_natnump(&[Value::make_integer((i128::from(i64::MAX) + 1).into())])
             .unwrap()
             .is_t()
     );
     assert!(
-        builtin_natnump(vec![Value::make_integer((i128::from(i64::MIN) - 1).into())])
+        builtin_natnump(&[Value::make_integer((i128::from(i64::MIN) - 1).into())])
             .unwrap()
             .is_nil()
     );
@@ -430,7 +420,7 @@ fn user_info() {
     assert!(
         operating_system_release_value().is_nil() || operating_system_release_value().is_string()
     );
-    assert!(builtin_emacs_version(vec![]).unwrap().is_string());
+    assert!(builtin_emacs_version(&[]).unwrap().is_string());
 }
 
 #[test]
@@ -548,13 +538,13 @@ fn runtime_identity_arity_contracts() {
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let version_with_nil = builtin_emacs_version(vec![Value::NIL]).unwrap();
+    let version_with_nil = builtin_emacs_version(&[Value::NIL]).unwrap();
     assert!(version_with_nil.is_string());
 
-    let version_with_non_nil = builtin_emacs_version(vec![Value::T]).unwrap();
+    let version_with_non_nil = builtin_emacs_version(&[Value::T]).unwrap();
     assert!(version_with_non_nil.is_nil());
 
-    let version_err = builtin_emacs_version(vec![Value::NIL, Value::NIL]).unwrap_err();
+    let version_err = builtin_emacs_version(&[Value::NIL, Value::NIL]).unwrap_err();
     match version_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),

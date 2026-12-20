@@ -25,7 +25,7 @@ use crate::emacs_core::Context;
 use neovm_value::value::Value;
 
 fn intern_into(eval: &mut Context, obarray: Value, name: &str) {
-    builtin_intern_fn(eval, vec![Value::string(name), obarray]).expect("intern");
+    builtin_intern_fn(eval, &[Value::string(name), obarray]).expect("intern");
 }
 
 /// Growth doubles the bucket vector exactly when the count passes the size,
@@ -94,7 +94,7 @@ fn clearing_a_custom_obarray_resets_the_growth_count() {
     }
     assert_eq!(obarray_symbol_count_for_test(obarray), 200);
 
-    builtin_obarray_clear(vec![obarray]).expect("obarray-clear");
+    builtin_obarray_clear(&[obarray]).expect("obarray-clear");
     assert_eq!(obarray_symbol_count_for_test(obarray), 0);
 
     // The vector keeps the size it grew to; what must be reset is the count.

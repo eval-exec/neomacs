@@ -367,7 +367,7 @@ fn prepare_string(
         let mut tail = properties.0;
         while tail.is_cons() && tail.cons_cdr().is_cons() {
             let pair = tail.cons_cdr();
-            merged = neovm_eval::emacs_core::builtins::builtin_plist_put(vec![
+            merged = neovm_eval::emacs_core::builtins::builtin_plist_put(&[
                 merged,
                 tail.cons_car(),
                 pair.cons_car(),

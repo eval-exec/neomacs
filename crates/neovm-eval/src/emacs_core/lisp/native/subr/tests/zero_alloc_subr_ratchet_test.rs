@@ -166,3 +166,68 @@ fn eval_batch_subr_registrars_have_zero_vec_wrappers_and_zero_context_vec_specs(
         offenders.join("\n")
     );
 }
+
+#[test]
+fn workspace_builtins_have_zero_vec_value_arg_signatures() {
+    let crates_dir = crate_root()
+        .parent()
+        .expect("crates/ directory")
+        .to_path_buf();
+    let target_crates = [
+        "neovm-value",
+        "neovm-eval",
+        "neovm-edit",
+        "neovm-text",
+        "neovm-display",
+        "neovm-system",
+        "neovm-core",
+    ];
+    let mut offenders = Vec::new();
+    for krate in target_crates {
+        let src_dir = crates_dir.join(krate).join("src");
+        let mut files = Vec::new();
+        collect_prod_rs_files(&src_dir, &mut files);
+        files.sort();
+        for path in files {
+            let source = fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            let lines: Vec<&str> = source.lines().collect();
+            let mut i = 0;
+            while i < lines.len() {
+                let trimmed = lines[i].trim_start();
+                if trimmed.starts_with("//") {
+                    i += 1;
+                    continue;
+                }
+                if let Some(after_fn) = trimmed.split("fn builtin_").nth(1) {
+                    let fn_name_end = after_fn
+                        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .unwrap_or(after_fn.len());
+                    let fn_name = format!("builtin_{}", &after_fn[..fn_name_end]);
+                    // Collect the function signature up to the opening `{` or `;`.
+                    let mut sig = String::from(trimmed);
+                    let mut j = i;
+                    while !sig.contains('{') && !sig.contains(';') && j + 1 < lines.len() {
+                        j += 1;
+                        sig.push(' ');
+                        sig.push_str(lines[j].trim());
+                    }
+                    let params = sig.split('{').next().unwrap_or(&sig);
+                    if params.contains("args: Vec<Value>")
+                        || params.contains("args: Vec<neovm_value::value::Value>")
+                        || params.contains("args: Vec<TaggedValue>")
+                    {
+                        let rel = path.strip_prefix(&crates_dir).unwrap_or(&path);
+                        offenders.push(format!("{}:{}: fn {fn_name}", rel.display(), i + 1));
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "production `fn builtin_*` functions across workspace crates must take `&[Value]` or direct typed `Value` parameters, never `args: Vec<Value>`:\n{}",
+        offenders.join("\n")
+    );
+}

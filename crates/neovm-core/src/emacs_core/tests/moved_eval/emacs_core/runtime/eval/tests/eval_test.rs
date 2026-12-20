@@ -10362,18 +10362,15 @@ fn canonical_subr_survives_rebinding_and_gc() {
     let sym_id = intern("car");
     let original = Value::subr(sym_id);
 
-    crate::emacs_core::builtins::builtin_fset(
-        &mut ev,
-        vec![Value::symbol("car"), Value::fixnum(1)],
-    )
-    .expect("rebind public function cell");
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("car"), Value::fixnum(1)])
+        .expect("rebind public function cell");
 
     ev.gc_collect_exact();
 
     let after = Value::subr(sym_id);
     assert_eq!(after.bits(), original.bits());
 
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("car"), original])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("car"), original])
         .expect("restore original subr");
 }
 
@@ -11537,7 +11534,7 @@ fn thread_switch_rechecks_plain_binding_that_became_buffer_local() {
     .expect("make dynamically bound symbol buffer-local");
     super::super::builtins::symbols::builtin_set(
         &mut ctx,
-        vec![Value::from_sym_id(symbol), Value::fixnum(30)],
+        &[Value::from_sym_id(symbol), Value::fixnum(30)],
     )
     .expect("create current-buffer local value");
     assert_eq!(
@@ -28820,7 +28817,7 @@ fn jit_cached_leaf_fixture(ev: &mut Context, name: &str) -> Value {
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(16));
     jit_mark_hot_for_test(&f);
     let fv = Value::make_bytecode(f);
-    crate::emacs_core::builtins::builtin_fset(ev, vec![Value::from_sym_id(intern(name)), fv])
+    crate::emacs_core::builtins::builtin_fset(ev, &[Value::from_sym_id(intern(name)), fv])
         .expect("fset fixture");
     assert_eq!(
         ev.funcall_general_untraced(fv, vec![]).unwrap(),
@@ -28965,11 +28962,8 @@ fn jit_make_closure_instances_share_one_leaf_and_read_their_own_captures() {
         ("jit-share-a", a),
         ("jit-share-b", b),
     ] {
-        crate::emacs_core::builtins::builtin_fset(
-            &mut ev,
-            vec![Value::from_sym_id(intern(name)), v],
-        )
-        .expect("fset");
+        crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::from_sym_id(intern(name)), v])
+            .expect("fset");
     }
     let a_bc = a.get_bytecode_data().expect("bytecode");
     assert_eq!(
@@ -29028,11 +29022,8 @@ fn jit_make_closure_widening_evicts_leaf_compiled_under_narrower_prefix() {
     use crate::emacs_core::bytecode::opcode::Op;
     let mut ev = crate::test_utils::new_context();
     let proto = jit_closure_prototype(vec![Op::Constant(0), Op::Return], 1, vec![]);
-    crate::emacs_core::builtins::builtin_fset(
-        &mut ev,
-        vec![Value::symbol("jit-widen-proto"), proto],
-    )
-    .expect("fset");
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-widen-proto"), proto])
+        .expect("fset");
     jit_mark_hot_for_test(proto.get_bytecode_data().expect("bytecode"));
     // The prototype itself, called as a plain function, returns the placeholder.
     assert_eq!(
@@ -29045,7 +29036,7 @@ fn jit_make_closure_widening_evicts_leaf_compiled_under_narrower_prefix() {
     );
 
     let inst = jit_make_closure(proto, &[Value::make_int(7)]);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-widen-inst"), inst])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-widen-inst"), inst])
         .expect("fset");
     assert_eq!(
         jit_patched_prefix_for_test(inst.get_bytecode_data().expect("bytecode")),
@@ -29092,17 +29083,17 @@ fn jit_make_closure_captured_callee_is_not_speculated_across_instances() {
     };
     let f1 = mk_const(100);
     let f2 = mk_const(200);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-f1"), f1])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-f1"), f1])
         .expect("fset");
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-f2"), f2])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-f2"), f2])
         .expect("fset");
     let proto = jit_closure_prototype(vec![Op::Constant(0), Op::Call(0), Op::Return], 1, vec![]);
     // Capture SYMBOLS (the shape direct-call speculation keys on).
     let a = jit_make_closure(proto, &[Value::symbol("jit-cap-f1")]);
     let b = jit_make_closure(proto, &[Value::symbol("jit-cap-f2")]);
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-a"), a])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-a"), a])
         .expect("fset");
-    crate::emacs_core::builtins::builtin_fset(&mut ev, vec![Value::symbol("jit-cap-b"), b])
+    crate::emacs_core::builtins::builtin_fset(&mut ev, &[Value::symbol("jit-cap-b"), b])
         .expect("fset");
     jit_mark_hot_for_test(a.get_bytecode_data().expect("bytecode"));
     assert_eq!(
