@@ -1501,3 +1501,67 @@ fn watched_prop_flags_track_explicit_nil_and_fall_back_after_external_plist_muta
         CharPos0::new(5)
     );
 }
+
+#[test]
+fn borrowed_interval_plist_entries_and_spine_cells_skip_per_cell_reads_on_private_tables() {
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let display = Value::symbol("display");
+
+    let mut table = TextPropertyTable::new();
+    for i in 0..400usize {
+        let range = CharRange::from_usize(i * 4, (i + 1) * 4);
+        let mut pairs = vec![
+            (face, bold),
+            (Value::symbol("help-echo"), Value::fixnum(i as i64)),
+        ];
+        if i % 10 == 0 {
+            pairs.push((display, Value::string("» ")));
+        }
+        table.set_properties_in_char_range(range, pairs);
+    }
+
+    let ((entry_count, spine_count, display_hits), reads) =
+        crate::tagged::collection_reads::capture(|| {
+            let mut entries = 0usize;
+            let mut spine = 0usize;
+            let mut displays = 0usize;
+            table.for_each_interval_from_char_pos(CharPos0::ZERO, |_start, _end, plist| {
+                entries += plist.entries().count();
+                spine += plist.spine_cells().count();
+                if plist.get_eq(display).is_some() {
+                    displays += 1;
+                }
+                true
+            });
+            (entries, spine, displays)
+        });
+    assert_eq!(display_hits, 40);
+    assert_eq!(entry_count, 400 * 2 + 40);
+    assert_eq!(spine_count, entry_count * 2);
+    let reads = reads.expect("private entries/spine_cells walk must succeed");
+    assert!(
+        reads.reads_empty_for_test(),
+        "private BorrowedIntervalPlist::entries/spine_cells must record zero per-cell cons reads"
+    );
+    assert!(reads.unchanged());
+
+    // Typed write invalidates via text_prop_watched_tick.
+    table.put_property_in_char_range(CharRange::from_usize(0, 4), display, Value::string("!"));
+    assert!(!reads.unchanged());
+
+    // External setcar on an exposed plist invalidates via exposed_plist_epoch.
+    let live = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let (_, clean_reads) = crate::tagged::collection_reads::capture(|| {
+        table
+            .interval_plist_at_char_pos(CharPos0::ZERO)
+            .unwrap()
+            .entries()
+            .count()
+    });
+    let clean_reads = clean_reads.expect("clean exposed entries walk");
+    assert!(clean_reads.reads_empty_for_test());
+    assert!(clean_reads.unchanged());
+    live.cons_cdr().set_car(Value::NIL);
+    assert!(!clean_reads.unchanged());
+}

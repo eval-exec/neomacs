@@ -358,22 +358,25 @@ impl CertificateLease {
 
     /// Merge another same-world verified certificate into `self`, preserving
     /// the more conservative (earlier) `JOURNAL_SIZE` horizon among non-empty
-    /// read sets, any category-watched dependency tick, and any exposed-plist
-    /// mutation epoch dependency.
+    /// read sets, any category-watched / text-prop-watched dependency ticks,
+    /// and any exposed-plist mutation epoch dependency.
     pub(super) fn try_merge_verified(
         &mut self,
         other: &CertificateLease,
         store: &super::StoreState,
         current_category_watched_tick: u64,
+        current_text_prop_watched_tick: u64,
         current_exposed_plist_epoch: ExposedPlistMutationEpoch,
     ) -> bool {
         if !self.validate(
             store,
             current_category_watched_tick,
+            current_text_prop_watched_tick,
             current_exposed_plist_epoch,
         ) || !other.validate(
             store,
             current_category_watched_tick,
+            current_text_prop_watched_tick,
             current_exposed_plist_epoch,
         ) {
             self.invalidate();
@@ -395,6 +398,9 @@ impl CertificateLease {
         }
         if dst.category_watched_tick.is_none() {
             dst.category_watched_tick = src.category_watched_tick;
+        }
+        if dst.text_prop_watched_tick.is_none() {
+            dst.text_prop_watched_tick = src.text_prop_watched_tick;
         }
         if dst.exposed_plist_epoch.is_none() {
             dst.exposed_plist_epoch = src.exposed_plist_epoch;
