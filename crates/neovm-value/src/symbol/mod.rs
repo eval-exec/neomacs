@@ -2654,7 +2654,9 @@ impl Obarray {
     }
 
     /// [`Self::value_in_buffer_with`] once ID is known not to be one of
-    /// BUF's slots: BUF's local binding, else the global read.
+    /// BUF's slots: follow any variable-alias chain, then read BUF's slot or
+    /// local binding (preserving void local bindings), else the default/owner
+    /// value.
     #[inline(always)]
     #[doc(hidden)]
     pub fn unslotted_value_with<B: BufferLocalView>(
@@ -2667,12 +2669,111 @@ impl Obarray {
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        if let Some(buf) = buf
-            && let Some(binding) = buf.local_binding(id, self.is_localized(id))
-        {
-            return binding.as_value();
+        let Some(sym) = self.symbols.get(Self::slot_index(id)) else {
+            return buf
+                .and_then(|buf| buf.local_binding(id, false))
+                .and_then(crate::value::RuntimeBindingValue::as_value);
+        };
+        match sym.value_cell() {
+            ValueCell::Alias(target) => self.alias_value_in_buffer_with(buf, target, projected),
+            ValueCell::Localized(_) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, true)
+                {
+                    return binding.as_value();
+                }
+                let value = self.blv(id)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Plain(value) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, false)
+                {
+                    return binding.as_value();
+                }
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Forwarded(fwd) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(id, false)
+                {
+                    return binding.as_value();
+                }
+                match fwd.load() {
+                    Some(value) => Some(value),
+                    None => fwd
+                        .thread_projection()
+                        .and_then(|projection| projected(self, id, projection)),
+                }
+            }
         }
-        self.value_with(id, projected)
+    }
+
+    /// [`Self::unslotted_value_with`]'s alias arm: follow the alias chain to
+    /// its target symbol and consult BUF's slot/local binding before falling
+    /// back to the target's default or projected value.
+    #[cold]
+    #[inline(never)]
+    fn alias_value_in_buffer_with<B: BufferLocalView>(
+        &self,
+        buf: Option<&B>,
+        mut current: SymId,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
+    ) -> Option<Value> {
+        let mut remaining = 49usize;
+        while remaining > 0 {
+            remaining -= 1;
+            let Some(sym) = self.symbols.get(Self::slot_index(current)) else {
+                return buf
+                    .and_then(|buf| buf.local_binding(current, false))
+                    .and_then(crate::value::RuntimeBindingValue::as_value);
+            };
+            if let ValueCell::Alias(target) = sym.value_cell() {
+                current = target;
+                continue;
+            }
+            if let Some(value) = buf.and_then(|buf| Self::buffer_slot_value(buf, current)) {
+                return Some(value);
+            }
+            return match sym.value_cell() {
+                ValueCell::Alias(_) => unreachable!("handled above"),
+                ValueCell::Localized(_) => {
+                    if let Some(buf) = buf
+                        && let Some(binding) = buf.local_binding(current, true)
+                    {
+                        return binding.as_value();
+                    }
+                    let value = self.blv(current)?.defcell.get().cons_cdr();
+                    (!value.is_unbound()).then_some(value)
+                }
+                ValueCell::Plain(value) => {
+                    if let Some(buf) = buf
+                        && let Some(binding) = buf.local_binding(current, false)
+                    {
+                        return binding.as_value();
+                    }
+                    (!value.is_unbound()).then_some(value)
+                }
+                ValueCell::Forwarded(fwd) => {
+                    if let Some(buf) = buf
+                        && let Some(binding) = buf.local_binding(current, false)
+                    {
+                        return binding.as_value();
+                    }
+                    match fwd.load() {
+                        Some(value) => Some(value),
+                        None => fwd
+                            .thread_projection()
+                            .and_then(|projection| projected(self, current, projection)),
+                    }
+                }
+            };
+        }
+        None
     }
 
     /// BUF's `struct buffer` slot of ID, when ID names one.

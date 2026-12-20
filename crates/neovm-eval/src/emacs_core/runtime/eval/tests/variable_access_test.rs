@@ -231,3 +231,72 @@ fn add_minibuffer_history_after_unwind_updates_buffer_local_binding_without_subr
     .expect("third history addition");
     assert_eq!(eval(&mut ev, "tva-hist"), r#"("third" "second")"#);
 }
+
+#[test]
+fn value_in_buffer_and_history_fallback_follow_defvaralias_to_buffer_locals() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let local_buf = ev.edit.buffers.create_buffer("tva-alias-local");
+    let other_buf = ev.edit.buffers.create_buffer("tva-alias-other");
+    ev.edit.buffers.set_current(local_buf);
+    eval(
+        &mut ev,
+        r#"(progn
+             (defvar tva-alias-target '("global"))
+             (defvaralias 'tva-alias-name 'tva-alias-target)
+             (set (make-local-variable 'tva-alias-target) '("local"))
+             (defvaralias 'tva-cfs-alias 'case-fold-search)
+             (setq case-fold-search nil))"#,
+    );
+
+    let alias_sym = intern("tva-alias-name");
+    let cfs_alias = intern("tva-cfs-alias");
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), alias_sym)
+        ),
+        r#"("local")"#
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), alias_sym)
+        ),
+        r#"("global")"#
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), cfs_alias)
+        ),
+        "nil"
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), cfs_alias)
+        ),
+        "t"
+    );
+
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        alias_sym,
+        &neovm_value::heap_types::LispString::from_utf8("one"),
+    )
+    .expect("first aliased history addition");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        alias_sym,
+        &neovm_value::heap_types::LispString::from_utf8("two"),
+    )
+    .expect("second aliased history addition");
+    assert_eq!(
+        eval(&mut ev, "tva-alias-target"),
+        r#"("two" "one" "local")"#
+    );
+    assert_eq!(
+        eval(&mut ev, "(default-value 'tva-alias-target)"),
+        r#"("global")"#
+    );
+}
