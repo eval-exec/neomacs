@@ -348,7 +348,18 @@ impl QueryCache {
                 WindowLayoutQueryScope::Position { target } => {
                     FontificationSpan::PrefixThrough(target)
                 }
-                _ => FontificationSpan::EntireSnapshot,
+                WindowLayoutQueryScope::Viewport
+                | WindowLayoutQueryScope::TextExtent { .. }
+                | WindowLayoutQueryScope::Rows { .. }
+                | WindowLayoutQueryScope::RowsUntil { .. }
+                | WindowLayoutQueryScope::RowGeometry { .. }
+                | WindowLayoutQueryScope::RowGeometryUntil { .. }
+                | WindowLayoutQueryScope::Pixels { .. }
+                | WindowLayoutQueryScope::PixelsUntil { .. }
+                | WindowLayoutQueryScope::PixelsGeometry { .. }
+                | WindowLayoutQueryScope::PixelsGeometryUntil { .. } => {
+                    FontificationSpan::EntireSnapshot
+                }
             };
             let SnapshotFontificationStatus::Satisfied(fontification_cleared) =
                 snapshot_fontification_status_for_span(
@@ -402,7 +413,13 @@ impl QueryCache {
                 // A target prefix needs its complete final row, rather than
                 // coverage of unrelated rows below the target.
                 return if matches!(entry.scope, WindowLayoutQueryScope::Viewport) {
-                    placement::reposition(query, &current, source_point, fontification_cleared)
+                    placement::reposition_for_position(
+                        query,
+                        &current,
+                        source_point,
+                        fontification_span,
+                        fontification_cleared,
+                    )
                 } else {
                     // Re-place the complete certified prefix, including its
                     // original final row. An earlier requested point cannot
@@ -416,6 +433,7 @@ impl QueryCache {
                         &current,
                         source_point,
                         completed_target,
+                        fontification_span,
                         fontification_cleared,
                     )
                 };

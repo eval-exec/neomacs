@@ -4,7 +4,7 @@ use neovm_core::{
     buffer::LispCharPos1,
     window::{
         FontificationHookMatch, WindowDisplaySnapshotFreshness, WindowLayoutQuery,
-        display::FontificationClearedProof,
+        display::{FontificationClearedProof, FontificationSpan},
     },
 };
 
@@ -14,7 +14,31 @@ pub(super) fn reposition<'snap>(
     source_point: LispCharPos1,
     fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
-    reposition_complete_rows(query, current, source_point, None, fontification_cleared)
+    reposition_complete_rows(
+        query,
+        current,
+        source_point,
+        None,
+        FontificationSpan::EntireSnapshot,
+        fontification_cleared,
+    )
+}
+
+pub(super) fn reposition_for_position<'snap>(
+    query: &'snap WindowLayoutQuery,
+    current: &WindowDisplaySnapshotFreshness,
+    source_point: LispCharPos1,
+    required_span: FontificationSpan,
+    fontification_cleared: FontificationClearedProof<'snap>,
+) -> Option<WindowLayoutQuery> {
+    reposition_complete_rows(
+        query,
+        current,
+        source_point,
+        None,
+        required_span,
+        fontification_cleared,
+    )
 }
 
 /// A complete target prefix can retain its rows while unrelated rows enter or
@@ -24,6 +48,7 @@ pub(super) fn reposition_position<'snap>(
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
     target: LispCharPos1,
+    required_span: FontificationSpan,
     fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     reposition_complete_rows(
@@ -31,6 +56,7 @@ pub(super) fn reposition_position<'snap>(
         current,
         source_point,
         Some(target),
+        required_span,
         fontification_cleared,
     )
 }
@@ -40,10 +66,11 @@ fn reposition_complete_rows<'snap>(
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
     target: Option<LispCharPos1>,
+    required_span: FontificationSpan,
     fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
-    if !fontification_cleared.matches_snapshot(snapshot) {
+    if !fontification_cleared.matches_snapshot_for_span(snapshot, required_span) {
         return None;
     }
     let dy = snapshot
@@ -166,7 +193,8 @@ pub(super) fn absolute_rows_with_cleared_fontification<'snap>(
     fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
-    if !fontification_cleared.matches_snapshot(snapshot) {
+    if !fontification_cleared.matches_snapshot_for_span(snapshot, FontificationSpan::EntireSnapshot)
+    {
         return None;
     }
     absolute_rows_with_policy(

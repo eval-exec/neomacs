@@ -55,14 +55,21 @@ pub(super) struct MeasuredPositionChrome {
     metrics: WindowChromeMetrics,
 }
 
-struct MeasuredChromeOutcome {
-    chrome: MeasuredPositionChrome,
-    /// Whether `after` differs from the pre-measurement freshness token
-    /// (requiring re-collection of `LiveWindowLayoutInputs`).
-    inputs_changed: bool,
+/// Whether chrome measurement changed post-callback freshness inputs
+/// (requiring re-collection of `LiveWindowLayoutInputs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeInputState {
+    Unchanged,
+    Changed,
 }
 
-/// Whether `sync_faces()` bumped `face_change_count` after chrome measurement.
+struct MeasuredChromeOutcome {
+    chrome: MeasuredPositionChrome,
+    input_state: ChromeInputState,
+}
+
+/// Whether `sync_faces()` observed any face sync work, deferred redisplay flow,
+/// or `face_change_count` bump after chrome measurement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FaceSyncState {
     Unchanged,
@@ -107,7 +114,7 @@ impl MeasuredPositionChrome {
                         mode_line_height: 0.0,
                     },
                 },
-                inputs_changed: false,
+                input_state: ChromeInputState::Unchanged,
             });
         }
         resolver.set_current_window_parameters(
@@ -205,12 +212,16 @@ impl MeasuredPositionChrome {
             crate::attempt_freshness::mode(),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
-        let inputs_changed = after.as_ref() != &before;
+        let input_state = if after.as_ref() == &before {
+            ChromeInputState::Unchanged
+        } else {
+            ChromeInputState::Changed
+        };
         // Unlike late redisplay chrome, GNU measures BEFORE the body here.
         // Lisp may legitimately change body inputs; the coordinator recollects
-        // them after this call when `inputs_changed` or chrome heights shifted.
-        // This original AFTER token gates cache admission only; physical body
-        // retries never evaluate the chrome again.
+        // them after this call when `input_state` is `Changed` or chrome
+        // heights shifted. This original AFTER token gates cache admission
+        // only; physical body retries never evaluate the chrome again.
         Ok(MeasuredChromeOutcome {
             chrome: Self {
                 frame,
@@ -219,7 +230,7 @@ impl MeasuredPositionChrome {
                 after: after.into_owned(),
                 metrics,
             },
-            inputs_changed,
+            input_state,
         })
     }
 
@@ -524,9 +535,11 @@ impl<'run> UnmeasuredQueryRun<'run> {
         log_invalid_face_references(self.evaluator, &invalid);
         let MeasuredChromeOutcome {
             chrome,
-            inputs_changed,
+            input_state,
         } = measured?;
-        if !inputs_changed && chrome.position_metrics().metrics() == layout.chrome() {
+        if input_state == ChromeInputState::Unchanged
+            && chrome.position_metrics().metrics() == layout.chrome()
+        {
             return Ok((chrome, inputs, layout));
         }
         // Any Lisp edits or chrome height shifts precede the body observation.
@@ -566,9 +579,14 @@ impl<'run> UnmeasuredQueryRun<'run> {
 impl<'run> MeasuredQueryRun<'run> {
     fn sync_faces(&mut self) {
         let before = self.evaluator.face_change_count();
-        self.evaluator
+        let synced = self
+            .evaluator
             .sync_runtime_faces_for_frame(self.request.frame);
-        self.face_sync = if self.evaluator.face_change_count() == before {
+        self.face_sync = if !synced
+            && !self.evaluator.redisplay_hook_flow_pending()
+            && !self.evaluator.has_mode_line_display_flow()
+            && self.evaluator.face_change_count() == before
+        {
             FaceSyncState::Unchanged
         } else {
             FaceSyncState::Changed

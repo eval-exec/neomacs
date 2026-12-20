@@ -1828,13 +1828,23 @@ pub struct FontificationClearedProof<'snap> {
 
 impl<'snap> FontificationClearedProof<'snap> {
     #[inline]
-    pub fn matches_snapshot(self, other: &WindowDisplaySnapshot) -> bool {
-        std::ptr::eq(self.snapshot, other)
+    pub fn covers(self, required: FontificationSpan) -> bool {
+        match (self.span, required) {
+            (FontificationSpan::EntireSnapshot, _) => true,
+            (FontificationSpan::PrefixThrough(have), FontificationSpan::PrefixThrough(need)) => {
+                have == need
+            }
+            (FontificationSpan::PrefixThrough(_), FontificationSpan::EntireSnapshot) => false,
+        }
     }
 
     #[inline]
-    pub const fn span(self) -> FontificationSpan {
-        self.span
+    pub fn matches_snapshot_for_span(
+        self,
+        other: &WindowDisplaySnapshot,
+        required: FontificationSpan,
+    ) -> bool {
+        std::ptr::eq(self.snapshot, other) && self.covers(required)
     }
 }
 
@@ -1969,42 +1979,68 @@ fn snapshot_has_pending_fontification_for_span(
         FontificationSpan::PrefixThrough(target) => {
             // Never write `true` to `fontified_span_memo` from a prefix check:
             // rows below `target` may still lack `fontified`.
-            let prefix_range =
-                snapshot_prefix_source_char_range(buffer, snapshot, target).or(full_range);
-            !prefix_range.is_some_and(|range| char_range_is_fully_fontified(buffer, range))
+            match snapshot_prefix_source_char_range(buffer, snapshot, target) {
+                PrefixFontificationRange::Resolved(range) => {
+                    !char_range_is_fully_fontified(buffer, range)
+                }
+                PrefixFontificationRange::FallbackEntireSnapshot => {
+                    !full_range.is_some_and(|range| char_range_is_fully_fontified(buffer, range))
+                }
+                PrefixFontificationRange::UnverifiedContinuation => true,
+            }
         }
     }
 }
 
+/// Resolution of the source range walked by GNU `pos_visible_p`
+/// (`src/xdisp.c:1772-1824`) for a [`FontificationSpan::PrefixThrough`] query.
+enum PrefixFontificationRange {
+    /// Exact source range from the start of the first row's buffer line
+    /// through the end of `target`'s display row (plus its wrap-boundary char
+    /// when `target`'s row wrapped).
+    Resolved(CharRange),
+    /// Prefix bounds are unavailable (e.g., `target` is absent from `snapshot`,
+    /// overlaid, or line numbers are active); fall back to checking the
+    /// snapshot's full covered span.
+    FallbackEntireSnapshot,
+    /// `target`'s row wrapped/truncated before reaching the end of the walk
+    /// and `snapshot` has no subsequent sourced row to bound the continuation
+    /// character; fail closed so the live walk can inspect the wrap boundary.
+    UnverifiedContinuation,
+}
+
 /// Source range walked by GNU `pos_visible_p` (`src/xdisp.c:1772-1824`) for
-/// `target` inside `snapshot`. Returns `None` when `target` is absent from
-/// `snapshot` or line numbers are active (caller falls back to the entire
-/// snapshot span).
+/// `target` inside `snapshot`.
 fn snapshot_prefix_source_char_range(
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
     target: LispCharPos1,
-) -> Option<CharRange> {
+) -> PrefixFontificationRange {
     if snapshot.line_number_cols != 0 {
-        return None;
+        return PrefixFontificationRange::FallbackEntireSnapshot;
     }
     let begv = buffer.point_min_char_pos();
+    let zv = buffer.point_max_char_pos();
     let z = buffer.total_char_end_pos();
     if begv >= z {
-        return Some(CharRange::new(begv, begv));
+        return PrefixFontificationRange::Resolved(CharRange::new(begv, begv));
     }
-    let pt = snapshot.point_for_buffer_pos(target)?;
+    let Some(pt) = snapshot.point_for_buffer_pos(target) else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
     if pt.buffer_pos != target || pt.role == crate::window::DisplayPointRole::OverlaidMarker {
-        return None;
+        return PrefixFontificationRange::FallbackEntireSnapshot;
     }
     let mut min_pos: Option<LispCharPos1> = None;
     let mut max_pos: Option<LispCharPos1> = None;
     let mut target_row = None;
-    let mut next_row: Option<&crate::window::DisplayRowSnapshot> = None;
+    let mut next_sourced_row: Option<(i64, LispCharPos1)> = None;
     for row in &snapshot.rows {
         if row.row > pt.row {
-            if next_row.is_none_or(|cur| row.row < cur.row) {
-                next_row = Some(row);
+            if let Some(start) = row.start_buffer_pos
+                && next_sourced_row.is_none_or(|(cur_row, _)| row.row < cur_row)
+            {
+                next_sourced_row = Some((row.row, start));
             }
             continue;
         }
@@ -2023,26 +2059,43 @@ fn snapshot_prefix_source_char_range(
             max_pos = Some(max_pos.map_or(pos, |cur| cur.max(pos)));
         }
     }
-    let target_row = target_row?;
-    let (min_lisp, mut max_lisp) = (min_pos?, max_pos?);
+    let Some(target_row) = target_row else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
+    let (Some(min_lisp), Some(mut max_lisp)) = (min_pos, max_pos) else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
     // GNU `line_bottom_y` (`src/xdisp.c:1824`):
     // - On a clean rendered buffer-newline break (`DisplayRowEndSource::BufferNewline`,
     //   no truncation), GNU stops at that newline and does NOT visit the
     //   following row's first character.
     // - On a wrapped row (including a `buffer-display-table`-remapped `\n`
     //   drawn as a glyph rather than a row break), GNU inspects the
-    //   wrap-boundary character that starts `next_row`, so include
-    //   `next_row.start_buffer_pos` when `next_row` exists.
+    //   wrap-boundary character that starts the next sourced row. When no
+    //   subsequent sourced row exists in `snapshot` and characters remain
+    //   before the end of the accessible walk (`ZV`, or `ZV + 1` when narrowed
+    //   with `ZV < Z`), fail closed rather than skipping an unverified
+    //   wrap-boundary character.
     let ends_at_rendered_buffer_newline = target_row.end_source
         == crate::window::DisplayRowEndSource::BufferNewline
         && target_row.truncated_end_buffer_pos.is_none()
         && target_row.end_buffer_pos == Some(max_lisp);
-    if !ends_at_rendered_buffer_newline
-        && let Some(next_start) = next_row.and_then(|row| row.start_buffer_pos)
-    {
-        max_lisp = max_lisp.max(next_start);
+    if !ends_at_rendered_buffer_newline {
+        if let Some((_, next_start)) = next_sourced_row {
+            max_lisp = max_lisp.max(next_start);
+        } else {
+            let max_end_char = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize);
+            let required_eob_end = if zv < z {
+                neovm_edit::buffer::CharPos0::new(zv.get() + 1)
+            } else {
+                zv
+            };
+            if max_end_char < required_eob_end {
+                return PrefixFontificationRange::UnverifiedContinuation;
+            }
+        }
     }
-    Some(motion_source_char_range(buffer, min_lisp, max_lisp))
+    PrefixFontificationRange::Resolved(motion_source_char_range(buffer, min_lisp, max_lisp))
 }
 
 fn snapshot_motion_source_char_range(
