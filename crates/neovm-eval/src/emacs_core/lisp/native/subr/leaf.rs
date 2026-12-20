@@ -254,12 +254,17 @@ pub enum LeafId {
     SymbolName,
     Boundp,
     Keywordp,
+    /// Remaining hot hash-table Bcall leaves (`#1137`): `puthash`, `remhash`,
+    /// and `hash-table-count` alongside `gethash`.
+    Puthash,
+    Remhash,
+    HashTableCount,
 }
 
 impl LeafId {
     /// Number of leaves: the length of [`LEAVES`].
     #[doc(hidden)]
-    pub const COUNT: usize = LeafId::Keywordp as usize + 1;
+    pub const COUNT: usize = LeafId::HashTableCount as usize + 1;
 
     /// The index into [`LEAVES`].
     #[doc(hidden)]
@@ -355,6 +360,9 @@ pub(crate) static LEAVES: [&LeafSpec; LeafId::COUNT] = {
         &l::SYMBOL_NAME,
         &l::BOUNDP,
         &l::KEYWORDP,
+        &l::PUTHASH,
+        &l::REMHASH,
+        &l::HASH_TABLE_COUNT,
     ]
 };
 

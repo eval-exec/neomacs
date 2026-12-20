@@ -437,8 +437,6 @@ fn contended_condemn_sweeps_weak_hash_table_reached_only_through_rescued_gensym_
         crate::value::HashTableTest::Eq,
         8,
         Some(crate::value::HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     crate::tagged::mutate::with_hash_table_mut(weak_ht, |ht| {
         ht.insert_value_unchecked(dead_key, TaggedValue::fixnum(99));

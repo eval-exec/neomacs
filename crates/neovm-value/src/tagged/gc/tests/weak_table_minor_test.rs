@@ -25,8 +25,6 @@ fn weak_table(heap: &mut TaggedHeap, weakness: HashTableWeakness) -> TaggedValue
         HashTableTest::Eq,
         4,
         Some(weakness),
-        1.5,
-        0.8,
     ))
 }
 

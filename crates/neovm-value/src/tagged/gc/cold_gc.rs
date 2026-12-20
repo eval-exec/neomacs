@@ -34,7 +34,7 @@ fn current_mutator_id() -> NonZeroUsize {
 /// U35 logs belong to a registered mutator, independently of the hot inline
 /// MutatorGcState. All access is protected by this entry's mutex.
 pub(super) struct ConcurrentHashMutatorState {
-    pub(super) retired_hash_buffers: Vec<Vec<Option<crate::value::HashTableEntry>>>,
+    pub(super) retired_hash_buffers: Vec<Vec<crate::value::HashTableSlot>>,
     pub(super) written_hash_owners: Vec<TaggedValue>,
 }
 
@@ -460,10 +460,10 @@ mod tests {
             };
             heap.set_concurrent_hash_snapshot(Some(snapshot.clone()));
             let entry = heap.current_concurrent_hash_mutator();
-            let retired = vec![Some(crate::value::HashTableEntry {
-                key: TaggedValue::fixnum(3),
-                value: TaggedValue::fixnum(9),
-            })];
+            let retired = vec![crate::value::HashTableSlot::occupied(
+                TaggedValue::fixnum(3),
+                TaggedValue::fixnum(9),
+            )];
             let retired_address = retired.as_ptr();
             {
                 let mut log = entry.lock().unwrap();
@@ -509,7 +509,7 @@ mod tests {
                 assert_eq!(log.retired_hash_buffers.len(), 1);
                 assert_eq!(log.retired_hash_buffers[0].as_ptr(), retired_address);
                 assert_eq!(
-                    log.retired_hash_buffers[0][0].unwrap().value,
+                    log.retired_hash_buffers[0][0].as_entry().unwrap().value,
                     TaggedValue::fixnum(9)
                 );
             }
@@ -545,10 +545,10 @@ mod tests {
             let mut log = entry.lock().unwrap();
             log.written_hash_owners.push(TaggedValue::fixnum(i as i64));
             log.retired_hash_buffers
-                .push(vec![Some(crate::value::HashTableEntry {
-                    key: TaggedValue::fixnum(i as i64),
-                    value: TaggedValue::fixnum(99),
-                })]);
+                .push(vec![crate::value::HashTableSlot::occupied(
+                    TaggedValue::fixnum(i as i64),
+                    TaggedValue::fixnum(99),
+                )]);
         }
         let entries = state.mutators_world_stopped();
         assert_eq!(entries.len(), 3);

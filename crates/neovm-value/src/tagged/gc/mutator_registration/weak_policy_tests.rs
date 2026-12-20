@@ -171,8 +171,6 @@ fn permanent_mapped_and_callback_payloads_body<K: EraKeeper>(
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     )));
     let mapped_ptr = std::ptr::from_ref(&*mapped).cast_mut();
     let mapped_value = unsafe { TaggedValue::from_veclike_ptr(mapped_ptr.cast()) };

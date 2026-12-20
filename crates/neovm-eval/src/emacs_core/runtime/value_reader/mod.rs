@@ -3649,17 +3649,17 @@ impl<'a> Reader<'a> {
                     "symbolp",
                 ));
             };
-            test_name = Some(sym_id);
-            if sym_id == intern("eq") {
-                test = HashTableTest::Eq;
-            } else if sym_id == intern("eql") {
-                test = HashTableTest::Eql;
-            } else if sym_id == intern("equal") {
-                test = HashTableTest::Equal;
+            if let Some(std_test) = HashTableTest::from_sym_id(sym_id) {
+                test = std_test;
             } else {
+                test_name = Some(sym_id);
                 let prop = self
                     .environment
-                    .symbol_property(test_value, Value::symbol("hash-table-test"), symbol_mode)
+                    .symbol_property(
+                        test_value,
+                        Value::from_sym_id(neovm_value::value::hash_table_test_prop_sym_id()),
+                        symbol_mode,
+                    )
                     .unwrap_or(Value::NIL);
                 if let Some((storage_test, cmp_fn, hash_fn)) =
                     parse_hash_table_test_plist_pair(prop, symbol_mode)
@@ -3754,8 +3754,6 @@ impl<'a> Reader<'a> {
             user_test,
             (data.len() / 2) as i64,
             weakness,
-            1.5,
-            0.8125,
             initial_entries,
         );
         if !replay_entries.is_empty() {

@@ -451,6 +451,38 @@ impl TaggedValue {
         Self::DEAD_BITS
     }
 
+    /// Non-Lisp sentinel bit pattern for [`Self::HASH_UNUSED`] (GNU's
+    /// `HASH_UNUSED_ENTRY_KEY` / `INVALID_LISP_VALUE`, `src/lisp.h:2651-2654`).
+    ///
+    /// Placed in the unused non-Lisp `0b001` tag space with bits `3..5 = 0b11`
+    /// (disjoint from [`Self::DEAD`], `BacktraceArgs` kinds `0..=2`, JIT
+    /// `VALUE_SHIM_SIGNAL = 0b0001`, `LEAF_NEED_GENERIC = 0b1001`, and every
+    /// valid Lisp value — including [`Self::UNBOUND`], which `backtrace--locals`
+    /// can expose to Lisp). Kept crate-private so no Lisp key can ever collide
+    /// with a vacant [`crate::value::HashTableSlot`].
+    const HASH_UNUSED_BITS: usize = (0x4855_usize << 5) | (0b11 << TAG_BITS) | 0b001;
+
+    pub(crate) const HASH_UNUSED: Self = Self(Self::HASH_UNUSED_BITS, PhantomData);
+
+    const _HASH_UNUSED_BITS_DISJOINT: () = {
+        let tag = Self::HASH_UNUSED_BITS & TAG_MASK;
+        assert!(Self::HASH_UNUSED_BITS != 0);
+        assert!(Self::HASH_UNUSED_BITS != 0b0001);
+        assert!(Self::HASH_UNUSED_BITS != 0b1001);
+        assert!(Self::HASH_UNUSED_BITS != Self::DEAD_BITS);
+        assert!(Self::HASH_UNUSED_BITS != Self::UNBOUND.0);
+        assert!((Self::HASH_UNUSED_BITS >> TAG_BITS) & 0b11 == 0b11);
+        assert!(tag & FIXNUM_CHECK_MASK != FIXNUM_CHECK_VALUE);
+        assert!(tag != TAG_SYMBOL && tag != TAG_CONS && tag != TAG_STRING);
+        assert!(tag != TAG_VECLIKE && tag != TAG_FLOAT);
+    };
+
+    /// Whether this word is the crate-private vacant hash-slot sentinel.
+    #[inline(always)]
+    pub(crate) const fn is_hash_unused(self) -> bool {
+        self.0 == Self::HASH_UNUSED.0
+    }
+
     // -- Fixnum --
 
     /// Create a Lisp integer, promoting computed values outside the fixnum range.

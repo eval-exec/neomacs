@@ -14,42 +14,38 @@ const WRITER: u64 = 1 << 63;
 fn p2ht_layout_pins_the_jit_read_offset() {
     use std::mem::{offset_of, size_of};
 
-    // Measured after the word and the depth moved onto the object:
-    // storage lost its trailing 8-byte word (200 → 192) and the shell
-    // followed (272 → 264). `test_depth` had been sitting in alignment
-    // padding, so removing it did not move `switch_epoch`. The object is
-    // header + shell + authority + depth, rounded to the 8-byte alignment
-    // (304). 304 does not fit the usable payload of the glibc 304-byte
-    // chunk (304 - 8 = 296), so this shell takes the 320-byte chunk.
-    // That chunk's usable payload is 312. Growth past 312 leaves the class.
-    assert_eq!(size_of::<HashTableObj>(), 304);
+    // Measured after dropping obsolete rehash_size/rehash_threshold, boxing
+    // cold custom-test/pending metadata into Option<Box<HashTableExtra>>,
+    // compacting SwitchPlanCache to an 8-byte AtomicPtr, and using 16-byte
+    // sentinel HashTableSlot entries:
+    //   HashTableStorage = 104B (down from 192B)
+    //   LispHashTable    = 120B (down from 264B)
+    //   HashTableObj     = 160B (down from 304B, 24B header + 120B payload +
+    //                      8B authority + 1B test_depth + 7B pad) — drops from
+    //                      glibc's 320B chunk class to the 176B chunk class
+    //                      (usable payload 168B).
+    assert_eq!(size_of::<HashTableSlot>(), 16);
+    assert_eq!(size_of::<HashTableObj>(), 160);
     assert!(
-        size_of::<HashTableObj>() <= 312,
-        "glibc 320-byte chunk usable payload is 312"
+        size_of::<HashTableObj>() <= 168,
+        "glibc 176-byte chunk usable payload is 168"
     );
-    assert_eq!(size_of::<LispHashTable>(), 264);
-    assert_eq!(size_of::<HashTableStorage>(), 192);
+    assert_eq!(size_of::<LispHashTable>(), 120);
+    assert_eq!(size_of::<HashTableStorage>(), 104);
 
     let epoch_offset = offset_of!(HashTableObj, table.data.switch_epoch);
-    assert_eq!(epoch_offset, 240);
     assert_eq!(
         switch_plan::SWITCH_EPOCH_OFFSET,
         epoch_offset,
         "the JIT const must name the real field"
     );
-    assert_eq!(offset_of!(HashTableObj, authority), 288);
-    assert_eq!(offset_of!(HashTableObj, test_depth), 296);
+    assert_eq!(offset_of!(HashTableObj, authority), 144);
+    assert_eq!(offset_of!(HashTableObj, test_depth), 152);
 }
 
 #[test]
 fn p2ht_payload_replace_keeps_writer_and_depth_and_a_new_object_starts_clear() {
-    let mut object = HashTableObj::new(LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        0,
-        None,
-        1.5,
-        0.8125,
-    ));
+    let mut object = HashTableObj::new(LispHashTable::new_with_options(HashTableTest::Eq, 0, None));
     object
         .authority
         .store(WRITER | 7, std::sync::atomic::Ordering::Relaxed);
@@ -86,13 +82,7 @@ fn p2ht_payload_replace_keeps_writer_and_depth_and_a_new_object_starts_clear() {
 fn p2ht_fresh_constructions_are_quiescent() {
     // Every constructor the engine reaches a new table through starts the
     // object word and the depth at zero.
-    let fresh = HashTableObj::new(LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        4,
-        None,
-        1.5,
-        0.8125,
-    ));
+    let fresh = HashTableObj::new(LispHashTable::new_with_options(HashTableTest::Eq, 4, None));
     assert_eq!(
         fresh.authority.load(std::sync::atomic::Ordering::Relaxed),
         0
@@ -135,8 +125,15 @@ fn p2ht_sealed_storage_bytes_counts_memo_maps_and_index_entries_are_pod() {
     let with_index = storage.sealed_storage_bytes();
 
     // The user-hash memo maps are outside `known_storage_bytes` (a user-test
-    // table's growth source).
+    // table's growth source), while the `HashTableExtra` box itself is counted
+    // once in `known_storage_bytes` when allocated.
     storage.set_user_hash(slot, 7);
+    let known_with_extra = storage.known_storage_bytes();
+    assert_eq!(
+        known_with_extra,
+        with_index + std::mem::size_of::<HashTableExtra>(),
+        "HashTableExtra box extent must be counted once in known_storage_bytes"
+    );
     let with_memos = storage.sealed_storage_bytes();
-    assert!(with_memos > with_index);
+    assert!(with_memos > known_with_extra);
 }

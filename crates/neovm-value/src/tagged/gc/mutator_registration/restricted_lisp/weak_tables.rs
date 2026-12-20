@@ -508,8 +508,8 @@ fn exact_memos(stopped: &AllStopped<'_>, table: usize, expected: usize) {
                 .all(|&slot| table.data.slot_entry(slot).is_some())
         );
         assert!(!table.data.user_hash_incomplete());
-        assert!(table.user_cmp_function.is_some());
-        assert!(table.user_hash_function.is_some());
+        assert!(table.user_cmp_function().is_some());
+        assert!(table.user_hash_function().is_some());
     });
 }
 

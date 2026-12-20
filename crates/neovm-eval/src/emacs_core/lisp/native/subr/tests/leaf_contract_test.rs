@@ -37,6 +37,9 @@ fn leaf_ids_are_dense_and_stable() {
         (LeafId::SymbolName, "symbol-name"),
         (LeafId::Boundp, "boundp"),
         (LeafId::Keywordp, "keywordp"),
+        (LeafId::Puthash, "puthash"),
+        (LeafId::Remhash, "remhash"),
+        (LeafId::HashTableCount, "hash-table-count"),
     ];
     assert_eq!(golden.len(), LeafId::COUNT);
     assert_eq!(LEAVES.len(), LeafId::COUNT);

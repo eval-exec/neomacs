@@ -1,7 +1,7 @@
 use super::*;
 use crate::emacs_core::eval::AllocationFailureContextExt;
 use crate::emacs_core::eval::LispArgVec;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 #[doc(hidden)]
 pub use neovm_value::error::{
     expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
@@ -13,11 +13,13 @@ use std::sync::atomic::Ordering;
 
 /// Canonical production/unit descriptor; retain the original Core closure and metadata.
 #[doc(hidden)]
-pub static HASH_TABLE_COUNT_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "hash-table-count",
-    NativeFn::ContextVec(|_ctx, args| builtin_hash_table_count(args)),
-    SubrArity::new(1, Some(1)),
-));
+pub static HASH_TABLE_COUNT_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "hash-table-count",
+        |_ctx, table| builtin_hash_table_count_1(table),
+        FixedMin1::One,
+    ))
+    .leaf(&super::leaves::HASH_TABLE_COUNT);
 
 // ===========================================================================
 // Vector operations
@@ -731,15 +733,30 @@ pub(crate) fn parse_hash_table_test_plist_pair(
 }
 
 #[doc(hidden)]
+pub fn builtin_define_hash_table_test_3(
+    eval: &mut super::eval::Context,
+    name: Value,
+    test: Value,
+    hash: Value,
+) -> EvalResult {
+    // Match GNU Emacs 31.1 `Fdefine_hash_table_test` (`src/fns.c:5983-5986`):
+    //   return Fput (name, Qhash_table_test, list2 (test, hash));
+    let pair = Value::cons(test, Value::cons(hash, Value::NIL));
+    super::symbols::builtin_put_3(eval, name, hash_table_test_prop_sym(), pair)
+}
+
+#[doc(hidden)]
 pub fn builtin_define_hash_table_test_in_state(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("define-hash-table-test", &args, 3)?;
-    // Match GNU Emacs 31.1 `Fdefine_hash_table_test` (`src/fns.c:5983-5986`):
-    //   return Fput (name, Qhash_table_test, list2 (test, hash));
-    let pair = Value::list(vec![args[1], args[2]]);
-    super::symbols::builtin_put_3(eval, args[0], Value::symbol("hash-table-test"), pair)
+    builtin_define_hash_table_test_3(eval, args[0], args[1], args[2])
+}
+
+#[inline]
+fn hash_table_test_prop_sym() -> Value {
+    Value::from_sym_id(neovm_value::value::hash_table_test_prop_sym_id())
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -785,7 +802,10 @@ fn make_hash_table_impl(
         let arg = mode.unwrap(args[i]);
         i -= 1;
         let kw = mode.unwrap(args[i]);
-        match HashTableMakeKeyword::from_symbol_value(&kw) {
+        match kw
+            .as_symbol_id(mode)
+            .and_then(HashTableMakeKeyword::from_sym_id)
+        {
             Some(HashTableMakeKeyword::Test) => test_arg = arg,
             Some(HashTableMakeKeyword::Weakness) => weakness_arg = arg,
             Some(HashTableMakeKeyword::Size) => size_arg = arg,
@@ -798,8 +818,8 @@ fn make_hash_table_impl(
         }
     }
 
-    let (test, test_name, user_cmp_function, user_hash_function) = match test_arg.kind() {
-        ValueKind::Nil => (HashTableTest::Eql, None, None, None),
+    let (test, test_name, user_test) = match test_arg.kind() {
+        ValueKind::Nil => (HashTableTest::Eql, None, None),
         _ => {
             let Some(sym_id) = test_arg.as_symbol_id(mode) else {
                 return Err(signal(
@@ -807,19 +827,15 @@ fn make_hash_table_impl(
                     vec![Value::symbol("symbolp"), test_arg],
                 ));
             };
-            if sym_id == intern("eq") {
-                (HashTableTest::Eq, Some(sym_id), None, None)
-            } else if sym_id == intern("eql") {
-                (HashTableTest::Eql, Some(sym_id), None, None)
-            } else if sym_id == intern("equal") {
-                (HashTableTest::Equal, Some(sym_id), None, None)
+            if let Some(std_test) = HashTableTest::from_sym_id(sym_id) {
+                (std_test, None, None)
             } else if let Some(eval) = eval {
                 let (_, prop) = super::symbols::symbol_property_get(
                     eval,
                     test_arg,
-                    Value::symbol("hash-table-test"),
+                    hash_table_test_prop_sym(),
                 )?;
-                let Some((storage_test, cmp_fn, hash_fn)) =
+                let Some((storage_test, cmp_function, hash_function)) =
                     parse_hash_table_test_plist_pair(prop.unwrap_or(Value::NIL), mode)
                 else {
                     return Err(signal(
@@ -827,7 +843,14 @@ fn make_hash_table_impl(
                         vec![Value::string("Invalid hash table test"), test_arg],
                     ));
                 };
-                (storage_test, Some(sym_id), Some(cmp_fn), Some(hash_fn))
+                (
+                    storage_test,
+                    Some(sym_id),
+                    Some(neovm_value::value::UserHashTableTest {
+                        cmp_function,
+                        hash_function,
+                    }),
+                )
             } else {
                 return Err(signal(
                     "error",
@@ -843,34 +866,21 @@ fn make_hash_table_impl(
         ValueKind::Nil => None,
         ValueKind::T => Some(HashTableWeakness::KeyAndValue),
         _ => {
-            let Some(name) = weakness_arg.as_symbol_name(mode) else {
+            let Some(weakness) = weakness_arg
+                .as_symbol_id(mode)
+                .and_then(HashTableWeakness::from_sym_id)
+            else {
                 return Err(signal(
                     "error",
                     vec![Value::string("Invalid hash table weakness"), weakness_arg],
                 ));
             };
-            match HashTableWeakness::from_symbol_name(name) {
-                Some(weakness) => Some(weakness),
-                None => {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string("Invalid hash table weakness"), weakness_arg],
-                    ));
-                }
-            }
+            Some(weakness)
         }
     };
 
     let size = neovm_value::alloc::HashTableSize::try_from(size_hint)?;
-    let table = Value::try_hash_table_with_options(test, size, weakness)?;
-    if table.is_hash_table() {
-        let _ = table.with_hash_table_mut(|ht| {
-            ht.test_name = test_name;
-            ht.user_cmp_function = user_cmp_function;
-            ht.user_hash_function = user_hash_function;
-        });
-    }
-    Ok(table)
+    Value::try_make_hash_table(test, size, weakness, test_name, user_test)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -903,7 +913,7 @@ pub fn builtin_gethash_3(
 }
 
 fn table_user_defined_test(table: &LispHashTable) -> Option<(Value, Value)> {
-    Some((table.user_cmp_function?, table.user_hash_function?))
+    table.user_test_pair()
 }
 
 /// Whether `table` is a hash table whose test runs Lisp (made with
@@ -1286,7 +1296,7 @@ fn builtin_puthash_user_defined(
     Ok(Some(()))
 }
 
-fn builtin_puthash_values(
+pub(crate) fn builtin_puthash_values(
     key_value: Value,
     value: Value,
     table: Value,
@@ -1525,18 +1535,19 @@ fn builtin_remhash_values_concurrent(
     }
 }
 
+/// `(clrhash TABLE)` -- zero-allocation 1-arg entry point.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_clrhash_1(table: Value) -> EvalResult {
     if neovm_value::tagged::gc::concurrent_hash_mutation_active() {
-        return builtin_clrhash_concurrent(args);
+        return builtin_clrhash_1_concurrent(table);
     }
-    expect_args("clrhash", &args, 1)?;
-    match args[0].kind() {
+    match table.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            check_mutable_hash_table(args[0])?;
+            check_mutable_hash_table(table)?;
             // SAFETY: the entry rejected Tier-H; this path calls no Lisp or GC.
             let _ = unsafe {
-                args[0].with_hash_table_mut_inactive(
+                table.with_hash_table_mut_inactive(
                     #[inline(always)]
                     |ht| {
                         ht.data.clear();
@@ -1544,31 +1555,51 @@ pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
                 )
             };
             // Be compatible with GNU Emacs (and XEmacs): return the table.
-            Ok(args[0])
+            Ok(table)
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table],
         )),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn builtin_clrhash_concurrent(args: Vec<Value>) -> EvalResult {
-    expect_args("clrhash", &args, 1)?;
-    match args[0].kind() {
+fn builtin_clrhash_1_concurrent(table: Value) -> EvalResult {
+    match table.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            check_mutable_hash_table(args[0])?;
-            let _ = args[0].with_hash_table_mut_concurrent(|ht| {
+            check_mutable_hash_table(table)?;
+            let _ = table.with_hash_table_mut_concurrent(|ht| {
                 ht.data.clear();
             });
             // Be compatible with GNU Emacs (and XEmacs): return the table.
-            Ok(args[0])
+            Ok(table)
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table],
+        )),
+    }
+}
+
+#[doc(hidden)]
+pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
+    expect_args("clrhash", &args, 1)?;
+    builtin_clrhash_1(args[0])
+}
+
+/// `(hash-table-count TABLE)` -- zero-allocation 1-arg entry point.
+#[inline]
+#[doc(hidden)]
+pub fn builtin_hash_table_count_1(table: Value) -> EvalResult {
+    match table.kind() {
+        ValueKind::Veclike(VecLikeType::HashTable) => Ok(Value::fixnum(
+            table.as_hash_table().unwrap().data.len() as i64,
+        )),
+        _ => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("hash-table-p"), table],
         )),
     }
 }
@@ -1576,15 +1607,7 @@ fn builtin_clrhash_concurrent(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_hash_table_count(args: Vec<Value>) -> EvalResult {
     expect_args("hash-table-count", &args, 1)?;
-    match args[0].kind() {
-        ValueKind::Veclike(VecLikeType::HashTable) => Ok(Value::fixnum(
-            args[0].as_hash_table().unwrap().data.len() as i64,
-        )),
-        _ => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
-        )),
-    }
+    builtin_hash_table_count_1(args[0])
 }
 
 #[doc(hidden)]

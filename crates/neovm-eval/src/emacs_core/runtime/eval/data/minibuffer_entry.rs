@@ -1689,7 +1689,7 @@ fn direct_hash_completion_candidate(
     symbols_with_pos_enabled: bool,
 ) -> Option<CompletionCandidate> {
     let table = collection.as_hash_table()?;
-    if table.user_cmp_function.is_some() {
+    if table.user_cmp_function().is_some() {
         return None;
     }
     let probe = Value::heap_string(string.clone());

@@ -195,8 +195,6 @@ fn a5_admission_admits_a_weak_hash_fixture_before_any_mutator_activation() {
                 HashTableTest::Eq,
                 4,
                 Some(HashTableWeakness::Key),
-                1.5,
-                0.8,
             ))
     });
     assert_eq!(

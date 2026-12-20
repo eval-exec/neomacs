@@ -26,14 +26,9 @@ fn clean_context() -> Context {
 fn weak_table(context: &mut Context) -> TaggedValue {
     // SAFETY: the fixture Context is serial and this is the sole serial owner;
     // allocation runs no collection or callback.
-    let value =
-        unsafe { context.tagged_heap_mut() }.alloc_hash_table(LispHashTable::new_with_options(
-            HashTableTest::Eq,
-            4,
-            Some(HashTableWeakness::Key),
-            1.5,
-            0.8,
-        ));
+    let value = unsafe { context.tagged_heap_mut() }.alloc_hash_table(
+        LispHashTable::new_with_options(HashTableTest::Eq, 4, Some(HashTableWeakness::Key)),
+    );
     context.set_variable("p2ht-b8-policy-table", value);
     value
 }

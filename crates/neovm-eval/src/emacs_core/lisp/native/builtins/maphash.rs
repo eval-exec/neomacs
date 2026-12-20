@@ -108,19 +108,16 @@ static MAPHASH_BYTECODE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(||
     !std::env::var("NEOVM_MAPHASH_BYTECODE").is_ok_and(|value| value == "off")
 });
 
-/// (maphash FUNCTION TABLE) — call FUNCTION with each (KEY VALUE) pair.
+/// (maphash FUNCTION TABLE) — zero-allocation 2-arg entry point.
 #[doc(hidden)]
-pub fn builtin_maphash(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    expect_args("maphash", &args, 2)?;
-    if !args[1].is_hash_table() {
+pub fn builtin_maphash_2(eval: &mut Context, func: Value, table: Value) -> EvalResult {
+    if !table.is_hash_table() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[1]],
+            vec![Value::symbol("hash-table-p"), table],
         ));
     }
 
-    let func = args[0];
-    let table = args[1];
     let mut roots = MaphashRootScope::enter(eval, func, table);
     let callee = MaphashCallee::resolve(func);
     // Native proof stays within this mutator's activation and owns no roots.
@@ -152,4 +149,11 @@ pub fn builtin_maphash(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         call_result?;
     }
     Ok(Value::NIL)
+}
+
+/// (maphash FUNCTION TABLE) — call FUNCTION with each (KEY VALUE) pair.
+#[doc(hidden)]
+pub fn builtin_maphash(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("maphash", &args, 2)?;
+    builtin_maphash_2(eval, args[0], args[1])
 }

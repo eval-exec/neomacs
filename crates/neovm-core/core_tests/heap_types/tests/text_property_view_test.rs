@@ -119,13 +119,8 @@ fn buffer_read_view_roots_shared_plist_after_string_sweep() {
     assert_eq!(buffer_plist.bits(), string_plist.bits());
 
     // Weak values expose actual sweep results without reading freed objects.
-    let witnesses = Value::hash_table_with_options(
-        HashTableTest::Eq,
-        4,
-        Some(HashTableWeakness::Value),
-        1.5,
-        0.8125,
-    );
+    let witnesses =
+        Value::hash_table_with_options(HashTableTest::Eq, 4, Some(HashTableWeakness::Value));
     let _witness_root = eval.retain_gc_roots([witnesses]);
     let slots = [1, 2, 3, 4].map(Value::fixnum);
     let values = [published, buffer_plist, buffer_plist.cons_cdr(), payload];

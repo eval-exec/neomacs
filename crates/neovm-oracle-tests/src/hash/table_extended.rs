@@ -557,3 +557,50 @@ fn oracle_prop_hash_table_set_operations() {
         expect_test::expect![[r#""OK ((5 6 7 8) (1 2 3 4 5 6 7 8 9 10 11 12) (1 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_make_hash_table_identity_keywords_and_nominal_rehash() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU Emacs 31.1 `Fmake_hash_table` (`src/fns.c:5748-5798`):
+    // - matches keywords, standard tests, and weakness symbols by `BASE_EQ`
+    //   (so uninterned lookalikes signal);
+    // - first occurrence wins for duplicate keywords;
+    // - ignores `:rehash-size`, `:rehash-threshold`, `:purecopy` and returns
+    //   nominal constants 1.5 and 0.8125 from `hash-table-rehash-size` /
+    //   `hash-table-rehash-threshold` (`src/fns.c:5818-5839`).
+    let form = r#"(let ((h (make-hash-table
+                           :test 'eq
+                           :weakness 'key
+                           :rehash-size 99
+                           :rehash-threshold 0.1
+                           :purecopy t
+                           :test 'equal)))
+                    (puthash 'a 1 h)
+                    (puthash 'b 2 h)
+                    (let ((c (copy-hash-table h)))
+                      (remhash 'a h)
+                      (list (hash-table-p h)
+                            (hash-table-test h)
+                            (hash-table-weakness h)
+                            (hash-table-rehash-size h)
+                            (hash-table-rehash-threshold h)
+                            (hash-table-count h)
+                            (hash-table-count c)
+                            (gethash 'a h 'miss)
+                            (gethash 'b h)
+                            (progn (clrhash h) (hash-table-count h))
+                            (condition-case err
+                                (make-hash-table (make-symbol ":test") 'eq)
+                              (error (list (car err) (cadr err))))
+                            (condition-case err
+                                (make-hash-table :weakness (make-symbol "key"))
+                              (error (list (car err) (cadr err))))
+                            (condition-case err
+                                (make-hash-table :test (make-symbol "eq"))
+                              (error (list (car err) (cadr err)))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (t eq key 1.5 0.8125 1 2 miss 2 0 (error \"Invalid keyword argument\") (error \"Invalid hash table weakness\") (error \"Invalid hash table test\"))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

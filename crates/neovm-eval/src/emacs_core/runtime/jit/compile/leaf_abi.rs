@@ -606,11 +606,32 @@ bcall_trampoline!(
     leaves::keywordp,
     1
 );
+bcall_trampoline!(
+    neovm_leaf_bcall_puthash,
+    leaves::PUTHASH,
+    leaves::puthash,
+    3
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_remhash,
+    leaves::REMHASH,
+    leaves::remhash,
+    2
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_hash_table_count,
+    leaves::HASH_TABLE_COUNT,
+    leaves::hash_table_count,
+    1
+);
 
 /// A Bcall leaf's trampoline address.
 pub(crate) fn bcall_trampoline(id: LeafId) -> Option<*const u8> {
     let f: *const u8 = match id {
         LeafId::Gethash => neovm_leaf_bcall_gethash as *const u8,
+        LeafId::Puthash => neovm_leaf_bcall_puthash as *const u8,
+        LeafId::Remhash => neovm_leaf_bcall_remhash as *const u8,
+        LeafId::HashTableCount => neovm_leaf_bcall_hash_table_count as *const u8,
         LeafId::PlistGet => neovm_leaf_bcall_plist_get as *const u8,
         LeafId::GetCharProperty => neovm_leaf_bcall_get_char_property as *const u8,
         LeafId::BufferLocalValue => neovm_leaf_bcall_buffer_local_value as *const u8,
@@ -732,6 +753,9 @@ pub(crate) fn bare_trampoline(id: LeafId) -> Option<*const u8> {
         LeafId::StringLessp => neovm_leaf_bare_string_lessp as *const u8,
         LeafId::SymbolValue => neovm_leaf_bare_symbol_value as *const u8,
         LeafId::Gethash
+        | LeafId::Puthash
+        | LeafId::Remhash
+        | LeafId::HashTableCount
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue

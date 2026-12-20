@@ -61,8 +61,6 @@ fn native_parser_tag_survives(first: FirstCollection) {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     let payload = heap.alloc_cons(Value::fixnum(173), Value::NIL);
     neovm_value::tagged::mutate::with_hash_table_mut(witness, |table| {

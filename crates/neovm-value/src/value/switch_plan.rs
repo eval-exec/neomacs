@@ -38,7 +38,7 @@
 //! [`HashTableStorage::lookup`]: super::HashTableStorage::lookup
 use std::fmt;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use super::hash_index;
 use super::{HashTableTest, LispHashTable, Value, ValueKind, VecLikeType};
@@ -96,9 +96,9 @@ impl fmt::Debug for TagSet {
     }
 }
 
-/// The per-table plan cache, a field of [`super::HashTableStorage`].
+/// Lazily allocated jump-table plan state behind [`SwitchPlanCache`].
 #[derive(Default)]
-pub(crate) struct SwitchPlanCache {
+struct SwitchPlanInner {
     slot: OnceLock<PlanSlot>,
     /// Set by the table's first dispatch. The plan is built on the SECOND,
     /// so a jump table dispatched once (a top-level `byte-code` form run at
@@ -107,6 +107,36 @@ pub(crate) struct SwitchPlanCache {
     /// How many built plans a mutation has dropped; at [`MAX_REBUILDS`] the
     /// table is planned as [`PlanSlot::Generic`].
     rebuilds: u8,
+}
+
+/// The per-table plan cache, an 8-byte pointer field on
+/// [`super::HashTableStorage`]. Ordinary tables never reach `Bswitch` and keep
+/// `inner` null (zero extra allocation, 8 bytes inline).
+pub(crate) struct SwitchPlanCache {
+    inner: AtomicPtr<SwitchPlanInner>,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<SwitchPlanCache>() == std::mem::size_of::<usize>());
+};
+
+impl Default for SwitchPlanCache {
+    #[inline(always)]
+    fn default() -> Self {
+        Self {
+            inner: AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+}
+
+impl Drop for SwitchPlanCache {
+    fn drop(&mut self) {
+        let ptr = *self.inner.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: `Drop` has exclusive ownership and `ptr` came from `Box::into_raw`.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
 }
 
 /// `copy-hash-table` starts cold: the copy is a different object, mutated
@@ -119,27 +149,78 @@ impl Clone for SwitchPlanCache {
 
 impl fmt::Debug for SwitchPlanCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (shape, rebuilds) = match self.get_inner() {
+            Some(inner) => (inner.slot.get().map(PlanSlot::shape), inner.rebuilds),
+            None => (None, 0),
+        };
         f.debug_struct("SwitchPlanCache")
-            .field("shape", &self.shape())
-            .field("rebuilds", &self.rebuilds)
+            .field("shape", &shape)
+            .field("rebuilds", &rebuilds)
             .finish()
     }
 }
 
 impl SwitchPlanCache {
+    #[inline(always)]
+    fn get_inner(&self) -> Option<&SwitchPlanInner> {
+        let ptr = self.inner.load(Ordering::Acquire);
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: non-null `inner` was published with `Release` and lives until `Drop`.
+            Some(unsafe { &*ptr })
+        }
+    }
+
+    #[inline(always)]
+    fn get_slot(&self) -> Option<&PlanSlot> {
+        self.get_inner()?.slot.get()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_or_alloc_inner(&self) -> &SwitchPlanInner {
+        let ptr = self.inner.load(Ordering::Acquire);
+        if !ptr.is_null() {
+            // SAFETY: non-null `inner` was published with `Release` and lives until `Drop`.
+            return unsafe { &*ptr };
+        }
+        let fresh = Box::into_raw(Box::new(SwitchPlanInner::default()));
+        match self.inner.compare_exchange(
+            std::ptr::null_mut(),
+            fresh,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            // SAFETY: `fresh` is now owned by `self` and lives until `Drop`.
+            Ok(_) => unsafe { &*fresh },
+            Err(existing) => {
+                // SAFETY: `fresh` was never published; we still own it exclusively.
+                unsafe { drop(Box::from_raw(fresh)) };
+                // SAFETY: `existing` was published by the winning thread and lives until `Drop`.
+                unsafe { &*existing }
+            }
+        }
+    }
+
     /// Drop the plan: the table is about to change. Called before every
-    /// mutation, so it costs one load when there is no plan (every table
-    /// that is not a jump table).
+    /// mutation, so it costs a single null check when there is no plan (every
+    /// table that is not a jump table).
     #[inline]
     pub(crate) fn invalidate(&mut self) {
-        if self.slot.take().is_some() {
-            self.rebuilds = self.rebuilds.saturating_add(1);
+        let ptr = *self.inner.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: `&mut self` guarantees exclusive access; `ptr` came from `Box::into_raw`.
+            let inner = unsafe { &mut *ptr };
+            if inner.slot.take().is_some() {
+                inner.rebuilds = inner.rebuilds.saturating_add(1);
+            }
         }
     }
 
     /// The built plan's shape, or `None` before the table has been planned.
     pub(crate) fn shape(&self) -> Option<PlanShape> {
-        self.slot.get().map(PlanSlot::shape)
+        self.get_slot().map(PlanSlot::shape)
     }
 }
 
@@ -297,7 +378,7 @@ impl LispHashTable {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn planned_ranges_for_test(&self) -> Option<Vec<(usize, usize)>> {
-        let PlanSlot::Plan { body, .. } = self.data.switch_plan.slot.get()? else {
+        let PlanSlot::Plan { body, .. } = self.data.switch_plan.get_slot()? else {
             return None;
         };
         Some(
@@ -314,7 +395,7 @@ impl LispHashTable {
     #[inline(always)]
     #[doc(hidden)]
     pub fn switch_target(&self, value: Value, swp: bool) -> Option<Value> {
-        let answer = match self.data.switch_plan.slot.get() {
+        let answer = match self.data.switch_plan.get_slot() {
             Some(slot) => slot.lookup(self, value, swp),
             None => self.switch_target_unplanned(value, swp),
         };
@@ -351,7 +432,7 @@ impl LispHashTable {
     /// `equal` lookup from the live objects (the module doc's one exception).
     #[cfg(debug_assertions)]
     fn a_planned_key_was_mutated(&self) -> bool {
-        let Some(slot) = self.data.switch_plan.slot.get() else {
+        let Some(slot) = self.data.switch_plan.get_slot() else {
             return false;
         };
         self.data
@@ -375,16 +456,19 @@ impl LispHashTable {
     #[cold]
     #[inline(never)]
     fn switch_target_unplanned(&self, value: Value, swp: bool) -> Option<Value> {
-        let cache = &self.data.switch_plan;
         // A weak table is mutated by the GC's sweep, which does not drop a
         // plan; never cache one for it.
-        if self.weakness.is_none() && cache.seen.load(Ordering::Relaxed) {
-            let slot = cache
+        if self.weakness.is_some() {
+            return self.data.lookup(value, self.test, swp).copied();
+        }
+        let inner = self.data.switch_plan.get_or_alloc_inner();
+        if inner.seen.load(Ordering::Relaxed) {
+            let slot = inner
                 .slot
-                .get_or_init(|| PlanSlot::build(self, cache.rebuilds));
+                .get_or_init(|| PlanSlot::build(self, inner.rebuilds));
             return slot.lookup(self, value, swp);
         }
-        cache.seen.store(true, Ordering::Relaxed);
+        inner.seen.store(true, Ordering::Relaxed);
         self.data.lookup(value, self.test, swp).copied()
     }
 }
@@ -410,10 +494,10 @@ impl LispHashTable {
         if self.weakness.is_some() {
             return None;
         }
-        let cache = &self.data.switch_plan;
-        let slot = cache
+        let inner = self.data.switch_plan.get_or_alloc_inner();
+        let slot = inner
             .slot
-            .get_or_init(|| PlanSlot::build(self, cache.rebuilds));
+            .get_or_init(|| PlanSlot::build(self, inner.rebuilds));
         let PlanSlot::Plan { body, .. } = slot else {
             return None;
         };
@@ -525,8 +609,8 @@ impl PlanSlot {
         );
         if rebuilds >= MAX_REBUILDS
             || table.weakness.is_some()
-            || table.user_cmp_function.is_some()
-            || table.user_hash_function.is_some()
+            || table.user_cmp_function().is_some()
+            || table.user_hash_function().is_some()
         {
             return PlanSlot::Generic;
         }

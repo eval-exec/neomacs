@@ -367,8 +367,6 @@ impl MappedTableGuard {
             HashTableTest::Eq,
             4,
             weakness,
-            1.5,
-            0.8,
         )));
         let ptr = std::ptr::from_ref(&*table).cast_mut();
         // SAFETY: `table` is stored in `self._boxes`, which is declared BEFORE

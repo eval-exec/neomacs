@@ -446,8 +446,6 @@ fn minor_weak_table_drops_young_keys_and_retains_old_keys() {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     roots.keep(table);
     let key = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
@@ -544,8 +542,6 @@ fn minor_uninterned_symbol_weak_key_survives_without_old_owner_retrace() {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ));
     roots.keep(table);
     let payload = heap.alloc_cons(TaggedValue::fixnum(101), TaggedValue::NIL);
@@ -628,8 +624,6 @@ fn minor_then_major_old_owner_keeps_new_uninterned_weak_symbol_key() {
                 HashTableTest::Eq,
                 4,
                 Some(HashTableWeakness::Key),
-                1.5,
-                0.8,
             ));
             roots.keep(table);
             crate::tagged::mutate::with_hash_table_mut(table, |table| {

@@ -45,7 +45,7 @@ fn custom_hash_test_names_preserve_raw_bytes_escaping_and_symbol_identity() {
                 // model GNU's resulting heap object directly to isolate this printer.
                 let table = Value::hash_table(HashTableTest::Eq);
                 table
-                    .with_hash_table_mut(|table| table.test_name = Some(id))
+                    .with_hash_table_mut(|table| table.set_test_name(Some(id)))
                     .unwrap();
                 let options = PrintOptions::default();
                 // Rubric 7 re-point: mutate the public fields of a copy instead

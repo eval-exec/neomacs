@@ -66,6 +66,79 @@ pub(crate) fn gethash(ctx: &Context, key: Value, table: Value, default: Value) -
     )?)
 }
 
+/// `(puthash KEY VALUE TABLE)`: `builtin_puthash_3` minus its user-defined-test
+/// branch, which calls the table's Lisp hash and equality functions and bounces
+/// before any side effect.
+#[doc(hidden)]
+pub static PUTHASH: LeafSpec = LeafSpec::new(
+    LeafId::Puthash,
+    "puthash",
+    LeafEntry::L3(puthash),
+    LeafShape::Bcall,
+    Effects::READ_HEAP
+        .with(Effects::WRITE_HEAP)
+        .with(Effects::ALLOCATES)
+        .with(Effects::MAY_SIGNAL),
+    &[BounceShape::UserHashTest],
+    Containment::Catch,
+);
+
+pub(crate) fn puthash(ctx: &Context, key: Value, value: Value, table: Value) -> LeafResult {
+    if hash_table_has_user_test(table) {
+        return Err(LeafExit::Generic);
+    }
+    Ok(builtin_puthash_values(
+        key,
+        value,
+        table,
+        ctx.symbols_with_pos_enabled,
+    )?)
+}
+
+/// `(remhash KEY TABLE)`: `builtin_remhash_2` minus its user-defined-test
+/// branch, which calls the table's Lisp hash and equality functions and bounces
+/// before any side effect.
+#[doc(hidden)]
+pub static REMHASH: LeafSpec = LeafSpec::new(
+    LeafId::Remhash,
+    "remhash",
+    LeafEntry::L2(remhash),
+    LeafShape::Bcall,
+    Effects::READ_HEAP
+        .with(Effects::WRITE_HEAP)
+        .with(Effects::MAY_SIGNAL),
+    &[BounceShape::UserHashTest],
+    Containment::Catch,
+);
+
+pub(crate) fn remhash(ctx: &Context, key: Value, table: Value) -> LeafResult {
+    if hash_table_has_user_test(table) {
+        return Err(LeafExit::Generic);
+    }
+    Ok(builtin_remhash_values(
+        key,
+        table,
+        ctx.symbols_with_pos_enabled,
+    )?)
+}
+
+/// `(hash-table-count TABLE)`: reads `table.data.len()` directly with zero
+/// argument-vector allocation.
+#[doc(hidden)]
+pub static HASH_TABLE_COUNT: LeafSpec = LeafSpec::new(
+    LeafId::HashTableCount,
+    "hash-table-count",
+    LeafEntry::L1(hash_table_count),
+    LeafShape::Bcall,
+    READS,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn hash_table_count(_ctx: &Context, table: Value) -> LeafResult {
+    Ok(builtin_hash_table_count_1(table)?)
+}
+
 /// `(plist-get PLIST PROP &optional PREDICATE)`: `builtin_plist_get_3`'s
 /// `eq` walk; a PREDICATE is called through funcall, so it bounces.
 #[doc(hidden)]

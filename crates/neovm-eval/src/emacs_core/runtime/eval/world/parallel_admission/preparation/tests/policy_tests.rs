@@ -27,8 +27,6 @@ fn install_weak_dead_windows_table(source: &mut Context) -> TaggedValue {
                 neovm_value::value::HashTableTest::Eql,
                 0,
                 Some(neovm_value::value::HashTableWeakness::Value),
-                1.5,
-                0.8125,
             ));
     source.set_variable("window-dead-windows-table", table);
     table

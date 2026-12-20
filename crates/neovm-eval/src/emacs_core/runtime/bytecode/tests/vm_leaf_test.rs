@@ -116,6 +116,42 @@ fn bcall_leaf_calls_match_the_builtin_protocol() {
             &["nil", "'dflt"],
         ),
         (
+            "hash-table-count",
+            &[1, 2],
+            &[
+                "(make-hash-table :test 'eq)",
+                "(let ((h (make-hash-table :test 'equal))) (puthash \"s\" 3 h) h)",
+                "(let ((h (make-hash-table :test 'vm-leaf-test))) (puthash \"s\" 4 h) h)",
+                "5",
+            ],
+            &[],
+            &[],
+        ),
+        (
+            "puthash",
+            &[2, 3, 4],
+            &["7", "\"s\""],
+            &["'val"],
+            &[
+                "(make-hash-table :test 'eq)",
+                "(make-hash-table :test 'equal)",
+                "(make-hash-table :test 'vm-leaf-test)",
+                "5",
+            ],
+        ),
+        (
+            "remhash",
+            &[1, 2, 3],
+            &["7", "\"s\""],
+            &[
+                "(let ((h (make-hash-table :test 'eq))) (puthash 7 'seven h) h)",
+                "(let ((h (make-hash-table :test 'equal))) (puthash \"s\" 3 h) h)",
+                "(let ((h (make-hash-table :test 'vm-leaf-test))) (puthash \"s\" 4 h) h)",
+                "5",
+            ],
+            &[],
+        ),
+        (
             "plist-get",
             &[2, 3],
             &["'(a 1 b 2)", "'(a . 1)", "nil", "5"],
