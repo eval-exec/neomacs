@@ -45,6 +45,13 @@ USAGE
 skip_build=0
 smoke=1
 custom_icon=""
+custom_icon_stage=""
+
+cleanup_staged_icon() {
+  if [[ -n "$custom_icon_stage" ]]; then
+    rm -f "$custom_icon_stage"
+  fi
+}
 
 while (($#)); do
   case "$1" in
@@ -78,6 +85,9 @@ while (($#)); do
 done
 
 if [[ -n "$custom_icon" ]]; then
+  # Prefix relative paths with `./` so leading-dash filenames (e.g. `-brand.icns`)
+  # are never interpreted as flags by dirname/basename.
+  [[ "$custom_icon" == /* ]] || custom_icon="./$custom_icon"
   if [[ ! -f "$custom_icon" || ! -r "$custom_icon" ]]; then
     echo "custom icon not found or not readable: $custom_icon" >&2
     exit 2
@@ -87,6 +97,11 @@ if [[ -n "$custom_icon" ]]; then
     echo "custom icon is not a valid .icns file (missing 'icns' header): $custom_icon" >&2
     exit 2
   fi
+  # Stage the custom icon outside $app_bundle before packaging deletes the old
+  # bundle, so `--icon dist/neomacs.app/Contents/Resources/neomacs.icns` works.
+  custom_icon_stage="$(mktemp "${TMPDIR:-/tmp}/neomacs-custom-icon.XXXXXX")"
+  trap cleanup_staged_icon EXIT
+  cp "$custom_icon" "$custom_icon_stage"
 fi
 
 get_version() {
@@ -341,9 +356,9 @@ PLIST
 # silent `|| true` here is what once shipped DMGs whose .app had no icon at
 # all while Info.plist named `neomacs.icns`.  Every step is fatal.  `--icon`
 # lets packagers substitute a custom `.icns` before signing.
-if [[ -n "$custom_icon" ]]; then
+if [[ -n "$custom_icon_stage" ]]; then
   echo "using custom app icon: $custom_icon"
-  install -m 0644 "$custom_icon" "$app_bundle/Contents/Resources/neomacs.icns"
+  install -m 0644 "$custom_icon_stage" "$app_bundle/Contents/Resources/neomacs.icns"
 else
   echo "rendering neomacs.icns from the canonical window icon..."
   iconset="$app_bundle/Contents/Resources/neomacs.iconset"

@@ -81,20 +81,30 @@ pub(crate) struct MacOsTileSpec {
 }
 
 impl MacOsTileSpec {
+    /// Normalized CoreGraphics continuous-corner straight-edge join factor
+    /// in units of `corner_radius`.
+    const CONTINUOUS_CORNER_EDGE_JOIN: f32 = 1.528_665;
+
     /// Standard Apple macOS Dock/Finder icon tile specification.
-    pub(crate) const APPLE_HIG: Self = Self {
-        canvas_size: 1024.0,
-        plate_inset: 100.0,
-        plate_size: 824.0,
-        // 22.5% of the 824px plate matches Apple's macOS icon grid.
-        corner_radius: 185.4,
-        // 648px emblem centered inside the 824px plate leaves 88px of uniform
-        // breathing room on every side (~78.6% of the plate width).
-        emblem_size: 648.0,
-        // Subtle downward elevation shadow well inside the 100px outer margin.
-        shadow_offset_y: 12.0,
-        shadow_blur_sigma: 14.0,
-        shadow_opacity: 0.24,
+    pub(crate) const APPLE_HIG: Self = {
+        let spec = Self {
+            canvas_size: 1024.0,
+            plate_inset: 100.0,
+            plate_size: 824.0,
+            // 22.5% of the 824px plate matches Apple's macOS icon grid.
+            corner_radius: 185.4,
+            // 648px emblem centered inside the 824px plate leaves 88px of
+            // uniform breathing room on every side (~78.6% of the plate width).
+            emblem_size: 648.0,
+            // Subtle downward elevation shadow well inside the 100px outer margin.
+            shadow_offset_y: 12.0,
+            shadow_blur_sigma: 14.0,
+            shadow_opacity: 0.24,
+        };
+        assert!(spec.plate_inset * 2.0 + spec.plate_size == spec.canvas_size);
+        assert!(spec.emblem_size > 0.0 && spec.emblem_size <= spec.plate_size);
+        assert!(spec.corner_radius * 2.0 * Self::CONTINUOUS_CORNER_EDGE_JOIN < spec.plate_size);
+        spec
     };
 
     /// Build the exact 8-way symmetric SVG path for Apple's CoreGraphics
@@ -105,7 +115,6 @@ impl MacOsTileSpec {
     pub(crate) fn squircle_svg_path(&self) -> String {
         // Normalized CoreGraphics continuous-corner Bézier factors in units of
         // `corner_radius`, measured along the two edges meeting at a corner.
-        const EDGE_JOIN: f32 = 1.528_665;
         const C1: f32 = 1.088_49;
         const C2: f32 = 0.868_407;
         const P1_NEAR: f32 = 0.074_911;
@@ -117,7 +126,7 @@ impl MacOsTileSpec {
         let max = self.plate_inset + self.plate_size;
         let r = self.corner_radius;
 
-        let e = EDGE_JOIN * r;
+        let e = Self::CONTINUOUS_CORNER_EDGE_JOIN * r;
         let c1 = C1 * r;
         let c2 = C2 * r;
         let p1n = P1_NEAR * r;
@@ -328,46 +337,54 @@ pub(crate) fn run(
     Ok(())
 }
 
-fn render_iconset(source: &Path, out_dir: &Path, layout: IconLayout) -> Result<()> {
-    let svg = fs::read(source).map_err(|err| format!("{}: {err}", source.display()))?;
-    let emblem_tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default())
-        .map_err(|err| format!("{}: {err}", source.display()))?;
-    let backdrop_tree = match layout {
-        IconLayout::MacOsTile => {
-            let backdrop_svg = MacOsTileSpec::APPLE_HIG.backdrop_svg();
-            Some(
-                resvg::usvg::Tree::from_data(
+/// Parsed rendering strategy for one `.iconset` run, keeping per-layout state
+/// tightly coupled so `MacOsTile` always owns its parsed backdrop tree.
+enum PreparedLayout {
+    MacOsTile {
+        spec: MacOsTileSpec,
+        backdrop: resvg::usvg::Tree,
+    },
+    FullBleed,
+}
+
+impl PreparedLayout {
+    fn prepare(layout: IconLayout) -> Result<Self> {
+        match layout {
+            IconLayout::MacOsTile => {
+                let spec = MacOsTileSpec::APPLE_HIG;
+                let backdrop_svg = spec.backdrop_svg();
+                let backdrop = resvg::usvg::Tree::from_data(
                     backdrop_svg.as_bytes(),
                     &resvg::usvg::Options::default(),
                 )
                 .map_err(|err| {
                     format!("internal macOS icon backdrop SVG failed to parse: {err}")
-                })?,
-            )
+                })?;
+                Ok(Self::MacOsTile { spec, backdrop })
+            }
+            IconLayout::FullBleed => Ok(Self::FullBleed),
         }
-        IconLayout::FullBleed => None,
-    };
+    }
+
+    fn render_png(&self, emblem: &resvg::usvg::Tree, size: u32, out: &Path) -> Result<()> {
+        match self {
+            Self::MacOsTile { spec, backdrop } => {
+                render_macos_tile_png(backdrop, emblem, spec, size, out)
+            }
+            Self::FullBleed => render_full_bleed_png(emblem, size, out),
+        }
+    }
+}
+
+fn render_iconset(source: &Path, out_dir: &Path, layout: IconLayout) -> Result<()> {
+    let svg = fs::read(source).map_err(|err| format!("{}: {err}", source.display()))?;
+    let emblem_tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default())
+        .map_err(|err| format!("{}: {err}", source.display()))?;
+    let prepared = PreparedLayout::prepare(layout)?;
 
     fs::create_dir_all(out_dir)?;
     for &(name, size) in ICONSET {
-        let out_path = out_dir.join(name);
-        match layout {
-            IconLayout::MacOsTile => {
-                let backdrop = backdrop_tree
-                    .as_ref()
-                    .expect("backdrop tree parsed for MacOsTile");
-                render_macos_tile_png(
-                    backdrop,
-                    &emblem_tree,
-                    &MacOsTileSpec::APPLE_HIG,
-                    size,
-                    &out_path,
-                )?;
-            }
-            IconLayout::FullBleed => {
-                render_full_bleed_png(&emblem_tree, size, &out_path)?;
-            }
-        }
+        prepared.render_png(&emblem_tree, size, &out_dir.join(name))?;
     }
     Ok(())
 }

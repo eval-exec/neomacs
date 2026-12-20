@@ -192,4 +192,15 @@ fn render_window_icon_refuses_arguments_it_does_not_understand() {
     assert!(msg.contains("not-a-layout"), "{msg}");
     assert!(msg.contains("macos-tile"), "{msg}");
     assert!(msg.contains("full-bleed"), "{msg}");
+
+    let error = run(
+        &repo_root,
+        [
+            std::ffi::OsString::from("--out-dir"),
+            out_dir.path().as_os_str().to_os_string(),
+            std::ffi::OsString::from("--layout"),
+        ],
+    )
+    .expect_err("missing --layout value must be refused");
+    assert!(error.to_string().contains("--layout"), "{error}");
 }
