@@ -402,3 +402,74 @@ fn mouse_absolute_pixel_position_queries_and_warps_live_host_on_main_and_worker(
     assert_eq!(worker_state.pointer_warps.borrow()[0].1, 910);
     assert_eq!(worker_state.pointer_warps.borrow()[0].2, 420);
 }
+
+#[test]
+fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
+    use crate::emacs_core::display::{
+        builtin_x_mouse_absolute_pixel_position, builtin_x_set_mouse_absolute_pixel_position,
+    };
+    use neovm_value::error::{FlowKind, FlowResultExt};
+
+    let (mut ev, state) = hosted();
+    // On a non-X (`neo`) frame, GNU `src/xfns.c:7217-7218, 7239-7240` returns
+    // `nil` immediately (even before type-checking `x-set-mouse-absolute-pixel-position` args).
+    assert!(
+        builtin_x_mouse_absolute_pixel_position(&mut ev, vec![])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(
+        builtin_x_set_mouse_absolute_pixel_position(&mut ev, vec![Value::NIL, Value::NIL])
+            .unwrap()
+            .is_nil()
+    );
+    assert!(state.pointer_warps.borrow().is_empty());
+
+    // Switch the selected live frame to window-system `x`, matching Linux X11 sessions.
+    let fid = ev.frame_manager().selected_frame().unwrap().id;
+    let frame = ev.frame_manager_mut().get_mut(fid).unwrap();
+    frame.initial = false;
+    frame.set_window_system(Some(Value::symbol("x")));
+
+    let pos = builtin_x_mouse_absolute_pixel_position(&mut ev, vec![]).unwrap();
+    assert_eq!(
+        pos,
+        Value::cons(Value::fixnum(753), Value::fixnum(524)),
+        "live X11 frame must query DisplayHost::mouse_absolute_pixel_position"
+    );
+
+    assert!(
+        builtin_x_set_mouse_absolute_pixel_position(
+            &mut ev,
+            vec![Value::fixnum(42), Value::fixnum(77)],
+        )
+        .unwrap()
+        .is_nil()
+    );
+    assert_eq!(state.pointer_warps.borrow().as_slice(), &[(fid, 42, 77)]);
+    assert_eq!(
+        builtin_x_mouse_absolute_pixel_position(&mut ev, vec![]).unwrap(),
+        Value::cons(Value::fixnum(42), Value::fixnum(77))
+    );
+
+    // GNU `src/xfns.c:7242-7243` validates `check_integer_range (x, INT_MIN, INT_MAX)`.
+    match builtin_x_set_mouse_absolute_pixel_position(&mut ev, vec![Value::NIL, Value::fixnum(10)])
+        .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+        }
+        other => panic!("expected wrong-type-argument, got {other:?}"),
+    }
+    match builtin_x_set_mouse_absolute_pixel_position(
+        &mut ev,
+        vec![Value::fixnum(i64::from(i32::MAX) + 1), Value::fixnum(10)],
+    )
+    .kinded()
+    {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "args-out-of-range");
+        }
+        other => panic!("expected args-out-of-range, got {other:?}"),
+    }
+}

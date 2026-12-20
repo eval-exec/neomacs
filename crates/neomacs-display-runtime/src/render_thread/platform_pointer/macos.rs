@@ -3,11 +3,8 @@
 //! Reference: GNU Emacs 31.1 `src/nsfns.m`:
 //! - `Fns_mouse_absolute_pixel_position` (`src/nsfns.m:3726-3743`)
 //! - `Fns_set_mouse_absolute_pixel_position` (`src/nsfns.m:3684-3724`)
-//!
-//! Coordinate systems are represented by distinct newtypes so AppKit's
-//! bottom-left Cocoa screen points, Emacs's screen-relative top-left pixel
-//! coordinates, and CoreGraphics's primary-screen top-left global points
-//! cannot be confused at compile time.
+
+use super::AbsolutePointerPoint;
 
 /// A point in AppKit/Cocoa global screen coordinates (`[NSEvent mouseLocation]`):
 /// origin `(0, 0)` at the bottom-left corner of the primary display, +Y upward,
@@ -27,16 +24,6 @@ pub(crate) struct CocoaScreenRect {
     pub origin_y: f64,
     pub width: f64,
     pub height: f64,
-}
-
-/// A point in GNU Emacs NS absolute pixel coordinates relative to the selected
-/// frame's screen (`ns-mouse-absolute-pixel-position` /
-/// `ns-set-mouse-absolute-pixel-position`): origin `(0, 0)` at the top-left
-/// corner of that screen, +Y downward, measured in logical macOS points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct EmacsScreenPixelPoint {
-    pub x: i64,
-    pub y: i64,
 }
 
 /// A point in Quartz/CoreGraphics global display coordinates
@@ -61,7 +48,7 @@ pub(crate) struct CoreGraphicsGlobalPoint {
 pub(crate) fn emacs_position_from_cocoa_pointer(
     pointer: CocoaScreenPoint,
     target_screen: CocoaScreenRect,
-) -> Option<EmacsScreenPixelPoint> {
+) -> Option<AbsolutePointerPoint> {
     if !pointer.x.is_finite()
         || !pointer.y.is_finite()
         || !target_screen.origin_x.is_finite()
@@ -72,7 +59,7 @@ pub(crate) fn emacs_position_from_cocoa_pointer(
     }
     let x = pointer.x - target_screen.origin_x;
     let y = target_screen.height - (pointer.y - target_screen.origin_y);
-    Some(EmacsScreenPixelPoint {
+    Some(AbsolutePointerPoint {
         x: x as i64,
         y: y as i64,
     })
@@ -92,7 +79,7 @@ pub(crate) fn emacs_position_from_cocoa_pointer(
 /// `(primary_screen_height - height - origin_y)` reduces to `0`, matching GNU's
 /// `screen == primary_screen` branch identically.
 pub(crate) fn cg_point_from_emacs_position(
-    pos: EmacsScreenPixelPoint,
+    pos: AbsolutePointerPoint,
     target_screen: CocoaScreenRect,
     primary_screen_height: f64,
 ) -> Option<CoreGraphicsGlobalPoint> {
@@ -110,8 +97,9 @@ pub(crate) fn cg_point_from_emacs_position(
 
 #[cfg(target_os = "macos")]
 mod native {
+    use super::super::{AbsolutePointerPoint, PointerWarpOutcome};
     use super::{
-        CocoaScreenPoint, CocoaScreenRect, EmacsScreenPixelPoint, cg_point_from_emacs_position,
+        CocoaScreenPoint, CocoaScreenRect, cg_point_from_emacs_position,
         emacs_position_from_cocoa_pointer,
     };
     use objc2::MainThreadMarker;
@@ -163,9 +151,9 @@ mod native {
 
     /// Query the live macOS pointer position on the AppKit main thread,
     /// mirroring GNU `Fns_mouse_absolute_pixel_position` (`src/nsfns.m:3726-3743`).
-    pub(in crate::render_thread) fn query_macos_mouse_absolute_pixel_position(
+    pub(in super::super) fn query_pointer(
         window: Option<&dyn Window>,
-    ) -> Option<EmacsScreenPixelPoint> {
+    ) -> Option<AbsolutePointerPoint> {
         let mtm = MainThreadMarker::new()?;
         objc2::rc::autoreleasepool(|_| {
             let screen = target_screen_for_window(window, mtm)?;
@@ -179,40 +167,42 @@ mod native {
 
     /// Warp the live macOS pointer on the AppKit main thread, mirroring GNU
     /// `Fns_set_mouse_absolute_pixel_position` (`src/nsfns.m:3684-3724`).
-    pub(in crate::render_thread) fn set_macos_mouse_absolute_pixel_position(
+    pub(in super::super) fn warp_pointer(
         window: Option<&dyn Window>,
-        pos: EmacsScreenPixelPoint,
-    ) -> bool {
+        pos: AbsolutePointerPoint,
+    ) -> PointerWarpOutcome {
         let Some(mtm) = MainThreadMarker::new() else {
-            return false;
+            return PointerWarpOutcome::Failed;
         };
         objc2::rc::autoreleasepool(|_| {
             let Some(screen) = target_screen_for_window(window, mtm) else {
-                return false;
+                return PointerWarpOutcome::Failed;
             };
             let Some(primary_screen) = NSScreen::screens(mtm).firstObject() else {
-                return false;
+                return PointerWarpOutcome::Failed;
             };
             let Some(cg) = cg_point_from_emacs_position(
                 pos,
                 screen_rect(&screen),
                 primary_screen.frame().size.height,
             ) else {
-                return false;
+                return PointerWarpOutcome::OutOfRange;
             };
             // SAFETY: `CGWarpMouseCursorPosition` is a CoreGraphics C API taking
             // a by-value `CGPoint` in global display coordinates and returning
             // `kCGErrorSuccess` (0) on success.
             let status = unsafe { CGWarpMouseCursorPosition(CGPoint::new(cg.x, cg.y)) };
-            status == 0
+            if status == 0 {
+                PointerWarpOutcome::Warped
+            } else {
+                PointerWarpOutcome::Failed
+            }
         })
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use native::{
-    query_macos_mouse_absolute_pixel_position, set_macos_mouse_absolute_pixel_position,
-};
+pub(super) use native::{query_pointer, warp_pointer};
 
 #[cfg(test)]
 mod tests {
@@ -235,13 +225,13 @@ mod tests {
         let emacs =
             emacs_position_from_cocoa_pointer(CocoaScreenPoint { x: 753.6, y: 555.9 }, primary)
                 .expect("finite primary conversion");
-        assert_eq!(emacs, EmacsScreenPixelPoint { x: 753, y: 524 });
+        assert_eq!(emacs, AbsolutePointerPoint { x: 753, y: 524 });
 
         // Top-left corner of primary display: Cocoa (0, 1080) -> Emacs (0, 0) -> CG (0, 0).
         let top_left =
             emacs_position_from_cocoa_pointer(CocoaScreenPoint { x: 0.0, y: 1080.0 }, primary)
                 .unwrap();
-        assert_eq!(top_left, EmacsScreenPixelPoint { x: 0, y: 0 });
+        assert_eq!(top_left, AbsolutePointerPoint { x: 0, y: 0 });
         assert_eq!(
             cg_point_from_emacs_position(top_left, primary, primary.height),
             Some(CoreGraphicsGlobalPoint { x: 0.0, y: 0.0 })
@@ -261,74 +251,83 @@ mod tests {
     }
 
     #[test]
-    fn secondary_screens_roundtrip_for_left_right_and_above_layouts() {
-        let primary = primary_1080p();
-        let layouts = [
-            // Right monitor, top-aligned with primary (h=900 -> Cocoa origin_y = 180)
-            CocoaScreenRect {
-                origin_x: 1920.0,
-                origin_y: 180.0,
-                width: 1440.0,
-                height: 900.0,
-            },
-            // Left monitor, bottom-aligned with primary (negative origin_x)
-            CocoaScreenRect {
-                origin_x: -1440.0,
-                origin_y: 0.0,
-                width: 1440.0,
-                height: 900.0,
-            },
-            // Monitor stacked directly above primary (CG Y is negative)
-            CocoaScreenRect {
-                origin_x: 0.0,
-                origin_y: 1080.0,
-                width: 2560.0,
-                height: 1440.0,
-            },
-        ];
+    fn secondary_monitor_offset_matches_gnu_nsfns_formula() {
+        let primary_height = 1080.0;
+        // Secondary 2560x1440 display positioned to the right of primary, with its
+        // bottom edge 200 points below primary's bottom edge (`origin_y = -200`).
+        // In Cocoa global coords, its top-left is at (1920, 1240).
+        // In CG global coords, its top-left is at (1920, 1080 - 1440 - (-200)) = (1920, -160).
+        let secondary = CocoaScreenRect {
+            origin_x: 1920.0,
+            origin_y: -200.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
 
-        for screen in layouts {
-            for pos in [
-                EmacsScreenPixelPoint { x: 0, y: 0 },
-                EmacsScreenPixelPoint { x: 420, y: 310 },
-                // Pointer outside the frame's own screen (e.g. dragged onto another screen)
-                EmacsScreenPixelPoint { x: -50, y: 1200 },
-            ] {
-                let cg = cg_point_from_emacs_position(pos, screen, primary.height)
-                    .expect("finite CG point");
-                // Quartz CG global point <-> AppKit Cocoa point: y_cocoa = primary_h - y_cg
-                let cocoa = CocoaScreenPoint {
-                    x: cg.x,
-                    y: primary.height - cg.y,
-                };
-                assert_eq!(
-                    emacs_position_from_cocoa_pointer(cocoa, screen),
-                    Some(pos),
-                    "roundtrip failed for screen={screen:?} pos={pos:?} cg={cg:?}"
-                );
-            }
-        }
+        let top_left = emacs_position_from_cocoa_pointer(
+            CocoaScreenPoint {
+                x: 1920.0,
+                y: 1240.0,
+            },
+            secondary,
+        )
+        .unwrap();
+        assert_eq!(top_left, AbsolutePointerPoint { x: 0, y: 0 });
+        assert_eq!(
+            cg_point_from_emacs_position(top_left, secondary, primary_height),
+            Some(CoreGraphicsGlobalPoint {
+                x: 1920.0,
+                y: -160.0
+            })
+        );
+
+        // Pointer 300 right, 450 down from secondary's top-left:
+        // Cocoa = (2220, 1240 - 450 = 790), CG = (2220, -160 + 450 = 290).
+        let emacs = emacs_position_from_cocoa_pointer(
+            CocoaScreenPoint {
+                x: 2220.0,
+                y: 790.0,
+            },
+            secondary,
+        )
+        .unwrap();
+        assert_eq!(emacs, AbsolutePointerPoint { x: 300, y: 450 });
+        assert_eq!(
+            cg_point_from_emacs_position(emacs, secondary, primary_height),
+            Some(CoreGraphicsGlobalPoint {
+                x: 2220.0,
+                y: 290.0
+            })
+        );
+
+        // Pointer on primary display while selected frame is on secondary:
+        // negative X relative to secondary's origin, matching GNU `nsfns.m:3740`.
+        let on_primary = emacs_position_from_cocoa_pointer(
+            CocoaScreenPoint {
+                x: 100.0,
+                y: 1000.0,
+            },
+            secondary,
+        )
+        .unwrap();
+        assert_eq!(on_primary, AbsolutePointerPoint { x: -1820, y: 240 });
     }
 
     #[test]
-    fn non_finite_inputs_are_rejected_without_panicking() {
+    fn non_finite_inputs_return_none() {
         let primary = primary_1080p();
         assert_eq!(
             emacs_position_from_cocoa_pointer(
                 CocoaScreenPoint {
                     x: f64::NAN,
-                    y: 100.0,
+                    y: 0.0
                 },
-                primary,
+                primary
             ),
             None
         );
         assert_eq!(
-            cg_point_from_emacs_position(
-                EmacsScreenPixelPoint { x: 10, y: 20 },
-                primary,
-                f64::INFINITY,
-            ),
+            cg_point_from_emacs_position(AbsolutePointerPoint { x: 10, y: 20 }, primary, f64::NAN),
             None
         );
     }

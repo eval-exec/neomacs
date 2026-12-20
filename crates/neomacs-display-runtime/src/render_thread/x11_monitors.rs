@@ -559,6 +559,36 @@ mod native {
             }
         }
 
+        fn root_for_screen(&self, screen: Option<usize>) -> Window {
+            screen
+                .and_then(|idx| self.conn.setup().roots.get(idx))
+                .map_or(self.root, |s| s.root)
+        }
+
+        /// Query the live X11 pointer position in root-window coordinates,
+        /// mirroring GNU `Fx_mouse_absolute_pixel_position`
+        /// (`src/xfns.c:7205-7228`).
+        pub(crate) fn query_root_pointer(&self, screen: Option<usize>) -> Option<(i16, i16)> {
+            let root = self.root_for_screen(screen);
+            let reply = self.conn.query_pointer(root).ok()?.reply().ok()?;
+            Some((reply.root_x, reply.root_y))
+        }
+
+        /// Warp the live X11 pointer to `(x, y)` on `root`, mirroring GNU
+        /// `Fx_set_mouse_absolute_pixel_position` (`src/xfns.c:7230-7268`).
+        ///
+        /// Uses `VoidCookie::check()` so the X server processes the warp
+        /// before returning (preventing races with immediate follow-up
+        /// `query_pointer` calls on any X11 connection).
+        pub(crate) fn warp_root_pointer(&self, screen: Option<usize>, x: i16, y: i16) -> bool {
+            let root = self.root_for_screen(screen);
+            self.conn
+                .warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, x, y)
+                .ok()
+                .and_then(|cookie| cookie.check().ok())
+                .is_some()
+        }
+
         #[cfg(test)]
         pub(super) fn workarea_refresh_count(&self) -> usize {
             self.workarea_refreshes

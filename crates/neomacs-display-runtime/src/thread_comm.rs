@@ -533,14 +533,18 @@ pub enum WindowCommand {
     },
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame`'s display/screen (`(0, 0)` at top-left), matching GNU
-    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    /// `x-mouse-absolute-pixel-position` (`src/xfns.c:7205-7228`),
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`), and
+    /// `w32-mouse-absolute-pixel-position` (`src/w32fns.c:9697-9712`).
     QueryMouseAbsolutePixelPosition {
         frame: FrameRef,
         reply: crossbeam_channel::Sender<Option<(i64, i64)>>,
     },
     /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
     /// to `frame`'s display/screen, matching GNU
-    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    /// `x-set-mouse-absolute-pixel-position` (`src/xfns.c:7230-7268`),
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`), and
+    /// `w32-set-mouse-absolute-pixel-position` (`src/w32fns.c:9714-9740`).
     SetMouseAbsolutePixelPosition {
         frame: FrameRef,
         x: i64,

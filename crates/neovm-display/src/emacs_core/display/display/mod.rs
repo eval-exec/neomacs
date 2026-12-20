@@ -1631,18 +1631,75 @@ pub fn builtin_x_frame_restack(args: Vec<Value>) -> EvalResult {
     Err(x_window_system_frame_error())
 }
 
-/// (x-mouse-absolute-pixel-position) -> nil in batch/no-X context.
-#[doc(hidden)]
-pub fn builtin_x_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
-    expect_args("x-mouse-absolute-pixel-position", &args, 0)?;
-    Ok(Value::NIL)
+fn selected_live_x_frame_id(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> Option<crate::window::FrameId> {
+    let frame = eval.frame_manager().selected_frame()?;
+    if frame.initial {
+        return None;
+    }
+    let is_x = frame
+        .effective_window_system()
+        .is_some_and(|ws| neovm_value::value::eq_value(&ws, &Value::symbol("x")));
+    is_x.then_some(frame.id)
 }
 
-/// (x-set-mouse-absolute-pixel-position X Y) -> nil in batch/no-X context.
+fn check_x_pointer_coordinate_i32(value: Value) -> Result<i32, Flow> {
+    let n = crate::emacs_core::window_cmds::expect_int(&value)?;
+    i32::try_from(n).map_err(|_| {
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![
+                value,
+                Value::fixnum(i64::from(i32::MIN)),
+                Value::fixnum(i64::from(i32::MAX)),
+            ],
+        )
+    })
+}
+
+/// `(x-mouse-absolute-pixel-position)` -> `(X . Y)` on live X11 frames, `nil`
+/// on initial/non-X frames (GNU `Fx_mouse_absolute_pixel_position`,
+/// `src/xfns.c:7205-7228`).
 #[doc(hidden)]
-pub fn builtin_x_set_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("x-mouse-absolute-pixel-position", &args, 0)?;
+    let Some(frame_id) = selected_live_x_frame_id(eval) else {
+        return Ok(Value::NIL);
+    };
+    crate::emacs_core::window_cmds::query_mouse_absolute_pixel_position_for_gui_frame(
+        eval,
+        Some(frame_id),
+    )
+}
+
+/// `(x-set-mouse-absolute-pixel-position X Y)` -> `nil`.
+///
+/// Mirrors GNU `Fx_set_mouse_absolute_pixel_position` (`src/xfns.c:7230-7268`):
+/// returns `nil` immediately on initial/non-X frames before type-checking `X`/`Y`;
+/// on live X11 frames validates `X` and `Y` in `i32::MIN..=i32::MAX`, updates
+/// the frame-local snapshot, and warps the live X11 root pointer.
+#[doc(hidden)]
+pub fn builtin_x_set_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args("x-set-mouse-absolute-pixel-position", &args, 2)?;
-    Ok(Value::NIL)
+    let Some(frame_id) = selected_live_x_frame_id(eval) else {
+        return Ok(Value::NIL);
+    };
+    let x = check_x_pointer_coordinate_i32(args[0])?;
+    let y = check_x_pointer_coordinate_i32(args[1])?;
+    crate::emacs_core::window_cmds::set_mouse_absolute_pixel_position_for_frame(
+        eval,
+        frame_id,
+        true,
+        i64::from(x),
+        i64::from(y),
+    )
 }
 
 /// (x-send-client-message DISPLAY PROP VALUE-0 VALUE-1 VALUE-2 VALUE-3) -> error in batch/no-X context.

@@ -7741,6 +7741,79 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
     responder.join().expect("responder thread");
 }
 
+#[test]
+fn primary_window_display_host_roundtrips_mouse_absolute_pixel_position_cross_platform() {
+    use neomacs_display_runtime::thread_comm::{FrameRef, RenderCommand, WindowCommand};
+
+    let (cmd_tx, cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let frame_id = neovm_core::window::FrameId(0x42);
+    let mut host = PrimaryWindowDisplayHost {
+        frame_opacity: Default::default(),
+        resources: Default::default(),
+        system_fonts: Default::default(),
+        font_entities: Default::default(),
+        tooltip_client: Default::default(),
+        cmd_tx: cmd_tx.clone(),
+        render_waker: None,
+        font_sizing: FontSizing::gnu_x11_fallback(),
+        primary_frame: PrimaryFrame::Adopted(frame_id),
+        gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: true,
+        last_window_titles: Mutex::new(std::collections::HashMap::new()),
+        last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
+        display_identity: None,
+        font_metrics: None,
+        primary_window_size: shared_primary_window_size(1600, 1800),
+        image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
+        #[cfg(feature = "video")]
+        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        resolved_webkits: Mutex::new(std::collections::HashMap::new()),
+        resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
+        render_capabilities: Arc::new(SharedRenderCapabilities::default()),
+        requested_frame_shader: Mutex::new(None),
+        #[cfg(feature = "neo-term")]
+        terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
+    };
+
+    let responder = std::thread::spawn(move || {
+        match cmd_rx.recv().expect("QueryMouseAbsolutePixelPosition") {
+            RenderCommand::Window(WindowCommand::QueryMouseAbsolutePixelPosition {
+                frame,
+                reply,
+            }) => {
+                assert_eq!(frame, FrameRef::Primary);
+                reply.send(Some((17, 23))).unwrap();
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match cmd_rx.recv().expect("SetMouseAbsolutePixelPosition") {
+            RenderCommand::Window(WindowCommand::SetMouseAbsolutePixelPosition {
+                frame,
+                x,
+                y,
+                reply,
+            }) => {
+                assert_eq!(frame, FrameRef::Primary);
+                assert_eq!((x, y), (42, 77));
+                reply.send(true).unwrap();
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    });
+
+    assert_eq!(
+        DisplayHost::mouse_absolute_pixel_position(&mut host, frame_id),
+        Some((17, 23))
+    );
+    assert!(DisplayHost::set_mouse_absolute_pixel_position(
+        &mut host, frame_id, 42, 77
+    ));
+    responder.join().expect("responder thread");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_x_file_dialog_and_next_read_file_uses_dialog_p_dispatch_to_ns_panel() {

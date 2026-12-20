@@ -4693,31 +4693,37 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
     }
 
     assert!(
-        builtin_x_mouse_absolute_pixel_position(vec![])
+        builtin_x_mouse_absolute_pixel_position(&mut focus_eval, vec![])
             .unwrap()
             .is_nil()
     );
-    match builtin_x_mouse_absolute_pixel_position(vec![Value::NIL]).kinded() {
+    match builtin_x_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     assert!(
-        builtin_x_set_mouse_absolute_pixel_position(vec![Value::NIL, Value::NIL])
+        builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_set_mouse_absolute_pixel_position(vec![Value::fixnum(1), Value::fixnum(2)])
-            .unwrap()
-            .is_nil()
+        builtin_x_set_mouse_absolute_pixel_position(
+            &mut focus_eval,
+            vec![Value::fixnum(1), Value::fixnum(2)],
+        )
+        .unwrap()
+        .is_nil()
     );
-    match builtin_x_set_mouse_absolute_pixel_position(vec![Value::NIL]).kinded() {
+    match builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_set_mouse_absolute_pixel_position(vec![Value::NIL, Value::NIL, Value::NIL])
-        .kinded()
+    match builtin_x_set_mouse_absolute_pixel_position(
+        &mut focus_eval,
+        vec![Value::NIL, Value::NIL, Value::NIL],
+    )
+    .kinded()
     {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),

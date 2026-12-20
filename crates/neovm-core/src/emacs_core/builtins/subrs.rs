@@ -1646,8 +1646,8 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-mouse-absolute-pixel-position",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position(ctx, args)
         }),
         SubrArity::new(0, Some(0)),
     )));
@@ -1724,8 +1724,8 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-set-mouse-absolute-pixel-position",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position(ctx, args)
         }),
         SubrArity::new(2, Some(2)),
     )));
