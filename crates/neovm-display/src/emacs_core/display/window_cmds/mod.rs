@@ -2352,18 +2352,27 @@ fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Va
 
 /// `(neomacs-mouse-absolute-pixel-position)` -> display coordinates.
 ///
-/// GNU reads the host pointer in root coordinates (`src/xfns.c:7205-7228`,
-/// `src/w32fns.c:9697-9712`). This port has one pointer owner, the
-/// frame-local snapshot `mouse-pixel-position` already reads. Display
-/// coordinates are that snapshot plus the same native-edge origin
-/// `frame-edges` reports. No sample answers `(0 . 0)`, which is what the
-/// batch cluster asserts before any pointer event.
+/// GNU reads the live host pointer in display/screen coordinates
+/// (`src/xfns.c:7205-7228`, `src/w32fns.c:9697-9712`, `src/nsfns.m:3726-3743`).
+/// When the live display host supports a direct OS pointer query (e.g. macOS
+/// `[NSEvent mouseLocation]` relative to `[[window] screen]`), that live query
+/// is authoritative — even before the first in-frame motion event or when the
+/// pointer moves outside the frame during a drag. When the host does not
+/// answer (headless/unit hosts, TTY, or backends without a live query), fall
+/// back to the frame-local pointer snapshot plus the same native-edge origin
+/// `frame-edges` reports. No sample answers `(0 . 0)`.
 #[doc(hidden)]
 pub fn builtin_neomacs_mouse_absolute_pixel_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
+    if let Some(selected_gui_fid) = eval.frame_manager().selected_frame().and_then(|frame| {
+        (!frame.initial && frame.effective_window_system().is_some()).then_some(frame.id)
+    }) && let Some((x, y)) = eval.platform_mouse_absolute_pixel_position(selected_gui_fid)?
+    {
+        return Ok(Value::cons(Value::fixnum(x), Value::fixnum(y)));
+    }
     let Some(state) = eval.command_loop().keyboard.mouse_pixel_position() else {
         return Ok(Value::cons(Value::fixnum(0), Value::fixnum(0)));
     };
@@ -2383,11 +2392,10 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position(
 
 /// `(neomacs-set-mouse-absolute-pixel-position X Y)` -> nil.
 ///
-/// GNU warps the host pointer (`src/xfns.c:7230-7267`, `src/w32fns.c:9714-9739`).
-/// There is no pointer-warp host request, so this stores the frame-local
-/// point on the selected frame: display coordinates minus that frame's
-/// native origin. `set-mouse-pixel-position` (`src/frame.c:3457-3498`) is
-/// the frame-relative warp and writes the same snapshot directly.
+/// GNU warps the host pointer (`src/xfns.c:7230-7267`, `src/w32fns.c:9714-9739`,
+/// `src/nsfns.m:3684-3724`). Updates the frame-local snapshot (display
+/// coordinates minus the selected frame's native origin) and asks the live
+/// display host to warp the native OS pointer when supported.
 #[doc(hidden)]
 pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -2397,6 +2405,10 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
     let x = expect_fixnum(&args[0])?;
     let y = expect_fixnum(&args[1])?;
     let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
+    let is_gui = eval
+        .frame_manager()
+        .get(frame_id)
+        .is_some_and(|frame| !frame.initial && frame.effective_window_system().is_some());
     let frame = Value::make_frame(frame_id.0);
     let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame))?;
     eval.command_loop_mut().keyboard.set_mouse_pixel_position(
@@ -2404,6 +2416,9 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
         x.saturating_sub(origin_x),
         y.saturating_sub(origin_y),
     );
+    if is_gui {
+        let _ = eval.platform_set_mouse_absolute_pixel_position(frame_id, x, y)?;
+    }
     Ok(Value::NIL)
 }
 

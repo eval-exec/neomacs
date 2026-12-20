@@ -243,6 +243,46 @@ impl RenderApp {
             WindowCommand::NsShowPanel { panel } => {
                 apply_ns_show_panel(panel);
             }
+            WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
+                #[cfg(target_os = "macos")]
+                let pos = {
+                    let window = self
+                        .frame_windows
+                        .get(frame.raw_id())
+                        .or_else(|| self.frame_windows.primary_window())
+                        .and_then(|ws| ws.window())
+                        .map(|w| w.as_ref());
+                    super::macos_pointer::query_macos_mouse_absolute_pixel_position(window)
+                        .map(|pt| (pt.x, pt.y))
+                };
+                #[cfg(not(target_os = "macos"))]
+                let pos = {
+                    let _ = frame;
+                    None
+                };
+                let _ = reply.send(pos);
+            }
+            WindowCommand::SetMouseAbsolutePixelPosition { frame, x, y, reply } => {
+                #[cfg(target_os = "macos")]
+                let warped = {
+                    let window = self
+                        .frame_windows
+                        .get(frame.raw_id())
+                        .or_else(|| self.frame_windows.primary_window())
+                        .and_then(|ws| ws.window())
+                        .map(|w| w.as_ref());
+                    super::macos_pointer::set_macos_mouse_absolute_pixel_position(
+                        window,
+                        super::macos_pointer::EmacsScreenPixelPoint { x, y },
+                    )
+                };
+                #[cfg(not(target_os = "macos"))]
+                let warped = {
+                    let _ = (frame, x, y);
+                    false
+                };
+                let _ = reply.send(warped);
+            }
             WindowCommand::UpdateNativeMenuBar { snapshot } => {
                 #[cfg(target_os = "macos")]
                 self.macos_menu_bar.apply_snapshot(snapshot);

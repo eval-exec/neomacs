@@ -531,6 +531,22 @@ pub enum WindowCommand {
     NsShowPanel {
         panel: neomacs_display_protocol::NsPanelKind,
     },
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame`'s display/screen (`(0, 0)` at top-left), matching GNU
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    QueryMouseAbsolutePixelPosition {
+        frame: FrameRef,
+        reply: crossbeam_channel::Sender<Option<(i64, i64)>>,
+    },
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame`'s display/screen, matching GNU
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    SetMouseAbsolutePixelPosition {
+        frame: FrameRef,
+        x: i64,
+        y: i64,
+        reply: crossbeam_channel::Sender<bool>,
+    },
     /// Update macOS's native global screen menu bar (`[NSApp setMainMenu:]`).
     UpdateNativeMenuBar {
         snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
