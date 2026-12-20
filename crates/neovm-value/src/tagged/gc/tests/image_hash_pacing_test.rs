@@ -364,3 +364,41 @@ fn image_hash_pacing_minor_census_visits_only_registered_tables() {
     full(&mut heap, &roots[2..]);
     assert_eq!(heap.image_hash_census_visited_for_test(), 0);
 }
+
+#[test]
+fn image_hash_pacing_extra_box_is_charged_once_when_first_allocated() {
+    let mut heap = TestHeap::new();
+    let restored = heap.alloc_hash_table(table(0));
+    heap.reset_bytes_since_gc();
+
+    let custom_test = crate::intern::intern("image-hash-pacing-custom-test");
+    restored
+        .with_hash_table_mut(|ht| {
+            ht.set_test_name(Some(custom_test));
+            ht.set_pending_dump_entries(vec![(TaggedValue::fixnum(1), TaggedValue::fixnum(2))]);
+        })
+        .unwrap();
+    assert_eq!(
+        heap.bytes_since_gc_exact(),
+        std::mem::size_of::<crate::value::HashTableExtra>(),
+        "first runtime HashTableExtra allocation inside with_hash_table_mut must be charged once"
+    );
+
+    // Updating the already-allocated extra box must not charge it again.
+    heap.reset_bytes_since_gc();
+    restored
+        .with_hash_table_mut(|ht| {
+            ht.set_test_name(Some(crate::intern::intern(
+                "image-hash-pacing-custom-test-2",
+            )));
+        })
+        .unwrap();
+    // Note: hydration materialized the 1 parked entry (index + slots), not a second extra box.
+    let expected_hydrated = restored
+        .as_hash_table()
+        .unwrap()
+        .data
+        .materialized_storage_bytes()
+        - std::mem::size_of::<crate::value::HashTableExtra>();
+    assert_eq!(heap.bytes_since_gc_exact(), expected_hydrated);
+}

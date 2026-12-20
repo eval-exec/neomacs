@@ -1012,7 +1012,7 @@ impl HashTableSlot {
 /// test name, `define-hash-table-test` callbacks/memo maps, or parked pdump
 /// entries awaiting hydration.
 #[derive(Clone, Debug, Default)]
-struct HashTableExtra {
+pub(crate) struct HashTableExtra {
     test_name: Option<SymId>,
     user_cmp_function: Option<Value>,
     user_hash_function: Option<Value>,
@@ -1037,13 +1037,17 @@ struct HashTableExtra {
 
 impl HashTableExtra {
     #[inline]
+    fn has_runtime_metadata(&self) -> bool {
+        self.test_name.is_some()
+            || self.user_cmp_function.is_some()
+            || self.user_hash_function.is_some()
+            || !self.user_hashes.is_empty()
+            || !self.user_buckets.is_empty()
+    }
+
+    #[inline]
     fn is_empty(&self) -> bool {
-        self.test_name.is_none()
-            && self.user_cmp_function.is_none()
-            && self.user_hash_function.is_none()
-            && self.user_hashes.is_empty()
-            && self.user_buckets.is_empty()
-            && self.pending.is_none()
+        !self.has_runtime_metadata() && self.pending.is_none()
     }
 }
 
@@ -1054,6 +1058,10 @@ pub(crate) struct HashTableStorageCapacities {
     index: usize,
     slots: usize,
     free_slots: usize,
+    /// True when `HashTableStorage::extra` carries runtime metadata (custom
+    /// test name, user callbacks, or user-hash memos). Pending-only pdump
+    /// tables remain unmaterialized (`has_extra == false`).
+    has_extra: bool,
 }
 
 impl HashTableStorageCapacities {
@@ -1062,6 +1070,11 @@ impl HashTableStorageCapacities {
             .saturating_mul(size_of::<hash_index::IndexEntry>())
             .saturating_add(self.slots.saturating_mul(size_of::<HashTableSlot>()))
             .saturating_add(self.free_slots.saturating_mul(size_of::<HashSlot>()))
+            .saturating_add(if self.has_extra {
+                size_of::<HashTableExtra>()
+            } else {
+                0
+            })
     }
 }
 
@@ -1974,13 +1987,28 @@ impl HashTableStorage {
         });
     }
 
+    #[inline]
+    pub(super) fn has_runtime_extra(&self) -> bool {
+        self.extra
+            .as_deref()
+            .is_some_and(HashTableExtra::has_runtime_metadata)
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn known_storage_bytes(&self) -> usize {
-        self.materialized_storage_bytes()
-            .saturating_add(self.extra.as_deref().map_or(0, |extra| {
+        let pending_extra = self.extra.as_deref().map_or(0, |extra| {
+            // `materialized_storage_bytes` already counts `HashTableExtra` when
+            // `has_runtime_metadata()` is true; count it here only when the box
+            // exists solely for parked pdump entries so it is never counted twice.
+            let box_if_pending_only = if extra.has_runtime_metadata() {
+                0
+            } else {
                 size_of::<HashTableExtra>()
-                    .saturating_add(extra.pending.as_ref().map_or(0, vec_storage_bytes))
-            }))
+            };
+            box_if_pending_only.saturating_add(extra.pending.as_ref().map_or(0, vec_storage_bytes))
+        });
+        self.materialized_storage_bytes()
+            .saturating_add(pending_extra)
     }
 
     /// Runtime backing, excluding parked decoded image entries. GNU thaws
@@ -1996,6 +2024,7 @@ impl HashTableStorage {
             index: self.index.capacity(),
             slots: self.slots.capacity(),
             free_slots: self.free_slots.capacity(),
+            has_extra: self.has_runtime_extra(),
         }
     }
 
@@ -2259,6 +2288,26 @@ impl HashTableMakeKeyword {
     pub(crate) fn name(self) -> &'static str {
         self.into()
     }
+}
+
+/// Canonical `SymId` for the `hash-table-test` symbol property, cached once at
+/// runtime startup alongside the test/weakness/keyword caches.
+#[inline]
+#[doc(hidden)]
+pub fn hash_table_test_prop_sym_id() -> SymId {
+    static ID: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| intern("hash-table-test"))
+}
+
+/// Eagerly initialize the canonical hash-table symbol ID caches before any Lisp
+/// executes (both on fresh startup in `Obarray::new` and on pdump restore in
+/// `Obarray::from_dump`), so `(unintern ...)` in user code can never shift the
+/// cached IDs.
+pub(crate) fn init_hash_table_sym_ids() {
+    let _ = HashTableTest::cached_sym_ids();
+    let _ = HashTableWeakness::cached_sym_ids();
+    let _ = HashTableMakeKeyword::cached_sym_ids();
+    let _ = hash_table_test_prop_sym_id();
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]

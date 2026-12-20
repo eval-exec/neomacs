@@ -191,6 +191,7 @@ impl HashTableStorage {
             index: index_before,
             slots: self.slots.capacity(),
             free_slots: free_before,
+            has_extra: self.has_runtime_extra(),
         }
         .materialized_bytes();
         let grown = self.materialized_storage_bytes().saturating_sub(before);

@@ -756,8 +756,7 @@ pub fn builtin_define_hash_table_test_in_state(
 
 #[inline]
 fn hash_table_test_prop_sym() -> Value {
-    static ID: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
-    Value::from_sym_id(*ID.get_or_init(|| intern("hash-table-test")))
+    Value::from_sym_id(neovm_value::value::hash_table_test_prop_sym_id())
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
