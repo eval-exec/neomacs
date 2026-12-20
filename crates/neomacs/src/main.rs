@@ -2305,7 +2305,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             neovm_core::emacs_core::display_host::InitialGuiFrameDefaults {
                 display: identity.clone(),
                 font: ResolvedFrameFont {
-                    font: core_opened_font_from_selection(selected, font_otf_capability_for_file),
+                    font: core_opened_font_from_selection(selected, |file, face_index| {
+                        self.font_otf_capability(file, face_index).ok().flatten()
+                    }),
                     height_tenths,
                 },
                 size: GuiFrameHostSize { width, height },
