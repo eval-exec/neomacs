@@ -299,6 +299,7 @@ impl Context {
             .keyboard
             .set_input_lock(KboardInputLock::SingleKboard);
         self.record_native_unwind(NativeUnwindAction::RestoreKboardConfiguration { was });
+        self.publish_keyboard_quit_owner();
         Ok(())
     }
 
@@ -309,6 +310,7 @@ impl Context {
             KboardInputLock::SingleKboard => self.pop_kboard(),
             KboardInputLock::AnyKboard => {}
         }
+        self.publish_keyboard_quit_owner();
     }
 
     /// GNU `pop_kboard` (`src/keyboard.c:883-905`): the remembered keyboard
@@ -338,7 +340,40 @@ impl Context {
             self.command_loop
                 .keyboard
                 .set_input_lock(KboardInputLock::AnyKboard);
+            self.publish_keyboard_quit_owner();
         }
+    }
+
+    /// Tell the input producers whose typed quit character interrupts the
+    /// running command, GNU's store-time check (`src/keyboard.c:3790-3812`):
+    /// in the single-kboard state only the current keyboard's.  Called on
+    /// every change of the input lock or of the keyboard it is locked to.
+    /// A lock no other terminal's frame can type into is published as the
+    /// any-kboard state, which producers check with one load.
+    fn publish_keyboard_quit_owner(&self) {
+        use neovm_value::quit::KeyboardQuitOwner;
+
+        let owner = match self.command_loop.keyboard.input_lock() {
+            KboardInputLock::AnyKboard => KeyboardQuitOwner::AnyKeyboard,
+            KboardInputLock::SingleKboard => {
+                let terminal = self.current_kboard().terminal;
+                let live = &self.frames.frames;
+                // Every command locks input, so the single-terminal case
+                // must stay free of allocation.
+                if live.values().all(|frame| frame.terminal_id == terminal) {
+                    KeyboardQuitOwner::AnyKeyboard
+                } else {
+                    KeyboardQuitOwner::Keyboard {
+                        terminal,
+                        frames: live
+                            .iter()
+                            .map(|(id, frame)| (id.0, frame.terminal_id))
+                            .collect(),
+                    }
+                }
+            }
+        };
+        self.quit_requested.publish_keyboard_quit_owner(owner);
     }
 
     /// Whether input from `kb` may be read now: always in the any-kboard
@@ -383,5 +418,6 @@ impl Context {
         self.command_loop
             .keyboard
             .delete_terminal_kboard(kb.terminal, successor);
+        self.publish_keyboard_quit_owner();
     }
 }

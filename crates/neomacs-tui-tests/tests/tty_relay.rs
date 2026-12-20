@@ -383,7 +383,9 @@ fn auxiliary_input_survives_busy_primary() {
     editor.clear_recent_output();
     editor.send(b"\x03b");
     wait_primary_marker(&mut editor, BUSY_READY, Some(&mut auxiliary));
-    auxiliary.send(b"\x07");
+    // The busy command holds the input lock, so only the primary terminal's
+    // quit character stops it (`src/keyboard.c:3790-3812`).
+    editor.send(b"\x07");
     wait_primary_marker(&mut editor, QUIT_ONCE, Some(&mut auxiliary));
     auxiliary.send(b"\x03a");
     wait_primary_marker(&mut editor, AUX_RESPONSE, Some(&mut auxiliary));
@@ -564,5 +566,110 @@ fn auxiliary_command_waits_for_primary_minibuffer_like_gnu() {
         "GNU oracle observation changed"
     );
     let neomacs = auxiliary_command_while_primary_reads_minibuffer(|| TuiSession::neomacs(""));
+    assert_eq!(neomacs, gnu);
+}
+
+/// The visible part of the "Quit" echo-area message, without its first
+/// character, which a terminal update may draw last.
+const QUIT_MESSAGE: &str = "uit";
+
+/// What a quit character typed on the auxiliary terminal did while the
+/// primary terminal ran a busy command.
+#[derive(Debug, PartialEq, Eq)]
+struct LockedOutQuit {
+    /// The auxiliary quit stopped the busy command by itself.
+    quit_busy_command: bool,
+    /// The busy command quit this many times in all.
+    quits: usize,
+    /// The auxiliary terminal later read the quit character as its own
+    /// input and showed `keyboard-quit`'s message.
+    quit_read_on_auxiliary: bool,
+}
+
+fn auxiliary_quit_while_primary_is_busy(spawn: fn() -> TuiSession) -> LockedOutQuit {
+    let mut auxiliary = AuxiliaryTty::new();
+    let mut editor = spawn();
+    let ready = |grid: &[String]| grid.iter().any(|row| row.contains("*scratch*"));
+    editor.read_until(DEADLOCK_CAP, ready);
+    assert!(ready(&editor.text_grid()), "TTY startup did not complete");
+    evaluate(
+        &mut editor,
+        &format!(
+            r#"(progn {BUSY_SETUP}
+          (setq tty-relay-aux-frame
+                (make-terminal-frame (list (cons 'tty {:?}) '(tty-type . "screen-256color"))))
+          (defun tty-relay-aux-command ()
+            (interactive)
+            (send-string-to-terminal "\e]777;tty-relay-aux-command-ran\a"
+                                     tty-relay-primary-terminal))
+          (global-set-key (kbd "C-c a") #'tty-relay-aux-command)
+          (send-string-to-terminal "\e]777;tty-relay-aux-ready\a" (frame-terminal tty-relay-aux-frame))
+          (select-frame tty-relay-primary-frame)
+          (send-string-to-terminal "\e]777;tty-relay-setup\a" tty-relay-primary-terminal))"#,
+            auxiliary.name
+        ),
+    );
+    wait_primary_marker(&mut editor, SETUP_READY, Some(&mut auxiliary));
+    let deadline = neomacs_tui_tests::HangCap::new(DEADLOCK_CAP);
+    while occurrences(&auxiliary.output, AUX_READY) == 0 {
+        auxiliary.drain_output();
+        let Some(slice) = deadline.poll_slice(READ_SLICE) else {
+            panic!("auxiliary terminal did not become ready");
+        };
+        editor.read(slice);
+    }
+    editor.clear_recent_output();
+    editor.send(b"\x03b");
+    wait_primary_marker(&mut editor, BUSY_READY, Some(&mut auxiliary));
+    auxiliary.drain_output();
+    auxiliary.clear_output();
+
+    // An auxiliary quit that interrupts does so as soon as its input thread
+    // reads it; one that is queued for its own keyboard leaves the command
+    // running, and the primary terminal's quit stops it instead.
+    auxiliary.send(b"\x07");
+    let settle = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::time::Instant::now() < settle && occurrences(editor.recent_output(), QUIT_ONCE) == 0
+    {
+        auxiliary.drain_output();
+        editor.read(READ_SLICE);
+    }
+    let quit_busy_command = occurrences(editor.recent_output(), QUIT_ONCE) != 0;
+    if !quit_busy_command {
+        editor.send(b"\x07");
+        wait_primary_marker(&mut editor, QUIT_ONCE, Some(&mut auxiliary));
+    }
+
+    // Input typed on the auxiliary terminal after its quit is read after it.
+    auxiliary.send(b"\x03a");
+    wait_primary_marker(&mut editor, AUX_COMMAND_RAN, Some(&mut auxiliary));
+    auxiliary.drain_output();
+    let quits = occurrences(editor.recent_output(), QUIT_ONCE);
+    let quit_read_on_auxiliary = String::from_utf8_lossy(&auxiliary.output).contains(QUIT_MESSAGE);
+    finish(editor);
+    LockedOutQuit {
+        quit_busy_command,
+        quits,
+        quit_read_on_auxiliary,
+    }
+}
+
+/// GNU `kbd_buffer_store_buffered_event` (src/keyboard.c:3790-3812): while a
+/// command holds the input lock, a quit character typed on another terminal
+/// does not interrupt it.  It replaces that terminal's queued input and is
+/// read there as `keyboard-quit` once the command ends.
+#[test]
+fn auxiliary_quit_waits_for_primary_busy_command_like_gnu() {
+    let gnu = auxiliary_quit_while_primary_is_busy(|| TuiSession::gnu_emacs(""));
+    assert_eq!(
+        gnu,
+        LockedOutQuit {
+            quit_busy_command: false,
+            quits: 1,
+            quit_read_on_auxiliary: true,
+        },
+        "GNU oracle observation changed"
+    );
+    let neomacs = auxiliary_quit_while_primary_is_busy(|| TuiSession::neomacs(""));
     assert_eq!(neomacs, gnu);
 }

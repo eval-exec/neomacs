@@ -9093,6 +9093,7 @@ pub(crate) use attention::AttentionMask;
 pub use neovm_value::quit::QuitRequest;
 #[doc(hidden)]
 pub use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, quit_pending as tls_quit_pending};
+pub use neovm_value::quit::{QuitDisposition, QuitInputSource};
 #[doc(hidden)]
 pub use neovm_value::value::flow_vocab::ResumeTarget;
 pub use neovm_value::value::flow_vocab::ShutdownRequest;

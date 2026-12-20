@@ -2498,6 +2498,44 @@ impl InputEvent {
         Some(LockableInput { source, notice })
     }
 
+    /// Where a quit character in this event was typed, as its producer
+    /// knows it, for the store-time quit check
+    /// ([`neovm_value::quit::QuitRequest::quit_disposition`]).  The primary
+    /// tty's bytes name the selected frame but come from its own terminal.
+    pub fn quit_input_source(&self) -> Option<neovm_value::quit::QuitInputSource> {
+        use neovm_value::quit::QuitInputSource;
+
+        Some(match self.lockable_input()?.source {
+            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => {
+                QuitInputSource::Terminal(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID)
+            }
+            KeyboardInputSource::Tty(TtyInputTarget::Frame(frame)) => {
+                QuitInputSource::Frame(frame.0)
+            }
+            KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal)) => {
+                QuitInputSource::Terminal(terminal)
+            }
+            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(frame),
+        })
+    }
+
+    /// The part of this input from its last quit character on: GNU's quit
+    /// character empties the keyboard's queue, including what the same read
+    /// delivered before it (`src/keyboard.c:3794-3812`).
+    fn from_last_quit_char(self, quit_char: i64) -> Self {
+        match self {
+            Self::RawTtyBytes { mut bytes, target } => {
+                if let Ok(quit) = u8::try_from(quit_char & 0o377)
+                    && let Some(last) = bytes.iter().rposition(|&byte| byte == quit)
+                {
+                    bytes.drain(..last);
+                }
+                Self::RawTtyBytes { bytes, target }
+            }
+            other => other,
+        }
+    }
+
     /// Whether this typed input is the quit character, which replaces what a
     /// locked-out keyboard had queued (`src/keyboard.c:3794-3812`).
     fn is_quit_input(&self, quit_char: i64) -> bool {
@@ -6389,7 +6427,8 @@ impl crate::emacs_core::eval::Context {
         if self.input_lock_admits(kb) {
             return Ok(Some(event));
         }
-        let replaces_queue = event.is_quit_input(self.quit_requested.quit_char());
+        let quit_char = self.quit_requested.quit_char();
+        let replaces_queue = event.is_quit_input(quit_char);
         // The event leaves the main queue here, as GNU's leaves `kbd_buffer`:
         // its delivery receipts are settled now, and replay routes it afresh.
         let mut event = event;
@@ -6407,11 +6446,18 @@ impl crate::emacs_core::eval::Context {
                 other => break other,
             };
         };
+        let event = if replaces_queue {
+            event.from_last_quit_char(quit_char)
+        } else {
+            event
+        };
         self.command_loop
             .keyboard
             .defer_locked_out_input(kb.terminal(), event, replaces_queue);
+        // GNU deposits a quit character on its keyboard at store time,
+        // before `read_event_from_main_queue` could announce it.
         match (input.notice, frame) {
-            (LockedOutNotice::Announce, Some(frame)) => {
+            (LockedOutNotice::Announce, Some(frame)) if !replaces_queue => {
                 self.run_main_lisp_in_read_char(|ctx| {
                     ctx.message_on_frame(
                         frame,
@@ -6421,7 +6467,7 @@ impl crate::emacs_core::eval::Context {
                     )
                 })?;
             }
-            (LockedOutNotice::Announce, None) | (LockedOutNotice::Silent, _) => {}
+            (LockedOutNotice::Announce, _) | (LockedOutNotice::Silent, _) => {}
         }
         Ok(None)
     }
