@@ -884,31 +884,60 @@ pub mod enabled {
     // ---------------------------------------------------------------------------
 
     /// Report the compiled-in SQLite backend.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[inline]
     pub(crate) fn available_p(args: Vec<Value>) -> EvalResult {
+        available_p_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn available_p_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", &args, 0)?;
         Ok(Value::T)
     }
 
     /// (sqlite-version) → version string
     #[doc(hidden)]
+    #[inline]
     pub fn version(args: Vec<Value>) -> EvalResult {
+        version_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn version_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-version", &args, 0)?;
         Ok(Value::string(rusqlite::version()))
     }
 
     /// (sqlitep OBJECT) → t or nil
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[inline]
     pub(crate) fn is_sqlite_object(args: Vec<Value>) -> EvalResult {
+        is_sqlite_object_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn is_sqlite_object_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlitep", &args, 1)?;
         Ok(Value::bool_val(args[0].is_sqlite()))
     }
 
     /// (sqlite-open &optional FILE READONLY DISABLE-URI) → db-handle or nil
     #[doc(hidden)]
+    #[inline]
     pub fn open(eval: &mut neovm_eval::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
+        open_slice(eval, &args)
+    }
+
+    #[doc(hidden)]
+    pub fn open_slice(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        args: &[Value],
+    ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-open", &args, 0, 3)?;
         let file = args
             .first()
@@ -961,7 +990,13 @@ pub mod enabled {
 
     /// (sqlite-close DB) → t
     #[doc(hidden)]
+    #[inline]
     pub fn close(args: Vec<Value>) -> EvalResult {
+        close_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn close_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-close", &args, 1)?;
         let id = expect_db_object(&args[0])?;
         // Drop the removed `Arc<Mutex<Connection>>` outside `SQLITE_REGISTRY`.
@@ -973,9 +1008,18 @@ pub mod enabled {
 
     /// (sqlite-execute DB QUERY &optional VALUES) → affected-rows or result rows
     #[doc(hidden)]
+    #[inline]
     pub fn execute(
         eval: &mut neovm_eval::emacs_core::eval::Context,
         args: Vec<Value>,
+    ) -> EvalResult {
+        execute_slice(eval, &args)
+    }
+
+    #[doc(hidden)]
+    pub fn execute_slice(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-execute", &args, 2, 3)?;
         let world = world_id_for_context(eval);
@@ -1008,9 +1052,18 @@ pub mod enabled {
 
     /// (sqlite-select DB QUERY &optional VALUES RETURN-TYPE) → results
     #[doc(hidden)]
+    #[inline]
     pub fn select(
         eval: &mut neovm_eval::emacs_core::eval::Context,
         args: Vec<Value>,
+    ) -> EvalResult {
+        select_slice(eval, &args)
+    }
+
+    #[doc(hidden)]
+    pub fn select_slice(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-select", &args, 2, 4)?;
         let world = world_id_for_context(eval);
@@ -1061,7 +1114,13 @@ pub mod enabled {
 
     /// (sqlite-next SET) → row or nil
     #[doc(hidden)]
+    #[inline]
     pub fn next(args: Vec<Value>) -> EvalResult {
+        next_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn next_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-next", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1089,8 +1148,15 @@ pub mod enabled {
     }
 
     /// (sqlite-more-p SET) → t or nil
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    #[inline]
     pub(crate) fn more_p(args: Vec<Value>) -> EvalResult {
+        more_p_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn more_p_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-more-p", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1104,7 +1170,13 @@ pub mod enabled {
 
     /// (sqlite-columns SET) → list of column name strings
     #[doc(hidden)]
+    #[inline]
     pub fn columns(args: Vec<Value>) -> EvalResult {
+        columns_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn columns_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-columns", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1121,7 +1193,13 @@ pub mod enabled {
 
     /// (sqlite-finalize SET) → t
     #[doc(hidden)]
+    #[inline]
     pub fn finalize(args: Vec<Value>) -> EvalResult {
+        finalize_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn finalize_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-finalize", &args, 1)?;
         let world = current_stmt_world_id()?;
         let id = expect_stmt(world, &args[0])?;
@@ -1131,10 +1209,20 @@ pub mod enabled {
     }
 
     /// (sqlite-execute-batch DB STATEMENTS) → t or nil
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    #[inline]
     pub(crate) fn execute_batch(
         eval: &mut neovm_eval::emacs_core::eval::Context,
         args: Vec<Value>,
+    ) -> EvalResult {
+        execute_batch_slice(eval, &args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn execute_batch_slice(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-execute-batch", &args, 2)?;
         let world = world_id_for_context(eval);
@@ -1148,8 +1236,15 @@ pub mod enabled {
     }
 
     /// (sqlite-transaction DB) → t or nil
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    #[inline]
     pub(crate) fn transaction(args: Vec<Value>) -> EvalResult {
+        transaction_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn transaction_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-transaction", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1161,7 +1256,13 @@ pub mod enabled {
 
     /// (sqlite-commit DB) → t or nil
     #[doc(hidden)]
+    #[inline]
     pub fn commit(args: Vec<Value>) -> EvalResult {
+        commit_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn commit_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-commit", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1173,7 +1274,13 @@ pub mod enabled {
 
     /// (sqlite-rollback DB) → t or nil
     #[doc(hidden)]
+    #[inline]
     pub fn rollback(args: Vec<Value>) -> EvalResult {
+        rollback_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub fn rollback_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-rollback", &args, 1)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1184,8 +1291,15 @@ pub mod enabled {
     }
 
     /// (sqlite-pragma DB PRAGMA) → t or nil
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    #[inline]
     pub(crate) fn pragma(args: Vec<Value>) -> EvalResult {
+        pragma_slice(&args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn pragma_slice(args: &[Value]) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-pragma", &args, 2)?;
         let world = current_db_world_id()?;
         let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
@@ -1202,10 +1316,20 @@ pub mod enabled {
     /// (sqlite-load-extension DB MODULE) → t
     ///
     /// GNU semantics: load a SQLite extension, restricted to an allowlist.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    #[inline]
     pub(crate) fn load_extension(
         eval: &mut neovm_eval::emacs_core::eval::Context,
         args: Vec<Value>,
+    ) -> EvalResult {
+        load_extension_slice(eval, &args)
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn load_extension_slice(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        args: &[Value],
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-load-extension", &args, 2)?;
         let world = world_id_for_context(eval);
@@ -1399,16 +1523,21 @@ pub mod enabled {
 
 #[cfg(all(feature = "sqlite", any(test, feature = "test-support")))]
 pub use enabled::live_handle_counts_for_world;
-#[cfg(feature = "sqlite")]
+#[cfg(all(feature = "sqlite", any(test, feature = "test-support")))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use enabled::{available_p, is_sqlite_object};
 #[cfg(feature = "sqlite")]
+pub(crate) use enabled::{available_p_slice, is_sqlite_object_slice};
+#[cfg(feature = "sqlite")]
 pub use enabled::{
-    close, columns, commit, execute, finalize, install_sqlite_finalizer_hook, next, open, rollback,
-    select, version,
+    close, close_slice, columns, columns_slice, commit, commit_slice, execute, execute_slice,
+    finalize, finalize_slice, install_sqlite_finalizer_hook, next, next_slice, open, open_slice,
+    rollback, rollback_slice, select, select_slice, version, version_slice,
 };
 #[cfg(feature = "sqlite")]
-pub(crate) use enabled::{execute_batch, load_extension, more_p, pragma, transaction};
+pub(crate) use enabled::{
+    execute_batch_slice, load_extension_slice, more_p_slice, pragma_slice, transaction_slice,
+};
 #[cfg(feature = "sqlite")]
 pub use enabled::{swap_world_state, world_state_placeholder};
 

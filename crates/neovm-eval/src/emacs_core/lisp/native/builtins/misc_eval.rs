@@ -166,9 +166,18 @@ pub fn lisp_time_output_from_context(eval: &super::eval::Context) -> Result<Lisp
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_current_time_in_context(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_current_time_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_current_time_in_context_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("current-time", &args, 0)?;
     Ok(current_time_value(lisp_time_output_from_context(eval)?))

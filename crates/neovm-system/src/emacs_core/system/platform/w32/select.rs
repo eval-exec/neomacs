@@ -345,8 +345,14 @@ fn encode_string_bytes_with_coding(
 }
 
 /// Mirror GNU `Fw32_set_clipboard_data` (`src/w32select.c:681-798`).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_set_clipboard_data(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    w32_set_clipboard_data_slice(ctx, &args)
+}
+
+pub(crate) fn w32_set_clipboard_data_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let string = args[0];
     let Some(ls) = string.as_lisp_string() else {
         return Err(signal(
@@ -408,8 +414,14 @@ pub(crate) fn w32_set_clipboard_data(ctx: &mut Context, args: Vec<Value>) -> Eva
 }
 
 /// Mirror GNU `Fw32_get_clipboard_data` (`src/w32select.c:965-1180`).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_get_clipboard_data(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    w32_get_clipboard_data_slice(ctx, &_args)
+}
+
+pub(crate) fn w32_get_clipboard_data_slice(ctx: &mut Context, _args: &[Value]) -> EvalResult {
     // GNU `src/w32select.c:979-982`: return nil when this Emacs owns the
     // clipboard (kill-ring handles own kills without round-tripping through
     // the OS clipboard).
@@ -491,8 +503,14 @@ pub(crate) fn w32_get_clipboard_data(ctx: &mut Context, _args: Vec<Value>) -> Ev
 }
 
 /// Mirror GNU `Fw32_selection_exists_p` (`src/w32select.c:1184-1226`).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_selection_exists_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    w32_selection_exists_p_slice(ctx, &args)
+}
+
+pub(crate) fn w32_selection_exists_p_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let selection = args.first().copied().unwrap_or(Value::NIL);
     if !selection.is_symbol(ctx.symbol_mode()) {
         return Err(signal(
@@ -514,8 +532,14 @@ pub(crate) fn w32_selection_exists_p(ctx: &mut Context, args: Vec<Value>) -> Eva
 }
 
 /// Mirror GNU `Fw32_selection_targets` (`src/w32select.c:1230-1310`).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_selection_targets(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    w32_selection_targets_slice(ctx, &args)
+}
+
+pub(crate) fn w32_selection_targets_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let selection = args.first().copied().unwrap_or(Value::NIL);
     if !selection.is_symbol(ctx.symbol_mode()) {
         return Err(signal(
@@ -550,8 +574,14 @@ pub(crate) fn w32_selection_targets(ctx: &mut Context, args: Vec<Value>) -> Eval
 }
 
 /// Mirror GNU `Fw32__get_clipboard_data_media` (`src/w32select.c:880-963`).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_get_clipboard_data_media(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    w32_get_clipboard_data_media_slice(ctx, &args)
+}
+
+pub(crate) fn w32_get_clipboard_data_media_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let formats = args[0];
     let temp_file = args[1];
     let is_textual = args[2];

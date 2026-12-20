@@ -9,22 +9,22 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "access-file",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_access_file),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_access_file_slice),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "expand-file-name",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_expand_file_name),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_expand_file_name_slice),
             SubrArity::new(1, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "delete-file-internal",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_delete_file_internal),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_delete_file_internal_slice),
             SubrArity::new(1, Some(1)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "rename-file",
-                NativeFn::ContextVec(crate::emacs_core::fileio::builtin_rename_file),
+                NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_rename_file_slice),
                 SubrArity::new(2, Some(3)),
             ))
             .requires_eval_state()
@@ -35,7 +35,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
             ),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "copy-file",
-                NativeFn::ContextVec(crate::emacs_core::fileio::builtin_copy_file),
+                NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_copy_file_slice),
                 SubrArity::new(2, Some(6)),
             ))
             .requires_eval_state()
@@ -46,7 +46,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
             ),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "add-name-to-file",
-                NativeFn::ContextVec(crate::emacs_core::fileio::builtin_add_name_to_file),
+                NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_add_name_to_file_slice),
                 SubrArity::new(2, Some(3)),
             ))
             .interactive(
@@ -56,7 +56,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
             ),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "make-symbolic-link",
-                NativeFn::ContextVec(crate::emacs_core::fileio::builtin_make_symbolic_link),
+                NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_make_symbolic_link_slice),
                 SubrArity::new(2, Some(3)),
             ))
             .interactive(
@@ -66,7 +66,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
             ),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "directory-files",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_directory_files),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_directory_files_slice),
             SubrArity::new(1, Some(5)),
         )),
 }

@@ -2,7 +2,7 @@
 
 mod preprocess_entry;
 #[doc(hidden)]
-pub use preprocess_entry::builtin_print_preprocess;
+pub use preprocess_entry::{builtin_print_preprocess, builtin_print_preprocess_slice};
 
 mod float_output;
 #[cfg(any(test, feature = "test-support"))]

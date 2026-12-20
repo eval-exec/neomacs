@@ -120,3 +120,53 @@ pub(crate) fn startup_stages_for_test() -> &'static [(SubrSegment, &'static str,
 {
     STARTUP_STAGES
 }
+
+#[cfg(test)]
+mod zero_alloc_system_subr_ratchet_tests {
+    #[test]
+    fn system_subrs_registrars_use_zero_alloc_dispatch() {
+        let registrars: &[(&str, &str)] = &[
+            ("dbusbind/subrs.rs", include_str!("../dbusbind/subrs.rs")),
+            (
+                "platform/w32/subrs.rs",
+                include_str!("../platform/w32/subrs.rs"),
+            ),
+            ("sqlite/subrs.rs", include_str!("../sqlite/subrs.rs")),
+            ("stages/stage01/subrs.rs", include_str!("stage01/subrs.rs")),
+            ("stages/stage02/subrs.rs", include_str!("stage02/subrs.rs")),
+            ("stages/stage03/subrs.rs", include_str!("stage03/subrs.rs")),
+            ("stages/stage04/subrs.rs", include_str!("stage04/subrs.rs")),
+            ("stages/stage05/subrs.rs", include_str!("stage05/subrs.rs")),
+            ("stages/stage06/subrs.rs", include_str!("stage06/subrs.rs")),
+            ("stages/stage07/subrs.rs", include_str!("stage07/subrs.rs")),
+            ("stages/stage08/subrs.rs", include_str!("stage08/subrs.rs")),
+            ("stages/stage09/subrs.rs", include_str!("stage09/subrs.rs")),
+            ("stages/stage10/subrs.rs", include_str!("stage10/subrs.rs")),
+            ("stages/stage11/subrs.rs", include_str!("stage11/subrs.rs")),
+            ("stages/stage12/subrs.rs", include_str!("stage12/subrs.rs")),
+            ("stages/stage13/subrs.rs", include_str!("stage13/subrs.rs")),
+            ("stages/stage14/subrs.rs", include_str!("stage14/subrs.rs")),
+            ("stages/stage15/subrs.rs", include_str!("stage15/subrs.rs")),
+            ("stages/stage16/subrs.rs", include_str!("stage16/subrs.rs")),
+            ("stages/stage17/subrs.rs", include_str!("stage17/subrs.rs")),
+        ];
+        for (name, source) in registrars {
+            let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+            assert_eq!(
+                production.matches("::std::vec![").count(),
+                0,
+                "neovm-system {name} must not box fixed-arity arguments with ::std::vec!["
+            );
+            assert_eq!(
+                production.matches("NativeFn::ContextVec").count(),
+                0,
+                "neovm-system {name} must not register NativeFn::ContextVec descriptors; use NativeFn::ContextSlice or SubrSpec::fixed*"
+            );
+            assert_eq!(
+                production.matches("NativeFn::NoContextVec").count(),
+                0,
+                "neovm-system {name} must not register NativeFn::NoContextVec descriptors; use NativeFn::ContextSlice or SubrSpec::fixed*"
+            );
+        }
+    }
+}

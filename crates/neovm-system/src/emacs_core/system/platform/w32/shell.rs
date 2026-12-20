@@ -44,7 +44,13 @@ pub(crate) fn rewrite_file_url_document(document: &str) -> &str {
 /// return for success, but the code returns `Qt`; observable behavior wins).
 #[cfg(windows)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn w32_shell_execute(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    w32_shell_execute_slice(ctx, &args)
+}
+
+#[cfg(windows)]
+pub(crate) fn w32_shell_execute_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     use windows_sys::Win32::UI::Shell::{
         SEE_MASK_FLAG_DDEWAIT, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
         ShellExecuteExW,

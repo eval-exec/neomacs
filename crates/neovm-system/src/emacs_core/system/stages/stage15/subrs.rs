@@ -9,7 +9,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "find-file-name-handler",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_find_file_name_handler),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_find_file_name_handler_slice),
             SubrArity::new(2, Some(2)),
         )),
 }

@@ -9,12 +9,12 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "gnutls-asynchronous-parameters",
-            NativeFn::ContextVec(crate::emacs_core::process::builtin_gnutls_asynchronous_parameters),
+            NativeFn::ContextSlice(crate::emacs_core::process::builtin_gnutls_asynchronous_parameters),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "gnutls-bye",
-            NativeFn::ContextVec(crate::emacs_core::process::builtin_gnutls_bye),
+            NativeFn::ContextSlice(crate::emacs_core::process::builtin_gnutls_bye_slice),
             SubrArity::new(2, Some(2)),
         )),
 }
