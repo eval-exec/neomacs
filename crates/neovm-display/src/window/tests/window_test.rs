@@ -6127,7 +6127,8 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
     // 9. Wrapped row with NO subsequent sourced row before EOB (e.g. Position
     //    query snapshot ending at the wrapped target row, or bottom viewport
     //    row wrapping off-viewport): must fail closed rather than skipping an
-    //    unverified continuation character.
+    //    unverified continuation character, even after `EntireSnapshot` caches
+    //    `fontified_span_memo = true` for the covered span `1..=5`.
     let (fid5, wid5, current5) = setup_case(
         &mut eval,
         "prefix-wrapped-no-next-1171",
@@ -6145,6 +6146,26 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
         )
         .is_none(),
         "wrapped row with no next sourced row before EOB must fail closed"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_some(),
+        "EntireSnapshot covers only the snapshot's fontified 1..=5 span and populates the memo"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "PrefixThrough must still fail closed on unverified continuation after EntireSnapshot memoizes true"
     );
 
     // 10. Wrapped row followed by a sourceless overlay row (`start_buffer_pos: None`)

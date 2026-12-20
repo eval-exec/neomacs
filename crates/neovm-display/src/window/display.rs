@@ -1958,17 +1958,11 @@ fn snapshot_has_pending_fontification_for_span(
     }) && (buffer.text_props_plist_facts_are_current()
         || full_range
             .is_some_and(|range| buffer.text_props_plist_facts_are_current_in_range(range)));
-    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
-        if fully_fontified {
-            // The entire snapshot span is proven fontified, so every prefix is too.
-            return false;
-        }
-        if matches!(span, FontificationSpan::EntireSnapshot) {
-            return true;
-        }
-    }
     match span {
         FontificationSpan::EntireSnapshot => {
+            if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
+                return !fully_fontified;
+            }
             let fully_fontified =
                 full_range.is_some_and(|range| char_range_is_fully_fontified(buffer, range));
             if can_memo {
@@ -1977,16 +1971,29 @@ fn snapshot_has_pending_fontification_for_span(
             !fully_fontified
         }
         FontificationSpan::PrefixThrough(target) => {
-            // Never write `true` to `fontified_span_memo` from a prefix check:
-            // rows below `target` may still lack `fontified`.
+            // Resolve continuation bounds BEFORE consulting `fontified_span_memo`:
+            // `EntireSnapshot` only checks `full_range` (rows present in the
+            // snapshot), so a single-row wrapped snapshot whose covered span is
+            // fontified can still have an unverified continuation char past its
+            // final row. Never write `true` to `fontified_span_memo` from a
+            // prefix check: rows below `target` may still lack `fontified`.
             match snapshot_prefix_source_char_range(buffer, snapshot, target) {
+                PrefixFontificationRange::UnverifiedContinuation => true,
                 PrefixFontificationRange::Resolved(range) => {
-                    !char_range_is_fully_fontified(buffer, range)
+                    if can_memo && snapshot.fontified_span_memo.get() == Some(true) {
+                        false
+                    } else {
+                        !char_range_is_fully_fontified(buffer, range)
+                    }
                 }
                 PrefixFontificationRange::FallbackEntireSnapshot => {
-                    !full_range.is_some_and(|range| char_range_is_fully_fontified(buffer, range))
+                    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
+                        !fully_fontified
+                    } else {
+                        !full_range
+                            .is_some_and(|range| char_range_is_fully_fontified(buffer, range))
+                    }
                 }
-                PrefixFontificationRange::UnverifiedContinuation => true,
             }
         }
     }
