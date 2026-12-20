@@ -338,7 +338,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 .row_source_start
                 .covers(self.progress.charpos().saturating_sub(1))
             && self.source_render.output_rows().last().is_some_and(|row| {
-                row.end_source == neovm_core::window::DisplayRowEndSource::Buffer
+                row.end_source.is_buffer()
                     && row.end_buffer_pos
                         == Some(neovm_core::buffer::LispCharPos1::new(
                             self.progress.charpos(),

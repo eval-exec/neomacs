@@ -125,7 +125,7 @@ fn mini_preparation_final_newline_keeps_distinct_empty_source_screen_line() {
         .expect("hard buffer newline has its own source row");
     assert_eq!(
         source_line.end_source,
-        DisplayRowEndSource::Buffer,
+        DisplayRowEndSource::BufferNewline,
         "a hard buffer newline cannot be mistaken for an after-string row end: {:?}",
         rows.rows
     );

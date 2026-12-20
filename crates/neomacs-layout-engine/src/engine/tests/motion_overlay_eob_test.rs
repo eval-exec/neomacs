@@ -223,7 +223,7 @@ fn multiline_eob_overlay_rows_preserve_repeated_anchors_and_a_sourceless_tail() 
                     Some(LispCharPos1::new(start + 3)),
                     "{case}"
                 );
-                assert_eq!(rows[0].end_source, DisplayRowEndSource::Buffer, "{case}");
+                assert!(rows[0].end_source.is_buffer(), "{case}");
                 for (index, row) in rows[1..=breaks].iter().enumerate() {
                     let row_start = if index == 0 { start + 4 } else { end };
                     assert_eq!(

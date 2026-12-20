@@ -14,8 +14,8 @@ use neovm_core::window::display::{
     SnapshotFontificationStatus, WindowDisplayContextExt, snapshot_fontification_status,
 };
 use neovm_core::window::{
-    DisplayRowEndSource, FontificationHookMatch, FrameId, SnapshotReuseScope, WindowId,
-    WindowLayoutQuery, WindowLayoutQueryScope,
+    FontificationHookMatch, FrameId, SnapshotReuseScope, WindowId, WindowLayoutQuery,
+    WindowLayoutQueryScope,
 };
 
 impl LayoutEngine {
@@ -115,10 +115,9 @@ impl LayoutEngine {
             .get(usize::try_from(previous.row).ok()?)?;
         if previous_glyphs.continued
             || previous_glyphs.next_buffer_row_start() != Some(start.to_char_pos().get())
-            || bracketed.iter().any(|row| {
-                row.end_source != DisplayRowEndSource::Buffer
-                    || row.truncated_end_buffer_pos.is_some()
-            })
+            || bracketed
+                .iter()
+                .any(|row| !row.end_source.is_buffer() || row.truncated_end_buffer_pos.is_some())
         {
             return None;
         }

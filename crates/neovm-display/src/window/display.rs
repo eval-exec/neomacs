@@ -2025,28 +2025,19 @@ fn snapshot_prefix_source_char_range(
     }
     let target_row = target_row?;
     let (min_lisp, mut max_lisp) = (min_pos?, max_pos?);
-    // `DisplayRowSnapshot::end_buffer_pos` is the row's own inclusive last
-    // displayed position (e.g. its `\n` terminator for newline-terminated rows,
-    // or the last character drawn before wrapping for wrapped rows).
-    //
     // GNU `line_bottom_y` (`src/xdisp.c:1824`):
-    // - On a clean newline-terminated row (the character AT `max_lisp` is `\n`,
-    //   no wrap/truncation), GNU stops at that `\n` and does NOT visit the
+    // - On a clean rendered buffer-newline break (`DisplayRowEndSource::BufferNewline`,
+    //   no truncation), GNU stops at that newline and does NOT visit the
     //   following row's first character.
-    // - On a wrapped (or otherwise non-newline-terminated) row, GNU inspects
-    //   the wrap-boundary character that starts `next_row`, so include
+    // - On a wrapped row (including a `buffer-display-table`-remapped `\n`
+    //   drawn as a glyph rather than a row break), GNU inspects the
+    //   wrap-boundary character that starts `next_row`, so include
     //   `next_row.start_buffer_pos` when `next_row` exists.
-    let ends_at_buffer_newline = target_row.end_source
-        == crate::window::DisplayRowEndSource::Buffer
+    let ends_at_rendered_buffer_newline = target_row.end_source
+        == crate::window::DisplayRowEndSource::BufferNewline
         && target_row.truncated_end_buffer_pos.is_none()
-        && target_row.end_buffer_pos == Some(max_lisp)
-        && {
-            let end_char = max_lisp.to_char_pos();
-            end_char < z
-                && buffer.emacs_byte_at_pos(buffer.char_pos_to_emacs_byte_pos_clamped(end_char))
-                    == Some(b'\n')
-        };
-    if !ends_at_buffer_newline
+        && target_row.end_buffer_pos == Some(max_lisp);
+    if !ends_at_rendered_buffer_newline
         && let Some(next_start) = next_row.and_then(|row| row.start_buffer_pos)
     {
         max_lisp = max_lisp.max(next_start);

@@ -5878,15 +5878,16 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
         );
     }
 
-    let make_row = |row: i64, start: i64, end: i64| DisplayRowSnapshot {
-        row,
-        y: row * 16,
-        height: 16,
-        start_buffer_pos: Some(LispCharPos1::new(start)),
-        end_buffer_pos: Some(LispCharPos1::new(end)),
-        end_source: DisplayRowEndSource::Buffer,
-        ..DisplayRowSnapshot::default()
-    };
+    let make_row =
+        |row: i64, start: i64, end: i64, end_source: DisplayRowEndSource| DisplayRowSnapshot {
+            row,
+            y: row * 16,
+            height: 16,
+            start_buffer_pos: Some(LispCharPos1::new(start)),
+            end_buffer_pos: Some(LispCharPos1::new(end)),
+            end_source,
+            ..DisplayRowSnapshot::default()
+        };
     let make_pt = |row: i64, pos: i64| DisplayPointSnapshot {
         role: DisplayPointRole::Glyph,
         buffer_pos: LispCharPos1::new(pos),
@@ -5909,10 +5910,10 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             layout_freshness: Some(freshness),
             display_when_status: SnapshotDisplayWhenStatus::NoSites,
             rows: vec![
-                make_row(0, 1, 5),
-                make_row(1, 6, 10),
-                make_row(2, 11, 15),
-                make_row(3, 16, 20),
+                make_row(0, 1, 5, DisplayRowEndSource::BufferNewline),
+                make_row(1, 6, 10, DisplayRowEndSource::BufferNewline),
+                make_row(2, 11, 15, DisplayRowEndSource::BufferNewline),
+                make_row(3, 16, 20, DisplayRowEndSource::BufferNewline),
             ],
             points: vec![make_pt(0, 1), make_pt(1, 6), make_pt(1, 10), make_pt(2, 11)],
             ..WindowDisplaySnapshot::default()
@@ -6033,7 +6034,10 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             window_id: wid2,
             layout_freshness: Some(freshness2),
             display_when_status: SnapshotDisplayWhenStatus::NoSites,
-            rows: vec![make_row(0, 1, 5), make_row(1, 6, 11)],
+            rows: vec![
+                make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+                make_row(1, 6, 11, DisplayRowEndSource::BufferNewline),
+            ],
             points: vec![make_pt(0, 1), make_pt(1, 6)],
             ..WindowDisplaySnapshot::default()
         }]);
@@ -6093,7 +6097,10 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             window_id: wid3,
             layout_freshness: Some(freshness3),
             display_when_status: SnapshotDisplayWhenStatus::NoSites,
-            rows: vec![make_row(0, 1, 3), make_row(1, 4, 5)],
+            rows: vec![
+                make_row(0, 1, 3, DisplayRowEndSource::BufferNewline),
+                make_row(1, 4, 5, DisplayRowEndSource::BufferNewline),
+            ],
             points: vec![make_pt(0, 1), make_pt(1, 4)],
             ..WindowDisplaySnapshot::default()
         }]);
@@ -6111,5 +6118,72 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
         )
         .is_none(),
         "visible newline terminator at pos 3 must be checked and refuse reuse when unfontified"
+    );
+
+    // 8. `buffer-display-table` remapping `?\n` to `[? ]` draws the newline
+    //    as a glyph and wraps instead of emitting `DisplayRowEndSource::BufferNewline`.
+    //    Even though buffer byte at pos 5 is `\n`, `PrefixThrough(1)` MUST check
+    //    `next_row.start_buffer_pos` (pos 6) and refuse reuse when pos 6 is unfontified.
+    let buf4 = eval
+        .edit
+        .buffers
+        .create_buffer("prefix-display-table-nl-1171");
+    eval.edit.buffers.set_current(buf4);
+    eval.edit
+        .buffers
+        .get_mut(buf4)
+        .expect("buffer")
+        .insert("aaaa\nbc\n");
+    {
+        let buf = eval.edit.buffers.get_mut(buf4).expect("buffer");
+        // Fontify pos 1..=5 ("aaaa\n", bytes 0..5); leave pos 6 ('b') unfontified.
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(5),
+            ),
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            Value::T,
+        );
+    }
+    let fid4 = eval
+        .frame_manager_mut()
+        .create_frame("F-dt-nl-1171", 800, 600, buf4);
+    let wid4 = eval
+        .frame_manager()
+        .get(fid4)
+        .expect("frame")
+        .selected_window;
+    let freshness4 = eval
+        .window_display_snapshot_freshness_at_live_point(fid4, wid4, buf4)
+        .expect("freshness");
+    eval.frame_manager_mut()
+        .get_mut(fid4)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+            window_id: wid4,
+            layout_freshness: Some(freshness4),
+            display_when_status: SnapshotDisplayWhenStatus::NoSites,
+            rows: vec![
+                make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+                make_row(1, 6, 8, DisplayRowEndSource::BufferNewline),
+            ],
+            points: vec![make_pt(0, 1), make_pt(1, 6)],
+            ..WindowDisplaySnapshot::default()
+        }]);
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set hook on display-table buffer");
+    let current4 = eval
+        .window_display_snapshot_freshness_at_live_point(fid4, wid4, buf4)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid4,
+            wid4,
+            &current4,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row ending on display-table-remapped newline must check pos 6 and refuse reuse"
     );
 }

@@ -1651,6 +1651,9 @@ pub struct CompletedEobOverlayMotionExtent {
 pub enum DisplayRowEndSource {
     #[default]
     Buffer,
+    /// Row ended at a rendered buffer newline break (GNU `it->eol_pos`, not a
+    /// wrap or a `buffer-display-table`-remapped newline drawn as a glyph).
+    BufferNewline,
     DisplayStringNewline,
     DisplayStringWrap,
     OverlayBeforeString,
@@ -4873,6 +4876,10 @@ impl DisplayPointSnapshot {
 }
 
 impl DisplayRowEndSource {
+    pub const fn is_buffer(self) -> bool {
+        matches!(self, Self::Buffer | Self::BufferNewline)
+    }
+
     pub const fn is_display_string(self) -> bool {
         matches!(self, Self::DisplayStringNewline | Self::DisplayStringWrap)
     }

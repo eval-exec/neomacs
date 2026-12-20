@@ -1494,9 +1494,8 @@ fn vertical_motion_on_rows_opt_wrap(
     // anchor from the preceding buffer newline is a valid source cursor;
     // starting at BEGV already inside pushed text is not. Query the missing
     // predecessor rather than treating the retained viewport edge as BEGV.
-    let zero_at_source_boundary = request.rows == 0
-        && current_idx > 0
-        && rows[current_idx - 1].end_source == DisplayRowEndSource::Buffer;
+    let zero_at_source_boundary =
+        request.rows == 0 && current_idx > 0 && rows[current_idx - 1].end_source.is_buffer();
     if request.rows == 0
         && current_idx == 0
         && request.origin > accessible.start_lisp()

@@ -451,7 +451,7 @@ where
         && row_source_start.covers(charpos)
         && !row_source_start.covers(charpos.saturating_sub(1))
         && source_render.output_rows().last().is_some_and(|row| {
-            row.end_source == neovm_core::window::DisplayRowEndSource::Buffer
+            row.end_source.is_buffer()
                 && row.end_buffer_pos == Some(neovm_core::buffer::LispCharPos1::new(charpos))
         }) {
         GnuMiniEobSourceBoundary::FreshLineAfterBufferNewline
@@ -589,7 +589,7 @@ where
         && source_render
             .output_rows()
             .iter()
-            .all(|row| row.end_source == neovm_core::window::DisplayRowEndSource::Buffer)
+            .all(|row| row.end_source.is_buffer())
     {
         let point = crate::coords::layout_i64_char_pos_to_lisp_char_pos(
             tail_context.params.point_charpos().get(),
