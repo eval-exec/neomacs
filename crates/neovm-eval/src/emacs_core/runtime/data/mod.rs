@@ -367,18 +367,25 @@ fn store_default_internal(
     Ok(value)
 }
 
+/// `(set-default SYMBOL VALUE)` -- zero-allocation 2-arg entry point.
+#[inline]
+#[doc(hidden)]
+pub fn set_default_2(ctx: &mut Context, symbol: Value, value: Value) -> EvalResult {
+    set_default_internal(ctx, symbol, value, SetInternalBind::Set)
+}
+
 /// `(set-default SYMBOL VALUE)`.
 #[doc(hidden)]
 pub fn set_default(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("set-default", &args, 2)?;
-    set_default_internal(ctx, args[0], args[1], SetInternalBind::Set)
+    set_default_2(ctx, args[0], args[1])
 }
 
-/// `(default-boundp SYMBOL)`.
+/// `(default-boundp SYMBOL)` -- zero-allocation 1-arg entry point.
+#[inline]
 #[doc(hidden)]
-pub fn default_boundp(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    expect_args("default-boundp", &args, 1)?;
-    let symbol = SymId::from_value(ctx, args[0])?;
+pub fn default_boundp_1(ctx: &mut Context, symbol_val: Value) -> EvalResult {
+    let symbol = SymId::from_value(ctx, symbol_val)?;
     let resolved = super::builtins::resolve_variable_alias_id_in_obarray(ctx.obarray(), symbol)?;
     if let Some(binding) = ctx.owner_default_binding(resolved) {
         return Ok(Value::bool_val(binding.bound().is_some()));
@@ -390,18 +397,25 @@ pub fn default_boundp(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     ))
 }
 
-/// `(default-value SYMBOL)` -- get the default (global) value of a variable.
+/// `(default-boundp SYMBOL)`.
 #[doc(hidden)]
-pub fn default_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    expect_args("default-value", &args, 1)?;
-    let symbol = match args[0].kind() {
+pub fn default_boundp(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("default-boundp", &args, 1)?;
+    default_boundp_1(ctx, args[0])
+}
+
+/// `(default-value SYMBOL)` -- zero-allocation 1-arg entry point.
+#[inline]
+#[doc(hidden)]
+pub fn default_value_1(ctx: &mut Context, symbol_val: Value) -> EvalResult {
+    let symbol = match symbol_val.kind() {
         ValueKind::Nil => intern("nil"),
         ValueKind::T => intern("t"),
         ValueKind::Symbol(id) => id,
         _ => {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
-                vec![Value::symbol("symbolp"), args[0]],
+                vec![Value::symbol("symbolp"), symbol_val],
             ));
         }
     };
@@ -415,8 +429,15 @@ pub fn default_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
         {
             Ok(Value::from_kw_id(resolved))
         }
-        None => Err(signal(LispCondition::VoidVariable, vec![args[0]])),
+        None => Err(signal(LispCondition::VoidVariable, vec![symbol_val])),
     }
+}
+
+/// `(default-value SYMBOL)` -- get the default (global) value of a variable.
+#[doc(hidden)]
+pub fn default_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("default-value", &args, 1)?;
+    default_value_1(ctx, args[0])
 }
 
 /// Read a resolved symbol's current default storage.

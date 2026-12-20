@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const EVAL_SUBRS_VEC_RATCHET: usize = 514;
+const EVAL_SUBRS_CONTEXT_VEC_RATCHET: usize = 31;
 
 fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -78,5 +79,57 @@ fn eval_subrs_fixed_arity_vec_wrapper_ratchet() {
     assert_eq!(
         count, EVAL_SUBRS_VEC_RATCHET,
         "eval/subrs.rs reduced `::std::vec![` wrappers to {count}; lower EVAL_SUBRS_VEC_RATCHET to {count} to lock in the gain"
+    );
+
+    let context_vec_count = source
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.starts_with("//")
+                && (line.contains("NativeFn::ContextVec")
+                    || line.contains("NativeFn::PureVec")
+                    || line.contains("NativeFn::NoContextVec"))
+        })
+        .count();
+    assert!(
+        context_vec_count <= EVAL_SUBRS_CONTEXT_VEC_RATCHET,
+        "eval/subrs.rs introduced new `NativeFn::*Vec` specs: found {context_vec_count}, ratchet ceiling is {EVAL_SUBRS_CONTEXT_VEC_RATCHET}. Use `SubrSpec::fixed*` or `NativeFn::ContextSlice` instead."
+    );
+    assert_eq!(
+        context_vec_count, EVAL_SUBRS_CONTEXT_VEC_RATCHET,
+        "eval/subrs.rs reduced `NativeFn::*Vec` specs to {context_vec_count}; lower EVAL_SUBRS_CONTEXT_VEC_RATCHET to {context_vec_count} to lock in the gain"
+    );
+}
+
+#[test]
+fn eval_batch_subr_registrars_have_zero_vec_wrappers_and_zero_context_vec_specs() {
+    let registrars = [
+        "src/emacs_core/lisp/native/builtins/file_notify/subrs.rs",
+        "src/emacs_core/lisp/native/builtins/lcms/subrs.rs",
+        "src/emacs_core/runtime/data/subrs.rs",
+    ];
+    let mut offenders = Vec::new();
+    for rel in registrars {
+        let path = crate_root().join(rel);
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        for (idx, line) in source.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if line.contains("::std::vec![")
+                || line.contains("NativeFn::ContextVec")
+                || line.contains("NativeFn::PureVec")
+                || line.contains("NativeFn::NoContextVec")
+            {
+                offenders.push(format!("{rel}:{}: {trimmed}", idx + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "neovm-eval batch subr registrars must not allocate temporary `::std::vec![` buffers or register `NativeFn::*Vec` specs:\n{}",
+        offenders.join("\n")
     );
 }

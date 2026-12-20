@@ -6,6 +6,6 @@ use neovm_eval::emacs_core::subr::SubrSpec;
 neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "neomacs-set-modifier-policy",
-        |ctx| set_modifier_policy(ctx, ::std::vec![]),
+        |ctx| set_modifier_policy(ctx, &[]),
     )),
 }

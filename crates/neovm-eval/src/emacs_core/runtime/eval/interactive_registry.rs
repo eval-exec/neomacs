@@ -875,11 +875,6 @@ pub fn builtin_command_modes_1(eval: &mut Context, command: Value) -> EvalResult
     builtin_command_modes_impl(&eval.obarray(), &[command], symbol_mode)
 }
 
-pub fn builtin_command_modes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
-    builtin_command_modes_impl(&eval.obarray(), &args, symbol_mode)
-}
-
 fn is_valid_docstring_reference(value: Value) -> bool {
     value.is_fixnum()
         || value.is_string()

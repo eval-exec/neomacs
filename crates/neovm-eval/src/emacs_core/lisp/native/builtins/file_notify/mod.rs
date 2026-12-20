@@ -43,13 +43,22 @@ use registry::WatchRegistry;
 
 std::cfg_select! {
     target_os = "linux" => {
-        pub(crate) use platform::linux::{inotify_add_watch, inotify_rm_watch, inotify_valid_p};
+        pub(crate) use platform::linux::{
+            inotify_add_watch, inotify_add_watch_slice, inotify_rm_watch, inotify_rm_watch_slice,
+            inotify_valid_p, inotify_valid_p_slice,
+        };
     }
     target_os = "macos" => {
-        pub(crate) use platform::macos::{kqueue_add_watch, kqueue_rm_watch, kqueue_valid_p};
+        pub(crate) use platform::macos::{
+            kqueue_add_watch, kqueue_add_watch_slice, kqueue_rm_watch, kqueue_rm_watch_slice,
+            kqueue_valid_p, kqueue_valid_p_slice,
+        };
     }
     target_os = "windows" => {
-        pub(crate) use platform::windows::{w32notify_add_watch, w32notify_rm_watch, w32notify_valid_p};
+        pub(crate) use platform::windows::{
+            w32notify_add_watch, w32notify_add_watch_slice, w32notify_rm_watch,
+            w32notify_rm_watch_slice, w32notify_valid_p, w32notify_valid_p_slice,
+        };
     }
     _ => {}
 }
