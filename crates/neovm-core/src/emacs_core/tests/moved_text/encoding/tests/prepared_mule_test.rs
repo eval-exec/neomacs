@@ -19,10 +19,10 @@ fn prepared_mule_encode_observes_priority_reordering() {
     let first_bytes = bytes_for_registered_char(first, 0x1f300).repeat(2);
     let second_bytes = bytes_for_registered_char(second, 0x1f300).repeat(2);
     assert_eq!(encode_prepared(&source), first_bytes);
-    neovm_text::emacs_core::charset::builtin_set_charset_priority(vec![Value::from_sym_id(second)])
+    neovm_text::emacs_core::charset::builtin_set_charset_priority(&[Value::from_sym_id(second)])
         .expect("preferred fixture charset");
     assert_eq!(encode_prepared(&source), second_bytes);
-    neovm_text::emacs_core::charset::builtin_set_charset_priority(vec![Value::from_sym_id(first)])
+    neovm_text::emacs_core::charset::builtin_set_charset_priority(&[Value::from_sym_id(first)])
         .expect("restore fixture priority");
     assert_eq!(encode_prepared(&source), first_bytes);
 }
@@ -108,7 +108,7 @@ fn install_overlapping_charsets() -> (neovm_value::intern::SymId, neovm_value::i
         args[7] = Value::fixnum(150 + index as i64);
         args[11] = Value::fixnum(0x1f300);
         args[16] = Value::list(vec![Value::symbol(":name"), Value::symbol(name)]);
-        neovm_text::emacs_core::charset::builtin_define_charset_internal(args)
+        neovm_text::emacs_core::charset::builtin_define_charset_internal(&args)
             .expect("define overlapping fixture charset");
         names.push(intern(name));
     }

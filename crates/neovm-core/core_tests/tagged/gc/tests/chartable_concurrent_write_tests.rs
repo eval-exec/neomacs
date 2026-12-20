@@ -8,11 +8,11 @@ use neovm_value::test_support::authority::{
 };
 
 fn range(args: Vec<TaggedValue>) -> EvalResult {
-    crate::emacs_core::chartable::builtin_char_table_range(args, None)
+    crate::emacs_core::chartable::builtin_char_table_range(&args, None)
 }
 
 fn set_range(args: Vec<TaggedValue>) -> EvalResult {
-    crate::emacs_core::chartable::builtin_set_char_table_range(args, None)
+    crate::emacs_core::chartable::builtin_set_char_table_range(&args, None)
 }
 
 fn run(case: ChartableConcurrentWriteCase) {

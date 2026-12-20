@@ -141,7 +141,7 @@ fn test_restore_active_runtime_after_clone_reinstalls_live_charset_registry() {
         value::Value::symbol("doc"),
         value::Value::string("live charset registry should survive clone handoff"),
     ]);
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&args).unwrap();
 
     let live_runtime = snapshot_active_runtime(&mut eval);
     let cloned = clone_active_evaluator(&mut eval).expect("first clone should succeed");
@@ -548,7 +548,7 @@ fn test_pdump_round_trip_preserves_mule_table_definition_history() {
         );
         args[7] = Value::fixnum(mule_id);
         args[11] = Value::fixnum(0x1f300);
-        builtin_define_charset_internal(args).expect("define Mule charset");
+        builtin_define_charset_internal(&args).expect("define Mule charset");
     };
     define("pdump-mule-history-a", 1, 251);
     define("pdump-mule-history-b", 2, 251);
@@ -596,14 +596,14 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
         args[2] = Value::vector(vec![Value::fixnum(33), Value::fixnum(126)]);
         args[7] = Value::fixnum(251);
         args[11] = Value::fixnum(offset);
-        builtin_define_charset_internal(args).expect("define physical charset");
+        builtin_define_charset_internal(&args).expect("define physical charset");
     };
     let alias = |name: &'static str, target: &'static str| {
-        builtin_define_charset_alias(vec![Value::symbol(name), Value::symbol(target)])
+        builtin_define_charset_alias(&[Value::symbol(name), Value::symbol(target)])
             .expect("capture charset binding");
     };
     let id = |name: &'static str| {
-        builtin_charset_id_internal(vec![Value::symbol(name)])
+        builtin_charset_id_internal(&[Value::symbol(name)])
             .expect("physical id")
             .as_int()
             .expect("integer id")
@@ -646,7 +646,7 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
     alias("pdump-physical-captured-a", "pdump-physical-a");
     alias("pdump-physical-a", "pdump-physical-b");
     define("pdump-physical-captured-a", 0x2600);
-    builtin_set_charset_priority(vec![
+    builtin_set_charset_priority(&[
         Value::symbol("pdump-physical-b"),
         Value::symbol("pdump-physical-captured-a"),
     ])

@@ -580,7 +580,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     );
     let gstring = composite::composition_get_gstring(
         &mut context,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             opened,

@@ -221,11 +221,8 @@ fn set_text(eval: &mut crate::emacs_core::eval::Context, text: &str) {
 }
 
 fn modify(eval: &mut crate::emacs_core::eval::Context, ch: char, descriptor: &str) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum(ch as i64), Value::string(descriptor)],
-    )
-    .expect("modify-syntax-entry");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(ch as i64), Value::string(descriptor)])
+        .expect("modify-syntax-entry");
 }
 
 /// Five comment dialects the scanner treats differently.

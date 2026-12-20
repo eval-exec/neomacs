@@ -9482,7 +9482,7 @@ fn make_char_matches_common_gnu_charset_mappings() {
     latin_args[5] = Value::fixnum(65);
     latin_args[7] = Value::fixnum(129);
     latin_args[11] = Value::fixnum(160);
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(latin_args)
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&latin_args)
         .expect("test Latin charset should register");
     assert_eq!(
         dispatch_builtin_pure(
@@ -9500,7 +9500,7 @@ fn make_char_matches_common_gnu_charset_mappings() {
     thai_args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
     thai_args[5] = Value::fixnum('T' as i64);
     thai_args[11] = Value::fixnum(0x0E00);
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(thai_args)
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&thai_args)
         .expect("test Thai charset should register");
 
     assert_eq!(

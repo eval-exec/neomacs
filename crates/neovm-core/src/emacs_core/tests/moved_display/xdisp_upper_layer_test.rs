@@ -880,7 +880,7 @@ fn retained_display_rows_reject_window_display_table_changes() {
     );
 
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![
+        &[
             display_table,
             Value::fixnum('a' as i64),
             Value::vector(vec![Value::fixnum('A' as i64)]),

@@ -1098,7 +1098,7 @@ fn resolve_call_process_output_decoding(
     // rejects a name that no coding system defines.
     neovm_text::emacs_core::coding::builtin_check_coding_system(
         &eval.coding_systems(),
-        vec![resolved],
+        &[resolved],
         eval.symbol_mode(),
     )?;
 

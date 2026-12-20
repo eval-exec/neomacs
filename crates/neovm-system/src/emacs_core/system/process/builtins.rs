@@ -5548,16 +5548,8 @@ pub(crate) fn builtin_set_process_coding_system_impl(
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let decoding = args.get(1).cloned().unwrap_or(Value::NIL);
     let encoding = args.get(2).cloned().unwrap_or(Value::NIL);
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![decoding],
-        mode,
-    )?;
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![encoding],
-        mode,
-    )?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[decoding], mode)?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[encoding], mode)?;
     let encoding = neovm_text::emacs_core::coding::coding_inherit_eol_type_unix(
         coding_systems,
         encoding,

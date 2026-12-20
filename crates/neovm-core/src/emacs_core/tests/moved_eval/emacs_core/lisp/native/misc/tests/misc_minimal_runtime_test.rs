@@ -71,10 +71,10 @@ fn sf_with_syntax_table_restores_original_table_on_success() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     crate::test_utils::load_minimal_gnu_backquote_runtime(&mut ev);
-    let original = neovm_text::emacs_core::syntax::builtin_syntax_table(&mut ev, vec![]).unwrap();
+    let original = neovm_text::emacs_core::syntax::builtin_syntax_table_0(&mut ev).unwrap();
     ev.eval_str("(with-syntax-table (make-syntax-table) 1)")
         .expect("eval");
-    let restored = neovm_text::emacs_core::syntax::builtin_syntax_table(&mut ev, vec![]).unwrap();
+    let restored = neovm_text::emacs_core::syntax::builtin_syntax_table_0(&mut ev).unwrap();
     assert!(eq_value(&restored, &original));
 }
 
@@ -83,9 +83,9 @@ fn with_syntax_table_restores_original_table_on_error() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     crate::test_utils::load_minimal_gnu_backquote_runtime(&mut ev);
-    let original = neovm_text::emacs_core::syntax::builtin_syntax_table(&mut ev, vec![]).unwrap();
+    let original = neovm_text::emacs_core::syntax::builtin_syntax_table_0(&mut ev).unwrap();
     let _ = ev.eval_str("(ignore-errors (with-syntax-table (make-syntax-table) missing-var))");
-    let restored = neovm_text::emacs_core::syntax::builtin_syntax_table(&mut ev, vec![]).unwrap();
+    let restored = neovm_text::emacs_core::syntax::builtin_syntax_table_0(&mut ev).unwrap();
     assert!(eq_value(&restored, &original));
 }
 

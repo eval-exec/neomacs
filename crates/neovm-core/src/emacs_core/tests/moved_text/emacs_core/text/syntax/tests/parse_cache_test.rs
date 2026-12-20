@@ -1544,11 +1544,8 @@ fn random_text(rng: &mut Rng, tokens: usize) -> String {
 }
 
 fn modify(eval: &mut crate::emacs_core::eval::Context, ch: char, descriptor: &str) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum(ch as i64), Value::string(descriptor)],
-    )
-    .expect("modify-syntax-entry");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(ch as i64), Value::string(descriptor)])
+        .expect("modify-syntax-entry");
 }
 
 fn install_table(eval: &mut crate::emacs_core::eval::Context, kind: usize) {

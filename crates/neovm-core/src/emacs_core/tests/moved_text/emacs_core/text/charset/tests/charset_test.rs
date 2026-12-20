@@ -30,7 +30,7 @@ fn define_test_latin_charset() {
         Value::symbol(":code-offset"),
         Value::fixnum(160),
     ]);
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 }
 
 #[test]
@@ -122,42 +122,42 @@ fn registry_plist_none_for_unknown() {
 #[test]
 fn charsetp_known() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charsetp(vec![Value::symbol("ascii")]).unwrap();
+    let r = builtin_charsetp(&[Value::symbol("ascii")]).unwrap();
     assert!(r.is_t());
 }
 
 #[test]
 fn charsetp_unknown() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charsetp(vec![Value::symbol("nonexistent")]).unwrap();
+    let r = builtin_charsetp(&[Value::symbol("nonexistent")]).unwrap();
     assert!(r.is_nil());
 }
 
 #[test]
 fn charsetp_string_arg() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charsetp(vec![Value::string("unicode")]).unwrap();
+    let r = builtin_charsetp(&[Value::string("unicode")]).unwrap();
     assert!(r.is_nil());
 }
 
 #[test]
 fn charsetp_non_symbol() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charsetp(vec![Value::fixnum(42)]).unwrap();
+    let r = builtin_charsetp(&[Value::fixnum(42)]).unwrap();
     assert!(r.is_nil());
 }
 
 #[test]
 fn charsetp_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_charsetp(vec![]).is_err());
-    assert!(builtin_charsetp(vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_charsetp(&[]).is_err());
+    assert!(builtin_charsetp(&[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
 fn charset_list_returns_priority_order() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_list(vec![]).unwrap();
+    let r = builtin_charset_list(&[]).unwrap();
     let items = list_to_vec(&r).unwrap();
     // GNU definition order: ascii is highest priority (charset.c:2444).
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -167,14 +167,14 @@ fn charset_list_returns_priority_order() {
 #[test]
 fn unibyte_charset_returns_eight_bit() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_unibyte_charset(vec![]).unwrap();
+    let r = builtin_unibyte_charset(&[]).unwrap();
     assert!(r.is_bare_symbol_named("eight-bit"));
 }
 
 #[test]
 fn charset_priority_list_full() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_priority_list(vec![]).unwrap();
+    let r = builtin_charset_priority_list(&[]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert!(!items.is_empty());
     // First should be ascii (GNU definition order; charset.c:2444).
@@ -186,14 +186,14 @@ fn charset_priority_list_highestp() {
     crate::test_utils::init_test_tracing();
     // GNU Fcharset_priority_list (charset.c:2163): HIGHESTP returns the
     // highest-priority charset's name SYMBOL itself, not a one-element list.
-    let r = builtin_charset_priority_list(vec![Value::T]).unwrap();
+    let r = builtin_charset_priority_list(&[Value::T]).unwrap();
     assert!(r.is_bare_symbol_named("ascii"));
 }
 
 #[test]
 fn charset_priority_list_highestp_nil() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_priority_list(vec![Value::NIL]).unwrap();
+    let r = builtin_charset_priority_list(&[Value::NIL]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert!(items.len() > 1);
 }
@@ -224,13 +224,13 @@ fn preferred_charsets_keep_the_charset_an_alias_named() {
 #[test]
 fn set_charset_priority_requires_at_least_one_arg() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_set_charset_priority(vec![]).is_err());
+    assert!(builtin_set_charset_priority(&[]).is_err());
 }
 
 #[test]
 fn set_charset_priority_rejects_unknown_charset() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_set_charset_priority(vec![Value::symbol("vm-no-such-charset")]);
+    let r = builtin_set_charset_priority(&[Value::symbol("vm-no-such-charset")]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -249,21 +249,21 @@ fn set_charset_priority_rejects_unknown_charset() {
 #[test]
 fn char_charset_int() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_char_charset(vec![Value::fixnum(65)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(65)]).unwrap();
     assert!(r.is_bare_symbol_named("ascii"));
 }
 
 #[test]
 fn char_charset_char() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_char_charset(vec![Value::char('A')]).unwrap();
+    let r = builtin_char_charset(&[Value::char('A')]).unwrap();
     assert!(r.is_bare_symbol_named("ascii"));
 }
 
 #[test]
 fn char_charset_with_restriction() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_char_charset(vec![Value::fixnum(65), Value::NIL]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(65), Value::NIL]).unwrap();
     assert!(r.is_bare_symbol_named("ascii"));
 }
 
@@ -273,34 +273,34 @@ fn char_charset_classifies_eight_bit_and_emacs_ranges() {
     // Raw bytes (BYTE8_TO_CHAR(128..255) = 0x3FFF80..0x3FFFFF) are `eight-bit`,
     // matching GNU `char_charset` (charset.c).
     for code in [0x3F_FF80, 0x3F_FFB0, 0x3F_FFFF] {
-        let r = builtin_char_charset(vec![Value::fixnum(code)]).unwrap();
+        let r = builtin_char_charset(&[Value::fixnum(code)]).unwrap();
         assert!(
             r.is_bare_symbol_named("eight-bit"),
             "code {code:#x} -> {r:?}"
         );
     }
     // Codes above the Unicode max but within MAX_5_BYTE_CHAR are `emacs`.
-    let r = builtin_char_charset(vec![Value::fixnum(0x11_0000)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(0x11_0000)]).unwrap();
     assert!(r.is_bare_symbol_named("emacs"), "0x110000 -> {r:?}");
 }
 
 #[test]
 fn char_charset_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_char_charset(vec![Value::string("not a char")]).is_err());
+    assert!(builtin_char_charset(&[Value::string("not a char")]).is_err());
 }
 
 #[test]
 fn char_charset_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_char_charset(vec![]).is_err());
-    assert!(builtin_char_charset(vec![Value::fixnum(65), Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_char_charset(&[]).is_err());
+    assert!(builtin_char_charset(&[Value::fixnum(65), Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
 fn charset_plist_known() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let r = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     // Built-in charsets carry GNU's canonical 7-key charset plist.
     assert_eq!(list_length(&r), Some(14)); // 7 key/value pairs
 }
@@ -308,7 +308,7 @@ fn charset_plist_known() {
 #[test]
 fn charset_plist_unknown() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_plist(vec![Value::symbol("nonexistent")]);
+    let r = builtin_charset_plist(&[Value::symbol("nonexistent")]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -324,7 +324,7 @@ fn charset_plist_unknown() {
 #[test]
 fn charset_plist_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_charset_plist(vec![]).is_err());
+    assert!(builtin_charset_plist(&[]).is_err());
 }
 
 // GNU 31.1 oracle (a360712c9d27, `emacs -Q --batch --eval ...`):
@@ -344,7 +344,7 @@ fn restored_registry_keeps_a_lisp_nil_plist() {
     crate::test_utils::init_test_tracing();
     restore_charset_registry(snapshot_charset_registry());
     set_charset_plist_registry(intern("ascii"), Vec::new());
-    let got = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let got = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     assert!(got.is_nil(), "GNU keeps the Lisp nil plist, got {got:?}");
 }
 
@@ -356,7 +356,7 @@ fn restored_registry_keeps_a_one_pair_lisp_plist() {
         intern("ascii"),
         vec![(intern(":dimension"), Value::fixnum(1))],
     );
-    let got = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let got = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     let expected = Value::list(vec![Value::symbol(":dimension"), Value::fixnum(1)]);
     assert_eq!(got, expected, "GNU keeps the Lisp one-pair plist verbatim");
 }
@@ -366,21 +366,21 @@ fn heap_less_registry_keeps_a_lisp_nil_plist() {
     crate::test_utils::init_test_tracing();
     // Force the registry to be built before any tagged heap exists: the
     // built-in charsets then carry Unmaterialized plists.
-    let _ = builtin_charsetp(vec![Value::symbol("ascii")]);
+    let _ = builtin_charsetp(&[Value::symbol("ascii")]);
     set_charset_plist_registry(intern("ascii"), Vec::new());
-    let got = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let got = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     assert!(got.is_nil(), "GNU keeps the Lisp nil plist, got {got:?}");
 }
 
 #[test]
 fn heap_less_registry_keeps_a_one_pair_lisp_plist() {
     crate::test_utils::init_test_tracing();
-    let _ = builtin_charsetp(vec![Value::symbol("ascii")]);
+    let _ = builtin_charsetp(&[Value::symbol("ascii")]);
     set_charset_plist_registry(
         intern("ascii"),
         vec![(intern(":dimension"), Value::fixnum(1))],
     );
-    let got = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let got = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     let expected = Value::list(vec![Value::symbol(":dimension"), Value::fixnum(1)]);
     assert_eq!(got, expected, "GNU keeps the Lisp one-pair plist verbatim");
 }
@@ -390,15 +390,15 @@ fn heap_less_registry_materializes_the_canonical_plist_on_first_read() {
     crate::test_utils::init_test_tracing();
     // Positive control for the same build path: with no Lisp value set, the
     // first `charset-plist` read materializes GNU's canonical 7-pair list.
-    let _ = builtin_charsetp(vec![Value::symbol("ascii")]);
-    let got = builtin_charset_plist(vec![Value::symbol("ascii")]).unwrap();
+    let _ = builtin_charsetp(&[Value::symbol("ascii")]);
+    let got = builtin_charset_plist(&[Value::symbol("ascii")]).unwrap();
     assert_eq!(list_length(&got), Some(14));
 }
 
 #[test]
 fn charset_id_internal_requires_charset() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_id_internal(vec![]);
+    let r = builtin_charset_id_internal(&[]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -411,21 +411,21 @@ fn charset_id_internal_requires_charset() {
 #[test]
 fn charset_id_internal_with_ascii() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_id_internal(vec![Value::symbol("ascii")]).unwrap();
+    let r = builtin_charset_id_internal(&[Value::symbol("ascii")]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn charset_id_internal_with_unicode() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_id_internal(vec![Value::symbol("unicode")]).unwrap();
+    let r = builtin_charset_id_internal(&[Value::symbol("unicode")]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn charset_id_internal_unknown_is_type_error() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_charset_id_internal(vec![Value::symbol("vm-no-such")]);
+    let r = builtin_charset_id_internal(&[Value::symbol("vm-no-such")]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -441,15 +441,15 @@ fn charset_id_internal_unknown_is_type_error() {
 #[test]
 fn charset_id_internal_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_charset_id_internal(vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_charset_id_internal(&[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
 fn define_charset_internal_requires_exact_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_define_charset_internal(vec![]).is_err());
-    assert!(builtin_define_charset_internal(vec![Value::NIL; 16]).is_err());
-    assert!(builtin_define_charset_internal(vec![Value::NIL; 18]).is_err());
+    assert!(builtin_define_charset_internal(&[]).is_err());
+    assert!(builtin_define_charset_internal(&[Value::NIL; 16]).is_err());
+    assert!(builtin_define_charset_internal(&[Value::NIL; 18]).is_err());
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn define_charset_internal_validates_name_arg() {
     ] {
         let mut args = vec![Value::NIL; 17];
         args[0] = name;
-        let err = builtin_define_charset_internal(args).unwrap_err();
+        let err = builtin_define_charset_internal(&args).unwrap_err();
         match err.into_kind() {
             FlowKind::Signal(sig) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -484,10 +484,10 @@ fn define_charset_internal_registers_charset() {
     args[0] = Value::symbol("test-charset-xyz");
     args[1] = Value::fixnum(1); // dimension
     args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(127)]); // code-space
-    let r = builtin_define_charset_internal(args).unwrap();
+    let r = builtin_define_charset_internal(&args).unwrap();
     assert!(r.is_nil());
     // The charset should now be registered.
-    let found = builtin_charsetp(vec![Value::symbol("test-charset-xyz")]).unwrap();
+    let found = builtin_charsetp(&[Value::symbol("test-charset-xyz")]).unwrap();
     assert!(found.is_t());
 }
 
@@ -509,7 +509,7 @@ fn define_charset_internal_keeps_symbol_plist_keys_and_roots_unify_map_value() {
         Value::T,
     ]);
 
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 
     CHARSET_REGISTRY.with(|slot| {
         let reg = slot.borrow();
@@ -541,7 +541,7 @@ fn define_charset_internal_short_code_space_signals_error() {
     args[0] = Value::symbol("test-short-cs");
     args[1] = Value::fixnum(1); // dimension
     args[2] = Value::vector(vec![Value::fixnum(0)]); // too short
-    let err = builtin_define_charset_internal(args).unwrap_err();
+    let err = builtin_define_charset_internal(&args).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -561,7 +561,7 @@ fn charset_contains_char_supports_map_and_subset_charsets() {
     parent_args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     parent_args[8] = Value::T;
     parent_args[12] = Value::string("8859-2");
-    builtin_define_charset_internal(parent_args).unwrap();
+    builtin_define_charset_internal(&parent_args).unwrap();
 
     let mut subset_args = vec![Value::NIL; 17];
     subset_args[0] = Value::symbol("iso-8859-2-test");
@@ -573,7 +573,7 @@ fn charset_contains_char_supports_map_and_subset_charsets() {
         Value::fixnum(255),
         Value::fixnum(-128),
     ]);
-    builtin_define_charset_internal(subset_args).unwrap();
+    builtin_define_charset_internal(&subset_args).unwrap();
 
     assert_eq!(
         charset_contains_char("latin-iso8859-2-test", 'Ą' as u32),
@@ -604,7 +604,7 @@ fn charset_target_ranges_support_map_charsets() {
     args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     args[8] = Value::T;
     args[12] = Value::string("8859-2");
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 
     let ranges = charset_target_ranges("latin-iso8859-2-test").expect("map ranges");
     assert!(
@@ -624,7 +624,7 @@ fn charset_superset_supports_offsets_membership_and_ranges() {
     thai_args[1] = Value::fixnum(1);
     thai_args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
     thai_args[11] = Value::fixnum(0x0E00);
-    builtin_define_charset_internal(thai_args).unwrap();
+    builtin_define_charset_internal(&thai_args).unwrap();
 
     let superset_members = Value::list(vec![
         Value::symbol("ascii"),
@@ -637,7 +637,7 @@ fn charset_superset_supports_offsets_membership_and_ranges() {
     superset_args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     superset_args[14] = superset_members;
     superset_args[16] = Value::list(vec![Value::symbol("superset"), superset_members]);
-    builtin_define_charset_internal(superset_args).unwrap();
+    builtin_define_charset_internal(&superset_args).unwrap();
 
     let thai_ko_kai = 'ก' as i64;
     CHARSET_REGISTRY.with(|slot| {
@@ -686,40 +686,36 @@ fn offset_charset_decode_encode_and_make_char_match_gnu_code_index_mapping() {
     thai_args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
     thai_args[5] = Value::fixnum('T' as i64);
     thai_args[11] = Value::fixnum(0x0E00);
-    builtin_define_charset_internal(thai_args).unwrap();
+    builtin_define_charset_internal(&thai_args).unwrap();
 
     assert!(
-        builtin_decode_char(vec![Value::symbol("thai-tis620-test"), Value::fixnum(230)])
+        builtin_decode_char(&[Value::symbol("thai-tis620-test"), Value::fixnum(230)])
             .expect("decode-char out of charset range should return nil")
             .is_nil()
     );
     assert_eq!(
-        builtin_decode_char(vec![Value::symbol("thai-tis620-test"), Value::fixnum(0x66)])
+        builtin_decode_char(&[Value::symbol("thai-tis620-test"), Value::fixnum(0x66)])
             .expect("thai decode-char should evaluate"),
         Value::fixnum(0x0E46)
     );
     assert_eq!(
-        builtin_encode_char(vec![
-            Value::fixnum(0x0E46),
-            Value::symbol("thai-tis620-test")
-        ])
-        .expect("thai encode-char should evaluate"),
+        builtin_encode_char(&[Value::fixnum(0x0E46), Value::symbol("thai-tis620-test")])
+            .expect("thai encode-char should evaluate"),
         Value::fixnum(0x66)
     );
     assert_eq!(
-        builtin_make_char(vec![Value::symbol("thai-tis620-test"), Value::fixnum(230),])
+        builtin_make_char(&[Value::symbol("thai-tis620-test"), Value::fixnum(230),])
             .expect("thai make-char should apply ISO final masking"),
         Value::fixnum(0x0E46)
     );
     assert_eq!(
-        builtin_make_char(vec![Value::symbol("thai-tis620-test")])
+        builtin_make_char(&[Value::symbol("thai-tis620-test")])
             .expect("thai make-char default should use minimum code"),
         Value::fixnum(0x0E00)
     );
 
-    let out_of_range =
-        builtin_make_char(vec![Value::symbol("thai-tis620-test"), Value::fixnum(256)])
-            .expect_err("position codes above one byte should signal");
+    let out_of_range = builtin_make_char(&[Value::symbol("thai-tis620-test"), Value::fixnum(256)])
+        .expect_err("position codes above one byte should signal");
     match out_of_range.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -745,14 +741,10 @@ fn unify_charset_offset_map_exposes_deunified_and_raw_ranges() {
     ]);
     args[11] = Value::fixnum(0x110000);
     args[15] = Value::string("GB2312");
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 
     assert_eq!(
-        builtin_decode_char(vec![
-            Value::symbol("test-gb2312-like"),
-            Value::fixnum(0x2121)
-        ])
-        .unwrap(),
+        builtin_decode_char(&[Value::symbol("test-gb2312-like"), Value::fixnum(0x2121)]).unwrap(),
         Value::fixnum(0x110000)
     );
     assert_eq!(
@@ -760,14 +752,10 @@ fn unify_charset_offset_map_exposes_deunified_and_raw_ranges() {
         vec![(0x110000, 0x11005d)]
     );
 
-    builtin_unify_charset(vec![Value::symbol("test-gb2312-like")]).unwrap();
+    builtin_unify_charset(&[Value::symbol("test-gb2312-like")]).unwrap();
 
     assert_eq!(
-        builtin_decode_char(vec![
-            Value::symbol("test-gb2312-like"),
-            Value::fixnum(0x2121)
-        ])
-        .unwrap(),
+        builtin_decode_char(&[Value::symbol("test-gb2312-like"), Value::fixnum(0x2121)]).unwrap(),
         Value::fixnum(0x3000)
     );
     let ranges = map_charset_char_ranges("test-gb2312-like", Some(0x2121), Some(0x217e)).unwrap();
@@ -778,18 +766,9 @@ fn unify_charset_offset_map_exposes_deunified_and_raw_ranges() {
     );
     assert_eq!(ranges.last().copied(), Some((0x110000, 0x11005d)));
 
-    builtin_unify_charset(vec![
-        Value::symbol("test-gb2312-like"),
-        Value::NIL,
-        Value::T,
-    ])
-    .unwrap();
+    builtin_unify_charset(&[Value::symbol("test-gb2312-like"), Value::NIL, Value::T]).unwrap();
     assert_eq!(
-        builtin_decode_char(vec![
-            Value::symbol("test-gb2312-like"),
-            Value::fixnum(0x2121)
-        ])
-        .unwrap(),
+        builtin_decode_char(&[Value::symbol("test-gb2312-like"), Value::fixnum(0x2121)]).unwrap(),
         Value::fixnum(0x110000)
     );
 }
@@ -809,7 +788,7 @@ fn charset_registry_plist_values_survive_exact_gc_and_pdump_dump() {
         Value::symbol("doc"),
         Value::string("charset plist string should stay live"),
     ]);
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 
     eval.gc_collect_exact();
 
@@ -833,7 +812,7 @@ fn find_charset_region_ascii_default() {
         buf.insert(&"a".repeat(100));
     }
     let r =
-        builtin_find_charset_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(100)]).unwrap();
+        builtin_find_charset_region(&mut eval, &[Value::fixnum(1), Value::fixnum(100)]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -853,7 +832,7 @@ fn find_charset_region_with_table() {
     }
     let r = builtin_find_charset_region(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(100), Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(100), Value::NIL],
     )
     .unwrap();
     let items = list_to_vec(&r).unwrap();
@@ -864,11 +843,11 @@ fn find_charset_region_with_table() {
 fn find_charset_region_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    assert!(builtin_find_charset_region(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_find_charset_region(&mut eval, &[Value::fixnum(1)]).is_err());
     assert!(
         builtin_find_charset_region(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(2), Value::NIL, Value::NIL,]
+            &[Value::fixnum(1), Value::fixnum(2), Value::NIL, Value::NIL,]
         )
         .is_err()
     );
@@ -890,18 +869,18 @@ fn find_charset_region_eval_semantics() {
     // GNU never surfaces the internal `unicode-bmp` subset charset: both the
     // BMP é and the astral 😀 canonicalize to the dimension-3 `unicode`
     // charset, so the deduplicated list is just (ascii unicode).
-    let all = builtin_find_charset_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(4)])
+    let all = builtin_find_charset_region(&mut eval, &[Value::fixnum(1), Value::fixnum(4)])
         .expect("find-charset-region all");
     assert_eq!(
         all,
         Value::list(vec![Value::symbol("ascii"), Value::symbol("unicode"),])
     );
 
-    let bmp = builtin_find_charset_region(&mut eval, vec![Value::fixnum(2), Value::fixnum(3)])
+    let bmp = builtin_find_charset_region(&mut eval, &[Value::fixnum(2), Value::fixnum(3)])
         .expect("find-charset-region bmp");
     assert_eq!(bmp, Value::list(vec![Value::symbol("unicode")]));
 
-    let empty = builtin_find_charset_region(&mut eval, vec![Value::fixnum(4), Value::fixnum(4)])
+    let empty = builtin_find_charset_region(&mut eval, &[Value::fixnum(4), Value::fixnum(4)])
         .expect("find-charset-region empty");
     assert_eq!(empty, Value::list(vec![Value::symbol("ascii")]));
 }
@@ -926,7 +905,7 @@ fn find_charset_region_eval_out_of_range_errors() {
             .id(),
     );
     for (beg, end) in [(0, 2), (1, 5)] {
-        match builtin_find_charset_region(&mut eval, vec![Value::fixnum(beg), Value::fixnum(end)])
+        match builtin_find_charset_region(&mut eval, &[Value::fixnum(beg), Value::fixnum(end)])
             .kinded()
         {
             Err(FlowKind::Signal(sig)) => {
@@ -944,7 +923,7 @@ fn find_charset_region_eval_out_of_range_errors() {
 #[test]
 fn find_charset_string_ascii() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_find_charset_string(vec![Value::string("hello")]).unwrap();
+    let r = builtin_find_charset_string(&[Value::string("hello")]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -953,7 +932,7 @@ fn find_charset_string_ascii() {
 #[test]
 fn find_charset_string_empty_is_nil() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_find_charset_string(vec![Value::string("")]).unwrap();
+    let r = builtin_find_charset_string(&[Value::string("")]).unwrap();
     assert!(r.is_nil());
 }
 
@@ -962,7 +941,7 @@ fn find_charset_string_bmp() {
     crate::test_utils::init_test_tracing();
     // GNU classifies BMP chars as the dimension-3 `unicode` charset, never the
     // internal `unicode-bmp` subset: (find-charset-string "é") => (unicode).
-    let r = builtin_find_charset_string(vec![Value::string("é")]).unwrap();
+    let r = builtin_find_charset_string(&[Value::string("é")]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
     assert!(items[0].is_bare_symbol_named("unicode"));
@@ -971,7 +950,7 @@ fn find_charset_string_bmp() {
 #[test]
 fn find_charset_string_unicode_supplementary() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_find_charset_string(vec![Value::string("😀")]).unwrap();
+    let r = builtin_find_charset_string(&[Value::string("😀")]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
     assert!(items[0].is_bare_symbol_named("unicode"));
@@ -989,7 +968,7 @@ fn find_charset_string_mixed_order_matches_oracle() {
     let mut bytes = "a😀é".as_bytes().to_vec();
     bytes.extend_from_slice(&neovm_value::emacs_char::EmacsChar::from_byte8(255).to_emacs_bytes());
     let s = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes));
-    let r = builtin_find_charset_string(vec![s]).unwrap();
+    let r = builtin_find_charset_string(&[s]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 3);
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -1006,7 +985,7 @@ fn find_charset_string_unibyte_ascii_and_eight_bit() {
     let s = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0x41, 0xFF,
     ]));
-    let r = builtin_find_charset_string(vec![s]).unwrap();
+    let r = builtin_find_charset_string(&[s]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 2);
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -1019,7 +998,7 @@ fn find_charset_string_raw_unibyte_value_reports_eight_bit() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let r = builtin_find_charset_string(vec![raw]).unwrap();
+    let r = builtin_find_charset_string(&[raw]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
     assert!(items[0].is_bare_symbol_named("eight-bit"));
@@ -1028,7 +1007,7 @@ fn find_charset_string_raw_unibyte_value_reports_eight_bit() {
 #[test]
 fn find_charset_string_with_table() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_find_charset_string(vec![Value::string("hello"), Value::NIL]).unwrap();
+    let r = builtin_find_charset_string(&[Value::string("hello"), Value::NIL]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 1);
 }
@@ -1036,7 +1015,7 @@ fn find_charset_string_with_table() {
 #[test]
 fn find_charset_string_wrong_type() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_find_charset_string(vec![Value::fixnum(1)]);
+    let r = builtin_find_charset_string(&[Value::fixnum(1)]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1049,44 +1028,42 @@ fn find_charset_string_wrong_type() {
 #[test]
 fn find_charset_string_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_find_charset_string(vec![]).is_err());
-    assert!(
-        builtin_find_charset_string(vec![Value::string("a"), Value::NIL, Value::NIL,]).is_err()
-    );
+    assert!(builtin_find_charset_string(&[]).is_err());
+    assert!(builtin_find_charset_string(&[Value::string("a"), Value::NIL, Value::NIL,]).is_err());
 }
 
 #[test]
 fn decode_char_ascii() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("ascii"), Value::fixnum(65)]).unwrap();
+    let r = builtin_decode_char(&[Value::symbol("ascii"), Value::fixnum(65)]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn decode_char_unicode() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("unicode"), Value::fixnum(0x1F600)]).unwrap();
+    let r = builtin_decode_char(&[Value::symbol("unicode"), Value::fixnum(0x1F600)]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn decode_char_eight_bit_maps_to_raw_byte_range() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("eight-bit"), Value::fixnum(255)]).unwrap();
+    let r = builtin_decode_char(&[Value::symbol("eight-bit"), Value::fixnum(255)]).unwrap();
     assert_eq!(r, Value::fixnum(0x3FFFFF));
 }
 
 #[test]
 fn decode_char_invalid_code_point() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("unicode"), Value::fixnum(0xD800)]).unwrap();
+    let r = builtin_decode_char(&[Value::symbol("unicode"), Value::fixnum(0xD800)]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn decode_char_negative() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("unicode"), Value::fixnum(-1)]);
+    let r = builtin_decode_char(&[Value::symbol("unicode"), Value::fixnum(-1)]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -1104,14 +1081,14 @@ fn decode_char_negative() {
 #[test]
 fn decode_char_out_of_range() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("unicode"), Value::fixnum(0x110000)]).unwrap();
+    let r = builtin_decode_char(&[Value::symbol("unicode"), Value::fixnum(0x110000)]).unwrap();
     assert!(r.is_nil());
 }
 
 #[test]
 fn decode_char_unknown_charset() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("nonexistent"), Value::fixnum(65)]);
+    let r = builtin_decode_char(&[Value::symbol("nonexistent"), Value::fixnum(65)]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1127,7 +1104,7 @@ fn decode_char_unknown_charset() {
 #[test]
 fn decode_char_wrong_type() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_decode_char(vec![Value::symbol("ascii"), Value::string("not an int")]);
+    let r = builtin_decode_char(&[Value::symbol("ascii"), Value::string("not an int")]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -1145,44 +1122,42 @@ fn decode_char_wrong_type() {
 #[test]
 fn decode_char_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_decode_char(vec![Value::symbol("ascii")]).is_err());
-    assert!(
-        builtin_decode_char(vec![Value::symbol("ascii"), Value::fixnum(65), Value::NIL]).is_err()
-    );
+    assert!(builtin_decode_char(&[Value::symbol("ascii")]).is_err());
+    assert!(builtin_decode_char(&[Value::symbol("ascii"), Value::fixnum(65), Value::NIL]).is_err());
 }
 
 #[test]
 fn encode_char_basic() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_encode_char(vec![Value::fixnum(65), Value::symbol("ascii")]).unwrap();
+    let r = builtin_encode_char(&[Value::fixnum(65), Value::symbol("ascii")]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn encode_char_unicode() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_encode_char(vec![Value::fixnum(0x1F600), Value::symbol("unicode")]).unwrap();
+    let r = builtin_encode_char(&[Value::fixnum(0x1F600), Value::symbol("unicode")]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn encode_char_eight_bit_raw_byte_maps_back_to_byte() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_encode_char(vec![Value::fixnum(0x3FFFFF), Value::symbol("eight-bit")]).unwrap();
+    let r = builtin_encode_char(&[Value::fixnum(0x3FFFFF), Value::symbol("eight-bit")]).unwrap();
     assert_eq!(r, Value::fixnum(255));
 }
 
 #[test]
 fn encode_char_with_char_value() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_encode_char(vec![Value::char('Z'), Value::symbol("unicode")]).unwrap();
+    let r = builtin_encode_char(&[Value::char('Z'), Value::symbol("unicode")]).unwrap();
     assert!(r.is_fixnum());
 }
 
 #[test]
 fn encode_char_unknown_charset() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_encode_char(vec![Value::fixnum(65), Value::symbol("nonexistent")]);
+    let r = builtin_encode_char(&[Value::fixnum(65), Value::symbol("nonexistent")]);
     match r.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1198,34 +1173,32 @@ fn encode_char_unknown_charset() {
 #[test]
 fn encode_char_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(
-        builtin_encode_char(vec![Value::string("not a char"), Value::symbol("ascii")]).is_err()
-    );
+    assert!(builtin_encode_char(&[Value::string("not a char"), Value::symbol("ascii")]).is_err());
 }
 
 #[test]
 fn encode_char_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_encode_char(vec![Value::fixnum(65)]).is_err());
+    assert!(builtin_encode_char(&[Value::fixnum(65)]).is_err());
 }
 
 #[test]
 fn encode_decode_big5_sjis_basic_identity() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_encode_big5_char(vec![Value::fixnum(65)]).expect("encode-big5-char"),
+        builtin_encode_big5_char(&[Value::fixnum(65)]).expect("encode-big5-char"),
         Value::fixnum(65)
     );
     assert_eq!(
-        builtin_decode_big5_char(vec![Value::fixnum(65)]).expect("decode-big5-char"),
+        builtin_decode_big5_char(&[Value::fixnum(65)]).expect("decode-big5-char"),
         Value::fixnum(65)
     );
     assert_eq!(
-        builtin_encode_sjis_char(vec![Value::fixnum(65)]).expect("encode-sjis-char"),
+        builtin_encode_sjis_char(&[Value::fixnum(65)]).expect("encode-sjis-char"),
         Value::fixnum(65)
     );
     assert_eq!(
-        builtin_decode_sjis_char(vec![Value::fixnum(65)]).expect("decode-sjis-char"),
+        builtin_decode_sjis_char(&[Value::fixnum(65)]).expect("decode-sjis-char"),
         Value::fixnum(65)
     );
 }
@@ -1241,7 +1214,7 @@ fn get_unused_iso_final_char_known_values() {
     reset_charset_registry();
     for (dimension, chars) in [(1, 94), (1, 96), (2, 94), (2, 96), (3, 94), (3, 96)] {
         assert_eq!(
-            builtin_get_unused_iso_final_char(vec![Value::fixnum(dimension), Value::fixnum(chars)])
+            builtin_get_unused_iso_final_char(&[Value::fixnum(dimension), Value::fixnum(chars)])
                 .expect("get-unused-iso-final-char"),
             Value::fixnum(i64::from(b'0')),
             "{dimension}/{chars}"
@@ -1252,18 +1225,17 @@ fn get_unused_iso_final_char_known_values() {
 #[test]
 fn get_unused_iso_final_char_validates_dimension_and_chars() {
     crate::test_utils::init_test_tracing();
-    let bad_dimension =
-        builtin_get_unused_iso_final_char(vec![Value::fixnum(0), Value::fixnum(94)])
-            .expect_err("dimension 0 should error");
+    let bad_dimension = builtin_get_unused_iso_final_char(&[Value::fixnum(0), Value::fixnum(94)])
+        .expect_err("dimension 0 should error");
     assert!(matches!(bad_dimension.kind(), FlowRef::Signal(_)));
 
-    let bad_chars = builtin_get_unused_iso_final_char(vec![Value::fixnum(1), Value::fixnum(0)])
+    let bad_chars = builtin_get_unused_iso_final_char(&[Value::fixnum(1), Value::fixnum(0)])
         .expect_err("chars 0 should error");
     assert!(matches!(bad_chars.kind(), FlowRef::Signal(_)));
 }
 
 fn iso_charset_error_message(args: Vec<Value>) -> String {
-    match builtin_iso_charset(args).kinded() {
+    match builtin_iso_charset(&args).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             sig.data
@@ -1277,7 +1249,7 @@ fn iso_charset_error_message(args: Vec<Value>) -> String {
 }
 
 fn iso_charset_wrong_type(args: Vec<Value>) -> (Value, Value) {
-    match builtin_iso_charset(args).kinded() {
+    match builtin_iso_charset(&args).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             (sig.data[0], sig.data[1])
@@ -1292,7 +1264,7 @@ fn iso_charset_known_designations() {
     reset_charset_registry();
     define_test_latin_charset();
     let lookup = |d: i64, c: i64, f: i64| {
-        builtin_iso_charset(vec![Value::fixnum(d), Value::fixnum(c), Value::fixnum(f)])
+        builtin_iso_charset(&[Value::fixnum(d), Value::fixnum(c), Value::fixnum(f)])
             .expect("iso-charset")
     };
     // GNU: (iso-charset 1 94 ?B) => ascii, (iso-charset 1 96 ?A) =>
@@ -1318,10 +1290,10 @@ fn iso_charset_last_definition_wins_regardless_of_id() {
         args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
         args[5] = Value::fixnum(i64::from(b'}'));
         args[7] = mule_id.map_or(Value::NIL, Value::fixnum);
-        builtin_define_charset_internal(args).unwrap();
+        builtin_define_charset_internal(&args).unwrap();
     };
     let lookup = || {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(96),
             Value::fixnum(i64::from(b'}')),
@@ -1350,10 +1322,10 @@ fn iso_charset_winner_survives_snapshot_restore_after_priority_change() {
         args[1] = Value::fixnum(1);
         args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
         args[5] = Value::fixnum(i64::from(b'|'));
-        builtin_define_charset_internal(args).unwrap();
+        builtin_define_charset_internal(&args).unwrap();
     };
     let lookup = || {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(96),
             Value::fixnum(i64::from(b'|')),
@@ -1363,7 +1335,7 @@ fn iso_charset_winner_survives_snapshot_restore_after_priority_change() {
     define("test-iso-rt-a");
     define("test-iso-rt-b");
     assert_eq!(lookup(), Value::symbol("test-iso-rt-b"));
-    builtin_set_charset_priority(vec![
+    builtin_set_charset_priority(&[
         Value::symbol("test-iso-rt-b"),
         Value::symbol("test-iso-rt-a"),
     ])
@@ -1388,13 +1360,13 @@ fn iso_charset_winner_survives_snapshot_restore_after_priority_change() {
 fn iso_charset_ignores_alias_clones_after_snapshot_restore() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
-    builtin_define_charset_alias(vec![
+    builtin_define_charset_alias(&[
         Value::symbol("test-iso-ascii-alias"),
         Value::symbol("ascii"),
     ])
     .unwrap();
     let lookup = || {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'B')),
@@ -1425,7 +1397,7 @@ fn declare_equiv_charset_sets_the_iso_charset_designation() {
     reset_charset_registry();
     define_test_latin_charset();
     let lookup = || {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'B')),
@@ -1433,7 +1405,7 @@ fn declare_equiv_charset_sets_the_iso_charset_designation() {
         .expect("iso-charset")
     };
     let declare = |charset: &'static str| {
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'B')),
@@ -1444,7 +1416,7 @@ fn declare_equiv_charset_sets_the_iso_charset_designation() {
     assert_eq!(lookup(), Value::symbol("ascii"));
     assert_eq!(declare("unicode"), Value::NIL);
     assert_eq!(lookup(), Value::symbol("unicode"));
-    builtin_define_charset_alias(vec![
+    builtin_define_charset_alias(&[
         Value::symbol("test-equiv-alias"),
         Value::symbol("latin-iso8859-1"),
     ])
@@ -1469,7 +1441,7 @@ fn iso_charset_keeps_a_charset_shadowed_by_an_alias_after_legacy_restore() {
     reset_charset_registry();
     define_test_latin_charset();
     let lookup = || {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(96),
             Value::fixnum(i64::from(b'A')),
@@ -1477,11 +1449,8 @@ fn iso_charset_keeps_a_charset_shadowed_by_an_alias_after_legacy_restore() {
         .expect("iso-charset")
     };
     assert_eq!(lookup(), Value::symbol("latin-iso8859-1"));
-    builtin_define_charset_alias(vec![
-        Value::symbol("latin-iso8859-1"),
-        Value::symbol("ascii"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("latin-iso8859-1"), Value::symbol("ascii")])
+        .unwrap();
     assert_eq!(lookup(), Value::symbol("latin-iso8859-1"));
     let mut legacy = snapshot_charset_registry();
     legacy.iso_designations = None;
@@ -1500,11 +1469,11 @@ fn get_unused_iso_final_char_scans_the_designation_table() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
     let unused = |d: i64, c: i64| {
-        builtin_get_unused_iso_final_char(vec![Value::fixnum(d), Value::fixnum(c)])
+        builtin_get_unused_iso_final_char(&[Value::fixnum(d), Value::fixnum(c)])
             .expect("get-unused-iso-final-char")
     };
     let declare = |final_char: u8| {
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(final_char)),
@@ -1537,7 +1506,7 @@ fn iso_2022_designation_lookup_follows_the_designation_table() {
     define_test_latin_charset();
     let final_z = i64::from(b'Z');
     assert_eq!(charset_by_iso_final(final_z, 1, false), None);
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(final_z),
@@ -1556,7 +1525,7 @@ fn iso_2022_designation_lookup_follows_the_designation_table() {
         args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
         args[5] = Value::fixnum(i64::from(b'~'));
         args[7] = mule_id.map_or(Value::NIL, Value::fixnum);
-        builtin_define_charset_internal(args).unwrap();
+        builtin_define_charset_internal(&args).unwrap();
     };
     // Redefining the older A after B gives a lower-ID last writer.
     define("test-iso-decode-first", None);
@@ -1587,10 +1556,10 @@ fn iso_charset_legacy_restore_keeps_an_aliased_charset_sharing_the_target_wire_i
         args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
         args[5] = Value::fixnum(i64::from(final_char));
         args[7] = Value::fixnum(202);
-        builtin_define_charset_internal(args).unwrap();
+        builtin_define_charset_internal(&args).unwrap();
     };
     let lookup = |final_char: u8| {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(96),
             Value::fixnum(i64::from(final_char)),
@@ -1599,7 +1568,7 @@ fn iso_charset_legacy_restore_keeps_an_aliased_charset_sharing_the_target_wire_i
     };
     define("test-iso-same-id-a", b'{');
     define("test-iso-same-id-b", b'|');
-    builtin_define_charset_alias(vec![
+    builtin_define_charset_alias(&[
         Value::symbol("test-iso-same-id-a"),
         Value::symbol("test-iso-same-id-b"),
     ])
@@ -1650,7 +1619,7 @@ fn iso_charset_validates_arguments_like_gnu() {
 fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
     crate::test_utils::init_test_tracing();
     assert!(
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(65),
@@ -1660,7 +1629,7 @@ fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
     );
 
     assert!(
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(0),
             Value::fixnum(94),
             Value::fixnum(65),
@@ -1669,7 +1638,7 @@ fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
         .is_err()
     );
     assert!(
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(0),
             Value::fixnum(65),
@@ -1678,7 +1647,7 @@ fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
         .is_err()
     );
     assert!(
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::symbol("A"),
@@ -1689,7 +1658,7 @@ fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
     // GNU shares `check_iso_charset_parameter`: FINAL-CHAR outside `0'..`~'
     // is an error too (oracle: "Invalid FINAL-CHAR ‘/’, ...").
     assert!(
-        builtin_declare_equiv_charset(vec![
+        builtin_declare_equiv_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'/')),
@@ -1705,37 +1674,36 @@ fn define_charset_alias_adds_symbol_alias_only() {
     reset_charset_registry();
     define_test_latin_charset();
     assert!(
-        builtin_define_charset_alias(vec![
-            Value::symbol("latin-1"),
-            Value::symbol("latin-iso8859-1"),
-        ])
+        builtin_define_charset_alias(
+            &[Value::symbol("latin-1"), Value::symbol("latin-iso8859-1"),]
+        )
         .is_ok()
     );
     assert!(
-        builtin_charsetp(vec![Value::symbol("latin-1")])
+        builtin_charsetp(&[Value::symbol("latin-1")])
             .expect("charsetp latin-1")
             .is_truthy()
     );
     assert_eq!(
-        builtin_charset_id_internal(vec![Value::symbol("latin-1")]).expect("id latin-1"),
+        builtin_charset_id_internal(&[Value::symbol("latin-1")]).expect("id latin-1"),
         Value::fixnum(5)
     );
 
     // Non-symbol aliases are accepted but do not register a new symbol alias.
-    assert!(builtin_define_charset_alias(vec![Value::fixnum(1), Value::symbol("ascii")]).is_ok());
+    assert!(builtin_define_charset_alias(&[Value::fixnum(1), Value::symbol("ascii")]).is_ok());
 }
 
 #[test]
 fn clear_charset_maps_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_clear_charset_maps(vec![]).unwrap();
+    let r = builtin_clear_charset_maps(&[]).unwrap();
     assert!(r.is_nil());
 }
 
 #[test]
 fn clear_charset_maps_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_clear_charset_maps(vec![Value::NIL]).is_err());
+    assert!(builtin_clear_charset_maps(&[Value::NIL]).is_err());
 }
 
 #[test]
@@ -1753,7 +1721,7 @@ fn charset_after_default_returns_unicode() {
             buf.point_min_emacs_byte_pos().get(),
         ));
     }
-    let r = builtin_charset_after(&mut eval, vec![]).unwrap();
+    let r = builtin_charset_after(&mut eval, &[]).unwrap();
     assert!(r.is_bare_symbol_named("unicode"));
 }
 
@@ -1769,7 +1737,7 @@ fn charset_after_with_pos() {
             .expect("current buffer must exist");
         buf.insert("😀");
     }
-    let r = builtin_charset_after(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let r = builtin_charset_after(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(r.is_bare_symbol_named("unicode"));
 }
 
@@ -1777,7 +1745,7 @@ fn charset_after_with_pos() {
 fn charset_after_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    assert!(builtin_charset_after(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]).is_err());
+    assert!(builtin_charset_after(&mut eval, &[Value::fixnum(1), Value::fixnum(2)]).is_err());
 }
 
 #[test]
@@ -1795,41 +1763,41 @@ fn charset_after_eval_semantics() {
 
     // No arg uses char after point; after insert point is at EOB.
     assert!(
-        builtin_charset_after(&mut eval, vec![])
+        builtin_charset_after(&mut eval, &[])
             .expect("charset-after no arg")
             .is_nil()
     );
 
     assert_eq!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(1)]).expect("pos 1"),
+        builtin_charset_after(&mut eval, &[Value::fixnum(1)]).expect("pos 1"),
         Value::symbol("ascii")
     );
     // GNU `charset-after` returns `CHAR_CHARSET`, which maps both the BMP é and
     // the astral 😀 to the dimension-3 `unicode` charset (never `unicode-bmp`).
     assert_eq!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(2)]).expect("pos 2"),
+        builtin_charset_after(&mut eval, &[Value::fixnum(2)]).expect("pos 2"),
         Value::symbol("unicode")
     );
     assert_eq!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(3)]).expect("pos 3"),
+        builtin_charset_after(&mut eval, &[Value::fixnum(3)]).expect("pos 3"),
         Value::symbol("unicode")
     );
     assert!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(4)])
+        builtin_charset_after(&mut eval, &[Value::fixnum(4)])
             .expect("pos 4")
             .is_nil()
     );
     assert!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(0)])
+        builtin_charset_after(&mut eval, &[Value::fixnum(0)])
             .expect("pos 0")
             .is_nil()
     );
     assert!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(10)])
+        builtin_charset_after(&mut eval, &[Value::fixnum(10)])
             .expect("pos 10")
             .is_nil()
     );
-    assert!(builtin_charset_after(&mut eval, vec![Value::string("x")]).is_err());
+    assert!(builtin_charset_after(&mut eval, &[Value::string("x")]).is_err());
 }
 
 #[test]
@@ -1847,11 +1815,11 @@ fn charset_after_respects_narrowed_end() {
     }
 
     assert_eq!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(2)]).expect("pos 2"),
+        builtin_charset_after(&mut eval, &[Value::fixnum(2)]).expect("pos 2"),
         Value::symbol("ascii")
     );
     assert!(
-        builtin_charset_after(&mut eval, vec![Value::fixnum(3)])
+        builtin_charset_after(&mut eval, &[Value::fixnum(3)])
             .expect("pos 3 at ZV")
             .is_nil()
     );
@@ -1862,9 +1830,9 @@ fn decode_encode_round_trip() {
     crate::test_utils::init_test_tracing();
     // decode-char then encode-char should give the same code-point.
     let code = 0x00E9_i64; // e-acute
-    let decoded = builtin_decode_char(vec![Value::symbol("unicode"), Value::fixnum(code)]).unwrap();
+    let decoded = builtin_decode_char(&[Value::symbol("unicode"), Value::fixnum(code)]).unwrap();
     let cp = decoded.as_int().unwrap();
-    let encoded = builtin_encode_char(vec![Value::fixnum(cp), Value::symbol("unicode")]).unwrap();
+    let encoded = builtin_encode_char(&[Value::fixnum(cp), Value::symbol("unicode")]).unwrap();
     assert!(encoded.as_fixnum().is_some_and(|n| n == code));
 }
 
@@ -1884,7 +1852,7 @@ fn charsetp_all_standard() {
         Value::fixnum(255),
     ]);
     args[11] = Value::fixnum(0);
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
     for name in &[
         "ascii",
         "unicode",
@@ -1893,7 +1861,7 @@ fn charsetp_all_standard() {
         "emacs",
         "eight-bit",
     ] {
-        let r = builtin_charsetp(vec![Value::symbol(*name)]).unwrap();
+        let r = builtin_charsetp(&[Value::symbol(*name)]).unwrap();
         assert!(r.is_t(), "charsetp should return t for {}", name);
     }
 }
@@ -1904,17 +1872,17 @@ fn char_charset_bmp_canonicalizes_to_unicode() {
     // (char-charset ?中) => unicode (not the internal `unicode-bmp` subset).
     // GNU `char_charset` returns the dimension-3 parent on hitting the
     // non-preferred head, before ever reaching the `unicode-bmp` entry.
-    let r = builtin_char_charset(vec![Value::fixnum(0x4E2D)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(0x4E2D)]).unwrap();
     assert!(r.is_bare_symbol_named("unicode"), "?中 -> {r:?}");
 
     // BMP é and astral 😀 both canonicalize to `unicode`.
-    let r = builtin_char_charset(vec![Value::fixnum(0xE9)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(0xE9)]).unwrap();
     assert!(r.is_bare_symbol_named("unicode"), "?é -> {r:?}");
-    let r = builtin_char_charset(vec![Value::fixnum(0x1F600)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(0x1F600)]).unwrap();
     assert!(r.is_bare_symbol_named("unicode"), "?😀 -> {r:?}");
 
     // ASCII is still the `ascii` exception.
-    let r = builtin_char_charset(vec![Value::fixnum(65)]).unwrap();
+    let r = builtin_char_charset(&[Value::fixnum(65)]).unwrap();
     assert!(r.is_bare_symbol_named("ascii"), "?A -> {r:?}");
 }
 
@@ -1924,7 +1892,7 @@ fn split_char_bmp_is_dimension_three_unicode() {
     // (split-char ?中) => (unicode 0 78 45): the charset is the dimension-3
     // `unicode`, so the code point 0x4E2D splits into three big-endian bytes
     // 0x00 0x4E(=78) 0x2D(=45), preceded by the charset name.
-    let r = builtin_split_char(vec![Value::fixnum(0x4E2D)]).unwrap();
+    let r = builtin_split_char(&[Value::fixnum(0x4E2D)]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 4, "split-char ?中 -> {r:?}");
     assert!(items[0].is_bare_symbol_named("unicode"));
@@ -1933,7 +1901,7 @@ fn split_char_bmp_is_dimension_three_unicode() {
     assert_eq!(items[3].as_fixnum(), Some(45));
 
     // (split-char ?😀) => (unicode 1 246 0) for U+1F600.
-    let r = builtin_split_char(vec![Value::fixnum(0x1F600)]).unwrap();
+    let r = builtin_split_char(&[Value::fixnum(0x1F600)]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 4, "split-char ?😀 -> {r:?}");
     assert!(items[0].is_bare_symbol_named("unicode"));
@@ -1942,7 +1910,7 @@ fn split_char_bmp_is_dimension_three_unicode() {
     assert_eq!(items[3].as_fixnum(), Some(0));
 
     // ASCII is dimension 1: (split-char ?A) => (ascii 65).
-    let r = builtin_split_char(vec![Value::fixnum(65)]).unwrap();
+    let r = builtin_split_char(&[Value::fixnum(65)]).unwrap();
     let items = list_to_vec(&r).unwrap();
     assert_eq!(items.len(), 2, "split-char ?A -> {r:?}");
     assert!(items[0].is_bare_symbol_named("ascii"));
@@ -1956,7 +1924,7 @@ fn char_charset_restriction_walks_list_in_order() {
     define_test_latin_charset();
     // (char-charset ?A '(latin-iso8859-1)) => nil: A (65) is not in the
     // right-hand-only latin-iso8859-1 (which covers chars 160..255).
-    let r = builtin_char_charset(vec![
+    let r = builtin_char_charset(&[
         Value::fixnum(65),
         Value::list(vec![Value::symbol("latin-iso8859-1")]),
     ])
@@ -1965,7 +1933,7 @@ fn char_charset_restriction_walks_list_in_order() {
 
     // (char-charset ?é '(unicode latin-iso8859-1)) => unicode: é (0xE9) is in
     // `unicode`, which appears first in the restriction list.
-    let r = builtin_char_charset(vec![
+    let r = builtin_char_charset(&[
         Value::fixnum(0xE9),
         Value::list(vec![
             Value::symbol("unicode"),
@@ -1976,7 +1944,7 @@ fn char_charset_restriction_walks_list_in_order() {
     assert!(r.is_bare_symbol_named("unicode"), "?é restriction -> {r:?}");
 
     // (char-charset ?中 '(ascii latin-iso8859-1)) => nil: 中 is in neither.
-    let r = builtin_char_charset(vec![
+    let r = builtin_char_charset(&[
         Value::fixnum(0x4E2D),
         Value::list(vec![
             Value::symbol("ascii"),
@@ -1988,7 +1956,7 @@ fn char_charset_restriction_walks_list_in_order() {
 
     // The literal list element is returned, not its alias target: `ucs` is an
     // alias for `unicode`, so the result is `ucs`.
-    let r = builtin_char_charset(vec![
+    let r = builtin_char_charset(&[
         Value::fixnum(0x4E2D),
         Value::list(vec![Value::symbol("ucs")]),
     ])
@@ -2001,7 +1969,7 @@ fn char_charset_restriction_unknown_charset_errors() {
     crate::test_utils::init_test_tracing();
     // A non-charset element signals wrong-type-argument, like
     // CHECK_CHARSET_GET_CHARSET in GNU.
-    let r = builtin_char_charset(vec![
+    let r = builtin_char_charset(&[
         Value::fixnum(65),
         Value::list(vec![Value::symbol("not-a-charset")]),
     ]);

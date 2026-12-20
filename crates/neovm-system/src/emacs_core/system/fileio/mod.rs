@@ -6885,7 +6885,7 @@ fn checked_file_read_coding_system(
     }
     neovm_text::emacs_core::coding::builtin_check_coding_system(
         &eval.coding_systems(),
-        vec![value],
+        &[value],
         eval.symbol_mode(),
     )?;
     value

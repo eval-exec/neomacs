@@ -22,23 +22,23 @@ fn ccl_programp_validates_shape_and_type() {
         Value::fixnum(0),
     ]);
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![program]).expect("valid program"),
+        builtin_ccl_program_p_impl(&[program]).expect("valid program"),
         Value::T
     );
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![invalid_program]).expect("invalid program"),
+        builtin_ccl_program_p_impl(&[invalid_program]).expect("invalid program"),
         Value::NIL
     );
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![invalid_negative]).expect("invalid program"),
+        builtin_ccl_program_p_impl(&[invalid_negative]).expect("invalid program"),
         Value::NIL
     );
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![invalid_header_mode]).expect("invalid program"),
+        builtin_ccl_program_p_impl(&[invalid_header_mode]).expect("invalid program"),
         Value::NIL
     );
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![valid_real_eof]).expect("valid GNU CCL EOF index"),
+        builtin_ccl_program_p_impl(&[valid_real_eof]).expect("valid GNU CCL EOF index"),
         Value::T
     );
 }
@@ -47,17 +47,17 @@ fn ccl_programp_validates_shape_and_type() {
 fn ccl_programp_accepts_registered_symbol_designator() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![Value::symbol("ccl-program-p-unregistered")])
+        builtin_ccl_program_p_impl(&[Value::symbol("ccl-program-p-unregistered")])
             .expect("unregistered symbol should be nil"),
         Value::NIL
     );
-    let _ = builtin_register_ccl_program_impl(vec![
+    let _ = builtin_register_ccl_program_impl(&[
         Value::symbol("ccl-program-p-registered"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
     .expect("registration should succeed");
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![Value::symbol("ccl-program-p-registered")])
+        builtin_ccl_program_p_impl(&[Value::symbol("ccl-program-p-registered")])
             .expect("registered symbol should be accepted"),
         Value::T
     );
@@ -66,7 +66,7 @@ fn ccl_programp_accepts_registered_symbol_designator() {
 #[test]
 fn ccl_execute_requires_registers_vector_length_eight() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_impl(vec![
+    let err = builtin_ccl_execute_impl(&[
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::vector(vec![Value::fixnum(0), Value::fixnum(0), Value::fixnum(0)]),
     ])
@@ -83,7 +83,7 @@ fn ccl_execute_requires_registers_vector_length_eight() {
 #[test]
 fn ccl_execute_reports_invalid_program_before_success() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_impl(vec![
+    let err = builtin_ccl_execute_impl(&[
         Value::fixnum(1),
         Value::vector(vec![
             Value::fixnum(0),
@@ -106,7 +106,7 @@ fn ccl_execute_reports_invalid_program_before_success() {
 #[test]
 fn ccl_execute_on_string_requires_status_vector_length_nine() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::vector(vec![
             Value::fixnum(0),
@@ -129,7 +129,7 @@ fn ccl_execute_on_string_requires_status_vector_length_nine() {
 #[test]
 fn ccl_execute_on_string_rejects_non_vector_status() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::fixnum(1),
         Value::string("abc"),
@@ -144,7 +144,7 @@ fn ccl_execute_on_string_rejects_non_vector_status() {
 #[test]
 fn ccl_execute_on_string_rejects_non_string_payload() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::vector(vec![
             Value::fixnum(0),
@@ -169,7 +169,7 @@ fn ccl_execute_on_string_rejects_non_string_payload() {
 #[test]
 fn ccl_execute_on_string_rejects_over_arity() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::vector(vec![
             Value::fixnum(0),
@@ -197,7 +197,7 @@ fn ccl_execute_on_string_rejects_over_arity() {
 #[test]
 fn register_ccl_program_requires_symbol_name() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_ccl_program_impl(vec![
+    let err = builtin_register_ccl_program_impl(&[
         Value::fixnum(1),
         Value::vector(vec![Value::fixnum(10)]),
     ])
@@ -213,7 +213,7 @@ fn register_ccl_program_requires_symbol_name() {
 #[test]
 fn register_ccl_program_requires_vector_when_program_non_nil() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_ccl_program_impl(vec![Value::symbol("foo"), Value::fixnum(1)])
+    let err = builtin_register_ccl_program_impl(&[Value::symbol("foo"), Value::fixnum(1)])
         .expect_err("register-ccl-program program must be vector when non-nil");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -228,13 +228,13 @@ fn register_ccl_program_requires_vector_when_program_non_nil() {
 #[test]
 fn register_ccl_program_accepts_nil_program() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_register_ccl_program_impl(vec![Value::symbol("foo-nil"), Value::NIL])
+    let result = builtin_register_ccl_program_impl(&[Value::symbol("foo-nil"), Value::NIL])
         .expect("register-ccl-program should accept nil");
     match result.kind() {
         ValueKind::Fixnum(id) => assert!(id > 0),
         other => panic!("expected integer id, got {other:?}"),
     }
-    let programp = builtin_ccl_program_p_impl(vec![Value::symbol("foo-nil")])
+    let programp = builtin_ccl_program_p_impl(&[Value::symbol("foo-nil")])
         .expect("registered nil program should resolve as valid");
     assert_eq!(programp, Value::T);
 }
@@ -242,7 +242,7 @@ fn register_ccl_program_accepts_nil_program() {
 #[test]
 fn register_ccl_program_rejects_invalid_program_shape() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_ccl_program_impl(vec![
+    let err = builtin_register_ccl_program_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(1)]),
     ])
@@ -258,7 +258,7 @@ fn register_ccl_program_rejects_invalid_program_shape() {
 #[test]
 fn register_ccl_program_accepts_eof_header_within_vector_length() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_register_ccl_program_impl(vec![
+    let result = builtin_register_ccl_program_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![
             Value::fixnum(10),
@@ -274,12 +274,12 @@ fn register_ccl_program_accepts_eof_header_within_vector_length() {
 #[test]
 fn register_ccl_program_returns_success_code() {
     crate::test_utils::init_test_tracing();
-    let first = builtin_register_ccl_program_impl(vec![
+    let first = builtin_register_ccl_program_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
     .expect("valid registration should succeed");
-    let second = builtin_register_ccl_program_impl(vec![
+    let second = builtin_register_ccl_program_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
@@ -296,7 +296,7 @@ fn register_ccl_program_keeps_symbol_identity_in_registry() {
     crate::test_utils::init_test_tracing();
     let symbol = intern("ccl-symbol-registry-live-key");
     let program = Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]);
-    builtin_register_ccl_program_impl(vec![Value::from_sym_id(symbol), program])
+    builtin_register_ccl_program_impl(&[Value::from_sym_id(symbol), program])
         .expect("registration should succeed");
     with_ccl_registry(|registry| {
         assert!(registry.programs.contains_key(&symbol));
@@ -307,7 +307,7 @@ fn register_ccl_program_keeps_symbol_identity_in_registry() {
 #[test]
 fn register_code_conversion_map_requires_symbol_name() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_code_conversion_map_impl(vec![
+    let err = builtin_register_code_conversion_map_impl(&[
         Value::fixnum(1),
         Value::vector(vec![Value::fixnum(0)]),
     ])
@@ -323,9 +323,8 @@ fn register_code_conversion_map_requires_symbol_name() {
 #[test]
 fn register_code_conversion_map_requires_vector_map() {
     crate::test_utils::init_test_tracing();
-    let err =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol("foo"), Value::fixnum(1)])
-            .expect_err("register-code-conversion-map map must be vector");
+    let err = builtin_register_code_conversion_map_impl(&[Value::symbol("foo"), Value::fixnum(1)])
+        .expect_err("register-code-conversion-map map must be vector");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -339,12 +338,12 @@ fn register_code_conversion_map_requires_vector_map() {
 #[test]
 fn register_code_conversion_map_returns_success_code() {
     crate::test_utils::init_test_tracing();
-    let first = builtin_register_code_conversion_map_impl(vec![
+    let first = builtin_register_code_conversion_map_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
     .expect("valid registration should succeed");
-    let second = builtin_register_code_conversion_map_impl(vec![
+    let second = builtin_register_code_conversion_map_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]),
     ])
@@ -361,7 +360,7 @@ fn register_code_conversion_map_keeps_symbol_identity_in_registry() {
     crate::test_utils::init_test_tracing();
     let symbol = intern("ccl-map-symbol-registry-live-key");
     let map = Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]);
-    builtin_register_code_conversion_map_impl(vec![Value::from_sym_id(symbol), map])
+    builtin_register_code_conversion_map_impl(&[Value::from_sym_id(symbol), map])
         .expect("registration should succeed");
     with_ccl_registry(|registry| {
         assert!(registry.code_conversion_maps.contains_key(&symbol));
@@ -371,12 +370,12 @@ fn register_code_conversion_map_keeps_symbol_identity_in_registry() {
 #[test]
 fn register_ccl_program_assigns_new_ids_for_new_symbols() {
     crate::test_utils::init_test_tracing();
-    let a = builtin_register_ccl_program_impl(vec![
+    let a = builtin_register_ccl_program_impl(&[
         Value::symbol("ccl-id-a"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
     .expect("registration a should succeed");
-    let b = builtin_register_ccl_program_impl(vec![
+    let b = builtin_register_ccl_program_impl(&[
         Value::symbol("ccl-id-b"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
@@ -390,12 +389,12 @@ fn register_ccl_program_assigns_new_ids_for_new_symbols() {
 #[test]
 fn register_code_conversion_map_assigns_new_ids_for_new_symbols() {
     crate::test_utils::init_test_tracing();
-    let a = builtin_register_code_conversion_map_impl(vec![
+    let a = builtin_register_code_conversion_map_impl(&[
         Value::symbol("ccl-map-id-a"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
     .expect("registration a should succeed");
-    let b = builtin_register_code_conversion_map_impl(vec![
+    let b = builtin_register_code_conversion_map_impl(&[
         Value::symbol("ccl-map-id-b"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
     ])
@@ -409,7 +408,7 @@ fn register_code_conversion_map_assigns_new_ids_for_new_symbols() {
 #[test]
 fn ccl_execute_accepts_registered_symbol_program_designator() {
     crate::test_utils::init_test_tracing();
-    let _ = builtin_register_ccl_program_impl(vec![
+    let _ = builtin_register_ccl_program_impl(&[
         Value::symbol("ccl-designator-probe"),
         Value::vector(vec![
             Value::fixnum(10),
@@ -419,7 +418,7 @@ fn ccl_execute_accepts_registered_symbol_program_designator() {
         ]),
     ])
     .expect("registration should succeed");
-    let err = builtin_ccl_execute_impl(vec![
+    let err = builtin_ccl_execute_impl(&[
         Value::symbol("ccl-designator-probe"),
         Value::vector(vec![
             Value::fixnum(0),
@@ -447,7 +446,7 @@ fn ccl_execute_accepts_registered_symbol_program_designator() {
 #[test]
 fn ccl_execute_on_string_accepts_registered_symbol_program_designator() {
     crate::test_utils::init_test_tracing();
-    let _ = builtin_register_ccl_program_impl(vec![
+    let _ = builtin_register_ccl_program_impl(&[
         Value::symbol("ccl-designator-probe-on-string"),
         Value::vector(vec![
             Value::fixnum(1),
@@ -460,7 +459,7 @@ fn ccl_execute_on_string_accepts_registered_symbol_program_designator() {
     ])
     .expect("registration should succeed");
     let status = Value::vector(vec![Value::NIL; 9]);
-    let output = builtin_ccl_execute_on_string_impl(vec![
+    let output = builtin_ccl_execute_on_string_impl(&[
         Value::symbol("ccl-designator-probe-on-string"),
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
@@ -505,7 +504,7 @@ fn ccl_execute_on_string_resumes_identity_program_from_status_instruction() {
     ]);
     let status = Value::vector(vec![Value::NIL; 9]);
 
-    let first = builtin_ccl_execute_on_string_impl(vec![
+    let first = builtin_ccl_execute_on_string_impl(&[
         program,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
@@ -519,7 +518,7 @@ fn ccl_execute_on_string_resumes_identity_program_from_status_instruction() {
     assert_eq!(status.as_vector_data().unwrap().at(0), Value::fixnum(128));
     assert_eq!(status.as_vector_data().unwrap().at(8), Value::fixnum(4));
 
-    let second = builtin_ccl_execute_on_string_impl(vec![
+    let second = builtin_ccl_execute_on_string_impl(&[
         program,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
@@ -548,7 +547,7 @@ fn ccl_execute_on_string_runs_branch_to_the_selected_block() {
             .collect(),
     );
     let status = Value::vector(vec![Value::NIL; 9]);
-    let output = builtin_ccl_execute_on_string_impl(vec![
+    let output = builtin_ccl_execute_on_string_impl(&[
         program,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(Vec::new())),
@@ -664,7 +663,7 @@ fn ccl_execute_runs_assignment_and_comparison() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("arithmetic program should run");
+    builtin_ccl_execute_impl(&[program, registers]).expect("arithmetic program should run");
     assert_eq!(
         registers.as_vector_data().unwrap(),
         &[
@@ -699,7 +698,7 @@ fn ccl_execute_on_string_resumes_a_multiregister_read() {
     let mut slots = registers.map(Value::fixnum).to_vec();
     slots.push(Value::fixnum(3));
     let status = Value::vector(slots);
-    let output = builtin_ccl_execute_on_string_impl(vec![
+    let output = builtin_ccl_execute_on_string_impl(&[
         program_value,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![66])),
@@ -724,7 +723,7 @@ fn ccl_execute_on_string_writes_a_multibyte_constant_character() {
             .collect(),
     );
     let status = Value::vector(vec![Value::NIL; 9]);
-    let output = builtin_ccl_execute_on_string_impl(vec![
+    let output = builtin_ccl_execute_on_string_impl(&[
         program,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(Vec::new())),
@@ -785,7 +784,7 @@ fn ccl_execute_set_array_reads_the_indexed_element() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("set-array should run");
+    builtin_ccl_execute_impl(&[program, registers]).expect("set-array should run");
     assert_eq!(registers.as_vector_data().unwrap().at(0), Value::fixnum(66));
     assert_eq!(registers.as_vector_data().unwrap().at(1), Value::fixnum(1));
 }
@@ -843,7 +842,7 @@ fn ccl_execute_on_string_write_string_jump_writes_the_embedded_text() {
 fn ccl_execute_call_resolves_an_embedded_program_symbol() {
     crate::test_utils::init_test_tracing();
     let callee = Value::vector([0, 3, 1793, 22].into_iter().map(Value::fixnum).collect());
-    builtin_register_ccl_program_impl(vec![Value::symbol("ccl-call-named"), callee])
+    builtin_register_ccl_program_impl(&[Value::symbol("ccl-call-named"), callee])
         .expect("named callee should register");
     let caller = Value::vector(vec![
         Value::fixnum(0),
@@ -856,7 +855,7 @@ fn ccl_execute_call_resolves_an_embedded_program_symbol() {
         Value::fixnum(22),
     ]);
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![caller, registers]).expect("symbol call should resolve");
+    builtin_ccl_execute_impl(&[caller, registers]).expect("symbol call should resolve");
     assert_eq!(registers.as_vector_data().unwrap().at(0), Value::fixnum(7));
 }
 
@@ -864,7 +863,7 @@ fn ccl_execute_call_resolves_an_embedded_program_symbol() {
 fn ccl_execute_map_single_reads_the_code_conversion_map() {
     crate::test_utils::init_test_tracing();
     let map = Value::vector([0, 10, 20, 30].into_iter().map(Value::fixnum).collect());
-    let id = builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-map-single"), map])
+    let id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-map-single"), map])
         .expect("map should register")
         .as_int()
         .unwrap();
@@ -885,7 +884,7 @@ fn ccl_execute_map_single_reads_the_code_conversion_map() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("map-single should run");
+    builtin_ccl_execute_impl(&[program, registers]).expect("map-single should run");
     assert_eq!(registers.as_vector_data().unwrap().at(0), Value::fixnum(30));
     assert_eq!(registers.as_vector_data().unwrap().at(1), Value::fixnum(0));
 }
@@ -897,11 +896,11 @@ fn ccl_execute_map_multiple_restores_the_value_when_the_called_program_returns_m
     // leaves the value register at -1, map-multiple treats it as nil and
     // restores the value from before the call. r1 becomes -1.
     let callee = Value::vector([0, 3, -255, 22].into_iter().map(Value::fixnum).collect());
-    builtin_register_ccl_program_impl(vec![Value::symbol("ccl-map-nil"), callee])
+    builtin_register_ccl_program_impl(&[Value::symbol("ccl-map-nil"), callee])
         .expect("mapper should register");
     let map = Value::vector(vec![Value::fixnum(0), Value::symbol("ccl-map-nil")]);
     let map_id =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-map-nil-table"), map])
+        builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-map-nil-table"), map])
             .expect("map should register")
             .as_int()
             .unwrap();
@@ -921,7 +920,7 @@ fn ccl_execute_map_multiple_restores_the_value_when_the_called_program_returns_m
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("map-multiple should resume");
+    builtin_ccl_execute_impl(&[program, registers]).expect("map-multiple should resume");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(4));
     assert_eq!(slots.at(1), Value::fixnum(-1));
@@ -933,17 +932,17 @@ fn ccl_execute_map_multiple_keeps_a_normal_call_result_and_skips_the_rest() {
     // GNU skips the maps after a called program that returns an ordinary
     // value. The following map would turn 0 into 3, but it does not run.
     let callee = Value::vector([0, 3, 1_793, 22].into_iter().map(Value::fixnum).collect());
-    builtin_register_ccl_program_impl(vec![Value::symbol("ccl-map-seven"), callee])
+    builtin_register_ccl_program_impl(&[Value::symbol("ccl-map-seven"), callee])
         .expect("mapper should register");
     let calling = Value::vector(vec![Value::fixnum(0), Value::symbol("ccl-map-seven")]);
     let calling_id =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-map-call"), calling])
+        builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-map-call"), calling])
             .expect("calling map should register")
             .as_int()
             .unwrap();
     let after = Value::vector([0, 3].into_iter().map(Value::fixnum).collect());
     let after_id =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-map-after"), after])
+        builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-map-after"), after])
             .expect("following map should register")
             .as_int()
             .unwrap();
@@ -954,7 +953,7 @@ fn ccl_execute_map_multiple_keeps_a_normal_call_result_and_skips_the_rest() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("map-multiple should resume");
+    builtin_ccl_execute_impl(&[program, registers]).expect("map-multiple should resume");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(7));
     assert_eq!(slots.at(1), Value::fixnum(0));
@@ -967,11 +966,11 @@ fn ccl_execute_map_multiple_chains_nested_separator_sets() {
     // `[10 20]`. 0 maps to 10, then 10 maps to 20. Status register is 3.
     let ma = Value::vector([0, 10].into_iter().map(Value::fixnum).collect());
     let mb = Value::vector([10, 20].into_iter().map(Value::fixnum).collect());
-    let ma_id = builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-nest-ma"), ma])
+    let ma_id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-nest-ma"), ma])
         .expect("ma")
         .as_int()
         .unwrap();
-    let mb_id = builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-nest-mb"), mb])
+    let mb_id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-nest-mb"), mb])
         .expect("mb")
         .as_int()
         .unwrap();
@@ -982,7 +981,7 @@ fn ccl_execute_map_multiple_chains_nested_separator_sets() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("nested map-multiple");
+    builtin_ccl_execute_impl(&[program, registers]).expect("nested map-multiple");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(20));
     assert_eq!(slots.at(1), Value::fixnum(3));
@@ -995,7 +994,7 @@ fn ccl_execute_map_single_reads_a_pair_value() {
         Value::fixnum(0),
         Value::cons(Value::fixnum(1), Value::fixnum(55)),
     ]);
-    let id = builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-pair-map"), map])
+    let id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-pair-map"), map])
         .expect("pair map")
         .as_int()
         .unwrap();
@@ -1006,7 +1005,7 @@ fn ccl_execute_map_single_reads_a_pair_value() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("pair map-single");
+    builtin_ccl_execute_impl(&[program, registers]).expect("pair map-single");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(55));
     assert_eq!(slots.at(1), Value::fixnum(0));
@@ -1022,7 +1021,7 @@ fn ccl_execute_map_multiple_applies_a_closed_open_range() {
         Value::fixnum(5),
         Value::fixnum(9),
     ]);
-    let id = builtin_register_code_conversion_map_impl(vec![Value::symbol("ccl-range-map"), map])
+    let id = builtin_register_code_conversion_map_impl(&[Value::symbol("ccl-range-map"), map])
         .expect("range map")
         .as_int()
         .unwrap();
@@ -1042,7 +1041,7 @@ fn ccl_execute_map_multiple_applies_a_closed_open_range() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, inside]).expect("range hit");
+    builtin_ccl_execute_impl(&[program, inside]).expect("range hit");
     assert_eq!(inside.as_vector_data().unwrap().at(0), Value::fixnum(77));
     assert_eq!(inside.as_vector_data().unwrap().at(1), Value::fixnum(0));
 
@@ -1062,7 +1061,7 @@ fn ccl_execute_map_multiple_applies_a_closed_open_range() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, outside]).expect("range miss");
+    builtin_ccl_execute_impl(&[program, outside]).expect("range miss");
     assert_eq!(outside.as_vector_data().unwrap().at(0), Value::fixnum(9));
     assert_eq!(outside.as_vector_data().unwrap().at(1), Value::fixnum(-1));
 }
@@ -1072,7 +1071,7 @@ fn ccl_execute_on_string_rejects_io_when_magnification_is_zero() {
     crate::test_utils::init_test_tracing();
     // GNU sets the output pointer to null when buffer magnification is 0,
     // so a write is an invalid command. 16660 is `(write 65)`.
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector([0, 3, 16_660, 22].into_iter().map(Value::fixnum).collect()),
         Value::vector(vec![Value::NIL; 9]),
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(Vec::new())),
@@ -1126,7 +1125,7 @@ fn ccl_execute_quit_signals_quit() {
     // `quit` rather than the interrupted-program error.
     let _flag = neovm_value::quit::install_quit_requested_for_test(true);
     let registers = Value::vector(vec![Value::NIL; 8]);
-    let err = builtin_ccl_execute_impl(vec![
+    let err = builtin_ccl_execute_impl(&[
         Value::vector([1, 3, 1793, 22].into_iter().map(Value::fixnum).collect()),
         registers,
     ]);
@@ -1151,7 +1150,7 @@ fn ccl_execute_on_string_quit_interrupts_before_the_first_instruction() {
     // is not updated, and the quit flag stays set.
     let flag = neovm_value::quit::install_quit_requested_for_test(true);
     let status = Value::vector(vec![Value::NIL; 9]);
-    let err = builtin_ccl_execute_on_string_impl(vec![
+    let err = builtin_ccl_execute_on_string_impl(&[
         Value::vector([1, 3, 1793, 22].into_iter().map(Value::fixnum).collect()),
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(Vec::new())),
@@ -1202,7 +1201,7 @@ fn ccl_execute_lookup_integer_rejects_a_non_character_value() {
         Value::NIL,
         Value::NIL,
     ]);
-    let err = builtin_ccl_execute_impl(vec![program, registers])
+    let err = builtin_ccl_execute_impl(&[program, registers])
         .expect_err("a non-character hash value is an invalid CCL command");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -1242,7 +1241,7 @@ fn ccl_execute_lookup_integer_sets_unicode_and_the_value() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("lookup-integer should run");
+    builtin_ccl_execute_impl(&[program, registers]).expect("lookup-integer should run");
     let slots = registers.as_vector_data().unwrap();
     assert_eq!(slots.at(0), Value::fixnum(2));
     assert_eq!(slots.at(1), Value::fixnum(16));
@@ -1273,7 +1272,7 @@ fn ccl_execute_lookup_character_rejects_an_integer_past_int_max() {
         Value::NIL,
         Value::NIL,
     ]);
-    let err = builtin_ccl_execute_impl(vec![program, registers])
+    let err = builtin_ccl_execute_impl(&[program, registers])
         .expect_err("an integer past INT_MAX is an invalid CCL command");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -1330,7 +1329,7 @@ fn ccl_execute_on_string_runs_packed_constant_string_in_eof_block() {
 
     for (input, expected) in [(Vec::new(), b"[EOF]".as_slice()), (vec![b'a'], b"a[EOF]")] {
         let status = Value::vector(vec![Value::NIL; 9]);
-        let output = builtin_ccl_execute_on_string_impl(vec![
+        let output = builtin_ccl_execute_on_string_impl(&[
             program,
             status,
             Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(input)),
@@ -1347,7 +1346,7 @@ fn ccl_execute_on_string_runs_packed_constant_string_in_eof_block() {
 #[test]
 fn register_ccl_program_rejects_over_arity() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_ccl_program_impl(vec![
+    let err = builtin_register_ccl_program_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::NIL,
@@ -1362,7 +1361,7 @@ fn register_ccl_program_rejects_over_arity() {
 #[test]
 fn register_code_conversion_map_rejects_over_arity() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_register_code_conversion_map_impl(vec![
+    let err = builtin_register_code_conversion_map_impl(&[
         Value::symbol("foo"),
         Value::vector(vec![Value::fixnum(10), Value::fixnum(0), Value::fixnum(0)]),
         Value::NIL,
@@ -1391,7 +1390,7 @@ fn ccl_execute_runs_a_tight_loop_way_past_any_step_budget() {
         .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    match builtin_ccl_execute_impl(vec![program, registers]) {
+    match builtin_ccl_execute_impl(&[program, registers]) {
         Ok(_) => {}
         Err(e) => {
             let signal = match e.kind() {
@@ -1424,7 +1423,7 @@ fn ccl_execute_rejects_a_word_outside_the_int_range_at_resolve_time() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    let err = builtin_ccl_execute_impl(vec![program, registers])
+    let err = builtin_ccl_execute_impl(&[program, registers])
         .expect_err("a word past INT_MAX invalidates the program");
     assert_invalid_program(err);
 }
@@ -1442,7 +1441,7 @@ fn ccl_execute_rejects_a_word_outside_the_28bit_code_range_at_fetch() {
             .collect(),
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
-    let err = builtin_ccl_execute_impl(vec![program, registers])
+    let err = builtin_ccl_execute_impl(&[program, registers])
         .expect_err("a word past CCL_CODE_MAX is an invalid command");
     assert_error_at(err, 3);
 
@@ -1452,7 +1451,7 @@ fn ccl_execute_rejects_a_word_outside_the_28bit_code_range_at_fetch() {
             .map(Value::fixnum)
             .collect(),
     );
-    let err = builtin_ccl_execute_impl(vec![low, registers])
+    let err = builtin_ccl_execute_impl(&[low, registers])
         .expect_err("a word below CCL_CODE_MIN is an invalid command");
     assert_error_at(err, 3);
 }
@@ -1478,7 +1477,7 @@ fn ccl_execute_wraps_int_max_plus_one_like_gnu_ckd_add() {
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("GNU wraps r0 += 1 past INT_MAX");
+    builtin_ccl_execute_impl(&[program, registers]).expect("GNU wraps r0 += 1 past INT_MAX");
     let regs = registers.as_vector_data().unwrap();
     assert_eq!(regs.at(0), Value::fixnum(-2_147_483_648));
 }
@@ -1496,7 +1495,7 @@ fn ccl_execute_runs_shift_jis_decoding_via_set_expr_reg() {
             .map(|number| Value::fixnum(i64::from(number)))
             .collect(),
     );
-    match builtin_ccl_execute_impl(vec![program, registers]).kinded() {
+    match builtin_ccl_execute_impl(&[program, registers]).kinded() {
         Ok(_) => {}
         Err(FlowKind::Signal(signal)) => {
             let message = signal
@@ -1524,7 +1523,7 @@ fn execute_ccl_on_string(
     let mut status_slots = registers.map(Value::fixnum).to_vec();
     status_slots.push(Value::NIL);
     let status = Value::vector(status_slots);
-    let output = builtin_ccl_execute_on_string_impl(vec![
+    let output = builtin_ccl_execute_on_string_impl(&[
         program,
         status,
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
@@ -1552,15 +1551,15 @@ fn map_multiple_return(
             .map(Value::fixnum)
             .collect(),
     );
-    builtin_register_ccl_program_impl(vec![Value::symbol(mapper), callee]).expect("mapper");
+    builtin_register_ccl_program_impl(&[Value::symbol(mapper), callee]).expect("mapper");
     let calling_map = Value::vector(vec![Value::fixnum(4), Value::symbol(mapper)]);
     let calling_id =
-        builtin_register_code_conversion_map_impl(vec![Value::symbol(calling), calling_map])
+        builtin_register_code_conversion_map_impl(&[Value::symbol(calling), calling_map])
             .expect("calling map")
             .as_int()
             .unwrap();
     let after_map = Value::vector([4, 99].into_iter().map(Value::fixnum).collect());
-    let after_id = builtin_register_code_conversion_map_impl(vec![Value::symbol(after), after_map])
+    let after_id = builtin_register_code_conversion_map_impl(&[Value::symbol(after), after_map])
         .expect("following map")
         .as_int()
         .unwrap();
@@ -1580,7 +1579,7 @@ fn map_multiple_return(
         Value::NIL,
         Value::NIL,
     ]);
-    builtin_ccl_execute_impl(vec![program, registers]).expect("map-multiple should resume");
+    builtin_ccl_execute_impl(&[program, registers]).expect("map-multiple should resume");
     registers.as_vector_data().unwrap().to_vec()
 }
 

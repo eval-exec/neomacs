@@ -134,13 +134,7 @@ fn validate_subarray_indices(
 
 /// Context-backed `(compose-region-internal START END &optional COMPONENTS MODIFICATION-FUNC)`.
 #[doc(hidden)]
-#[inline]
-pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    compose_region_internal_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn compose_region_internal_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("compose-region-internal", &args, 2, 4)?;
     // GNU `Fcompose_region_internal` runs `validate_region (&start, &end)`
     // (buffer.c), which resolves markers, swaps so the lower bound comes first,
@@ -194,12 +188,7 @@ pub fn compose_region_internal_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -
 /// `(compose-string-internal STRING START END &optional COMPONENTS MODIFICATION-FUNC)`
 ///
 /// Compose text in STRING between indices START and END.
-#[inline]
-pub(crate) fn compose_string_internal(args: Vec<Value>) -> EvalResult {
-    compose_string_internal_slice(&args)
-}
-
-pub(crate) fn compose_string_internal_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn compose_string_internal(args: &[Value]) -> EvalResult {
     expect_args_range("compose-string-internal", &args, 3, 5)?;
     if !args[0].is_string() {
         return Err(signal(
@@ -1438,7 +1427,7 @@ fn shape_composition_gstring_tracked<H: TextHost>(
     };
     let Ok(gstring) = composition_get_gstring(
         ctx,
-        vec![Value::fixnum(start), Value::fixnum(end), font, string],
+        &[Value::fixnum(start), Value::fixnum(end), font, string],
     ) else {
         return (None, false);
     };
@@ -1699,7 +1688,7 @@ fn resolve_single_automatic_target<H: TextHost>(
     let pos_1 = start_0 as i64 + 1;
     let Ok(result) = find_composition_internal(
         ctx,
-        vec![Value::fixnum(pos_1), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(pos_1), Value::NIL, Value::NIL, Value::NIL],
     ) else {
         return;
     };
@@ -2061,13 +2050,7 @@ fn sweep_line_automatic_compositions<H: TextHost>(
 /// automatic compositions; otherwise `(FROM TO COMPONENTS RELATIVE-P MOD-FUNC
 /// WIDTH)` for stored compositions or `(FROM TO GSTRING)` for automatic ones.
 #[doc(hidden)]
-#[inline]
-pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    find_composition_internal_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn find_composition_internal_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     expect_args("find-composition-internal", &args, 4)?;
     expect_integer_or_marker_p(&args[0])?;
     if !args[1].is_nil() {
@@ -2292,13 +2275,7 @@ pub fn find_composition_internal_slice<H: TextHost>(ctx: &mut H, args: &[Value])
 ///
 /// Stub: return nil (let the display engine handle shaping).
 #[doc(hidden)]
-#[inline]
-pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    composition_get_gstring_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn composition_get_gstring_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     expect_args("composition-get-gstring", &args, 4)?;
 
     let codes = if args[3].is_nil() {
@@ -2482,7 +2459,7 @@ pub fn composition_gstring_p<H: TextHost>(ctx: &H, value: Value) -> bool {
 ///
 /// Stub: no cache to clear, return nil.
 #[cfg(test)]
-pub(crate) fn clear_composition_cache(args: Vec<Value>) -> EvalResult {
+pub(crate) fn clear_composition_cache(args: &[Value]) -> EvalResult {
     expect_max_args("clear-composition-cache", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -2496,12 +2473,7 @@ pub(crate) fn clear_composition_cache(args: Vec<Value>) -> EvalResult {
 /// - non-list RULES => `(wrong-type-argument listp RULES)`
 /// - list entries that are not composition rules => generic invalid-rule error
 /// - otherwise return RULES unchanged
-#[inline]
-pub(crate) fn composition_sort_rules(args: Vec<Value>) -> EvalResult {
-    composition_sort_rules_slice(&args)
-}
-
-pub(crate) fn composition_sort_rules_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn composition_sort_rules(args: &[Value]) -> EvalResult {
     expect_args("composition-sort-rules", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -2527,33 +2499,15 @@ pub(crate) fn composition_sort_rules_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn compose_string<H: crate::emacs_core::text_host::TextHost>(
-    _ctx: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    compose_string_slice(_ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn compose_string_slice<H: crate::emacs_core::text_host::TextHost>(
     _ctx: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    compose_string_internal_slice(args)
+    compose_string_internal(args)
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn clear_cache<H: crate::emacs_core::text_host::TextHost>(
-    ctx: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    clear_cache_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn clear_cache_slice<H: crate::emacs_core::text_host::TextHost>(
     ctx: &mut H,
     args: &[Value],
 ) -> EvalResult {
@@ -2562,20 +2516,11 @@ pub fn clear_cache_slice<H: crate::emacs_core::text_host::TextHost>(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn sort_rules<H: crate::emacs_core::text_host::TextHost>(
-    _ctx: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    sort_rules_slice(_ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn sort_rules_slice<H: crate::emacs_core::text_host::TextHost>(
     _ctx: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    composition_sort_rules_slice(args)
+    composition_sort_rules(args)
 }
 
 // ---------------------------------------------------------------------------

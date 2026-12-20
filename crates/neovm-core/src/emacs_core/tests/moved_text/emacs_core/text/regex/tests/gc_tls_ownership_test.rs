@@ -65,7 +65,7 @@ fn gc_tls_ownership_regex_literal_translation_keeps_its_table_alive() {
     let mut ctx = crate::test_utils::new_context();
     let custom = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![
+        &[
             custom,
             Value::fixnum(b'[' as i64),
             Value::fixnum(b']' as i64),
@@ -79,7 +79,7 @@ fn gc_tls_ownership_regex_literal_translation_keeps_its_table_alive() {
     let translation = buffer_search_translation(buffer, true).unwrap();
     let payload = ctx.eval_str("(make-hash-table)").unwrap();
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum(0x1ffff), payload],
+        &[table, Value::fixnum(0x1ffff), payload],
         None,
     )
     .unwrap();
@@ -116,7 +116,7 @@ fn assert_cached_syntax_table_lives(owner: SyntaxCacheOwner) {
         .unwrap();
     let payload = ctx.eval_str("(make-hash-table)").unwrap();
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum(0x1ffff), payload],
+        &[table, Value::fixnum(0x1ffff), payload],
         None,
     )
     .unwrap();

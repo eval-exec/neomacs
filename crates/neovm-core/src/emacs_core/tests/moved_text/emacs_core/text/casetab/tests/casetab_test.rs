@@ -83,14 +83,10 @@ fn production_case_conversion_roundtrip() {
 #[test]
 fn builtin_case_table_p_on_non_table() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_case_table_p(vec![Value::NIL]).unwrap().is_nil());
+    assert!(builtin_case_table_p(&[Value::NIL]).unwrap().is_nil());
+    assert!(builtin_case_table_p(&[Value::fixnum(42)]).unwrap().is_nil());
     assert!(
-        builtin_case_table_p(vec![Value::fixnum(42)])
-            .unwrap()
-            .is_nil()
-    );
-    assert!(
-        builtin_case_table_p(vec![Value::string("hello")])
+        builtin_case_table_p(&[Value::string("hello")])
             .unwrap()
             .is_nil()
     );
@@ -101,14 +97,14 @@ fn builtin_case_table_p_on_char_table() {
     crate::test_utils::init_test_tracing();
     // A proper char-table with case-table subtype.
     let ct = make_empty_case_table();
-    assert!(builtin_case_table_p(vec![ct]).unwrap().is_t());
+    assert!(builtin_case_table_p(&[ct]).unwrap().is_t());
 }
 
 #[test]
 fn builtin_case_table_p_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_case_table_p(vec![]).is_err());
-    assert!(builtin_case_table_p(vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_case_table_p(&[]).is_err());
+    assert!(builtin_case_table_p(&[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]

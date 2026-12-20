@@ -643,7 +643,7 @@ fn lookup_in_keymap_level_visited(
                     let base = code & KEY_CHAR_CODE_MASK;
                     if (0..=0x3FFFFF).contains(&base) {
                         let result = builtin_char_table_range_with_style(
-                            vec![entry_car, event.value()],
+                            &[entry_car, event.value()],
                             None,
                             symbol_mode,
                         )
@@ -2785,7 +2785,7 @@ fn store_in_keymap(keymap: Value, event: Value, def: Value, remove: bool, symbol
                     if (0..=0x3FFFFF).contains(&base) {
                         let store_val = keymap_char_table_store_value(def, remove);
                         let _ = builtin_set_char_table_range_with_style(
-                            vec![entry_car, event, store_val],
+                            &[entry_car, event, store_val],
                             None,
                             symbol_mode,
                         );
@@ -2795,7 +2795,7 @@ fn store_in_keymap(keymap: Value, event: Value, def: Value, remove: bool, symbol
             } else if event.is_cons() && keymap_character_range(&event).is_some() {
                 let store_val = keymap_char_table_store_value(def, remove);
                 let _ = builtin_set_char_table_range_with_style(
-                    vec![entry_car, event, store_val],
+                    &[entry_car, event, store_val],
                     None,
                     symbol_mode,
                 );
@@ -2904,7 +2904,7 @@ fn store_in_keymap(keymap: Value, event: Value, def: Value, remove: bool, symbol
             let char_table = make_char_table_value(KeymapMarker::Keymap.symbol_value(), Value::NIL);
             let store_val = keymap_char_table_store_value(def, false);
             let _ = builtin_set_char_table_range_with_style(
-                vec![char_table, event, store_val],
+                &[char_table, event, store_val],
                 None,
                 symbol_mode,
             );
@@ -5281,7 +5281,7 @@ fn copy_char_table_for_keymap(ct: &Value, depth: usize, symbol_mode: SymbolMode)
     for (range, value) in entries {
         let copied_value = copy_keymap_item(&value, depth + 1, symbol_mode);
         let _ = neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_style(
-            vec![copied, range, copied_value],
+            &[copied, range, copied_value],
             None,
             symbol_mode,
         );

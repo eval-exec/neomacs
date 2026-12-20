@@ -2913,12 +2913,8 @@ pub(super) fn validate_process_coding_component(
     mode: SymbolMode,
 ) -> Result<(), Flow> {
     if let Some(coding_systems) = coding_systems {
-        neovm_text::emacs_core::coding::builtin_check_coding_system(
-            coding_systems,
-            vec![value],
-            mode,
-        )
-        .map(|_| ())
+        neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[value], mode)
+            .map(|_| ())
     } else if value.is_nil() || value.as_symbol_name(mode).is_some() {
         Ok(())
     } else {

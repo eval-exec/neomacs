@@ -110,14 +110,11 @@ fn expect_char(value: &Value) -> Result<char, Flow> {
 /// (upcase, canonicalize, equivalences).
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_case_table_p(args: Vec<Value>) -> EvalResult {
-    builtin_case_table_p_with_symbols_slice(&args, SymbolMode::Bare)
+pub(crate) fn builtin_case_table_p(args: &[Value]) -> EvalResult {
+    builtin_case_table_p_with_symbols(&args, SymbolMode::Bare)
 }
 
-pub(crate) fn builtin_case_table_p_with_symbols_slice(
-    args: &[Value],
-    mode: SymbolMode,
-) -> EvalResult {
+pub(crate) fn builtin_case_table_p_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("case-table-p", &args, 1)?;
     Ok(Value::bool_val(is_case_table_with_symbols(&args[0], mode)))
 }
@@ -523,7 +520,7 @@ fn range_bounds(key: Value) -> Option<(i64, i64)> {
 }
 
 fn set_char_table_range_value(table: Value, range: Value, value: Value) -> Result<(), Flow> {
-    super::chartable::builtin_set_char_table_range(vec![table, range, value], None)?;
+    super::chartable::builtin_set_char_table_range(&[table, range, value], None)?;
     Ok(())
 }
 
@@ -633,20 +630,11 @@ pub fn is_case_table_with_symbols(v: &Value, mode: SymbolMode) -> bool {
 // ---------------------------------------------------------------------------
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_case_table_p_in_state<H: super::text_host::TextHost>(
-    eval: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_case_table_p_in_state_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_case_table_p_in_state_slice<H: super::text_host::TextHost>(
     eval: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    builtin_case_table_p_with_symbols_slice(args, eval.symbol_mode())
+    builtin_case_table_p_with_symbols(args, eval.symbol_mode())
 }
 
 fn map_case_table_with_symbols(

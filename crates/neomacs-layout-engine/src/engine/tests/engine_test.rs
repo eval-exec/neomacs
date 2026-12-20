@@ -58,7 +58,7 @@ fn install_loadup_unicode_bmp() {
         Value::fixnum(255),
     ]);
     args[11] = Value::fixnum(0);
-    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(&args)
         .expect("define loadup Unicode BMP charset");
 }
 

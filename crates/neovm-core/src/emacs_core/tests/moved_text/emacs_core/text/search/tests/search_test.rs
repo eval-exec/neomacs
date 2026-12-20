@@ -466,21 +466,21 @@ fn looking_at_accepts_raw_unibyte_regexp_pattern_in_buffer() {
 #[test]
 fn regexp_quote_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("foo.bar*baz+qux")]);
+    let result = builtin_regexp_quote(&[Value::string("foo.bar*baz+qux")]);
     assert_str(result.unwrap(), "foo\\.bar\\*baz\\+qux");
 }
 
 #[test]
 fn regexp_quote_no_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("hello")]);
+    let result = builtin_regexp_quote(&[Value::string("hello")]);
     assert_str(result.unwrap(), "hello");
 }
 
 #[test]
 fn regexp_quote_all_specials() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string(".*+?[]^$\\")]);
+    let result = builtin_regexp_quote(&[Value::string(".*+?[]^$\\")]);
     // GNU regexp-quote does NOT escape ']' — only '[' is special.
     assert_str(result.unwrap(), "\\.\\*\\+\\?\\[]\\^\\$\\\\");
 }
@@ -489,7 +489,7 @@ fn regexp_quote_all_specials() {
 fn regexp_quote_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let input = Value::heap_string(LispString::from_unibyte(vec![b'a', 0xFF, b'*', b'[', b'z']));
-    let result = builtin_regexp_quote(vec![input]).unwrap();
+    let result = builtin_regexp_quote(&[input]).unwrap();
     let string = result
         .as_lisp_string()
         .expect("regexp-quote should return string");
@@ -925,14 +925,14 @@ fn regexp_quote_parens_not_escaped() {
     crate::test_utils::init_test_tracing();
     // In Emacs regex, literal ( ) are NOT special, so regexp-quote
     // should NOT escape them.
-    let result = builtin_regexp_quote(vec![Value::string("(foo)")]);
+    let result = builtin_regexp_quote(&[Value::string("(foo)")]);
     assert_str(result.unwrap(), "(foo)");
 }
 
 #[test]
 fn regexp_quote_right_bracket_not_escaped() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_regexp_quote(vec![Value::string("]")]);
+    let result = builtin_regexp_quote(&[Value::string("]")]);
     assert_str(result.unwrap(), "]");
 }
 
@@ -942,7 +942,7 @@ fn regexp_quote_preserves_raw_unibyte_bytes_compact_case() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         b'a', 0xFF, b'[', b'.',
     ]));
-    let result = builtin_regexp_quote(vec![raw]).unwrap();
+    let result = builtin_regexp_quote(&[raw]).unwrap();
     assert_lisp_string_bytes(result, &[b'a', 0xFF, b'\\', b'[', b'\\', b'.'], false);
 }
 

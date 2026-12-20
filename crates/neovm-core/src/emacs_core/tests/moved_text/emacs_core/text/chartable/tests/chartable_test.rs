@@ -53,10 +53,10 @@ fn make_char_table_with_default() {
     let ct = make_char_table_value(Value::symbol("syntax-table"), Value::fixnum(42));
     assert!(is_char_table(&ct));
     // Default lookup should return the default.
-    let def = builtin_char_table_range(vec![ct, Value::NIL], None).unwrap();
+    let def = builtin_char_table_range(&[ct, Value::NIL], None).unwrap();
     assert!(def.is_fixnum());
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::fixnum('A' as i64)], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::fixnum('A' as i64)], None).unwrap(),
         Value::fixnum(42)
     );
 }
@@ -67,11 +67,11 @@ fn make_char_table_initializes_gnu_standard_and_extra_slots() {
     let ct = make_char_table_with_extra_slots(Value::symbol("neo-purpose"), Value::fixnum(7), 2);
 
     assert_eq!(
-        builtin_char_table_extra_slot(vec![ct, Value::fixnum(0)]).unwrap(),
+        builtin_char_table_extra_slot(&[ct, Value::fixnum(0)]).unwrap(),
         Value::fixnum(7)
     );
     assert_eq!(
-        builtin_char_table_extra_slot(vec![ct, Value::fixnum(1)]).unwrap(),
+        builtin_char_table_extra_slot(&[ct, Value::fixnum(1)]).unwrap(),
         Value::fixnum(7)
     );
 
@@ -88,7 +88,7 @@ fn builtin_make_char_table_checks_symbol_and_extra_slot_property_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     assert_signal_symbol_and_predicate(
-        builtin_make_char_table(&mut eval, vec![Value::fixnum(1)]),
+        builtin_make_char_table(&mut eval, &[Value::fixnum(1)]),
         "wrong-type-argument",
         "symbolp",
     );
@@ -102,7 +102,7 @@ fn builtin_make_char_table_checks_symbol_and_extra_slot_property_like_gnu() {
         )
         .unwrap();
     assert_signal_symbol_and_predicate(
-        builtin_make_char_table(&mut eval, vec![purpose, Value::NIL]),
+        builtin_make_char_table(&mut eval, &[purpose, Value::NIL]),
         "wrong-type-argument",
         "wholenump",
     );
@@ -114,9 +114,9 @@ fn builtin_make_char_table_checks_symbol_and_extra_slot_property_like_gnu() {
             Value::fixnum(1),
         )
         .unwrap();
-    let ct = builtin_make_char_table(&mut eval, vec![purpose, Value::symbol("init")]).unwrap();
+    let ct = builtin_make_char_table(&mut eval, &[purpose, Value::symbol("init")]).unwrap();
     assert_eq!(
-        builtin_char_table_extra_slot(vec![ct, Value::fixnum(0)]).unwrap(),
+        builtin_char_table_extra_slot(&[ct, Value::fixnum(0)]).unwrap(),
         Value::symbol("init")
     );
 }
@@ -125,22 +125,18 @@ fn builtin_make_char_table_checks_symbol_and_extra_slot_property_like_gnu() {
 fn char_table_p_predicate() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    assert!(builtin_char_table_p(vec![ct]).unwrap().is_t());
-    assert!(
-        builtin_char_table_p(vec![Value::fixnum(5)])
-            .unwrap()
-            .is_nil()
-    );
-    assert!(builtin_char_table_p(vec![Value::NIL]).unwrap().is_nil());
+    assert!(builtin_char_table_p(ct).unwrap().is_t());
+    assert!(builtin_char_table_p(Value::fixnum(5)).unwrap().is_nil());
+    assert!(builtin_char_table_p(Value::NIL).unwrap().is_nil());
 }
 
 #[test]
 fn set_and_get_single_char() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_range(vec![ct, Value::fixnum(65), Value::symbol("letter-a")], None)
+    builtin_set_char_table_range(&[ct, Value::fixnum(65), Value::symbol("letter-a")], None)
         .unwrap();
-    let val = builtin_char_table_range(vec![ct, Value::fixnum(65)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum(65)], None).unwrap();
     assert!(val.is_bare_symbol_named("letter-a"));
 }
 
@@ -149,7 +145,7 @@ fn lookup_falls_back_to_default() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::symbol("default-val"));
     // No entry for char 90.
-    let val = builtin_char_table_range(vec![ct, Value::fixnum(90)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum(90)], None).unwrap();
     assert!(val.is_bare_symbol_named("default-val"));
 }
 
@@ -159,13 +155,13 @@ fn set_range_cons() {
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     // Set chars 65..=67 (A, B, C)
     let range = Value::cons(Value::fixnum(65), Value::fixnum(67));
-    builtin_set_char_table_range(vec![ct, range, Value::symbol("abc")], None).unwrap();
+    builtin_set_char_table_range(&[ct, range, Value::symbol("abc")], None).unwrap();
     for ch in 65..=67 {
-        let val = builtin_char_table_range(vec![ct, Value::fixnum(ch)], None).unwrap();
+        let val = builtin_char_table_range(&[ct, Value::fixnum(ch)], None).unwrap();
         assert!(val.is_bare_symbol_named("abc"));
     }
     // Char 68 should be nil (default).
-    let val = builtin_char_table_range(vec![ct, Value::fixnum(68)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum(68)], None).unwrap();
     assert!(val.is_nil());
 }
 
@@ -174,7 +170,7 @@ fn optimize_char_table_compacts_local_runs_without_changing_lookup() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('C' as i64)),
             Value::symbol("letter"),
@@ -182,9 +178,9 @@ fn optimize_char_table_compacts_local_runs_without_changing_lookup() {
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(vec![ct, Value::fixnum('B' as i64), Value::NIL], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('B' as i64), Value::NIL], None).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('D' as i64), Value::fixnum('F' as i64)),
             Value::symbol("letter"),
@@ -193,7 +189,7 @@ fn optimize_char_table_compacts_local_runs_without_changing_lookup() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('G' as i64), Value::fixnum('I' as i64)),
             Value::symbol("letter"),
@@ -206,16 +202,16 @@ fn optimize_char_table_compacts_local_runs_without_changing_lookup() {
 
     assert!(char_table_external_slots(&ct).is_some());
     for ch in ['A', 'C', 'D', 'E', 'F', 'G', 'H', 'I'] {
-        let value = builtin_char_table_range(vec![ct, Value::fixnum(ch as i64)], None).unwrap();
+        let value = builtin_char_table_range(&[ct, Value::fixnum(ch as i64)], None).unwrap();
         assert!(value.is_bare_symbol_named("letter"));
     }
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum('B' as i64)], None)
+        builtin_char_table_range(&[ct, Value::fixnum('B' as i64)], None)
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum('J' as i64)], None)
+        builtin_char_table_range(&[ct, Value::fixnum('J' as i64)], None)
             .unwrap()
             .is_nil()
     );
@@ -226,7 +222,7 @@ fn optimize_char_table_preserves_later_override_precedence() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::symbol("default"));
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum(10), Value::fixnum(20)),
             Value::symbol("base"),
@@ -237,7 +233,7 @@ fn optimize_char_table_preserves_later_override_precedence() {
     optimize_char_table(&ct, OptimizeCharTableTest::Equal).unwrap();
 
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum(15), Value::fixnum(17)),
             Value::symbol("later"),
@@ -245,25 +241,25 @@ fn optimize_char_table_preserves_later_override_precedence() {
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(vec![ct, Value::fixnum(16), Value::NIL], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum(16), Value::NIL], None).unwrap();
 
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum(14)], None)
+        builtin_char_table_range(&[ct, Value::fixnum(14)], None)
             .unwrap()
             .is_bare_symbol_named("base")
     );
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum(15)], None)
+        builtin_char_table_range(&[ct, Value::fixnum(15)], None)
             .unwrap()
             .is_bare_symbol_named("later")
     );
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum(16)], None)
+        builtin_char_table_range(&[ct, Value::fixnum(16)], None)
             .unwrap()
             .is_bare_symbol_named("default")
     );
     assert!(
-        builtin_char_table_range(vec![ct, Value::fixnum(18)], None)
+        builtin_char_table_range(&[ct, Value::fixnum(18)], None)
             .unwrap()
             .is_bare_symbol_named("base")
     );
@@ -274,19 +270,16 @@ fn translation_table_extra_slot_optimizes_constructed_entries() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_with_extra_slots(Value::symbol("translation-table"), Value::NIL, 2);
     for ch in 0..96 {
-        builtin_set_char_table_range(
-            vec![ct, Value::fixnum(0x1000 + ch), Value::fixnum(ch)],
-            None,
-        )
-        .unwrap();
+        builtin_set_char_table_range(&[ct, Value::fixnum(0x1000 + ch), Value::fixnum(ch)], None)
+            .unwrap();
     }
 
-    builtin_set_char_table_extra_slot(vec![ct, Value::fixnum(1), Value::fixnum(1)]).unwrap();
+    builtin_set_char_table_extra_slot(&[ct, Value::fixnum(1), Value::fixnum(1)]).unwrap();
 
     assert!(char_table_external_slots(&ct).is_some());
     for ch in [0, 11, 57, 95] {
         assert_eq!(
-            builtin_char_table_range(vec![ct, Value::fixnum(0x1000 + ch)], None)
+            builtin_char_table_range(&[ct, Value::fixnum(0x1000 + ch)], None)
                 .unwrap()
                 .as_fixnum(),
             Some(ch)
@@ -300,8 +293,8 @@ fn optimize_char_table_custom_test_is_noop_until_callbacks_are_supported() {
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     let first = Value::string("same");
     let second = Value::string("same");
-    builtin_set_char_table_range(vec![ct, Value::fixnum('A' as i64), first], None).unwrap();
-    builtin_set_char_table_range(vec![ct, Value::fixnum('B' as i64), second], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('A' as i64), first], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('B' as i64), second], None).unwrap();
 
     neovm_eval::emacs_core::builtins::symbols::builtin_optimize_char_table(
         vec![ct, Value::symbol("custom-test")],
@@ -310,9 +303,8 @@ fn optimize_char_table_custom_test_is_noop_until_callbacks_are_supported() {
     .unwrap();
 
     assert!(char_table_external_slots(&ct).is_some());
-    let first_lookup = builtin_char_table_range(vec![ct, Value::fixnum('A' as i64)], None).unwrap();
-    let second_lookup =
-        builtin_char_table_range(vec![ct, Value::fixnum('B' as i64)], None).unwrap();
+    let first_lookup = builtin_char_table_range(&[ct, Value::fixnum('A' as i64)], None).unwrap();
+    let second_lookup = builtin_char_table_range(&[ct, Value::fixnum('B' as i64)], None).unwrap();
     assert!(neovm_value::value::eq_value(&first_lookup, &first));
     assert!(neovm_value::value::eq_value(&second_lookup, &second));
 }
@@ -321,8 +313,8 @@ fn optimize_char_table_custom_test_is_noop_until_callbacks_are_supported() {
 fn set_default_via_range_nil() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_range(vec![ct, Value::NIL, Value::fixnum(999)], None).unwrap();
-    let def = builtin_char_table_range(vec![ct, Value::NIL], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::NIL, Value::fixnum(999)], None).unwrap();
+    let def = builtin_char_table_range(&[ct, Value::NIL], None).unwrap();
     assert!(def.is_fixnum());
 }
 
@@ -332,11 +324,11 @@ fn set_range_t_sets_default_value() {
     // In GNU Emacs, (set-char-table-range ct t value) sets all character
     // entries, but leaves the default slot untouched.
     let ct = make_char_table_value(Value::symbol("test"), Value::fixnum(0));
-    builtin_set_char_table_range(vec![ct, Value::T, Value::fixnum(5)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::T, Value::fixnum(5)], None).unwrap();
 
-    let a = builtin_char_table_range(vec![ct, Value::fixnum('a' as i64)], None).unwrap();
-    let b = builtin_char_table_range(vec![ct, Value::fixnum('b' as i64)], None).unwrap();
-    let def = builtin_char_table_range(vec![ct, Value::NIL], None).unwrap();
+    let a = builtin_char_table_range(&[ct, Value::fixnum('a' as i64)], None).unwrap();
+    let b = builtin_char_table_range(&[ct, Value::fixnum('b' as i64)], None).unwrap();
+    let def = builtin_char_table_range(&[ct, Value::NIL], None).unwrap();
     assert!(a.is_fixnum());
     assert!(b.is_fixnum());
     assert!(def.is_fixnum());
@@ -348,13 +340,12 @@ fn set_range_t_allows_single_char_override() {
     // (set-char-table-range ct t 5) sets all characters to 5 without touching
     // the default slot. Later single-char overrides take precedence.
     let ct = make_char_table_value(Value::symbol("test"), Value::fixnum(0));
-    builtin_set_char_table_range(vec![ct, Value::T, Value::fixnum(5)], None).unwrap();
-    builtin_set_char_table_range(vec![ct, Value::fixnum('a' as i64), Value::fixnum(9)], None)
-        .unwrap();
+    builtin_set_char_table_range(&[ct, Value::T, Value::fixnum(5)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('a' as i64), Value::fixnum(9)], None).unwrap();
 
-    let a = builtin_char_table_range(vec![ct, Value::fixnum('a' as i64)], None).unwrap();
-    let b = builtin_char_table_range(vec![ct, Value::fixnum('b' as i64)], None).unwrap();
-    let def = builtin_char_table_range(vec![ct, Value::NIL], None).unwrap();
+    let a = builtin_char_table_range(&[ct, Value::fixnum('a' as i64)], None).unwrap();
+    let b = builtin_char_table_range(&[ct, Value::fixnum('b' as i64)], None).unwrap();
+    let def = builtin_char_table_range(&[ct, Value::NIL], None).unwrap();
     assert!(a.is_fixnum());
     assert!(b.is_fixnum());
     assert!(def.is_fixnum());
@@ -364,10 +355,9 @@ fn set_range_t_allows_single_char_override() {
 fn later_t_write_overrides_prior_specific_entries() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_range(vec![ct, Value::fixnum('a' as i64), Value::fixnum(9)], None)
-        .unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('a' as i64), Value::fixnum(9)], None).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('0' as i64), Value::fixnum('9' as i64)),
             Value::fixnum(7),
@@ -375,11 +365,11 @@ fn later_t_write_overrides_prior_specific_entries() {
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(vec![ct, Value::T, Value::fixnum(5)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::T, Value::fixnum(5)], None).unwrap();
 
-    let a = builtin_char_table_range(vec![ct, Value::fixnum('a' as i64)], None).unwrap();
-    let five = builtin_char_table_range(vec![ct, Value::fixnum('5' as i64)], None).unwrap();
-    let def = builtin_char_table_range(vec![ct, Value::NIL], None).unwrap();
+    let a = builtin_char_table_range(&[ct, Value::fixnum('a' as i64)], None).unwrap();
+    let five = builtin_char_table_range(&[ct, Value::fixnum('5' as i64)], None).unwrap();
+    let def = builtin_char_table_range(&[ct, Value::NIL], None).unwrap();
     assert!(a.is_fixnum());
     assert!(five.is_fixnum());
     assert!(def.is_nil());
@@ -390,24 +380,24 @@ fn parent_chain_lookup() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![parent, Value::fixnum(65), Value::symbol("from-parent")],
+        &[parent, Value::fixnum(65), Value::symbol("from-parent")],
         None,
     )
     .unwrap();
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
 
     // Lookup in child falls through to parent.
-    let val = builtin_char_table_range(vec![child, Value::fixnum(65)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum(65)], None).unwrap();
     assert!(val.is_bare_symbol_named("from-parent"));
 
     // Child override takes priority.
     builtin_set_char_table_range(
-        vec![child, Value::fixnum(65), Value::symbol("child-val")],
+        &[child, Value::fixnum(65), Value::symbol("child-val")],
         None,
     )
     .unwrap();
-    let val = builtin_char_table_range(vec![child, Value::fixnum(65)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum(65)], None).unwrap();
     assert!(val.is_bare_symbol_named("child-val"));
 }
 
@@ -417,20 +407,20 @@ fn ascii_cache_follows_latest_write_and_default_fallback() {
     let ct = make_char_table_value(Value::symbol("test"), Value::symbol("default"));
 
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('A' as i64), Value::symbol("first")],
+        &[ct, Value::fixnum('A' as i64), Value::symbol("first")],
         None,
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('A' as i64), Value::symbol("second")],
+        &[ct, Value::fixnum('A' as i64), Value::symbol("second")],
         None,
     )
     .unwrap();
-    let val = builtin_char_table_range(vec![ct, Value::fixnum('A' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum('A' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("second"));
 
-    builtin_set_char_table_range(vec![ct, Value::fixnum('A' as i64), Value::NIL], None).unwrap();
-    let val = builtin_char_table_range(vec![ct, Value::fixnum('A' as i64)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum('A' as i64), Value::NIL], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum('A' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("default"));
 }
 
@@ -439,21 +429,21 @@ fn ascii_cache_falls_through_to_parent_when_local_value_is_nil() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![parent, Value::fixnum('A' as i64), Value::symbol("parent")],
+        &[parent, Value::fixnum('A' as i64), Value::symbol("parent")],
         None,
     )
     .unwrap();
 
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
     builtin_set_char_table_range(
-        vec![child, Value::fixnum('A' as i64), Value::symbol("child")],
+        &[child, Value::fixnum('A' as i64), Value::symbol("child")],
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(vec![child, Value::fixnum('A' as i64), Value::NIL], None).unwrap();
+    builtin_set_char_table_range(&[child, Value::fixnum('A' as i64), Value::NIL], None).unwrap();
 
-    let val = builtin_char_table_range(vec![child, Value::fixnum('A' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum('A' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("parent"));
 }
 
@@ -462,12 +452,12 @@ fn char_table_parent_get_set() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     // Initially nil.
-    let p = builtin_char_table_parent(vec![ct]).unwrap();
+    let p = builtin_char_table_parent(&[ct]).unwrap();
     assert!(p.is_nil());
 
     let parent = make_char_table_value(Value::symbol("parent"), Value::NIL);
-    builtin_set_char_table_parent(vec![ct, parent]).unwrap();
-    let p = builtin_char_table_parent(vec![ct]).unwrap();
+    builtin_set_char_table_parent(&[ct, parent]).unwrap();
+    let p = builtin_char_table_parent(&[ct]).unwrap();
     assert!(is_char_table(&p));
 }
 
@@ -476,9 +466,9 @@ fn set_char_table_parent_nil() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     let parent = make_char_table_value(Value::symbol("parent"), Value::NIL);
-    builtin_set_char_table_parent(vec![ct, parent]).unwrap();
-    builtin_set_char_table_parent(vec![ct, Value::NIL]).unwrap();
-    let p = builtin_char_table_parent(vec![ct]).unwrap();
+    builtin_set_char_table_parent(&[ct, parent]).unwrap();
+    builtin_set_char_table_parent(&[ct, Value::NIL]).unwrap();
+    let p = builtin_char_table_parent(&[ct]).unwrap();
     assert!(p.is_nil());
 }
 
@@ -486,7 +476,7 @@ fn set_char_table_parent_nil() {
 fn set_char_table_parent_wrong_type() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    let result = builtin_set_char_table_parent(vec![ct, Value::fixnum(5)]);
+    let result = builtin_set_char_table_parent(&[ct, Value::fixnum(5)]);
     assert!(result.is_err());
 }
 
@@ -495,12 +485,12 @@ fn char_table_extra_slot_basic() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     // Initially 0 extra slots -- should error.
-    let result = builtin_char_table_extra_slot(vec![ct, Value::fixnum(0)]);
+    let result = builtin_char_table_extra_slot(&[ct, Value::fixnum(0)]);
     assert!(result.is_err());
 
     // Setting an out-of-range slot also errors in Emacs.
     let set_result =
-        builtin_set_char_table_extra_slot(vec![ct, Value::fixnum(0), Value::symbol("extra0")]);
+        builtin_set_char_table_extra_slot(&[ct, Value::fixnum(0), Value::symbol("extra0")]);
     assert!(set_result.is_err());
 }
 
@@ -510,12 +500,12 @@ fn char_table_extra_slot_index_type_error_uses_fixnump() {
     let ct = make_char_table_with_extra_slots(Value::symbol("test"), Value::NIL, 1);
 
     assert_signal_symbol_and_predicate(
-        builtin_char_table_extra_slot(vec![ct, Value::make_float(0.0)]),
+        builtin_char_table_extra_slot(&[ct, Value::make_float(0.0)]),
         "wrong-type-argument",
         "fixnump",
     );
     assert_signal_symbol_and_predicate(
-        builtin_set_char_table_extra_slot(vec![ct, Value::make_float(0.0), Value::symbol("x")]),
+        builtin_set_char_table_extra_slot(&[ct, Value::make_float(0.0), Value::symbol("x")]),
         "wrong-type-argument",
         "fixnump",
     );
@@ -526,17 +516,16 @@ fn char_table_extra_slot_preserves_data() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     // Set a char entry first.
-    builtin_set_char_table_range(vec![ct, Value::fixnum(65), Value::symbol("a-val")], None)
-        .unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum(65), Value::symbol("a-val")], None).unwrap();
     // Attempting to set an out-of-range extra slot should fail.
     assert!(
-        builtin_set_char_table_extra_slot(vec![ct, Value::fixnum(0), Value::symbol("e0")]).is_err()
+        builtin_set_char_table_extra_slot(&[ct, Value::fixnum(0), Value::symbol("e0")]).is_err()
     );
     // The char entry should still be intact.
-    let val = builtin_char_table_range(vec![ct, Value::fixnum(65)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum(65)], None).unwrap();
     assert!(val.is_bare_symbol_named("a-val"));
     // Extra slot remains out-of-range.
-    assert!(builtin_char_table_extra_slot(vec![ct, Value::fixnum(0)]).is_err());
+    assert!(builtin_char_table_extra_slot(&[ct, Value::fixnum(0)]).is_err());
 }
 
 #[test]
@@ -551,9 +540,9 @@ fn char_table_subtype() {
 fn char_table_overwrite_entry() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_range(vec![ct, Value::fixnum(65), Value::fixnum(1)], None).unwrap();
-    builtin_set_char_table_range(vec![ct, Value::fixnum(65), Value::fixnum(2)], None).unwrap();
-    let val = builtin_char_table_range(vec![ct, Value::fixnum(65)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum(65), Value::fixnum(1)], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::fixnum(65), Value::fixnum(2)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum(65)], None).unwrap();
     assert!(val.is_fixnum());
 }
 
@@ -562,12 +551,12 @@ fn later_range_overrides_earlier_single_entry() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('M' as i64), Value::symbol("single")],
+        &[ct, Value::fixnum('M' as i64), Value::symbol("single")],
         None,
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('Z' as i64)),
             Value::symbol("range"),
@@ -576,7 +565,7 @@ fn later_range_overrides_earlier_single_entry() {
     )
     .unwrap();
 
-    let val = builtin_char_table_range(vec![ct, Value::fixnum('M' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum('M' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("range"));
 }
 
@@ -585,16 +574,16 @@ fn explicit_nil_entry_inherits_from_parent() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![parent, Value::fixnum('a' as i64), Value::symbol("parent-a")],
+        &[parent, Value::fixnum('a' as i64), Value::symbol("parent-a")],
         None,
     )
     .unwrap();
 
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
-    builtin_set_char_table_range(vec![child, Value::fixnum('a' as i64), Value::NIL], None).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
+    builtin_set_char_table_range(&[child, Value::fixnum('a' as i64), Value::NIL], None).unwrap();
 
-    let val = builtin_char_table_range(vec![child, Value::fixnum('a' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum('a' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("parent-a"));
 }
 
@@ -603,9 +592,9 @@ fn set_char_table_parent_rejects_cycles() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
 
-    let result = builtin_set_char_table_parent(vec![parent, child]);
+    let result = builtin_set_char_table_parent(&[parent, child]);
     assert!(result.is_err());
 }
 
@@ -614,7 +603,7 @@ fn map_char_table_coalesces_ranges_after_single_override() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('Z' as i64)),
             Value::symbol("upper"),
@@ -623,7 +612,7 @@ fn map_char_table_coalesces_ranges_after_single_override() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('M' as i64), Value::symbol("middle")],
+        &[ct, Value::fixnum('M' as i64), Value::symbol("middle")],
         None,
     )
     .unwrap();
@@ -651,17 +640,17 @@ fn map_char_table_coalesces_adjacent_single_overrides() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('A' as i64), Value::symbol("upper")],
+        &[ct, Value::fixnum('A' as i64), Value::symbol("upper")],
         None,
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('B' as i64), Value::symbol("upper")],
+        &[ct, Value::fixnum('B' as i64), Value::symbol("upper")],
         None,
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('Z' as i64), Value::symbol("last")],
+        &[ct, Value::fixnum('Z' as i64), Value::symbol("last")],
         None,
     )
     .unwrap();
@@ -684,7 +673,7 @@ fn map_char_table_latest_nil_entry_falls_back_to_parent_run() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             parent,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('Z' as i64)),
             Value::symbol("parent"),
@@ -694,9 +683,9 @@ fn map_char_table_latest_nil_entry_falls_back_to_parent_run() {
     .unwrap();
 
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('Z' as i64)),
             Value::symbol("child"),
@@ -704,7 +693,7 @@ fn map_char_table_latest_nil_entry_falls_back_to_parent_run() {
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(vec![child, Value::fixnum('M' as i64), Value::NIL], None).unwrap();
+    builtin_set_char_table_range(&[child, Value::fixnum('M' as i64), Value::NIL], None).unwrap();
 
     let entries = ct_resolved_entries(&child);
     assert_eq!(
@@ -728,7 +717,7 @@ fn effective_runs_parent_fallback_handles_multiple_nil_child_spans() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             parent,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('C' as i64)),
             Value::symbol("parent-left"),
@@ -737,7 +726,7 @@ fn effective_runs_parent_fallback_handles_multiple_nil_child_spans() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             parent,
             Value::cons(Value::fixnum('G' as i64), Value::fixnum('I' as i64)),
             Value::symbol("parent-right"),
@@ -747,9 +736,9 @@ fn effective_runs_parent_fallback_handles_multiple_nil_child_spans() {
     .unwrap();
 
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('I' as i64)),
             Value::symbol("child"),
@@ -758,7 +747,7 @@ fn effective_runs_parent_fallback_handles_multiple_nil_child_spans() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('B' as i64), Value::fixnum('C' as i64)),
             Value::NIL,
@@ -767,7 +756,7 @@ fn effective_runs_parent_fallback_handles_multiple_nil_child_spans() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('G' as i64), Value::fixnum('H' as i64)),
             Value::NIL,
@@ -803,7 +792,7 @@ fn atomic_runs_in_range_preserve_child_shadowing_and_parent_fallback() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             parent,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('F' as i64)),
             Value::symbol("parent"),
@@ -813,9 +802,9 @@ fn atomic_runs_in_range_preserve_child_shadowing_and_parent_fallback() {
     .unwrap();
 
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('F' as i64)),
             Value::symbol("child"),
@@ -824,7 +813,7 @@ fn atomic_runs_in_range_preserve_child_shadowing_and_parent_fallback() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             child,
             Value::cons(Value::fixnum('C' as i64), Value::fixnum('D' as i64)),
             Value::NIL,
@@ -851,7 +840,7 @@ fn map_char_table_shared_range_survives_callback_gc() {
     let mut eval = crate::test_utils::new_context();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     builtin_set_char_table_range(
-        vec![
+        &[
             ct,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('Z' as i64)),
             Value::symbol("upper"),
@@ -860,7 +849,7 @@ fn map_char_table_shared_range_survives_callback_gc() {
     )
     .unwrap();
     builtin_set_char_table_range(
-        vec![ct, Value::fixnum('M' as i64), Value::symbol("middle")],
+        &[ct, Value::fixnum('M' as i64), Value::symbol("middle")],
         None,
     )
     .unwrap();
@@ -888,21 +877,21 @@ fn map_char_table_decodes_unicode_property_run_length_values() {
     crate::test_utils::init_test_tracing();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(0),
         Value::symbol("general-category"),
     ])
     .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(4),
         Value::vector(vec![Value::NIL, Value::symbol("Lu"), Value::symbol("Ll")]),
     ])
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum('A' as i64), Value::fixnum('B' as i64)),
             Value::fixnum(1),
@@ -910,11 +899,8 @@ fn map_char_table_decodes_unicode_property_run_length_values() {
         None,
     )
     .unwrap();
-    builtin_set_char_table_range(
-        vec![table, Value::fixnum('c' as i64), Value::fixnum(2)],
-        None,
-    )
-    .unwrap();
+    builtin_set_char_table_range(&[table, Value::fixnum('c' as i64), Value::fixnum(2)], None)
+        .unwrap();
 
     let mut values = Vec::new();
     for_each_char_table_mapping(&table, |_key, value| {
@@ -931,11 +917,11 @@ fn char_table_range_uncompresses_unicode_property_character_blocks() {
     crate::test_utils::init_test_tracing();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(0), Value::symbol("uppercase")])
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(0), Value::symbol("uppercase")])
         .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(2), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(2), Value::fixnum(0)]).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(128), Value::fixnum(255)),
             Value::string("\u{1}\u{2}AB"),
@@ -945,15 +931,15 @@ fn char_table_range_uncompresses_unicode_property_character_blocks() {
     .unwrap();
 
     assert_eq!(
-        builtin_char_table_range(vec![table, Value::fixnum(129)], None).unwrap(),
+        builtin_char_table_range(&[table, Value::fixnum(129)], None).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_char_table_range(vec![table, Value::fixnum(130)], None).unwrap(),
+        builtin_char_table_range(&[table, Value::fixnum(130)], None).unwrap(),
         Value::fixnum('A' as i64)
     );
     assert_eq!(
-        builtin_char_table_range(vec![table, Value::fixnum(131)], None).unwrap(),
+        builtin_char_table_range(&[table, Value::fixnum(131)], None).unwrap(),
         Value::fixnum('B' as i64)
     );
 }
@@ -963,21 +949,21 @@ fn get_unicode_property_internal_uncompresses_run_length_blocks() {
     crate::test_utils::init_test_tracing();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(0),
         Value::symbol("general-category"),
     ])
     .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(4),
         Value::vector(vec![Value::NIL, Value::symbol("Lu"), Value::symbol("Ll")]),
     ])
     .unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(256), Value::fixnum(383)),
             Value::string("\u{2}\u{1}\u{83}\u{2}"),
@@ -987,19 +973,19 @@ fn get_unicode_property_internal_uncompresses_run_length_blocks() {
     .unwrap();
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(256)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(256)]).unwrap(),
         Value::symbol("Lu")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(258)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(258)]).unwrap(),
         Value::symbol("Lu")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(259)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(259)]).unwrap(),
         Value::symbol("Ll")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(260)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(260)]).unwrap(),
         Value::NIL
     );
 }
@@ -1066,11 +1052,11 @@ fn unicode_property_run_length_decoder_treats_raw_byte_counts_as_bytes() {
     let table = make_char_table_from_external_slots(&slots).unwrap();
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(0)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(0)]).unwrap(),
         Value::symbol("Ll")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(3)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(3)]).unwrap(),
         Value::symbol("Lu")
     );
 }
@@ -1138,11 +1124,11 @@ fn unicode_property_ascii_general_category_prefix_decodes_uppercase_letters() {
     let table = make_char_table_from_external_slots(&slots).unwrap();
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(64)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(64)]).unwrap(),
         Value::symbol("Po")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(65)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(65)]).unwrap(),
         Value::symbol("Lu")
     );
 }
@@ -1189,11 +1175,11 @@ fn unicode_property_literal_loaded_from_el_source_preserves_raw_compression_byte
     let table = forms[0];
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(64)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(64)]).unwrap(),
         Value::symbol("Po")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(65)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(65)]).unwrap(),
         Value::symbol("Lu")
     );
 }
@@ -1218,11 +1204,11 @@ fn unicode_property_table_read_from_generated_uni_category_decodes_ascii() {
         .expect("generated file should contain a char-table literal");
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(64)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(64)]).unwrap(),
         Value::symbol("Po")
     );
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(65)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(65)]).unwrap(),
         Value::symbol("Lu")
     );
 }
@@ -1247,7 +1233,7 @@ fn unicode_property_table_read_from_generated_uni_bidi_maps_decoded_symbols() {
         .expect("generated file should contain a char-table literal");
 
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum(65)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum(65)]).unwrap(),
         Value::symbol("L")
     );
     let mut has_l_for_a = false;
@@ -1283,15 +1269,15 @@ fn format_percent_s_prints_unicode_property_table_as_gnu_char_table() {
     let mut eval = crate::test_utils::new_context();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(0),
         Value::symbol("general-category"),
     ])
     .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
     builtin_set_char_table_range(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(256), Value::fixnum(383)),
             Value::string("\u{2}\u{1}\u{83}\u{2}"),
@@ -1323,12 +1309,12 @@ fn char_table_p_on_plain_vector() {
 #[test]
 fn char_table_wrong_type_signals() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_char_table_range(vec![Value::fixnum(5), Value::fixnum(65)], None);
+    let result = builtin_char_table_range(&[Value::fixnum(5), Value::fixnum(65)], None);
     assert!(result.is_err());
     let result =
-        builtin_set_char_table_range(vec![Value::NIL, Value::fixnum(65), Value::fixnum(1)], None);
+        builtin_set_char_table_range(&[Value::NIL, Value::fixnum(65), Value::fixnum(1)], None);
     assert!(result.is_err());
-    let result = builtin_char_table_parent(vec![Value::string("not-a-table")]);
+    let result = builtin_char_table_parent(&[Value::string("not-a-table")]);
     assert!(result.is_err());
 }
 
@@ -1337,9 +1323,10 @@ fn char_table_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     // builtin_make_char_table arity is validated by the Context dispatch
     // layer; make_char_table_value doesn't validate, so skip that assertion.
-    assert!(builtin_char_table_p(vec![]).is_err());
-    assert!(builtin_char_table_range(vec![Value::NIL], None).is_err());
-    assert!(builtin_set_char_table_range(vec![Value::NIL, Value::NIL], None).is_err());
+    let mut eval = crate::test_utils::new_context();
+    assert!(eval.eval_str("(char-table-p)").is_err());
+    assert!(builtin_char_table_range(&[Value::NIL], None).is_err());
+    assert!(builtin_set_char_table_range(&[Value::NIL, Value::NIL], None).is_err());
 }
 
 #[test]
@@ -1347,9 +1334,9 @@ fn char_table_char_key() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     // Use Value::Char for setting.
-    builtin_set_char_table_range(vec![ct, Value::char('Z'), Value::symbol("zee")], None).unwrap();
+    builtin_set_char_table_range(&[ct, Value::char('Z'), Value::symbol("zee")], None).unwrap();
     // Look up with Int.
-    let val = builtin_char_table_range(vec![ct, Value::fixnum('Z' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[ct, Value::fixnum('Z' as i64)], None).unwrap();
     assert!(val.is_bare_symbol_named("zee"));
 }
 
@@ -1359,10 +1346,10 @@ fn parent_default_fallback() {
     // Parent has default but no explicit entry.
     let parent = make_char_table_value(Value::symbol("test"), Value::symbol("parent-default"));
     let child = make_char_table_value(Value::symbol("test"), Value::NIL);
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
 
     // Child has no entry, parent has no entry, parent default is used.
-    let val = builtin_char_table_range(vec![child, Value::fixnum(100)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum(100)], None).unwrap();
     assert!(val.is_bare_symbol_named("parent-default"));
 }
 
@@ -1371,9 +1358,9 @@ fn non_nil_child_default_overrides_parent_lookup() {
     crate::test_utils::init_test_tracing();
     let parent = make_char_table_value(Value::symbol("test"), Value::fixnum(8));
     let child = make_char_table_value(Value::symbol("test"), Value::fixnum(0));
-    builtin_set_char_table_parent(vec![child, parent]).unwrap();
+    builtin_set_char_table_parent(&[child, parent]).unwrap();
 
-    let val = builtin_char_table_range(vec![child, Value::fixnum('a' as i64)], None).unwrap();
+    let val = builtin_char_table_range(&[child, Value::fixnum('a' as i64)], None).unwrap();
     assert!(val.is_fixnum());
 }
 
@@ -1654,7 +1641,7 @@ fn char_table_range_invalid_range_type() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
     let result =
-        builtin_set_char_table_range(vec![ct, Value::string("invalid"), Value::fixnum(1)], None);
+        builtin_set_char_table_range(&[ct, Value::string("invalid"), Value::fixnum(1)], None);
     match result.kinded() {
         Err(FlowKind::Signal(signal)) => {
             assert_eq!(signal.symbol_name(), "error");
@@ -1681,15 +1668,15 @@ fn char_table_range_reverse_cons_returns_value_without_changing_entries() {
     let ct = make_char_table_value(Value::symbol("test"), Value::fixnum(0));
     let range = Value::cons(Value::fixnum(70), Value::fixnum(65)); // min > max
     assert_eq!(
-        builtin_set_char_table_range(vec![ct, range, Value::fixnum(1)], None).unwrap(),
+        builtin_set_char_table_range(&[ct, range, Value::fixnum(1)], None).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::fixnum(65)], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::fixnum(65)], None).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::fixnum(70)], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::fixnum(70)], None).unwrap(),
         Value::fixnum(0)
     );
 }
@@ -1700,8 +1687,8 @@ fn char_table_range_rejects_non_character_fixnum_atoms_like_gnu() {
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
 
     for result in [
-        builtin_char_table_range(vec![ct, Value::fixnum(-1)], None),
-        builtin_set_char_table_range(vec![ct, Value::fixnum(-1), Value::symbol("x")], None),
+        builtin_char_table_range(&[ct, Value::fixnum(-1)], None),
+        builtin_set_char_table_range(&[ct, Value::fixnum(-1), Value::symbol("x")], None),
     ] {
         match result.kinded() {
             Err(FlowKind::Signal(signal)) => {
@@ -1729,15 +1716,15 @@ fn fillarray_preserves_ascii_cache_while_rewriting_contents_like_gnu() {
     neovm_eval::emacs_core::builtins::builtin_fillarray(vec![ct, Value::symbol("x")]).unwrap();
 
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::fixnum('a' as i64)], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::fixnum('a' as i64)], None).unwrap(),
         Value::symbol("base")
     );
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::fixnum(999_999)], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::fixnum(999_999)], None).unwrap(),
         Value::symbol("x")
     );
     assert_eq!(
-        builtin_char_table_range(vec![ct, Value::NIL], None).unwrap(),
+        builtin_char_table_range(&[ct, Value::NIL], None).unwrap(),
         Value::symbol("x")
     );
 
@@ -1753,15 +1740,15 @@ fn unicode_property_table_internal_returns_alist_char_table() {
     let prop = Value::symbol("neo-test-property");
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(0), prop]).unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(0), prop]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(4),
         Value::vector(vec![Value::NIL, Value::symbol("letter")]),
     ])
     .unwrap();
-    builtin_set_char_table_range(vec![table, Value::fixnum(65), Value::fixnum(1)], None).unwrap();
+    builtin_set_char_table_range(&[table, Value::fixnum(65), Value::fixnum(1)], None).unwrap();
     eval.obarray_mut().set_symbol_value(
         "char-code-property-alist",
         Value::list(vec![Value::cons(prop, table)]),
@@ -1771,7 +1758,7 @@ fn unicode_property_table_internal_returns_alist_char_table() {
         .expect("unicode-property-table-internal should return the table");
     assert!(is_char_table(&returned));
 
-    let decoded = builtin_get_unicode_property_internal(vec![returned, Value::fixnum(65)])
+    let decoded = builtin_get_unicode_property_internal(&[returned, Value::fixnum(65)])
         .expect("run-length decoder should map through extra slot 4");
     assert!(decoded.is_bare_symbol_named("letter"));
 }
@@ -1784,7 +1771,7 @@ fn put_unicode_property_internal_run_length_round_trips() {
     // GNU `put-char-code-property` -> `put-unicode-property-internal` encodes
     // `Ll` to its index (2) in the value vector and stores it.
     assert!(
-        builtin_put_unicode_property_internal(vec![
+        builtin_put_unicode_property_internal(&[
             table,
             Value::fixnum('B' as i64),
             Value::symbol("Ll"),
@@ -1798,7 +1785,7 @@ fn put_unicode_property_internal_run_length_round_trips() {
 
     // get-unicode-property-internal decodes back to the symbol.
     assert_eq!(
-        builtin_get_unicode_property_internal(vec![table, Value::fixnum('B' as i64)]).unwrap(),
+        builtin_get_unicode_property_internal(&[table, Value::fixnum('B' as i64)]).unwrap(),
         Value::symbol("Ll")
     );
 }
@@ -1811,7 +1798,7 @@ fn put_unicode_property_internal_run_length_rejects_unknown_value() {
     // GNU `uniprop_encode_value_run_length` signals
     // `(wrong-type-argument "Unicode property value" VALUE)` for a value that is
     // not present in the value vector.  Note the first datum is a *string*.
-    let err = builtin_put_unicode_property_internal(vec![
+    let err = builtin_put_unicode_property_internal(&[
         table,
         Value::fixnum('B' as i64),
         Value::symbol("ZZ"),
@@ -1839,24 +1826,15 @@ fn put_unicode_property_internal_numeric_round_trips_and_rejects_non_fixnum() {
     crate::test_utils::init_test_tracing();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![
-        table,
-        Value::fixnum(0),
-        Value::symbol("numeric-value"),
-    ])
-    .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(2), Value::fixnum(2)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(4), Value::vector(vec![])])
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(0), Value::symbol("numeric-value")])
         .unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(2), Value::fixnum(2)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(4), Value::vector(vec![])]).unwrap();
 
     // First number is appended to the value vector at index 0 and stored as 0.
-    builtin_put_unicode_property_internal(vec![
-        table,
-        Value::fixnum('B' as i64),
-        Value::fixnum(42),
-    ])
-    .unwrap();
+    builtin_put_unicode_property_internal(&[table, Value::fixnum('B' as i64), Value::fixnum(42)])
+        .unwrap();
     assert_eq!(ct_lookup(&table, 'B' as i64).unwrap(), Value::fixnum(0));
     assert_eq!(
         char_table_extra_slot_value(&table, 4)
@@ -1866,7 +1844,7 @@ fn put_unicode_property_internal_numeric_round_trips_and_rejects_non_fixnum() {
 
     // GNU `uniprop_encode_value_numeric` runs `CHECK_FIXNUM`, so a non-fixnum
     // value signals `(wrong-type-argument fixnump VALUE)`.
-    let err = builtin_put_unicode_property_internal(vec![
+    let err = builtin_put_unicode_property_internal(&[
         table,
         Value::fixnum('B' as i64),
         Value::symbol("X"),
@@ -1889,12 +1867,12 @@ fn put_unicode_property_internal_character_encoder_rejects_non_char() {
     crate::test_utils::init_test_tracing();
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(0), Value::symbol("mirroring")])
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(0), Value::symbol("mirroring")])
         .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(2), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(2), Value::fixnum(0)]).unwrap();
 
     // A valid character is stored verbatim (no value-vector indirection).
-    builtin_put_unicode_property_internal(vec![
+    builtin_put_unicode_property_internal(&[
         table,
         Value::fixnum('B' as i64),
         Value::fixnum('b' as i64),
@@ -1908,7 +1886,7 @@ fn put_unicode_property_internal_character_encoder_rejects_non_char() {
     // GNU `uniprop_encode_value_character` signals
     // `(wrong-type-argument integerp VALUE)` for a non-character.
     assert_signal_symbol_and_predicate(
-        builtin_put_unicode_property_internal(vec![
+        builtin_put_unicode_property_internal(&[
             table,
             Value::fixnum('B' as i64),
             Value::symbol("X"),
@@ -1923,7 +1901,7 @@ fn put_unicode_property_internal_rejects_nil_char_table() {
     crate::test_utils::init_test_tracing();
     // GNU runs `CHECK_CHAR_TABLE` first.
     assert_signal_symbol_and_predicate(
-        builtin_put_unicode_property_internal(vec![Value::NIL, Value::fixnum(0), Value::fixnum(1)]),
+        builtin_put_unicode_property_internal(&[Value::NIL, Value::fixnum(0), Value::fixnum(1)]),
         "wrong-type-argument",
         "char-table-p",
     );
@@ -1953,7 +1931,7 @@ fn char_table_may_hold_value_from_sees_entries_ranges_default_and_parent() {
     assert!(!holds(&table));
 
     builtin_set_char_table_range(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(0x1_0000), Value::fixnum(0x2_FFFF)),
             Value::fixnum('z' as i64),
@@ -1967,7 +1945,7 @@ fn char_table_may_hold_value_from_sees_entries_ranges_default_and_parent() {
     ct_set_single(&parent, 0x4E2D, Value::fixnum('x' as i64));
     let child = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
     assert!(!holds(&child));
-    builtin_set_char_table_parent(vec![child, parent]).expect("set parent");
+    builtin_set_char_table_parent(&[child, parent]).expect("set parent");
     assert!(holds(&child), "the parent's entry shows through a nil one");
 
     let defaulted = make_char_table_value(Value::symbol("case-table"), Value::fixnum('y' as i64));
@@ -2047,15 +2025,15 @@ fn assert_bv_bits(bv: &Value, expected: &[bool]) {
 fn make_run_length_uniprop_table() -> Value {
     let table =
         make_char_table_with_extra_slots(Value::symbol("char-code-property-table"), Value::NIL, 5);
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(0),
         Value::symbol("general-category"),
     ])
     .unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![table, Value::fixnum(2), Value::fixnum(1)]).unwrap();
-    builtin_set_char_table_extra_slot(vec![
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(1), Value::fixnum(0)]).unwrap();
+    builtin_set_char_table_extra_slot(&[table, Value::fixnum(2), Value::fixnum(1)]).unwrap();
+    builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(4),
         Value::vector(vec![

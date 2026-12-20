@@ -1573,13 +1573,13 @@ fn test_format_mode_line_tty_z_orders_keyboard_before_terminal() {
 
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         eval.coding_systems_mut(),
-        vec![Value::symbol("utf-8-unix")],
+        &[Value::symbol("utf-8-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding");
     neovm_text::emacs_core::coding::builtin_set_terminal_coding_system(
         eval.coding_systems_mut(),
-        vec![Value::symbol("no-conversion")],
+        &[Value::symbol("no-conversion")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set terminal coding");

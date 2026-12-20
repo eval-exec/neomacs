@@ -2,18 +2,7 @@
 use super::*;
 use neovm_value::tagged::SymbolMode;
 
-#[inline]
-pub(crate) fn builtin_syntax_table_p_with_symbols(
-    args: Vec<Value>,
-    mode: SymbolMode,
-) -> EvalResult {
-    builtin_syntax_table_p_with_symbols_slice(&args, mode)
-}
-
-pub(crate) fn builtin_syntax_table_p_with_symbols_slice(
-    args: &[Value],
-    mode: SymbolMode,
-) -> EvalResult {
+pub(crate) fn builtin_syntax_table_p_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -38,13 +27,6 @@ pub(crate) fn builtin_syntax_table_p_with_symbols_slice(
 }
 
 pub(crate) fn builtin_copy_syntax_table_with_symbols(
-    args: Vec<Value>,
-    mode: SymbolMode,
-) -> EvalResult {
-    builtin_copy_syntax_table_with_symbols_slice(&args, mode)
-}
-
-pub(crate) fn builtin_copy_syntax_table_with_symbols_slice(
     args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
@@ -78,12 +60,12 @@ pub(crate) fn builtin_copy_syntax_table_with_symbols_slice(
     let copy = crate::emacs_core::chartable::copy_char_table_with_symbols(source, mode)
         .expect("validated syntax table");
     crate::emacs_core::chartable::builtin_set_char_table_range_with_style(
-        vec![copy, Value::NIL, Value::NIL],
+        &[copy, Value::NIL, Value::NIL],
         None,
         mode,
     )?;
-    if crate::emacs_core::chartable::builtin_char_table_parent(vec![copy])?.is_nil() {
-        crate::emacs_core::chartable::builtin_set_char_table_parent(vec![
+    if crate::emacs_core::chartable::builtin_char_table_parent(&[copy])?.is_nil() {
+        crate::emacs_core::chartable::builtin_set_char_table_parent(&[
             copy,
             ensure_standard_syntax_table_object()?,
         ])?;
@@ -155,7 +137,7 @@ pub(crate) fn builtin_set_syntax_table_in_buffers_with_symbols(
             ],
         ));
     }
-    if builtin_syntax_table_p_with_symbols_slice(&[args[0]], mode)?.is_nil() {
+    if builtin_syntax_table_p_with_symbols(&[args[0]], mode)?.is_nil() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("syntax-table-p"), args[0]],
@@ -186,7 +168,7 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
     let entry =
         string_to_syntax(&descriptor).map_err(|msg| signal("error", vec![Value::string(&msg)]))?;
     let target_table = if let Some(table) = args.get(2).filter(|table| !table.is_nil()) {
-        if builtin_syntax_table_p_with_symbols(vec![*table], mode)?.is_nil() {
+        if builtin_syntax_table_p_with_symbols(&[*table], mode)?.is_nil() {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("syntax-table-p"), *table],
@@ -206,7 +188,7 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
         syntax_entry_to_value(&entry)
     };
     crate::emacs_core::chartable::builtin_set_char_table_range_with_style(
-        vec![target_table, args[0], chartable_entry],
+        &[target_table, args[0], chartable_entry],
         None,
         mode,
     )?;
@@ -262,12 +244,12 @@ pub(crate) fn syntax_entry_from_syntax_property_with_symbols(
     if mode == SymbolMode::Bare {
         return syntax_entry_from_syntax_property(prop, ch);
     }
-    if builtin_syntax_table_p_with_symbols(vec![prop], mode)
+    if builtin_syntax_table_p_with_symbols(&[prop], mode)
         .ok()?
         .is_truthy()
     {
         let raw = crate::emacs_core::chartable::builtin_char_table_range_with_style(
-            vec![prop, Value::fixnum(ch as i64)],
+            &[prop, Value::fixnum(ch as i64)],
             None,
             mode,
         )
@@ -327,33 +309,13 @@ pub(crate) fn regexp_syntax_class_at_string_byte_with_symbols(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_syntax_table_p_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_syntax_table_p_in_state_slice(eval, &args)
+pub fn builtin_syntax_table_p_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_syntax_table_p_with_symbols(args, eval.symbol_mode())
 }
 
 #[doc(hidden)]
-pub fn builtin_syntax_table_p_in_state_slice<H: TextHost>(
-    eval: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    builtin_syntax_table_p_with_symbols_slice(args, eval.symbol_mode())
-}
-
-#[doc(hidden)]
-pub fn builtin_copy_syntax_table_in_state<H: TextHost>(
-    eval: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_copy_syntax_table_with_symbols_slice(&args, eval.symbol_mode())
-}
-
-#[doc(hidden)]
-pub fn builtin_copy_syntax_table_in_state_slice<H: TextHost>(
-    eval: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    builtin_copy_syntax_table_with_symbols_slice(args, eval.symbol_mode())
+pub fn builtin_copy_syntax_table_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_copy_syntax_table_with_symbols(args, eval.symbol_mode())
 }
 
 impl<'a> SyntaxProperties<'a> {

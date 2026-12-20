@@ -1419,7 +1419,7 @@ fn assert_core_copy_syntax_table_matches_canonical_descriptor(
     };
     use neovm_value::tagged::SymbolMode;
     let current = context.edit.buffers.current_buffer_id();
-    let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(vec![]).unwrap();
+    let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[]).unwrap();
     let standard_a = ct_ref(&standard, 'a' as i64);
     let defaulted = context
         .apply(Value::symbol("copy-syntax-table"), vec![])

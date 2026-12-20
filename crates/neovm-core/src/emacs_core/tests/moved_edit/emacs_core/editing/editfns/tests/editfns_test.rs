@@ -198,7 +198,7 @@ fn translate_region_accepts_real_char_table_translation_table() {
 
     let table = Value::make_char_table(Value::symbol("translation-table"), Value::NIL, 0);
     crate::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum('b' as i64), Value::fixnum('x' as i64)],
+        &[table, Value::fixnum('b' as i64), Value::fixnum('x' as i64)],
         None,
     )
     .expect("set translation table entry");
@@ -252,7 +252,7 @@ fn translate_region_keeps_point_char_position_when_char_grows() {
 
         let table = Value::make_char_table(Value::symbol("translation-table"), Value::NIL, 0);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), Value::fixnum('é' as i64)],
+            &[table, Value::fixnum('a' as i64), Value::fixnum('é' as i64)],
             None,
         )
         .expect("set translation table entry");
@@ -309,7 +309,7 @@ fn translate_region_advances_point_by_char_delta_for_growing_vector() {
         let replacement =
             Value::make_vector(vec![Value::fixnum('x' as i64), Value::fixnum('y' as i64)]);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), replacement],
+            &[table, Value::fixnum('a' as i64), replacement],
             None,
         )
         .expect("set translation table vector entry");
@@ -382,7 +382,7 @@ fn translate_region_clamps_point_inside_shrinking_multi_char_source() {
         ]);
         let entry = Value::list(vec![Value::cons(from_vector, Value::fixnum('X' as i64))]);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), entry],
+            &[table, Value::fixnum('a' as i64), entry],
             None,
         )
         .expect("set translation table multi-char entry");

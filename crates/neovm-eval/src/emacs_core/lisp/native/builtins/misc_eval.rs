@@ -225,7 +225,7 @@ mod current_time_tests {
 pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "make-char-table",
     |ctx, purpose, init| {
-        neovm_text::emacs_core::chartable::builtin_make_char_table_slice(ctx, &[purpose, init])
+        neovm_text::emacs_core::chartable::builtin_make_char_table(ctx, &[purpose, init])
     },
     FixedMin2::One,
 ));
@@ -247,12 +247,7 @@ pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(Sub
 pub static SET_CHAR_TABLE_RANGE_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-char-table-range",
-        |ctx, table, range, value| {
-            neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state_slice(
-                ctx,
-                &[table, range, value],
-            )
-        },
+        neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state,
         FixedMin3::Three,
     ));
 
@@ -271,7 +266,7 @@ pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "copy-syntax-table",
         |ctx, table| {
-            neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state_slice(
+            neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state(
                 ctx,
                 std::slice::from_ref(&table),
             )

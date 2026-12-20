@@ -250,7 +250,7 @@ struct ResolvedConfig {
 /// Mirror GNU `validate_coding_system` (`src/w32select.c:630-656`).
 fn validate_coding_system(ctx: &Context, coding_system: Value) -> Result<Option<Value>, Flow> {
     let mode = ctx.symbol_mode();
-    let is_cs = builtin_coding_system_p(ctx.coding_systems(), vec![coding_system], mode)?;
+    let is_cs = builtin_coding_system_p(ctx.coding_systems(), &[coding_system], mode)?;
     if is_cs.is_nil() {
         return Ok(None);
     }
@@ -262,7 +262,7 @@ fn validate_coding_system(ctx: &Context, coding_system: Value) -> Result<Option<
     }
 
     if !eol_type.is_vector() {
-        let base = builtin_coding_system_base(ctx.coding_systems(), vec![coding_system], mode)?;
+        let base = builtin_coding_system_base(ctx.coding_systems(), &[coding_system], mode)?;
         eol_type = builtin_coding_system_eol_type(ctx.coding_systems(), &[base], mode)?;
         if !eol_type.is_vector() {
             return Ok(None);
@@ -331,8 +331,7 @@ fn encode_string_bytes_with_coding(
     coding_system: Value,
 ) -> Result<Vec<u8>, Flow> {
     let saved_last = ctx.visible_variable_value_or_nil("last-coding-system-used");
-    let result =
-        builtin_encode_coding_string_in_context(ctx, vec![string, coding_system, Value::T]);
+    let result = builtin_encode_coding_string_in_context(ctx, &[string, coding_system, Value::T]);
     ctx.set_variable("last-coding-system-used", saved_last);
     let encoded = result?;
     let Some(ls) = encoded.as_lisp_string() else {
@@ -487,8 +486,7 @@ pub(crate) fn w32_get_clipboard_data_slice(ctx: &mut Context, _args: &[Value]) -
         };
 
         let raw_val = Value::heap_string(LispString::from_unibyte(raw));
-        let decoded =
-            builtin_decode_coding_string_in_context(ctx, vec![raw_val, dos_cs, Value::T])?;
+        let decoded = builtin_decode_coding_string_in_context(ctx, &[raw_val, dos_cs, Value::T])?;
         ctx.set_variable("last-coding-system-used", dos_cs);
         Ok(decoded)
     } else {

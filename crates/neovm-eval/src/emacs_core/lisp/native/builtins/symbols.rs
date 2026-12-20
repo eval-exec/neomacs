@@ -1227,10 +1227,8 @@ pub fn builtin_register_code_conversion_map_slice(
         neovm_value::plist::plist_check(plist)?;
     }
 
-    let map_id = super::ccl::builtin_register_code_conversion_map_impl_with_symbols_slice(
-        args,
-        symbol_mode,
-    )?;
+    let map_id =
+        super::ccl::builtin_register_code_conversion_map_impl_with_symbols(args, symbol_mode)?;
 
     // SAFETY: registration is complete; this noncalling phase only publishes
     // its two property Values and leaves no raw manager/interior authority.
@@ -1290,7 +1288,7 @@ pub fn builtin_ccl_program_p_slice(eval: &mut super::eval::Context, args: &[Valu
             symbol_has_valid_ccl_program_idx_in_obarray(obarray, &args[0], symbol_mode)?,
         ));
     }
-    super::ccl::builtin_ccl_program_p_impl_with_symbols_slice(args, symbol_mode)
+    super::ccl::builtin_ccl_program_p_impl_with_symbols(args, symbol_mode)
 }
 
 #[doc(hidden)]
@@ -1309,11 +1307,11 @@ pub fn builtin_ccl_execute_slice(eval: &mut super::eval::Context, args: &[Value]
         let mut forced = args.to_vec();
         forced[0] = Value::fixnum(0);
         return super::ccl::with_ccl_obarray(eval.variables(), || {
-            super::ccl::builtin_ccl_execute_impl_with_symbols_slice(&forced, symbol_mode)
+            super::ccl::builtin_ccl_execute_impl_with_symbols(&forced, symbol_mode)
         });
     }
     super::ccl::with_ccl_obarray(eval.variables(), || {
-        super::ccl::builtin_ccl_execute_impl_with_symbols_slice(args, symbol_mode)
+        super::ccl::builtin_ccl_execute_impl_with_symbols(args, symbol_mode)
     })
 }
 
@@ -1339,11 +1337,11 @@ pub fn builtin_ccl_execute_on_string_slice(
         let mut forced = args.to_vec();
         forced[0] = Value::fixnum(0);
         return super::ccl::with_ccl_obarray(eval.variables(), || {
-            super::ccl::builtin_ccl_execute_on_string_impl_with_symbols_slice(&forced, symbol_mode)
+            super::ccl::builtin_ccl_execute_on_string_impl_with_symbols(&forced, symbol_mode)
         });
     }
     super::ccl::with_ccl_obarray(eval.variables(), || {
-        super::ccl::builtin_ccl_execute_on_string_impl_with_symbols_slice(args, symbol_mode)
+        super::ccl::builtin_ccl_execute_on_string_impl_with_symbols(args, symbol_mode)
     })
 }
 
@@ -1367,8 +1365,7 @@ pub fn builtin_register_ccl_program_slice(
         .first()
         .and_then(|v| v.as_symbol_id(symbol_mode))
         .is_some_and(super::ccl::is_registered_ccl_program);
-    let program_id =
-        super::ccl::builtin_register_ccl_program_impl_with_symbols_slice(args, symbol_mode)?;
+    let program_id = super::ccl::builtin_register_ccl_program_impl_with_symbols(args, symbol_mode)?;
 
     if was_registered {
         return Ok(program_id);
@@ -5561,7 +5558,7 @@ pub fn builtin_internal_describe_syntax_value_slice(
     let syntax = args[0];
     let text = if syntax.is_nil() {
         "default".to_string()
-    } else if super::chartable::builtin_char_table_p(vec![syntax])?.is_truthy() {
+    } else if super::chartable::builtin_char_table_p(syntax)?.is_truthy() {
         "deeper char-table ...".to_string()
     } else if let Some((syntax_code, matching)) = syntax_descriptor_parts(syntax) {
         let Some(class) = neovm_text::emacs_core::syntax::SyntaxClass::from_code(syntax_code)
@@ -6371,7 +6368,7 @@ pub fn builtin_find_operation_coding_system_slice(
                 if !val.is_symbol(symbol_mode) {
                     return Ok(Value::NIL);
                 }
-                if !neovm_text::emacs_core::coding::builtin_coding_system_p_slice(
+                if !neovm_text::emacs_core::coding::builtin_coding_system_p(
                     &eval.coding_systems,
                     &[val],
                     symbol_mode,
@@ -6388,7 +6385,7 @@ pub fn builtin_find_operation_coding_system_slice(
                         return Ok(returned);
                     }
                     if returned.is_symbol(symbol_mode)
-                        && !neovm_text::emacs_core::coding::builtin_coding_system_p_slice(
+                        && !neovm_text::emacs_core::coding::builtin_coding_system_p(
                             &eval.coding_systems,
                             &[returned],
                             symbol_mode,
