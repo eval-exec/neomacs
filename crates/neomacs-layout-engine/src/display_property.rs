@@ -9,8 +9,9 @@ use crate::display_spec::{
 use crate::display_when::{DisplayWhenConditions, DisplayWhenLookup};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display_spec::{
-    DisplayEval, DisplayMarginLocation, DisplayMediaSpecKind, DisplayPropertySpecs,
-    DisplaySpecKind, display_margin_spec, display_spec_kind, display_spec_when_parts,
+    DisplayEval, DisplayMarginLocation, DisplayMediaSpecKind, DisplayMinWidthSpec,
+    DisplayPropertySpecs, DisplaySpecKind, display_margin_spec, display_min_width_spec,
+    display_spec_kind, display_spec_when_parts,
 };
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::value::list_to_vec;
@@ -50,6 +51,7 @@ pub(crate) struct DisplayPropertyClassification {
     /// display the LIST as that string, rendering the original text instead.
     replacement_spec: Value,
     modifiers: DisplayTextPropertyModifiers,
+    min_width: Option<DisplayMinWidthSpec>,
     image_slice: Option<DisplayImageSliceSpec>,
 }
 
@@ -59,6 +61,7 @@ impl Default for DisplayPropertyClassification {
             replacement: None,
             replacement_spec: Value::NIL,
             modifiers: DisplayTextPropertyModifiers::default(),
+            min_width: None,
             image_slice: None,
         }
     }
@@ -78,6 +81,10 @@ impl DisplayPropertyClassification {
         self.modifiers
     }
 
+    pub(crate) fn min_width(&self) -> Option<DisplayMinWidthSpec> {
+        self.min_width
+    }
+
     pub(crate) fn image_slice(&self) -> Option<DisplayImageSliceSpec> {
         self.image_slice
     }
@@ -92,6 +99,7 @@ impl DisplayPropertyClassification {
             replacement,
             replacement_spec,
             modifiers,
+            min_width: None,
             image_slice: None,
         }
     }
@@ -299,6 +307,9 @@ pub(crate) fn classify_display_property_at(
             result.replacement_spec = element.replacement_spec;
         }
         merge_modifiers(&mut result.modifiers, element.modifiers);
+        if let Some(min_width) = element.min_width {
+            result.min_width = Some(min_width);
+        }
         if element.image_slice.is_some() {
             result.image_slice = element.image_slice;
         }
@@ -311,6 +322,7 @@ pub(crate) fn classify_display_property_at(
     // GNU suppresses inline modifiers once a replacement claims the text.
     if result.replacement.is_some() {
         result.modifiers = DisplayTextPropertyModifiers::default();
+        result.min_width = None;
     }
     result
 }
@@ -333,6 +345,13 @@ pub(crate) fn classify_display_property(
     )
 }
 
+/// Non-replacing display modifiers preserved inside display replacement strings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct DisplayPropertyModifiersOnly {
+    pub(crate) layout: DisplayTextPropertyModifiers,
+    pub(crate) min_width: Option<DisplayMinWidthSpec>,
+}
+
 /// GNU ignores replacing display specs inside strings that themselves came from
 /// a display property, while still honoring non-replacing modifiers.
 pub(crate) fn classify_display_property_modifiers_only(
@@ -340,17 +359,18 @@ pub(crate) fn classify_display_property_modifiers_only(
     conditions: &DisplayWhenConditions,
     target: DisplayPropertyTarget,
     at: DisplayWhenLookup,
-) -> DisplayTextPropertyModifiers {
-    let mut modifiers = DisplayTextPropertyModifiers::default();
+) -> DisplayPropertyModifiersOnly {
+    let mut result = DisplayPropertyModifiersOnly::default();
     let specs = DisplayPropertySpecs::of(value);
     specs.for_each(|spec| {
-        merge_modifiers(
-            &mut modifiers,
-            classify_single_display_spec(spec, value, conditions, specs.eval, target, at).modifiers,
-        );
+        let element = classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
+        merge_modifiers(&mut result.layout, element.modifiers);
+        if let Some(min_width) = element.min_width {
+            result.min_width = Some(min_width);
+        }
         ControlFlow::Continue(())
     });
-    modifiers
+    result
 }
 
 /// Classify ONE display spec, matching GNU `handle_single_display_spec`'s arms.
@@ -482,21 +502,27 @@ pub(crate) fn classify_resolved_display_spec(
         DisplaySpecKind::When => return DisplayPropertyClassification::default(),
     };
 
-    let modifiers = if replacement.is_some() {
-        DisplayTextPropertyModifiers::default()
+    let (modifiers, min_width) = if replacement.is_some() {
+        (DisplayTextPropertyModifiers::default(), None)
     } else {
-        DisplayTextPropertyModifiers {
-            raise: parse_display_raise_factor(value),
-            height: parse_display_height_factor(value),
-            space_width: parse_display_space_width_factor(value),
-            break_after_row: false,
-        }
+        (
+            DisplayTextPropertyModifiers {
+                raise: parse_display_raise_factor(value),
+                height: parse_display_height_factor(value),
+                space_width: parse_display_space_width_factor(value),
+                break_after_row: false,
+            },
+            matches!(kind, DisplaySpecKind::MinWidth)
+                .then(|| display_min_width_spec(value))
+                .flatten(),
+        )
     };
 
     DisplayPropertyClassification {
         replacement,
         replacement_spec: value,
         modifiers,
+        min_width,
         image_slice: matches!(kind, DisplaySpecKind::Slice)
             .then(|| parse_display_image_slice(value))
             .flatten(),
@@ -561,6 +587,7 @@ fn classify_margin_display_spec(
         )),
         replacement_spec: value,
         modifiers: DisplayTextPropertyModifiers::default(),
+        min_width: None,
         image_slice: inner.image_slice,
     }
 }

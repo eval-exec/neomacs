@@ -270,6 +270,10 @@ impl Default for DisplaySourceContext<'_> {
 
 pub(crate) trait DisplayItemSource {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem>;
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        crate::display_min_width::MinWidthSourceScope::External
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,6 +483,7 @@ impl DisplayItemSource for DisplayItemSegmentSource {
             face,
             kind,
             layout: item.layout,
+            min_width: item.min_width,
             pointer_appearance: item.pointer_appearance.clone(),
             box_vertical_edges: BoxVerticalEdges::from_ownership(
                 current_boxed && !previous_boxed,
@@ -1467,6 +1472,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1489,7 +1495,8 @@ impl DisplaySourceItem {
             run.composition,
         );
         Some(DisplaySourceItem::new(
-            item.with_pointer_appearance(pointer_appearance)
+            item.with_min_width(min_width)
+                .with_pointer_appearance(pointer_appearance)
                 .with_box_run_topology(
                     box_run_membership.is_boxed(),
                     BoxVerticalEdges::from_ownership(box_vertical_edges.owns_left(), false),
@@ -1513,6 +1520,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1542,7 +1550,8 @@ impl DisplaySourceItem {
                 composition.clone(),
             );
             items.push(DisplaySourceItem::new(
-                item.with_pointer_appearance(pointer_appearance.clone())
+                item.with_min_width(min_width)
+                    .with_pointer_appearance(pointer_appearance.clone())
                     .with_box_run_topology(
                         box_run_membership.is_boxed(),
                         BoxVerticalEdges::from_ownership(
@@ -1577,6 +1586,7 @@ impl DisplaySourceItem {
             face,
             kind,
             layout,
+            min_width,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -1634,6 +1644,7 @@ impl DisplaySourceItem {
             )),
         )
         .with_layout(layout)
+        .with_min_width(min_width)
         .with_box_run_topology(
             box_run_membership.is_boxed(),
             BoxVerticalEdges::from_ownership(box_vertical_edges.owns_left(), false),
@@ -1648,6 +1659,7 @@ impl DisplaySourceItem {
             DisplayItemKind::TextRun(DisplayTextRun::with_composition(suffix_text, composition)),
         )
         .with_layout(layout)
+        .with_min_width(min_width)
         .with_box_run_topology(
             box_run_membership.is_boxed(),
             BoxVerticalEdges::from_ownership(false, box_vertical_edges.owns_right()),
@@ -3134,6 +3146,10 @@ impl<S: DisplayItemSource> DisplayItemSource for BufferDisplayReplacementStringS
                 .item_from_replacement_string_item(item),
         )
     }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        self.source.min_width_scope()
+    }
 }
 
 /// Raw prefix properties of the active pushed string. Nil is deliberately
@@ -3385,6 +3401,10 @@ impl DisplayItemSource for LispStringSourceCursor {
             };
         }
         Some(item)
+    }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        crate::display_min_width::MinWidthSourceScope::LispString
     }
 }
 
@@ -3948,6 +3968,7 @@ impl LispStringSourceFrame {
         let span = self.span(start, property_end);
 
         let mut item_layout = DisplayItemLayout::default();
+        let mut item_min_width = None;
         if let Some(display_prop) = self.display_prop_at(start, context) {
             // The two policies differ only here, and only the `Handle` arm may
             // return: the `ModifiersOnly` arm falls through to
@@ -3956,12 +3977,14 @@ impl LispStringSourceFrame {
             // than of a check someone has to remember to keep.
             if self.nested_display_policy == NestedDisplayPolicy::ModifiersOnly {
                 self.char_index = property_end;
-                item_layout = classify_display_property_modifiers_only(
+                let mods = classify_display_property_modifiers_only(
                     display_prop,
                     &self.display_when,
                     context.display_target(),
                     self.display_when_lookup(start),
                 );
+                item_layout = mods.layout;
+                item_min_width = mods.min_width;
             } else {
                 let display_property = DisplayPropertySourcePlan::new_at(
                     display_prop,
@@ -4020,9 +4043,10 @@ impl LispStringSourceFrame {
                         // `(left-fringe …)`: the covered chars produce no glyph.
                         return LispStringAction::Skip;
                     }
-                    DisplayPropertySourceCursorAction::FallThrough { layout } => {
+                    DisplayPropertySourceCursorAction::FallThrough { layout, min_width } => {
                         self.char_index = property_end;
                         item_layout = layout;
+                        item_min_width = min_width;
                     }
                 }
             }
@@ -4053,7 +4077,7 @@ impl LispStringSourceFrame {
             );
         }
 
-        let action = self.resolved_action(
+        let mut action = self.resolved_action(
             LispStringResolvedSpan {
                 start,
                 property_end,
@@ -4064,7 +4088,8 @@ impl LispStringSourceFrame {
             context,
             tty_glyphless_char_display,
         );
-        if let LispStringResolvedAction::Emit(item) = &action {
+        if let LispStringResolvedAction::Emit(item) = &mut action {
+            item.min_width = item_min_width;
             self.preceding_face = item.face;
         }
         action.into()
@@ -4645,6 +4670,7 @@ pub(crate) enum DisplayPropertySourceAction {
     Skip,
     Ignore {
         layout: DisplayItemLayout,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     },
 }
 
@@ -4661,6 +4687,7 @@ pub(crate) enum DisplayPropertySourceCursorAction {
     Skip,
     FallThrough {
         layout: DisplayItemLayout,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     },
 }
 
@@ -4770,6 +4797,7 @@ impl DisplayPropertySourcePlan {
             DisplayPropertySourceReplacement::Empty => DisplayPropertySourceAction::Skip,
             DisplayPropertySourceReplacement::Unresolved => DisplayPropertySourceAction::Ignore {
                 layout: self.classification.modifiers(),
+                min_width: self.classification.min_width(),
             },
         }
     }
@@ -4800,7 +4828,9 @@ impl DisplayPropertySourceAction {
                 DisplayItem::new(span, face, kind).with_layout(layout),
             ),
             Self::Skip => DisplayPropertySourceCursorAction::Skip,
-            Self::Ignore { layout } => DisplayPropertySourceCursorAction::FallThrough { layout },
+            Self::Ignore { layout, min_width } => {
+                DisplayPropertySourceCursorAction::FallThrough { layout, min_width }
+            }
         }
     }
 }

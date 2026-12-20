@@ -2594,6 +2594,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             DisplayTextComposition::Automatic(_) => return None,
         }
         if item.layout != DisplayItemLayout::default()
+            || item.min_width.is_some()
             || self.writer.area != GlyphArea::Text
             || self.text_run_measurement.is_some()
         {
@@ -2737,6 +2738,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             face,
             kind,
             layout: item_layout,
+            min_width: _,
             pointer_appearance,
             box_vertical_edges,
             box_run_membership,
@@ -3059,6 +3061,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             face: RenderFaceRef::FaceId(input.face),
             kind: DisplayItemKind::TextRun(input.run),
             layout: input.layout,
+            min_width: None,
             pointer_appearance: input.pointer_appearance,
             box_vertical_edges: input.box_vertical_edges,
             box_run_membership: input.box_run_membership,
@@ -3081,6 +3084,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 .with_measurement_face(input.measurement_face),
             ),
             layout: input.layout,
+            min_width: None,
             pointer_appearance: input.pointer_appearance,
             box_vertical_edges: input.box_vertical_edges,
             box_run_membership: input.box_run_membership,
@@ -4017,7 +4021,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             }
             DisplayItemKind::Stretch(stretch) => {
                 if let Some(zero_height_metrics) =
-                    self.push_stretch(stretch, face_id, source_span_start_char(&item.span))
+                    self.push_stretch(stretch, face_id, source_span_stretch_provenance(&item.span))
                 {
                     return zero_height_metrics;
                 }
@@ -4574,7 +4578,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         &mut self,
         stretch: DisplayStretch,
         face_id: FaceId,
-        charpos: usize,
+        provenance: GlyphProvenance,
     ) -> Option<DisplayRowWriteMetrics> {
         let Some((width_cols, pixel_width)) = self.stretch_width(&stretch.width, face_id) else {
             return None;
@@ -4627,7 +4631,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             pixel_width,
             pixel_height,
             pixel_ascent,
-            GlyphProvenance::buffer(charpos),
+            provenance,
         );
         self.promote_row_metrics_for_explicit_stretch();
         None
@@ -5031,6 +5035,16 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             face,
             render_face_ref_id(self.layout.base_face, FaceId::new(0)),
         )
+    }
+}
+
+fn source_span_stretch_provenance(span: &SourceSpan) -> GlyphProvenance {
+    match &span.start {
+        DisplaySourcePosition::Synthetic {
+            buffer_charpos: None,
+            ..
+        } => GlyphProvenance::mark(),
+        _ => GlyphProvenance::buffer(source_span_start_char(span)),
     }
 }
 

@@ -242,9 +242,12 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // Once whole-run admission declined, the canonical producer renders
         // scalar items until the next row or source boundary. Re-entering
         // bulk measurement here changes grapheme advances mid-row.
+        // An active `(min-width ...)` run also must flush through the canonical
+        // dispatcher before plain buffer text on the same row can draw.
         if source_walk.produces_single_chars_at(self.progress.charpos())
             || route_refusals.covers(self.progress.charpos())
             || self.cursor_info.has_deferred_zero_width()
+            || self.row_build.min_width.is_active()
         {
             note_route_skipped();
             return PlainRowRouteOutcome::NotRouted;

@@ -187,6 +187,7 @@ pub(crate) fn emit_word_wrap_rewind<B: LayoutBufferView, FS: crate::neovm_bridge
         loop_context.point_charpos(),
     );
     action.restore_row_extend(row_build.row_extend, row_build.row_geometry);
+    row_build.min_width.reset();
     {
         let box_vertical_edges = source_render.trailing_box_run_terminal();
         source_render.extend_face_to_end_of_line(
@@ -328,15 +329,138 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
         };
 
         match consumed_item {
-            BufferSourceConsumedItem::DisplayPropertyReplacement(replacement) => self
-                .consume_replacement(source_walk, layout_resolution_context, replacement, buffer),
+            BufferSourceConsumedItem::DisplayPropertyReplacement(replacement) => {
+                self.flush_min_width_run(None);
+                self.consume_replacement(
+                    source_walk,
+                    layout_resolution_context,
+                    replacement,
+                    buffer,
+                )
+            }
             BufferSourceConsumedItem::Renderable(source_item) => {
+                let incoming_min_width = source_item.item().min_width;
+                self.flush_min_width_run(incoming_min_width);
+                self.enter_min_width_if_needed(incoming_min_width);
                 self.render_source_item(source_walk, layout_resolution_context, source_item, buffer)
             }
             BufferSourceConsumedItem::OverlayStrings(strings) => {
+                self.flush_min_width_run(None);
                 self.render_overlay_strings(strings, buffer)
             }
         }
+    }
+
+    fn flush_min_width_run(
+        &mut self,
+        incoming: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
+    ) {
+        let Some(closed) = self.state.row_build.min_width.take_closed_run(incoming) else {
+            return;
+        };
+        let content_x = self.loop_context.content_x();
+        let current_pos = self.state.progress.row_position();
+        let current_x_offset = current_pos.x_px() - content_x;
+        let max_x_offset = (self.state.surface.append_surface.right_edge() - content_x).max(0.0);
+        let line_wrap = self.state.surface.append_surface.line_wrap();
+        let line_number_pixel_width = (content_x - self.params.text_bounds.x).max(0.0);
+        let default_height = if self.params.window_system {
+            self.active_face_state.metrics().row_height().max(1.0)
+        } else {
+            self.params.char_height.max(1.0)
+        };
+        let face_char_w = self.active_face_state.metrics().char_width();
+        let pctx = crate::display_pixel_calc::PixelCalcContext {
+            frame_column_width: self.params.char_width.max(1.0) as f64,
+            frame_line_height: self.params.char_height.max(1.0) as f64,
+            frame_res_x: 96.0,
+            frame_res_y: 96.0,
+            face_font_height: default_height as f64,
+            face_font_width: face_char_w.round().max(1.0) as f64,
+            text_area_left: self.params.text_bounds.x as f64,
+            text_area_right: (self.params.text_bounds.x + self.params.text_bounds.width) as f64,
+            text_area_width: self.params.text_bounds.width as f64,
+            left_margin_left: (self.params.text_bounds.x
+                - self.params.left_fringe_width
+                - self.params.left_margin_width) as f64,
+            left_margin_width: self.params.left_margin_width as f64,
+            right_margin_left: (self.params.text_bounds.x
+                + self.params.text_bounds.width
+                + self.params.right_fringe_width) as f64,
+            right_margin_width: self.params.right_margin_width as f64,
+            left_fringe_width: self.params.left_fringe_width as f64,
+            right_fringe_width: self.params.right_fringe_width as f64,
+            fringes_outside_margins: false,
+            scroll_bar_width: 0.0,
+            scroll_bar_on_left: false,
+            line_number_pixel_width: line_number_pixel_width as f64,
+            symbol_values: std::collections::HashMap::new(),
+            image_sizes: Default::default(),
+        };
+        let surface = if self.params.window_system {
+            crate::display_min_width::MinWidthEvalSurface::Graphical { pixel_calc: &pctx }
+        } else {
+            crate::display_min_width::MinWidthEvalSurface::Terminal {
+                pixel_calc: &pctx,
+                char_width_px: self.params.char_width.max(1.0),
+            }
+        };
+        let crate::display_min_width::MinWidthStretchDecision::Emit { width_px } =
+            closed.resolve_stretch(surface, current_x_offset, max_x_offset, line_wrap)
+        else {
+            return;
+        };
+        let face_id = self.active_face_state.face_id();
+        let stretch_item = crate::display_min_width::build_min_width_stretch_item(
+            width_px,
+            crate::display_item::RenderFaceRef::FaceId(face_id),
+        );
+        let metrics = self.active_face_state.metrics();
+        let fallback_metrics =
+            crate::display_row::metrics::DisplayRowFallbackMetrics::from_default_face_extents(
+                metrics.char_width(),
+                metrics.row_height(),
+                metrics.ascent(),
+            );
+        let append_frame =
+            crate::display_row::append_context::DisplayRowActiveFaceAppendContext::new(
+                self.state.surface.append_surface,
+                self.state.row_build.row_geometry,
+                self.active_face_state,
+                0.0,
+                fallback_metrics,
+            )
+            .active_face_frame();
+        let append_ctx =
+            crate::display_row::source_append::SingleDisplayItemAppendContext::for_source_walk(
+                self.active_face_state.resolved_face(),
+                face_id,
+                append_frame,
+            );
+        if let Some(progress) = append_ctx.render_naturally(
+            &mut self.state.source_render.reborrow(),
+            self.state.face_ids,
+            stretch_item,
+            current_pos,
+            crate::display_row::append_context::DisplayRowAppendKind::DisplayReplacement,
+        ) {
+            self.state.progress.apply_row_position(progress.end());
+            self.state
+                .source_render
+                .include_current_row_metrics(self.state.row_build.row_geometry);
+        }
+    }
+
+    fn enter_min_width_if_needed(
+        &mut self,
+        incoming: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
+    ) {
+        let content_x = self.loop_context.content_x();
+        let current_x_offset = self.state.progress.row_position().x_px() - content_x;
+        self.state
+            .row_build
+            .min_width
+            .enter_if_needed(incoming, current_x_offset);
     }
 
     /// Append the overlay strings the producer anchored at this position.

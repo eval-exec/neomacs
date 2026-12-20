@@ -56,6 +56,7 @@ pub(crate) struct BufferSourceRowBuildState<'emit> {
     pub(crate) row_flags: &'emit mut DisplayRowFlags,
     pub(crate) row_extend: &'emit mut DisplayRowExtendState,
     pub(crate) box_face: &'emit mut BoxFaceRowState,
+    pub(crate) min_width: &'emit mut crate::display_min_width::DisplayMinWidthTracker,
 }
 
 /// The walk state a row transition carries across a row break.
@@ -94,12 +95,14 @@ impl<'emit> BufferSourceRowBuildState<'emit> {
         row_flags: &'emit mut DisplayRowFlags,
         row_extend: &'emit mut DisplayRowExtendState,
         box_face: &'emit mut BoxFaceRowState,
+        min_width: &'emit mut crate::display_min_width::DisplayMinWidthTracker,
     ) -> Self {
         Self {
             row_geometry,
             row_flags,
             row_extend,
             box_face,
+            min_width,
         }
     }
 
@@ -109,6 +112,7 @@ impl<'emit> BufferSourceRowBuildState<'emit> {
             row_flags: self.row_flags,
             row_extend: self.row_extend,
             box_face: self.box_face,
+            min_width: self.min_width,
         }
     }
 }

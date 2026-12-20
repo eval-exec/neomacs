@@ -118,6 +118,7 @@ pub(crate) struct BufferSourceWalkSetup {
     pub(crate) trailing_whitespace: TrailingWhitespaceRenderState,
     pub(crate) row_extend: DisplayRowExtendState,
     pub(crate) box_face: BoxFaceRowState,
+    pub(crate) min_width: crate::display_min_width::DisplayMinWidthTracker,
     pub(crate) cursor_info: CursorCaptureState,
     pub(crate) row_source_start: DisplayRowSourceStart,
     pub(crate) beyond_accessible_end_line_prefix:
@@ -367,6 +368,7 @@ impl BufferSourceWalkSetupRequest {
             ),
             row_extend: DisplayRowExtendState::inactive(),
             box_face: BoxFaceRowState::inactive(),
+            min_width: crate::display_min_width::DisplayMinWidthTracker::default(),
             cursor_info: CursorCaptureState::new(),
             row_source_start: DisplayRowSourceStart::new(self.window_start),
             beyond_accessible_end_line_prefix: None,
@@ -445,6 +447,7 @@ impl BufferSourceWalkSetup {
                 &mut self.row_flags,
                 &mut self.row_extend,
                 &mut self.box_face,
+                &mut self.min_width,
             ),
             &mut self.row_source_start,
             BufferSourceRowCarryoverState::new(

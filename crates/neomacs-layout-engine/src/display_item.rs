@@ -307,6 +307,11 @@ pub(crate) struct DisplayItem {
     pub(crate) face: RenderFaceRef,
     pub(crate) kind: DisplayItemKind,
     pub(crate) layout: DisplayItemLayout,
+    /// GNU `(min-width (WIDTH))` modifier (`src/xdisp.c:6264-6278`).
+    /// Kept on `DisplayItem` (not `DisplayItemLayout`) because `DisplayMinWidthSpec`
+    /// holds a thread-confined Lisp `Value` identity token while `DisplayItemLayout`
+    /// is sent across threads in offscreen `RowProgram` jobs.
+    pub(crate) min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
     pub(crate) pointer_appearance: Option<DisplayPointerAppearance>,
     /// GNU `start_of_box_run_p` / `end_of_box_run_p` for this logical
     /// source item.  Layout resolves these from the adjacent *source* faces;
@@ -329,6 +334,7 @@ impl DisplayItem {
                 space_width: None,
                 break_after_row: false,
             },
+            min_width: None,
             pointer_appearance: None,
             // Synthetic items are closed runs unless their source owner gives
             // us stronger continuation facts.  Buffer and Lisp-string cursors
@@ -340,6 +346,14 @@ impl DisplayItem {
 
     pub(crate) const fn with_layout(mut self, layout: DisplayItemLayout) -> Self {
         self.layout = layout;
+        self
+    }
+
+    pub(crate) const fn with_min_width(
+        mut self,
+        min_width: Option<neovm_core::emacs_core::display_spec::DisplayMinWidthSpec>,
+    ) -> Self {
+        self.min_width = min_width;
         self
     }
 
@@ -559,6 +573,7 @@ impl BufferDisplayReplacementSource {
         };
         self.item_with_face(item.face, kind)
             .with_layout(item.layout)
+            .with_min_width(item.min_width)
             .with_box_run_topology(box_run_membership.is_boxed(), box_vertical_edges)
             .with_pointer_appearance(item.pointer_appearance)
     }

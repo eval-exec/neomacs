@@ -610,6 +610,30 @@ struct ResolvedDisplay {
     tty_fringe_direct_advance: bool,
 }
 
+enum DisplayResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(ResolvedDisplay),
+}
+
+enum DisplayRunResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(ResolvedDisplay, usize),
+}
+
+enum StringDisplayRunResolution {
+    None,
+    MinWidth(neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec),
+    Replaced(DisplayElement, usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ActiveMeasureMinWidth {
+    spec: neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec,
+    start_x: f32,
+}
+
 /// One display line's horizontal extent.
 ///
 /// Text is counted in EXACT columns and multiplied by the cell width once, at
@@ -970,6 +994,61 @@ fn fallback_space_element(
         });
     }
     None
+}
+
+/// Evaluate a GNU `(min-width (WIDTH))` expression into logical pixels for the
+/// fallback measurement scanner (`src/xdisp.c:5808-5826`).
+fn measure_min_width_target_px(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+    cell: TextCellPixels,
+    expr: Value,
+) -> Option<f32> {
+    if expr.is_nil() {
+        return Some(0.0);
+    }
+    if let Some(columns) = calc_space_columns(expr, false) {
+        return Some((columns as f32) * cell.width);
+    }
+    if expr.is_cons() && expr.cons_cdr().is_nil() {
+        let operand = expr.cons_car();
+        let pixels = operand
+            .as_fixnum()
+            .map(|n| n as f64)
+            .or_else(|| operand.as_float())
+            .filter(|v| v.is_finite())?;
+        let is_gui = eval
+            .frame_manager()
+            .get(frame)
+            .is_some_and(|f| f.effective_window_system().is_some());
+        return Some(if is_gui {
+            pixels as f32
+        } else {
+            (pixels as f32) * cell.width
+        });
+    }
+    None
+}
+
+/// Extract the non-evaluating `(min-width WIDTH-SPEC)` modifier from a `display`
+/// property value (used inside display replacement strings where nested
+/// replacements are ignored, matching GNU `xdisp.c:6338`).
+fn extract_display_min_width(
+    display: Value,
+) -> Option<neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec> {
+    use neovm_eval::emacs_core::eval::data::display_spec::{
+        DisplayPropertySpecs, display_min_width_spec,
+    };
+    use std::ops::ControlFlow;
+
+    let mut found = None;
+    DisplayPropertySpecs::of(display).for_each(|spec| {
+        if let Some(mw) = display_min_width_spec(spec) {
+            found = Some(mw);
+        }
+        ControlFlow::Continue(())
+    });
+    found
 }
 
 /// Where a measured region's pixel x-axis is anchored.
@@ -1470,6 +1549,9 @@ pub(crate) fn region_text_metrics_with_display(
                 if state.before_origin() && scan >= range.from.get() {
                     state.reach_origin();
                 }
+                if state.has_active_min_width() {
+                    state.flush_min_width(eval, frame);
+                }
                 let Some(buf) = eval.edit.buffers.get(buffer_id) else {
                     break;
                 };
@@ -1512,6 +1594,12 @@ pub(crate) fn region_text_metrics_with_display(
                     if state.before_origin() && scan >= range.from.get() {
                         state.reach_origin();
                     }
+                    if state.has_active_min_width() {
+                        state.flush_min_width(eval, frame);
+                    }
+                    let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                        break;
+                    };
                     let scan_pos = EmacsBytePos::new(scan);
                     let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
                         break;
@@ -1567,10 +1655,11 @@ pub(crate) fn region_text_metrics_with_display(
                 next_prop_check_byte = 0;
             }
 
-            if let Some((resolved, run_end)) = display_run
+            if let DisplayRunResolution::Replaced(resolved, run_end) = display_run
                 && run_end > scan
                 && resolved.tty_fringe_direct_advance
             {
+                state.flush_min_width(eval, frame);
                 let run_end = run_end.min(end);
                 if resolved.element == DisplayElement::Consumed {
                     state.last_code = None;
@@ -1598,7 +1687,7 @@ pub(crate) fn region_text_metrics_with_display(
                         break;
                     }
                 }
-                state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
+                state.push_display_element(eval, frame, buffer_id, resolved.element, &prop_env);
                 scan = run_end;
                 continue;
             }
@@ -1611,13 +1700,13 @@ pub(crate) fn region_text_metrics_with_display(
             let ov_ran_lisp = if skip_overlay_strings_at_byte == Some(scan) {
                 false
             } else {
-                let text_root_scope = if let Some((
+                let text_root_scope = if let DisplayRunResolution::Replaced(
                     ResolvedDisplay {
                         element: DisplayElement::Text(text_val),
                         ..
                     },
                     _,
-                )) = display_run
+                ) = display_run
                     && text_val.is_heap_object()
                     && eval
                         .edit
@@ -1672,33 +1761,48 @@ pub(crate) fn region_text_metrics_with_display(
                 display_run = recomputed;
             }
 
-            if let Some((resolved, run_end)) = display_run
-                && run_end > scan
-            {
-                if at_origin_rewind {
-                    let is_text = matches!(resolved.element, DisplayElement::Text(_));
-                    if is_text {
-                        state.start_rewind_probe();
-                    }
-                    let breaks_before = state.rewind_break_count();
-                    state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
-                    let broke = is_text && state.rewind_break_count() > breaks_before;
-                    let glyphs_after = state.rewind_glyphs_after_last_break();
-                    state.stop_rewind_probe();
-                    if broke {
-                        if !glyphs_after {
-                            state.reset_after_from_rewind(false);
-                            from_rewind = FromRewindState::None;
-                        } else {
-                            from_rewind = FromRewindState::MidDisplayString;
+            let incoming_min_width = match display_run {
+                DisplayRunResolution::Replaced(resolved, run_end) if run_end > scan => {
+                    state.flush_min_width(eval, frame);
+                    if at_origin_rewind {
+                        let is_text = matches!(resolved.element, DisplayElement::Text(_));
+                        if is_text {
+                            state.start_rewind_probe();
                         }
+                        let breaks_before = state.rewind_break_count();
+                        state.push_display_element(
+                            eval,
+                            frame,
+                            buffer_id,
+                            resolved.element,
+                            &prop_env,
+                        );
+                        let broke = is_text && state.rewind_break_count() > breaks_before;
+                        let glyphs_after = state.rewind_glyphs_after_last_break();
+                        state.stop_rewind_probe();
+                        if broke {
+                            if !glyphs_after {
+                                state.reset_after_from_rewind(false);
+                                from_rewind = FromRewindState::None;
+                            } else {
+                                from_rewind = FromRewindState::MidDisplayString;
+                            }
+                        }
+                    } else {
+                        state.push_display_element(
+                            eval,
+                            frame,
+                            buffer_id,
+                            resolved.element,
+                            &prop_env,
+                        );
                     }
-                } else {
-                    state.push_display_element(eval, buffer_id, resolved.element, &prop_env);
+                    scan = run_end.min(end);
+                    continue;
                 }
-                scan = run_end.min(end);
-                continue;
-            }
+                DisplayRunResolution::MinWidth(spec) => Some(spec),
+                DisplayRunResolution::None | DisplayRunResolution::Replaced(..) => None,
+            };
 
             // GNU's display iterator elides an `invisible` run
             // (`handle_invisible_prop`, xdisp.c): the covered characters take no
@@ -1745,6 +1849,7 @@ pub(crate) fn region_text_metrics_with_display(
                 from_rewind = FromRewindState::None;
             }
 
+            state.transition_min_width(eval, frame, incoming_min_width);
             let Some(buf) = eval.edit.buffers.get(buffer_id) else {
                 break;
             };
@@ -2048,6 +2153,9 @@ struct ScanState {
     /// `!IT_POS_VALID_AFTER_MOVE_P` (`IT_STRING_CHARPOS != 0`) after crossing a
     /// screen-line break inside a string at `FROM`.
     glyphs_after_last_break: bool,
+    /// Active GNU `(min-width WIDTH-SPEC)` run (`it->min_width_property` /
+    /// `it->min_width_start`, `src/dispextern.h:2920-2921`).
+    active_min_width: Option<ActiveMeasureMinWidth>,
 }
 
 impl ScanState {
@@ -2087,7 +2195,78 @@ impl ScanState {
             last_code: None,
             line_breaks: 0,
             glyphs_after_last_break: false,
+            active_min_width: None,
         }
+    }
+
+    fn has_active_min_width(&self) -> bool {
+        self.active_min_width.is_some()
+    }
+
+    fn transition_min_width(
+        &mut self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
+        incoming: Option<neovm_eval::emacs_core::eval::data::display_spec::DisplayMinWidthSpec>,
+    ) {
+        if let Some(active) = self.active_min_width
+            && incoming != Some(active.spec)
+        {
+            self.active_min_width = None;
+            if let Some(target_px) =
+                measure_min_width_target_px(eval, frame, self.cell, active.spec.width_expr())
+            {
+                let consumed_px = self.line_width() - active.start_x;
+                let mut remaining_px = (target_px - consumed_px).trunc();
+                if remaining_px > 0.0
+                    && self.y_limit_stop.is_none()
+                    && self.line.truncated_at.is_none()
+                {
+                    let is_gui = eval
+                        .frame_manager()
+                        .get(frame)
+                        .is_some_and(|f| f.effective_window_system().is_some());
+                    let emit = match self.active_edge() {
+                        Some(RowEdge {
+                            x,
+                            wrap: LineWrap::Truncate,
+                        }) => self.line_width() + remaining_px <= x,
+                        Some(RowEdge {
+                            x,
+                            wrap: LineWrap::WindowWrap | LineWrap::WordWrap,
+                        }) => {
+                            if self.line_width() + remaining_px > x {
+                                let gui_adjust = if is_gui { 1.0 } else { 0.0 };
+                                remaining_px = (x - self.line_width() - gui_adjust).floor();
+                            }
+                            remaining_px >= 1.0
+                        }
+                        None => remaining_px >= 1.0,
+                    };
+                    if emit && remaining_px >= 1.0 {
+                        if let Some(probe) = self.rewind_probe.as_mut() {
+                            probe.push_pixels(remaining_px);
+                        }
+                        self.line.pixels += remaining_px;
+                        self.note_text_baseline();
+                        self.glyphs_after_last_break = true;
+                        self.last_code = None;
+                    }
+                }
+            }
+        }
+        if self.active_min_width.is_none()
+            && let Some(spec) = incoming
+        {
+            self.active_min_width = Some(ActiveMeasureMinWidth {
+                spec,
+                start_x: self.line_width(),
+            });
+        }
+    }
+
+    fn flush_min_width(&mut self, eval: &neovm_eval::emacs_core::eval::Context, frame: FrameId) {
+        self.transition_min_width(eval, frame, None);
     }
 
     /// The row edge currently governing wrapping/truncation: `rewind_edge`
@@ -2255,6 +2434,7 @@ impl ScanState {
     fn push_display_element(
         &mut self,
         eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
         buffer_id: BufferId,
         element: DisplayElement,
         prop_env: &MeasurePropEnv,
@@ -2321,7 +2501,7 @@ impl ScanState {
                 }
             }
             DisplayElement::Text(string) => {
-                self.push_display_string(eval, buffer_id, string, prop_env);
+                self.push_display_string(eval, frame, buffer_id, string, prop_env);
             }
             DisplayElement::MarginBaseline => {
                 if let Some(probe) = self.rewind_probe.as_mut() {
@@ -2352,6 +2532,7 @@ impl ScanState {
     fn push_display_string(
         &mut self,
         eval: &neovm_eval::emacs_core::eval::Context,
+        frame: FrameId,
         buffer_id: BufferId,
         string: Value,
         prop_env: &MeasurePropEnv,
@@ -2425,6 +2606,22 @@ impl ScanState {
                     next_invis_check_char = interval_end;
                 }
             }
+            let char_min_width = prop_table
+                .and_then(|_| {
+                    neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
+                        eval.variables(),
+                        &eval.edit.buffers,
+                        &[
+                            Value::fixnum(char_index as i64),
+                            prop_env.display_sym,
+                            string,
+                        ],
+                    )
+                    .ok()
+                })
+                .filter(|v| !v.is_nil())
+                .and_then(extract_display_min_width);
+            self.transition_min_width(eval, frame, char_min_width);
             let (code, len) = if multibyte {
                 let (code, len) = neovm_value::emacs_char::string_char(&bytes[byte_off..]);
                 (code.code(), len.max(1))
@@ -2435,6 +2632,9 @@ impl ScanState {
             byte_off += len;
             char_index += 1;
         }
+        // GNU `src/xdisp.c:9216`: flush any still-active min-width run at the
+        // end of a pushed display string.
+        self.flush_min_width(eval, frame);
     }
 
     /// Fold an element's reach above and below the baseline into the line.
@@ -2895,11 +3095,12 @@ fn resolve_display_element(
     position: i64,
     buffer_position: i64,
     prop_env: &mut MeasurePropEnv,
-) -> Result<(Option<ResolvedDisplay>, bool), Flow> {
+) -> Result<(DisplayResolution, bool), Flow> {
     use crate::emacs_core::display_when::DisplayWhenContextExt;
     use neovm_eval::emacs_core::eval::data::display_spec::{
-        DisplayEval, DisplayMarginLocation, DisplayPropertySpecs, DisplaySpecKind,
-        display_margin_spec, display_spec_kind, display_spec_when_parts,
+        DisplayEval, DisplayMarginLocation, DisplayMinWidthSpec, DisplayPropertySpecs,
+        DisplaySpecKind, display_margin_spec, display_min_width_spec, display_spec_kind,
+        display_spec_when_parts,
     };
     use std::ops::ControlFlow;
 
@@ -2954,6 +3155,7 @@ fn resolve_display_element(
     let mut ran_lisp = false;
     let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
         let mut resolved: Option<DisplayElement> = None;
+        let mut min_width: Option<DisplayMinWidthSpec> = None;
         let mut string_from_display_prop = false;
         let mut tty_fringe_direct_advance = false;
 
@@ -3130,6 +3332,11 @@ fn resolve_display_element(
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
                 }
+                DisplaySpecKind::MinWidth => {
+                    if let Some(mw) = display_min_width_spec(spec) {
+                        min_width = Some(mw);
+                    }
+                }
                 _ => {}
             }
 
@@ -3140,10 +3347,16 @@ fn resolve_display_element(
                 break;
             }
         }
-        Ok(resolved.map(|element| ResolvedDisplay {
-            element,
-            tty_fringe_direct_advance,
-        }))
+        Ok(if let Some(element) = resolved {
+            DisplayResolution::Replaced(ResolvedDisplay {
+                element,
+                tty_fringe_direct_advance,
+            })
+        } else if let Some(mw) = min_width {
+            DisplayResolution::MinWidth(mw)
+        } else {
+            DisplayResolution::None
+        })
     });
 
     if may_hop_image && eval.host_route_tier().is_routed() {
@@ -3229,7 +3442,7 @@ fn display_element_run(
     pos: usize,
     prop_env: &mut MeasurePropEnv,
     region_end: usize,
-) -> Result<(Option<(ResolvedDisplay, usize)>, bool), Flow> {
+) -> Result<(DisplayRunResolution, bool), Flow> {
     let display_sym = prop_env.display_sym;
     let Some((charpos1, display, overlay)) = eval.edit.buffers.get(buffer_id).and_then(|buf| {
         let charpos0 = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(pos));
@@ -3256,10 +3469,10 @@ fn display_element_run(
             })?;
         Some((charpos1, display, overlay))
     }) else {
-        return Ok((None, false));
+        return Ok((DisplayRunResolution::None, false));
     };
 
-    let (resolved, ran_lisp) = resolve_display_element(
+    let (resolution, ran_lisp) = resolve_display_element(
         eval,
         frame,
         buffer_id,
@@ -3269,12 +3482,16 @@ fn display_element_run(
         charpos1,
         prop_env,
     )?;
-    let Some(resolved) = resolved else {
-        return Ok((None, ran_lisp));
+    let resolved = match resolution {
+        DisplayResolution::None => return Ok((DisplayRunResolution::None, ran_lisp)),
+        DisplayResolution::MinWidth(mw) => {
+            return Ok((DisplayRunResolution::MinWidth(mw), ran_lisp));
+        }
+        DisplayResolution::Replaced(resolved) => resolved,
     };
 
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
-        return Ok((None, ran_lisp));
+        return Ok((DisplayRunResolution::None, ran_lisp));
     };
     // End of the run: overlay-end for an overlay `display`, else the
     // text-property range end (GNU `OVERLAY_END` vs `get_property_and_range`).
@@ -3300,7 +3517,10 @@ fn display_element_run(
             .get()
     };
 
-    Ok((Some((resolved, run_end.min(region_end))), ran_lisp))
+    Ok((
+        DisplayRunResolution::Replaced(resolved, run_end.min(region_end)),
+        ran_lisp,
+    ))
 }
 
 /// GNU's invisible-run boundary for the measurement walk.
@@ -3945,6 +4165,7 @@ fn walk_overlay_string(
             }
         }
 
+        let mut incoming_min_width = None;
         if char_index >= next_prop_check_char {
             // GNU `it_props[]` (`src/xdisp.c:1018-1019`) runs `handle_display_prop`
             // BEFORE `handle_invisible_prop` on overlay strings too.  A replacing
@@ -3963,33 +4184,40 @@ fn walk_overlay_string(
             if ran_lisp {
                 next_prop_check_char = 0;
             }
-            if let Some((element, run_end_char)) = display_run
-                && run_end_char > char_index
-            {
-                let is_text = matches!(element, DisplayElement::Text(_));
-                let b_before = state.rewind_break_count();
-                state.push_display_element(eval, buffer_id, element, prop_env);
-                if state.rewind_break_count() > b_before {
-                    mid_display_break = is_text && state.rewind_glyphs_after_last_break();
-                }
-                let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
-                    return Ok(mid_display_break);
-                };
-                // Skip the covered chars (advance both char and byte cursors).
-                let mut skip = run_end_char.min(schars) - char_index;
-                while skip > 0 && byte_off < bytes.len() {
-                    let len = if multibyte {
-                        neovm_value::emacs_char::string_char(&bytes[byte_off..])
-                            .1
-                            .max(1)
-                    } else {
-                        1
+            match display_run {
+                StringDisplayRunResolution::Replaced(element, run_end_char)
+                    if run_end_char > char_index =>
+                {
+                    state.flush_min_width(eval, frame);
+                    let is_text = matches!(element, DisplayElement::Text(_));
+                    let b_before = state.rewind_break_count();
+                    state.push_display_element(eval, frame, buffer_id, element, prop_env);
+                    if state.rewind_break_count() > b_before {
+                        mid_display_break = is_text && state.rewind_glyphs_after_last_break();
+                    }
+                    let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
+                        return Ok(mid_display_break);
                     };
-                    byte_off += len;
-                    char_index += 1;
-                    skip -= 1;
+                    // Skip the covered chars (advance both char and byte cursors).
+                    let mut skip = run_end_char.min(schars) - char_index;
+                    while skip > 0 && byte_off < bytes.len() {
+                        let len = if multibyte {
+                            neovm_value::emacs_char::string_char(&bytes[byte_off..])
+                                .1
+                                .max(1)
+                        } else {
+                            1
+                        };
+                        byte_off += len;
+                        char_index += 1;
+                        skip -= 1;
+                    }
+                    continue;
                 }
-                continue;
+                StringDisplayRunResolution::MinWidth(mw) => {
+                    incoming_min_width = Some(mw);
+                }
+                StringDisplayRunResolution::None | StringDisplayRunResolution::Replaced(..) => {}
             }
 
             if prop_env.invis_active()
@@ -4032,6 +4260,7 @@ fn walk_overlay_string(
             }
         }
 
+        state.transition_min_width(eval, frame, incoming_min_width);
         let Some(bytes) = string.as_lisp_string().map(|s| s.as_bytes()) else {
             return Ok(mid_display_break);
         };
@@ -4052,6 +4281,8 @@ fn walk_overlay_string(
         byte_off += len;
         char_index += 1;
     }
+    // GNU `src/xdisp.c:9195`: flush any still-active min-width run at overlay string end.
+    state.flush_min_width(eval, frame);
     Ok(mid_display_break)
 }
 
@@ -4073,7 +4304,7 @@ fn string_display_element_run(
     char_index: usize,
     buf_charpos1: i64,
     prop_env: &mut MeasurePropEnv,
-) -> Result<(Option<(DisplayElement, usize)>, bool), Flow> {
+) -> Result<(StringDisplayRunResolution, bool), Flow> {
     let display_sym = prop_env.display_sym;
     // `get-text-property` on a string takes a 0-based char position.
     let Ok(display) = neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
@@ -4081,13 +4312,13 @@ fn string_display_element_run(
         &eval.edit.buffers,
         &[Value::fixnum(char_index as i64), display_sym, string],
     ) else {
-        return Ok((None, false));
+        return Ok((StringDisplayRunResolution::None, false));
     };
     if display.is_nil() {
-        return Ok((None, false));
+        return Ok((StringDisplayRunResolution::None, false));
     }
 
-    let (resolved, ran_lisp) = resolve_display_element(
+    let (resolution, ran_lisp) = resolve_display_element(
         eval,
         frame,
         buffer_id,
@@ -4097,8 +4328,12 @@ fn string_display_element_run(
         buf_charpos1,
         prop_env,
     )?;
-    let Some(resolved) = resolved else {
-        return Ok((None, ran_lisp));
+    let resolved = match resolution {
+        DisplayResolution::None => return Ok((StringDisplayRunResolution::None, ran_lisp)),
+        DisplayResolution::MinWidth(mw) => {
+            return Ok((StringDisplayRunResolution::MinWidth(mw), ran_lisp));
+        }
+        DisplayResolution::Replaced(resolved) => resolved,
     };
 
     let schars = string.as_lisp_string().map(|s| s.schars()).unwrap_or(0);
@@ -4116,7 +4351,10 @@ fn string_display_element_run(
         .unwrap_or(schars)
         .min(schars);
 
-    Ok((Some((resolved.element, run_end_char)), ran_lisp))
+    Ok((
+        StringDisplayRunResolution::Replaced(resolved.element, run_end_char),
+        ran_lisp,
+    ))
 }
 
 fn trim_window_text_to_non_empty_line_end(bytes: &[u8]) -> &[u8] {
@@ -6417,13 +6655,10 @@ fn mode_line_display_min_width(props: Value) -> Option<ModeLineMinWidthRun> {
 }
 
 fn mode_line_display_spec_min_width(value: Value) -> Option<ModeLineMinWidthRun> {
-    if !value.is_cons() || !value.cons_car().is_bare_symbol_named("min-width") {
-        return None;
-    }
-    let width_spec = value.cons_cdr().cons_car();
+    let spec = neovm_eval::emacs_core::eval::data::display_spec::display_min_width_spec(value)?;
     Some(ModeLineMinWidthRun {
-        width_spec,
-        columns: mode_line_display_width_chars(width_spec)?,
+        width_spec: spec.width_spec(),
+        columns: mode_line_display_width_chars(spec.width_spec())?,
         padding_properties: Vec::new(),
     })
 }

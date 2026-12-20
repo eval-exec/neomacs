@@ -360,3 +360,47 @@ fn replaces_text_matches_gnu_validity_including_tty_frames() {
     assert_eq!(DisplaySpecKind::When.replaces_text(true), None);
     assert_eq!(DisplaySpecKind::Margin.replaces_text(true), None);
 }
+
+#[test]
+fn min_width_spec_requires_cons_width_spec_and_compares_by_eq() {
+    let _harness = crate::test_utils::unit_harness();
+    let shared_width = list(vec![Value::fixnum(10)]);
+    let spec_a = list(vec![symbol("min-width"), shared_width]);
+    let spec_b = list(vec![symbol("min-width"), shared_width]);
+    let distinct_spec = list(vec![symbol("min-width"), list(vec![Value::fixnum(10)])]);
+    let pixel_spec = list(vec![
+        symbol("min-width"),
+        list(vec![list(vec![Value::fixnum(16)])]),
+    ]);
+
+    let parsed_a = display_min_width_spec(spec_a).expect("valid min-width spec");
+    let parsed_b = display_min_width_spec(spec_b).expect("same width_spec cons");
+    let parsed_distinct = display_min_width_spec(distinct_spec).expect("distinct width_spec cons");
+    let parsed_pixel = display_min_width_spec(pixel_spec).expect("pixel width_spec");
+
+    assert_eq!(parsed_a, parsed_b);
+    assert!(parsed_a.same_run(parsed_b));
+    assert_ne!(parsed_a, parsed_distinct);
+    assert!(!parsed_a.same_run(parsed_distinct));
+    assert_eq!(parsed_a.width_expr(), Value::fixnum(10));
+    assert!(parsed_pixel.width_expr().is_cons());
+    assert_eq!(parsed_pixel.width_expr().cons_car(), Value::fixnum(16));
+
+    // Invalid shapes rejected by GNU `CONSP (XCDR (spec)) && CONSP (XCAR (XCDR (spec)))`:
+    assert_eq!(
+        display_min_width_spec(list(vec![symbol("min-width"), Value::fixnum(10)])),
+        None
+    );
+    assert_eq!(
+        display_min_width_spec(list(vec![symbol("min-width")])),
+        None
+    );
+    assert_eq!(
+        display_min_width_spec(list(vec![symbol("min-width"), Value::NIL])),
+        None
+    );
+    assert_eq!(
+        display_min_width_spec(list(vec![symbol("raise"), Value::fixnum(1)])),
+        None
+    );
+}

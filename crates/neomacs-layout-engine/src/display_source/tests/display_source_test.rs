@@ -1350,10 +1350,17 @@ fn display_property_source_action_builds_cursor_actions() {
     assert_eq!(item.face, face);
     assert_eq!(item.layout, layout);
 
-    let fallthrough = DisplayPropertySourceAction::Ignore { layout }.into_cursor_action(span, face);
+    let fallthrough = DisplayPropertySourceAction::Ignore {
+        layout,
+        min_width: None,
+    }
+    .into_cursor_action(span, face);
     assert_eq!(
         fallthrough,
-        DisplayPropertySourceCursorAction::FallThrough { layout }
+        DisplayPropertySourceCursorAction::FallThrough {
+            layout,
+            min_width: None,
+        }
     );
 }
 

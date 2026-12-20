@@ -166,6 +166,8 @@ mod edit_sync_engine_test;
 mod edit_sync_prove_first_engine_test;
 #[path = "face_overlay_replay_test.rs"]
 mod face_overlay_replay_test;
+#[path = "issue_1141_min_width_test.rs"]
+mod issue_1141_min_width_test;
 #[path = "issue_828_mode_line_pixel_test.rs"]
 mod issue_828_mode_line_pixel_test;
 

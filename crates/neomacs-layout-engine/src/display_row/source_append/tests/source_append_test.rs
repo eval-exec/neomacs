@@ -1396,6 +1396,7 @@ fn buffer_hscroll_skip_render_request_appends_left_truncation_marker() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -2068,6 +2069,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -3193,6 +3195,7 @@ fn buffer_text_line_break_render_request_emits_row_transition_and_syncs_position
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -3369,6 +3372,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -3959,6 +3963,7 @@ fn buffer_text_special_overflow_render_request_wraps_then_keeps_prepared_append(
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -4252,6 +4257,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7376,6 +7382,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7537,6 +7544,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7705,6 +7713,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -7875,6 +7884,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
                 &mut context.row_flags,
                 &mut row_extend,
                 &mut box_face,
+                &mut crate::display_min_width::DisplayMinWidthTracker::default(),
             ),
             &mut row_source_start,
             BufferSourceRowCarryoverState::new(
@@ -13962,6 +13972,7 @@ fn display_property_live_render_outcome(
                     &mut context.row_flags,
                     &mut row_extend,
                     &mut box_face,
+                    &mut crate::display_min_width::DisplayMinWidthTracker::default(),
                 ),
                 &mut row_source_start,
                 BufferSourceRowCarryoverState::new(

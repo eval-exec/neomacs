@@ -1335,7 +1335,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                     ));
                 }
                 self.char_pos = property_end;
-                let item_layout = match self.display_property_cursor_action(
+                let (item_layout, item_min_width) = match self.display_property_cursor_action(
                     context,
                     &display_property,
                     face,
@@ -1386,7 +1386,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                         // (char_pos advanced to property_end); emit no glyph.
                         continue;
                     }
-                    DisplayPropertySourceCursorAction::FallThrough { layout } => layout,
+                    DisplayPropertySourceCursorAction::FallThrough { layout, min_width } => {
+                        (layout, min_width)
+                    }
                 };
                 return self
                     .next_text_item_with_layout(
@@ -1397,7 +1399,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                         context,
                         dpvec_index,
                     )
-                    .map(|item| item.with_pointer_appearance(pointer_appearance))
+                    .map(|item| {
+                        item.with_min_width(item_min_width)
+                            .with_pointer_appearance(pointer_appearance)
+                    })
                     .map(BufferTextCursorItem::Item);
             }
 
@@ -1430,6 +1435,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
 impl<B: LayoutBufferView + ?Sized> DisplayItemSource for BufferTextSourceCursor<'_, B> {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem> {
         self.next_display_item(context, BufferTextDisplayReplacementMode::InlineSourceItems)
+    }
+
+    fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
+        crate::display_min_width::MinWidthSourceScope::Buffer
     }
 }
 

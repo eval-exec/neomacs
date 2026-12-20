@@ -118,6 +118,7 @@ impl ResolvedSpacingInput {
                 ascent: self.ascent.map(ResolvedLength::into_display_length),
             }),
             layout: self.layout,
+            min_width: None,
             pointer_appearance: self.pointer_appearance,
             box_vertical_edges: self.box_vertical_edges,
             box_run_membership: self.box_run_membership,
