@@ -8,7 +8,7 @@
 ///
 /// Defined in `neovm-display-identity` so the display protocol carries the
 /// same type in its snapshots without depending on the value layer.
-pub use neovm_display_identity::FrameId;
+pub use neovm_display_identity::{DisplayTerminalId, FrameId};
 
 /// Keep frame and window numeric domains disjoint while both are represented
 /// as Lisp integers.

@@ -1992,14 +1992,14 @@ pub fn open_tty_main_job_on_main(
         .open_tty(request.clone())?;
     let erase_char = opened.erase_char();
     let size = super::terminal::pure::install_opened_tty(&request, opened)?;
-    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-        frame.terminal_id = terminal_id;
-    }
+    eval.frame_manager_mut()
+        .move_frame_to_terminal(frame_id, terminal_id);
     // GNU `init_tty` (`src/term.c:4789-4793`): "Don't let the initial kboard
     // remain current longer than necessary."  The new terminal's keyboard
     // becomes current while the selected frame stays where it is.
-    if super::terminal::pure::live_terminal_output_method_for_id(eval.current_kboard().terminal())
-        == Some(super::terminal::pure::TerminalOutputMethod::Initial)
+    if super::terminal::pure::live_terminal_output_method_for_id(
+        eval.current_kboard().terminal().get(),
+    ) == Some(super::terminal::pure::TerminalOutputMethod::Initial)
     {
         eval.set_current_kboard(eval.terminal_kboard(terminal_id));
     }
@@ -2075,7 +2075,7 @@ pub fn builtin_make_terminal_frame_slice(
         if eval
             .frame_manager()
             .get(frame_id)
-            .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
+            .is_none_or(|frame| frame.terminal_id() != DRAFT_TERMINAL_ID)
         {
             let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
@@ -2179,8 +2179,8 @@ pub fn builtin_make_terminal_frame_slice(
             .expect("clamped tty root cells are non-zero");
         let displays_chrome = !eval.noninteractive();
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        frames.move_frame_to_terminal(frame_id, terminal_id);
         if let Some(frame) = frames.get_mut(frame_id) {
-            frame.terminal_id = terminal_id;
             configure_root_tty_frame_bars_and_viewport(
                 frame,
                 &buffers,
@@ -2211,7 +2211,7 @@ pub fn builtin_make_terminal_frame_slice(
     let terminal_id = eval
         .frame_manager()
         .selected_frame()
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .unwrap_or(0);
     make_terminal_frame_on_existing_terminal(eval, args, terminal_id)
 }
@@ -2225,7 +2225,7 @@ fn make_terminal_frame_on_existing_terminal(
     let stored = eval
         .frame_manager()
         .selected_frame()
-        .filter(|frame| frame.terminal_id == terminal_id)
+        .filter(|frame| frame.terminal_id() == terminal_id)
         .map(|frame| (frame.width, frame.height))
         .or_else(|| {
             eval.frame_manager()
@@ -2233,7 +2233,7 @@ fn make_terminal_frame_on_existing_terminal(
                 .into_iter()
                 .filter_map(|frame_id| eval.frame_manager().get(frame_id))
                 .find(|frame| {
-                    frame.terminal_id == terminal_id && frame.parent_frame.as_frame_id().is_none()
+                    frame.terminal_id() == terminal_id && frame.parent_frame.as_frame_id().is_none()
                 })
                 .map(|frame| (frame.width, frame.height))
         })
@@ -2264,7 +2264,7 @@ fn make_terminal_frame_on_existing_terminal(
     if eval
         .frame_manager()
         .get(frame_id)
-        .is_none_or(|frame| frame.terminal_id != terminal_id)
+        .is_none_or(|frame| frame.terminal_id() != terminal_id)
     {
         let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(

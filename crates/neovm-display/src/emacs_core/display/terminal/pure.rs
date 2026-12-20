@@ -904,7 +904,7 @@ fn live_terminal_id_by_handle(value: &Value) -> Option<u64> {
 fn selected_terminal_id(eval: &neovm_eval::emacs_core::eval::Context) -> Option<u64> {
     eval.frame_manager()
         .selected_frame()
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .or_else(|| {
             with_terminal_manager(|slot| {
                 slot.borrow()
@@ -932,7 +932,7 @@ pub(crate) fn decode_terminal_id_eval(
             .and_then(|frame| {
                 with_terminal_manager(|slot| {
                     slot.borrow()
-                        .get(frame.terminal_id)
+                        .get(frame.terminal_id())
                         .filter(|terminal| terminal.is_live())
                         .map(|terminal| terminal.id)
                 })
@@ -1457,7 +1457,7 @@ pub fn retire_unattached_initial_terminal(
     if eval.frame_manager().frame_list().into_iter().any(|id| {
         eval.frame_manager()
             .get(id)
-            .is_some_and(|frame| frame.terminal_id == TERMINAL_ID)
+            .is_some_and(|frame| frame.terminal_id() == TERMINAL_ID)
     }) {
         return Err("reserved graphical terminal still owns a frame".to_owned());
     }
@@ -1622,7 +1622,7 @@ pub fn builtin_frame_terminal_slice(
                 ValueKind::Veclike(VecLikeType::Frame) => eval
                     .frame_manager()
                     .get(crate::window::FrameId(frame.as_frame_id().unwrap()))
-                    .map(|frame| frame.terminal_id),
+                    .map(|frame| frame.terminal_id()),
                 _ => None,
             }
         }
@@ -1662,7 +1662,7 @@ pub fn builtin_terminal_live_p(
         .frame_list()
         .into_iter()
         .filter_map(|frame_id| eval.frame_manager().get(frame_id))
-        .filter(|frame| frame.terminal_id == terminal_id)
+        .filter(|frame| frame.terminal_id() == terminal_id)
         .find_map(|frame| {
             terminal_has_frame = true;
             frame.effective_window_system()
@@ -2249,7 +2249,7 @@ pub(crate) fn delete_terminal_owned(
         .filter(|frame_id| {
             eval.frame_manager()
                 .get(*frame_id)
-                .is_some_and(|frame| frame.terminal_id == terminal_id)
+                .is_some_and(|frame| frame.terminal_id() == terminal_id)
         })
         .collect::<Vec<_>>();
     for frame_id in frames_to_delete {

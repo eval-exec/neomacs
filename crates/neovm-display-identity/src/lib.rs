@@ -18,6 +18,32 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FrameId(pub u64);
 
+/// The id of a GNU `struct terminal` (`terminal->id`, `src/terminal.c`): the
+/// display a frame lives on, whose keyboard reads that frame's input.
+///
+/// This is not the neo-term `TerminalId`, which names a terminal emulator
+/// shown inside a buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DisplayTerminalId(u64);
+
+impl DisplayTerminalId {
+    #[must_use]
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl ::core::fmt::Display for DisplayTerminalId {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Display::fmt(&self.0, f)
+    }
+}
+
 /// One id-newtype definition shared by both crates.
 ///
 /// `$crate` paths keep the expansion valid from either crate: serde is reached

@@ -6743,7 +6743,7 @@ fn gui_startup_terminal_frame_uses_separate_terminal_owner() {
         .frame_manager()
         .get(gui_frame_id)
         .expect("GUI frame")
-        .terminal_id;
+        .terminal_id();
     let startup_terminal_frame = eval
         .frame_manager()
         .frame_list()
@@ -6753,7 +6753,7 @@ fn gui_startup_terminal_frame_uses_separate_terminal_owner() {
         .expect("hidden startup terminal frame");
 
     assert!(startup_terminal_frame.effective_window_system().is_none());
-    assert_ne!(startup_terminal_frame.terminal_id, gui_terminal_id);
+    assert_ne!(startup_terminal_frame.terminal_id(), gui_terminal_id);
     let terminal_types = eval
         .eval_str(
             "(list (terminal-live-p (frame-terminal frame-initial-frame))

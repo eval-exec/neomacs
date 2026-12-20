@@ -9077,7 +9077,7 @@ pub(crate) fn make_frame_plain_on_terminal(
     if let Some(parent_id) = parent_id {
         let metrics = frames.get(parent_id).map(|parent| {
             (
-                parent.terminal_id,
+                parent.terminal_id(),
                 parent.char_width.max(1.0),
                 parent.char_height.max(1.0),
                 parent.font_pixel_size.max(1.0),
@@ -10811,7 +10811,7 @@ pub(crate) fn delete_frame_owned(
     let terminal_id = eval
         .frame_manager()
         .get(fid)
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .unwrap_or(crate::emacs_core::terminal::pure::TERMINAL_ID);
     let was_gui_child_frame = eval.frame_manager().get(fid).is_some_and(|frame| {
         frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_some()
@@ -10907,7 +10907,7 @@ pub(crate) fn delete_frame_owned(
         if !eval.frame_manager().frame_list().into_iter().any(|frame| {
             eval.frame_manager()
                 .get(frame)
-                .is_some_and(|frame| frame.terminal_id == terminal_id)
+                .is_some_and(|frame| frame.terminal_id() == terminal_id)
         }) {
             eval.not_single_kboard_state(eval.terminal_kboard(terminal_id));
         }
@@ -10940,7 +10940,7 @@ pub(crate) fn delete_frame_owned(
         .all(|frame_id| {
             eval.frame_manager()
                 .get(frame_id)
-                .is_none_or(|frame| frame.terminal_id != terminal_id)
+                .is_none_or(|frame| frame.terminal_id() != terminal_id)
         });
     // The host owns its graphical connection independently of any frame.
     // GNU toolkit backends likewise retain an empty display connection.

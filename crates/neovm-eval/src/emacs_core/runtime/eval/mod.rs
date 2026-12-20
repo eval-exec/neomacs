@@ -9090,6 +9090,7 @@ pub(crate) mod profiler;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use attention::AttentionBit;
 pub(crate) use attention::AttentionMask;
+pub use neovm_value::display_vocab::DisplayTerminalId;
 pub use neovm_value::quit::QuitRequest;
 #[doc(hidden)]
 pub use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, quit_pending as tls_quit_pending};

@@ -1,7 +1,10 @@
 #![cfg(unix)]
 //! Exercise the real Unix PTY readers while Lisp is executing, without timing assertions.
 
-use neomacs_tui_tests::{HangCap, TuiProcessOutcome, TuiSession, write_all_nonblocking_pty_within};
+use neomacs_tui_tests::{
+    HangCap, MIN_NEGATIVE_SOAK, NegativeSoak, TuiProcessOutcome, TuiSession,
+    write_all_nonblocking_pty_within,
+};
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::Read;
@@ -84,6 +87,22 @@ fn evaluate(editor: &mut TuiSession, form: &str) {
     assert!(ready(&editor.text_grid()), "eval minibuffer did not open");
     editor.paste(form);
     editor.send_key("RET");
+}
+
+/// Watch the primary terminal for MARKER across a [`NegativeSoak`] window,
+/// keeping the auxiliary terminal drained, and report whether it appeared.
+/// `recent_output` accumulates, so the last sample covers the whole window.
+fn primary_marker_appears_during_soak(
+    editor: &mut TuiSession,
+    marker: &[u8],
+    auxiliary: &mut AuxiliaryTty,
+) -> bool {
+    *NegativeSoak::observe(MIN_NEGATIVE_SOAK, Duration::from_millis(10), || {
+        auxiliary.drain_output();
+        editor.read(READ_SLICE);
+        occurrences(editor.recent_output(), marker) != 0
+    })
+    .last_receipt()
 }
 
 fn wait_primary_marker(
@@ -628,13 +647,8 @@ fn auxiliary_quit_while_primary_is_busy(spawn: fn() -> TuiSession) -> LockedOutQ
     // reads it; one that is queued for its own keyboard leaves the command
     // running, and the primary terminal's quit stops it instead.
     auxiliary.send(b"\x07");
-    let settle = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while std::time::Instant::now() < settle && occurrences(editor.recent_output(), QUIT_ONCE) == 0
-    {
-        auxiliary.drain_output();
-        editor.read(READ_SLICE);
-    }
-    let quit_busy_command = occurrences(editor.recent_output(), QUIT_ONCE) != 0;
+    let quit_busy_command =
+        primary_marker_appears_during_soak(&mut editor, QUIT_ONCE, &mut auxiliary);
     if !quit_busy_command {
         editor.send(b"\x07");
         wait_primary_marker(&mut editor, QUIT_ONCE, Some(&mut auxiliary));
@@ -671,5 +685,114 @@ fn auxiliary_quit_waits_for_primary_busy_command_like_gnu() {
         "GNU oracle observation changed"
     );
     let neomacs = auxiliary_quit_while_primary_is_busy(|| TuiSession::neomacs(""));
+    assert_eq!(neomacs, gnu);
+}
+
+const MINIBUFFER_QUIT: &[u8] = b"\x1b]777;tty-relay-minibuffer-quit\x07";
+
+/// What a quit character typed on a terminal opened during the primary
+/// terminal's minibuffer read did.
+#[derive(Debug, PartialEq, Eq)]
+struct QuitFromTerminalOpenedDuringRead {
+    /// The quit ended the primary terminal's minibuffer read.
+    quit_primary_read: bool,
+    /// The auxiliary terminal later read the quit character as its own
+    /// input and showed `keyboard-quit`'s message.
+    quit_read_on_auxiliary: bool,
+}
+
+fn auxiliary_quit_from_terminal_opened_during_read(
+    spawn: fn() -> TuiSession,
+) -> QuitFromTerminalOpenedDuringRead {
+    let mut auxiliary = AuxiliaryTty::new();
+    let mut editor = spawn();
+    let ready = |grid: &[String]| grid.iter().any(|row| row.contains("*scratch*"));
+    editor.read_until(DEADLOCK_CAP, ready);
+    assert!(ready(&editor.text_grid()), "TTY startup did not complete");
+    // The auxiliary terminal is opened by a timer while the minibuffer reads,
+    // as a server connection opens an `emacsclient -t` frame.
+    evaluate(
+        &mut editor,
+        &format!(
+            r#"(progn {BUSY_SETUP}
+          (defun tty-relay-open-aux ()
+            (setq tty-relay-aux-frame
+                  (make-terminal-frame (list (cons 'tty {:?}) '(tty-type . "screen-256color"))))
+            (send-string-to-terminal "\e]777;tty-relay-aux-ready\a"
+                                     (frame-terminal tty-relay-aux-frame)))
+          (defun tty-relay-aux-command ()
+            (interactive)
+            (send-string-to-terminal "\e]777;tty-relay-aux-command-ran\a"
+                                     tty-relay-primary-terminal))
+          (defun tty-relay-minibuffer-command ()
+            (interactive)
+            (run-at-time 0 nil #'tty-relay-open-aux)
+            (send-string-to-terminal
+             (condition-case nil
+                 (format "\e]777;tty-relay-minibuffer-done=%s\a" (read-string "P: "))
+               (quit "\e]777;tty-relay-minibuffer-quit\a"))
+             tty-relay-primary-terminal))
+          (global-set-key (kbd "C-c a") #'tty-relay-aux-command)
+          (global-set-key (kbd "C-c m") #'tty-relay-minibuffer-command)
+          (send-string-to-terminal "\e]777;tty-relay-setup\a" tty-relay-primary-terminal))"#,
+            auxiliary.name
+        ),
+    );
+    wait_primary_marker(&mut editor, SETUP_READY, Some(&mut auxiliary));
+    editor.clear_recent_output();
+    editor.send(b"\x03m");
+    let deadline = neomacs_tui_tests::HangCap::new(DEADLOCK_CAP);
+    while occurrences(&auxiliary.output, AUX_READY) == 0 {
+        auxiliary.drain_output();
+        let Some(slice) = deadline.poll_slice(READ_SLICE) else {
+            panic!("auxiliary terminal did not open during the minibuffer read");
+        };
+        editor.read(slice);
+    }
+    let prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("P: "));
+    editor.read_until(DEADLOCK_CAP, prompt);
+    assert!(
+        prompt(&editor.text_grid()),
+        "primary minibuffer did not stay open"
+    );
+    auxiliary.clear_output();
+
+    // A quit that interrupts ends the read as soon as its input thread reads
+    // it; one queued for the auxiliary keyboard leaves the read open.
+    auxiliary.send(b"\x07");
+    let quit_primary_read =
+        primary_marker_appears_during_soak(&mut editor, MINIBUFFER_QUIT, &mut auxiliary);
+    if !quit_primary_read {
+        editor.send(b"xy\r");
+        wait_primary_marker(&mut editor, MINIBUFFER_DONE, Some(&mut auxiliary));
+    }
+
+    auxiliary.send(b"\x03a");
+    wait_primary_marker(&mut editor, AUX_COMMAND_RAN, Some(&mut auxiliary));
+    auxiliary.drain_output();
+    let quit_read_on_auxiliary = String::from_utf8_lossy(&auxiliary.output).contains(QUIT_MESSAGE);
+    finish(editor);
+    QuitFromTerminalOpenedDuringRead {
+        quit_primary_read,
+        quit_read_on_auxiliary,
+    }
+}
+
+/// GNU `kbd_buffer_store_buffered_event` (src/keyboard.c:3786-3811) checks
+/// the keyboard of the frame a quit was typed on when it is stored, so a
+/// terminal opened while another terminal's minibuffer read holds the input
+/// lock is locked out like any other: its quit waits for its own keyboard.
+#[test]
+fn quit_from_terminal_opened_during_minibuffer_read_waits_like_gnu() {
+    let gnu = auxiliary_quit_from_terminal_opened_during_read(|| TuiSession::gnu_emacs(""));
+    assert_eq!(
+        gnu,
+        QuitFromTerminalOpenedDuringRead {
+            quit_primary_read: false,
+            quit_read_on_auxiliary: true,
+        },
+        "GNU oracle observation changed"
+    );
+    let neomacs = auxiliary_quit_from_terminal_opened_during_read(|| TuiSession::neomacs(""));
     assert_eq!(neomacs, gnu);
 }

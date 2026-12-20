@@ -2059,9 +2059,7 @@ fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
         crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
     );
     ev.frame_manager_mut()
-        .get_mut(initial_frame)
-        .unwrap()
-        .terminal_id = 1;
+        .move_frame_to_terminal(initial_frame, 1);
     crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut ev)
         .expect("daemon startup retires unattached terminal 0");
 

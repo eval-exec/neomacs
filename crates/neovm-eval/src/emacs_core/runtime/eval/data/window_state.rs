@@ -19,13 +19,15 @@ use neovm_edit::emacs_core::display_metrics::{
 use neovm_edit::emacs_core::display_metrics::{Rect, WindowId, WindowMargins};
 use neovm_edit::emacs_core::textprop::WindowBufferLookup;
 use neovm_value::display_vocab::{
-    ChangeStamp, FRAME_ID_BASE, FrameId, FrameParam, FrameQueryParam, FrameVisibility,
-    GuiResizeRequestId, RenderFrameVisibility, SourcePreloadWindowRetirementRefusal,
-    SplitDirection, WindowHistoryState, WindowLayoutVariable, WindowSystemKind,
+    ChangeStamp, DisplayTerminalId, FRAME_ID_BASE, FrameId, FrameParam, FrameQueryParam,
+    FrameVisibility, GuiResizeRequestId, RenderFrameVisibility,
+    SourcePreloadWindowRetirementRefusal, SplitDirection, WindowHistoryState, WindowLayoutVariable,
+    WindowSystemKind,
 };
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::SymId;
 use neovm_value::intern::resolve_sym;
+use neovm_value::quit::FrameTerminals;
 use neovm_value::value::HashTableTest;
 use neovm_value::value::Value;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
@@ -4425,7 +4427,10 @@ pub struct Frame {
     /// GNU `struct frame.parent_frame`: parent frame for child frames, or nil.
     pub parent_frame: Value,
     /// Terminal owner id for GNU `frame-terminal` / terminal lifecycle.
-    pub terminal_id: u64,
+    /// Private so that every change goes through
+    /// [`FrameManager::move_frame_to_terminal`], which keeps the input
+    /// producers' frame-to-terminal table current.
+    terminal_id: u64,
     /// GNU `FRAME_INITIAL_P`: bootstrap placeholder frame that exists before
     /// a real terminal or window-system frame is installed.
     pub initial: bool,
@@ -4867,6 +4872,11 @@ pub struct FrameManager {
     /// Platform logical color map populated once per graphical connection open
     /// (e.g. Win32 `Control Panel\Colors` `"System*"` entries).
     pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    /// Which terminal each live frame is on, shared with the input
+    /// producers' store-time quit check (GNU `FRAME_KBOARD`,
+    /// `src/keyboard.c:3786-3811`).  Written only by [`Self::adopt_frame`],
+    /// [`Self::move_frame_to_terminal`] and frame deletion.
+    frame_terminals: FrameTerminals,
 }
 
 // --- E5-FM-6b snapshot/record impls (stage-4 W2/E5) ---
@@ -6681,6 +6691,7 @@ impl Default for FrameManager {
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
             platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+            frame_terminals: FrameTerminals::default(),
         }
     }
 }
@@ -7676,6 +7687,10 @@ pub(crate) fn project_point(
 // --- E5-K2 data accessors (stage-4 W2/E5) ---
 
 impl Frame {
+    /// The terminal this frame is on (GNU `FRAME_TERMINAL`).
+    pub fn terminal_id(&self) -> u64 {
+        self.terminal_id
+    }
     pub fn host_title_lisp_string(&self) -> neovm_value::heap_types::LispString {
         self.title
             .as_lisp_string()
@@ -8483,6 +8498,30 @@ impl FrameManager {
 
     /// The root frame currently displayed on TERMINAL, independently of the
     /// process-wide selected frame (GNU `tty_display_info::top_frame`).
+    /// Insert a newly built frame, recording its terminal.
+    pub fn adopt_frame(&mut self, frame: Frame) {
+        self.frame_terminals
+            .assign(frame.id, DisplayTerminalId::new(frame.terminal_id));
+        self.frames.insert(frame.id, frame);
+    }
+
+    /// Put frame ID on terminal TERMINAL_ID.  GNU opens the terminal first
+    /// and makes the frame on it (`Fmake_terminal_frame`, `src/frame.c:1811`
+    /// `init_tty`, then :1819 `make_terminal_frame`); Neomacs makes the
+    /// frame first and moves it to the terminal it then opens.
+    pub fn move_frame_to_terminal(&mut self, id: FrameId, terminal_id: u64) {
+        if let Some(frame) = self.frames.get_mut(&id) {
+            frame.terminal_id = terminal_id;
+            self.frame_terminals
+                .assign(id, DisplayTerminalId::new(terminal_id));
+        }
+    }
+
+    /// The table the input producers read frames' terminals from.
+    pub fn frame_terminals(&self) -> &FrameTerminals {
+        &self.frame_terminals
+    }
+
     pub fn top_frame_on_terminal(&self, terminal_id: u64) -> Option<FrameId> {
         self.terminal_top_frames
             .get(&terminal_id)
@@ -8567,6 +8606,7 @@ impl FrameManager {
             })
             .flatten();
         if let Some(frame) = self.frames.remove(&id) {
+            self.frame_terminals.forget(id);
             self.deleted_frames
                 .insert(id, DeletedFrameTombstone::from_frame(&frame, geometry));
             let terminal_id = frame.terminal_id;
@@ -10566,6 +10606,7 @@ impl FrameManager {
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
             platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+            frame_terminals: FrameTerminals::default(),
         }
     }
 

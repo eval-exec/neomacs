@@ -866,7 +866,7 @@ fn make_terminal_frame_opens_and_owns_an_explicit_secondary_tty() {
         .frame_manager()
         .get(frame_id)
         .expect("frame")
-        .terminal_id;
+        .terminal_id();
 
     // GNU `init_sys_modes` publishes each initialized terminal's ERASE byte as
     // `tty-erase-char` (src/sysdep.c:1130); the recording host reports 127.
@@ -1131,13 +1131,13 @@ fn make_terminal_frame_without_a_device_reuses_the_selected_secondary_terminal()
         .frame_manager()
         .get(first_id)
         .expect("first frame")
-        .terminal_id;
+        .terminal_id();
 
     let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
         .expect("reuse selected secondary terminal");
     let second_id = crate::window::FrameId(second.as_frame_id().expect("second frame id"));
     let second_frame = eval.frame_manager().get(second_id).expect("second frame");
-    assert_eq!(second_frame.terminal_id, terminal_id);
+    assert_eq!(second_frame.terminal_id(), terminal_id);
     assert_eq!((second_frame.width, second_frame.height), (132, 43));
     assert_eq!(
         requests.borrow().len(),
@@ -1173,7 +1173,7 @@ fn make_terminal_frame_on_a_secondary_terminal_reads_that_terminals_winsize() {
     let (first_terminal, first_size) = {
         let first_frame = eval.frame_manager().get(first_id).expect("first frame");
         (
-            first_frame.terminal_id,
+            first_frame.terminal_id(),
             (first_frame.width, first_frame.height),
         )
     };
@@ -1183,7 +1183,7 @@ fn make_terminal_frame_on_a_secondary_terminal_reads_that_terminals_winsize() {
         .expect("reuse selected secondary terminal");
     let second_id = crate::window::FrameId(second.as_frame_id().expect("second frame id"));
     let second_frame = eval.frame_manager().get(second_id).expect("second frame");
-    assert_eq!(second_frame.terminal_id, first_terminal);
+    assert_eq!(second_frame.terminal_id(), first_terminal);
     assert_eq!((second_frame.width, second_frame.height), (20, 10));
 }
 
@@ -1256,11 +1256,11 @@ fn make_terminal_frame_reuses_an_active_tty_already_open_on_the_named_device() {
         eval.frame_manager()
             .get(first_id)
             .expect("first frame")
-            .terminal_id,
+            .terminal_id(),
         eval.frame_manager()
             .get(second_id)
             .expect("second frame")
-            .terminal_id
+            .terminal_id()
     );
     assert_eq!(
         requests.borrow().len(),

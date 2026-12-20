@@ -229,11 +229,14 @@ impl<Q: PublicationQuit> InputPublisher<Q> {
     /// its own keyboard (`src/keyboard.c:3794-3812`).
     fn prepare_enqueue(&self, input: KbInputEvent) -> (u32, Option<KbInputEvent>) {
         let quit_char = self.quit_requested.quit_char();
-        let disposition = input
-            .quit_input_source()
-            .map_or(QuitDisposition::Interrupt, |source| {
+        // Ask only for input that carries the quit character: the check
+        // reads the published lock.
+        let disposition = match input.quit_input_source() {
+            Some(source) if input.is_quit_input(quit_char) => {
                 self.quit_requested.quit_disposition(source)
-            });
+            }
+            Some(_) | None => QuitDisposition::Interrupt,
+        };
         let (quit_count, remainder) = match disposition {
             QuitDisposition::Interrupt => input.intercept_quit_char(quit_char),
             QuitDisposition::QueueForKeyboard => (0, Some(input)),

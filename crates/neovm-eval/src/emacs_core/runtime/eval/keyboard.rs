@@ -2505,17 +2505,19 @@ impl InputEvent {
     pub fn quit_input_source(&self) -> Option<neovm_value::quit::QuitInputSource> {
         use neovm_value::quit::QuitInputSource;
 
+        use neovm_value::display_vocab::{DisplayTerminalId, FrameId};
+
         Some(match self.lockable_input()?.source {
-            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => {
-                QuitInputSource::Terminal(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID)
-            }
+            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => QuitInputSource::Terminal(
+                DisplayTerminalId::new(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
+            ),
             KeyboardInputSource::Tty(TtyInputTarget::Frame(frame)) => {
-                QuitInputSource::Frame(frame.0)
+                QuitInputSource::Frame(FrameId(frame.0))
             }
             KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal)) => {
-                QuitInputSource::Terminal(terminal)
+                QuitInputSource::Terminal(DisplayTerminalId::new(terminal))
             }
-            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(frame),
+            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(FrameId(frame)),
         })
     }
 
@@ -2536,9 +2538,10 @@ impl InputEvent {
         }
     }
 
-    /// Whether this typed input is the quit character, which replaces what a
-    /// locked-out keyboard had queued (`src/keyboard.c:3794-3812`).
-    fn is_quit_input(&self, quit_char: i64) -> bool {
+    /// Whether this typed input carries the quit character, which replaces
+    /// what a locked-out keyboard had queued (`src/keyboard.c:3786-3811`).
+    /// GNU compares only keystrokes (`ASCII_KEYSTROKE_EVENT`).
+    pub fn is_quit_input(&self, quit_char: i64) -> bool {
         match self {
             Self::Tracked { event, .. }
             | Self::Observed { event, .. }
@@ -2549,7 +2552,52 @@ impl InputEvent {
             Self::TtyByte { byte, .. } => i64::from(*byte) == quit_char,
             Self::TtyCharacter { character, .. } => i64::from(character.code()) == quit_char,
             Self::KeyPress { key, .. } => key.is_quit_char(quit_char),
-            _ => false,
+            Self::NativeNonKey { .. }
+            | Self::MousePress { .. }
+            | Self::MouseRelease { .. }
+            | Self::MouseMove { .. }
+            | Self::PresentedRegion { .. }
+            | Self::MouseScroll { .. }
+            | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
+            | Self::LayoutInvalidated
+            | Self::ImageStateChanged { .. }
+            | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
+            | Self::ToolBarClick { .. }
+            | Self::PresentedPointer { .. }
+            | Self::PresentationActivated { .. }
+            | Self::PresentationDiscarded { .. }
+            | Self::PresentationRetired { .. }
+            | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
+            | Self::NativeToolBarSelection { .. }
+            | Self::Resize { .. }
+            | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
+            | Self::Focus { .. }
+            | Self::MonitorsChanged { .. }
+            | Self::SystemFontsChanged { .. }
+            | Self::SystemFontRenderingChanged { .. }
+            | Self::SelectWindow { .. }
+            | Self::WindowClose { .. }
+            | Self::TtyHangup { .. }
+            | Self::ThreadEvent { .. }
+            | Self::DisplayReset
+            | Self::WebView(_)
+            | Self::SurfaceCreateFailed { .. }
+            | Self::FrameShaderFailed { .. }
+            | Self::TerminalCreateFailed { .. }
+            | Self::TerminalExited { .. }
+            | Self::TerminalTitleChanged { .. } => false,
         }
     }
 
@@ -6451,9 +6499,11 @@ impl crate::emacs_core::eval::Context {
         } else {
             event
         };
-        self.command_loop
-            .keyboard
-            .defer_locked_out_input(kb.terminal(), event, replaces_queue);
+        self.command_loop.keyboard.defer_locked_out_input(
+            kb.terminal().get(),
+            event,
+            replaces_queue,
+        );
         // GNU deposits a quit character on its keyboard at store time,
         // before `read_event_from_main_queue` could announce it.
         match (input.notice, frame) {

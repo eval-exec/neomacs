@@ -83,7 +83,7 @@ fn same_input_owner(origin: &Frame, candidate: &Frame) -> bool {
     // GNU compares the keyboard for GUI frames and the tty for text frames.
     // This runtime parks exactly one kboard per terminal_id. There is no
     // separate cross-terminal shared-keyboard identity to infer here.
-    origin.terminal_id == candidate.terminal_id
+    origin.terminal_id() == candidate.terminal_id()
         && origin.effective_window_system().is_some()
             == candidate.effective_window_system().is_some()
 }

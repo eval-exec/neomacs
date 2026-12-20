@@ -94,7 +94,7 @@ fn validate_minibuffer_window(
     let owner_terminal = frames
         .find_valid_window_frame_id(window)
         .and_then(|owner| frames.get(owner))
-        .map(|owner| owner.terminal_id);
+        .map(|owner| owner.terminal_id());
     if owner_terminal.is_some_and(|owner_terminal| owner_terminal != terminal_id) {
         return Err(signal(
             "error",
@@ -255,7 +255,7 @@ pub(crate) fn resolve_gui_frame_minibuffer_in_state(
         }
         MinibufferRequest::Default => Ok(frames
             .selected_frame()
-            .filter(|frame| frame.terminal_id == terminal_id)
+            .filter(|frame| frame.terminal_id() == terminal_id)
             .and_then(|frame| frame.minibuffer_window)
             .map_or(FrameMinibuffer::Own, FrameMinibuffer::Surrogate)),
     }
@@ -298,7 +298,7 @@ pub(crate) fn hand_over_default_minibuffer_frame(
     for frame in frames.frame_list() {
         if frames
             .get(frame)
-            .is_none_or(|f| f.terminal_id != terminal_id)
+            .is_none_or(|f| f.terminal_id() != terminal_id)
         {
             continue;
         }
@@ -345,7 +345,7 @@ fn minibuffer_parameter_change(
         let owner = frames
             .find_valid_window_frame_id(window)
             .and_then(|owner| frames.get(owner));
-        if owner.is_some_and(|owner| owner.terminal_id != target.terminal_id) {
+        if owner.is_some_and(|owner| owner.terminal_id() != target.terminal_id()) {
             return Err(signal(
                 "error",
                 vec![Value::string(
