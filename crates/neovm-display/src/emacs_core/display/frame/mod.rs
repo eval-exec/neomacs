@@ -19,7 +19,9 @@ use position::{
     FrameCoordinateOrigin, FramePositionSpec, absolute_window_position, apply_frame_position,
 };
 #[doc(hidden)]
-pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
+pub use selection::{
+    builtin_handle_switch_frame, builtin_select_frame, builtin_select_frame_slice,
+};
 
 use super::window_cmds::{
     DeleteFrameMode, FRAME_TEXT_LINES_PARAM, FRAME_TOTAL_COLS_PARAM, FRAME_TOTAL_LINES_PARAM,
@@ -72,9 +74,18 @@ enum IconifyFrameAction {
 
 /// `(frame-focus &optional FRAME)` -> frame receiving FRAME's keystrokes, or nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_focus(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_focus_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_focus_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-focus", &args, 1)?;
@@ -92,9 +103,18 @@ pub fn builtin_frame_focus(
 
 /// `(frame-parent &optional FRAME)` -> parent frame or nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_parent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_parent_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_parent_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-parent", &args, 1)?;
     let fid = resolve_frame_id(
@@ -110,9 +130,18 @@ pub fn builtin_frame_parent(
 
 /// `(frame-ancestor-p ANCESTOR DESCENDANT)` -> t if ANCESTOR parents DESCENDANT.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_ancestor_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_ancestor_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_ancestor_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame-ancestor-p", &args, 2)?;
     let ancestor = resolve_frame_id(
@@ -246,9 +275,18 @@ pub(crate) fn sync_gui_frame_alpha(
 
 /// `(redirect-frame-focus FRAME FOCUS-FRAME)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_redirect_frame_focus(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_redirect_frame_focus_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_redirect_frame_focus_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("redirect-frame-focus", &args, 1)?;
     expect_max_args("redirect-frame-focus", &args, 2)?;
@@ -285,9 +323,18 @@ pub fn builtin_redirect_frame_focus(
 
 /// `(iconify-frame &optional FRAME)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_iconify_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_iconify_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_iconify_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("iconify-frame", &args, 1)?;
@@ -359,9 +406,18 @@ fn iconify_frame_in_state(
 /// top-level frame is not made invisible, but a TTY child frame is hidden and
 /// selection moves back to the most-recently-used frame with the same root.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_frame_invisible(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_make_frame_invisible_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_frame_invisible_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("make-frame-invisible", &args, 2)?;
     let fid = {
@@ -452,9 +508,18 @@ pub fn builtin_make_frame_invisible(
 
 /// `(make-frame-visible &optional FRAME)` -> frame.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_frame_visible(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_make_frame_visible_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_frame_visible_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("make-frame-visible", &args, 1)?;
@@ -478,9 +543,18 @@ pub fn builtin_make_frame_visible(
 
 /// `(selected-frame)` -> frame object.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_selected_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_selected_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_selected_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     selected_frame_impl(frames, &mut buffers, args)
@@ -490,7 +564,7 @@ pub fn builtin_selected_frame(
 #[doc(hidden)]
 pub fn builtin_frame_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("frame-list", &args, 0)?;
@@ -507,7 +581,7 @@ pub fn builtin_frame_list(
 #[doc(hidden)]
 pub fn builtin_visible_frame_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("visible-frame-list", &args, 0)?;
@@ -681,9 +755,18 @@ pub fn builtin_frame_char_width(
 
 /// `(frame-native-height &optional FRAME)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_native_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_native_height_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_native_height_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-native-height", &args, 1)?;
     let resolved = {
@@ -706,9 +789,18 @@ pub fn builtin_frame_native_height(
 
 /// `(frame-native-width &optional FRAME)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_native_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_native_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_native_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-native-width", &args, 1)?;
     let resolved = {
@@ -751,7 +843,7 @@ pub fn builtin_frame_native_width(
 #[doc(hidden)]
 pub fn builtin_frame_text_cols(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-cols", &args, 1)?;
     let resolved = {
@@ -776,7 +868,7 @@ pub fn builtin_frame_text_cols(
 #[doc(hidden)]
 pub fn builtin_frame_text_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-lines", &args, 1)?;
     let resolved = {
@@ -801,9 +893,18 @@ pub fn builtin_frame_text_lines(
 ///
 /// GNU Emacs returns the text area width in pixels.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_text_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_text_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_text_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-width", &args, 1)?;
     let resolved = {
@@ -828,9 +929,18 @@ pub fn builtin_frame_text_width(
 ///
 /// GNU Emacs returns the text area height in pixels.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_text_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_text_height_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_text_height_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-text-height", &args, 1)?;
     let resolved = {
@@ -853,9 +963,18 @@ pub fn builtin_frame_text_height(
 
 /// `(frame-total-cols &optional FRAME)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_total_cols(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_total_cols_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_total_cols_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-total-cols", &args, 1)?;
     let resolved = {
@@ -878,9 +997,18 @@ pub fn builtin_frame_total_cols(
 
 /// `(frame-total-lines &optional FRAME)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_total_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_total_lines_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_total_lines_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-total-lines", &args, 1)?;
     let resolved = {
@@ -903,9 +1031,18 @@ pub fn builtin_frame_total_lines(
 
 /// `(frame-position &optional FRAME)` -> (X . Y).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_position_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_position_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-position", &args, 1)?;
@@ -1112,7 +1249,7 @@ pub fn tool_bar_lines_implied_resize_inhibited(
 #[doc(hidden)]
 pub fn builtin_set_frame_height(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-height", &args, 2)?;
     expect_max_args("set-frame-height", &args, 4)?;
@@ -1275,7 +1412,7 @@ pub fn builtin_set_frame_height(
 #[doc(hidden)]
 pub fn builtin_set_frame_width(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-width", &args, 2)?;
     expect_max_args("set-frame-width", &args, 4)?;
@@ -1466,9 +1603,18 @@ fn resize_live_top_level_tty_frame(
 
 /// `(set-frame-size FRAME WIDTH HEIGHT &optional PIXELWISE)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_frame_size(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_frame_size_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_frame_size_slice(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-size", &args, 3)?;
     expect_max_args("set-frame-size", &args, 4)?;
@@ -1663,7 +1809,7 @@ fn mark_frame_geometry_changed(eval: &mut neovm_eval::emacs_core::eval::Context,
 #[doc(hidden)]
 pub fn builtin_set_frame_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-frame-position", &args, 3)?;
@@ -1720,9 +1866,18 @@ fn move_gui_frame_window(
 
 /// `(set-frame-size-and-position-pixelwise FRAME WIDTH HEIGHT LEFT TOP &optional GRAVITY)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_frame_size_and_position_pixelwise(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_frame_size_and_position_pixelwise_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_frame_size_and_position_pixelwise_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-size-and-position-pixelwise", &args, 5)?;
     expect_max_args("set-frame-size-and-position-pixelwise", &args, 6)?;
@@ -1866,9 +2021,18 @@ const DRAFT_TERMINAL_ID: u64 = u64::MAX;
 
 /// `(make-terminal-frame PARMS)` -> frame.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_terminal_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_make_terminal_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_terminal_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("make-terminal-frame", &args, 1)?;
     if !args[0].is_nil() && !args[0].is_cons() {
@@ -1974,7 +2138,7 @@ pub fn builtin_make_terminal_frame(
                 let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return make_terminal_frame_on_existing_terminal(
                     eval,
-                    vec![parameters],
+                    &[parameters],
                     existing_terminal_id,
                 );
             }
@@ -2046,7 +2210,7 @@ pub fn builtin_make_terminal_frame(
 
 fn make_terminal_frame_on_existing_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     terminal_id: u64,
 ) -> EvalResult {
     let parameters = args.first().copied().unwrap_or(Value::NIL);
@@ -2271,9 +2435,18 @@ fn terminal_frame_string_parameter(params: Value, name: &str) -> Result<Option<S
 
 /// `(delete-frame &optional FRAME FORCE)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_delete_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("delete-frame", &args, 2)?;
     let resolved = {
@@ -2290,7 +2463,7 @@ pub fn builtin_delete_frame(
 #[doc(hidden)]
 pub fn builtin_frame_window_state_change(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-window-state-change", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2308,7 +2481,7 @@ pub fn builtin_frame_window_state_change(
 #[doc(hidden)]
 pub fn builtin_set_frame_window_state_change(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("set-frame-window-state-change", &args, 2)?;
     let fid = resolve_frame_id(
@@ -2390,7 +2563,7 @@ pub fn builtin_frame_parameter(
 #[doc(hidden)]
 pub fn builtin_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -2599,9 +2772,18 @@ fn apply_icon_type_with_old(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_bottom_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_bottom_divider_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_bottom_divider_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-bottom-divider-width", &args, 1)?;
     let resolved = {
@@ -2627,7 +2809,7 @@ pub fn builtin_frame_bottom_divider_width(
 #[doc(hidden)]
 pub fn builtin_frame_child_frame_border_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-child-frame-border-width", &args, 1)?;
     let resolved = {
@@ -2675,7 +2857,7 @@ pub fn builtin_frame_internal_border_width(
 #[doc(hidden)]
 pub fn builtin_frame_right_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-right-divider-width", &args, 1)?;
     let resolved = {
@@ -2699,9 +2881,18 @@ pub fn builtin_frame_right_divider_width(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_scale_factor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_scale_factor_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_scale_factor_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-scale-factor", &args, 1)?;
     // GNU opens with `decode_live_frame' (`src/frame.c'), unguarded -- so this
@@ -2918,9 +3109,18 @@ fn apply_frame_param_redisplay_effect(
     }
 }
 
+#[inline]
 pub fn builtin_modify_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_modify_frame_parameters_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_modify_frame_parameters_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("modify-frame-parameters", &args, 2)?;
     expect_max_args("modify-frame-parameters", &args, 2)?;
@@ -3880,9 +4080,18 @@ fn resolve_frame_size_parameter(
 
 /// `(frame-visible-p FRAME)` -> t, `icon`, or nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_visible_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_visible_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_visible_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let frames = &eval.frame_manager();
     expect_args("frame-visible-p", &args, 1)?;
@@ -3908,9 +4117,18 @@ pub fn builtin_frame_visible_p(
 
 /// `(framep OBJ)` -> t if OBJ is a frame object or frame id that exists.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_framep(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_framep_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_framep_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("framep", &args, 1)?;
     let id = match args[0].kind() {

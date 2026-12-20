@@ -3538,7 +3538,7 @@ fn font_list_query(
 
 pub(crate) fn x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let pattern = font_string_text(&args[0]).ok_or_else(|| {
         signal(

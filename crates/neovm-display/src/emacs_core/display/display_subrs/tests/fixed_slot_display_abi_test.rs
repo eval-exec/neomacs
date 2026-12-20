@@ -104,3 +104,38 @@ fn existing_typed_display_and_many_font_entries_keep_their_abi() {
         ),
     );
 }
+
+#[test]
+fn display_subrs_registrar_has_zero_vec_wrappers_and_zero_context_vec_specs() {
+    let source = include_str!("../mod.rs");
+    let vec_wrappers: Vec<(usize, &str)> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let trimmed = line.trim_start();
+            !trimmed.starts_with("//") && line.contains("::std::vec![")
+        })
+        .map(|(idx, line)| (idx + 1, line.trim()))
+        .collect();
+    assert!(
+        vec_wrappers.is_empty(),
+        "display_subrs/mod.rs must not allocate temporary `::std::vec![` argument buffers in fixed-arity wrappers; pass `&[...]` to a slice entry point instead:\n{vec_wrappers:#?}"
+    );
+
+    let vec_native_fns: Vec<(usize, &str)> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let trimmed = line.trim_start();
+            !trimmed.starts_with("//")
+                && (line.contains("NativeFn::ContextVec")
+                    || line.contains("NativeFn::PureVec")
+                    || line.contains("NativeFn::NoContextVec"))
+        })
+        .map(|(idx, line)| (idx + 1, line.trim()))
+        .collect();
+    assert!(
+        vec_native_fns.is_empty(),
+        "display_subrs/mod.rs must not register `NativeFn::*Vec` specs; use `SubrSpec::fixed*` or `NativeFn::ContextSlice` instead:\n{vec_native_fns:#?}"
+    );
+}

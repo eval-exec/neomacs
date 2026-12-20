@@ -1499,9 +1499,18 @@ pub(crate) fn make_alist(pairs: Vec<(Value, Value)>) -> Value {
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_terminal_name(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_terminal_name_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_terminal_name_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("terminal-name", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1534,9 +1543,18 @@ pub fn builtin_terminal_name(
 /// for a non-designator and for a deleted terminal, and `FRAME_LIVE_P` covers a
 /// dead frame, so every unusable argument answers nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_initial_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_initial_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_initial_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-initial-p", &args, 1)?;
     let initial = match decode_frame_or_terminal(eval, args.first()) {
@@ -1579,9 +1597,18 @@ pub(crate) fn builtin_selected_terminal(args: Vec<Value>) -> EvalResult {
 ///
 /// Accepts live frame designators in addition to nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_terminal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_terminal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-terminal", &args, 1)?;
     let terminal_id = if let Some(frame) = args.first() {
@@ -1665,9 +1692,18 @@ pub fn builtin_terminal_live_p(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_terminal_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_terminal_parameter_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_terminal_parameter_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("terminal-parameter", &args, 2)?;
     let Some(terminal_id) = decode_terminal_id_eval(eval, &args[0]) else {
@@ -1687,9 +1723,18 @@ pub fn builtin_terminal_parameter(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_terminal_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_terminal_parameters_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_terminal_parameters_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("terminal-parameters", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1707,9 +1752,18 @@ pub fn builtin_terminal_parameters(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_terminal_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_terminal_parameter_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_terminal_parameter_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-terminal-parameter", &args, 3)?;
     let Some(terminal_id) = decode_terminal_id_eval(eval, &args[0]) else {
@@ -1731,9 +1785,18 @@ pub fn builtin_set_terminal_parameter(
 
 /// (tty-type &optional TERMINAL) -> nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_type_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_type_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-type", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1752,9 +1815,18 @@ pub fn builtin_tty_type(
 
 /// (tty-top-frame &optional TERMINAL) -> nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_top_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_top_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_top_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-top-frame", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1778,9 +1850,18 @@ pub fn builtin_tty_top_frame(
 
 /// (tty-display-color-p &optional TERMINAL) -> nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_display_color_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_display_color_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_display_color_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-display-color-p", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1798,9 +1879,18 @@ pub fn builtin_tty_display_color_p(
 
 /// (tty-display-color-cells &optional TERMINAL) -> 0
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_display_color_cells(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_display_color_cells_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_display_color_cells_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-display-color-cells", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1820,7 +1910,7 @@ pub fn builtin_tty_display_color_cells(
 #[doc(hidden)]
 pub fn builtin_tty_no_underline(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-no-underline", &args, 1)?;
     if let Some(terminal) = args.first()
@@ -1836,9 +1926,18 @@ pub fn builtin_tty_no_underline(
 
 /// (controlling-tty-p &optional TERMINAL) -> nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_controlling_tty_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_controlling_tty_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_controlling_tty_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("controlling-tty-p", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1856,9 +1955,18 @@ pub fn builtin_controlling_tty_p(
 
 /// (suspend-tty &optional TTY) -> error in GUI/non-text terminal context.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_suspend_tty(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_suspend_tty_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_suspend_tty_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("suspend-tty", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -1900,9 +2008,18 @@ pub fn builtin_suspend_tty(
 
 /// (resume-tty &optional TTY) -> error in GUI/non-text terminal context.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_resume_tty(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_resume_tty_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_resume_tty_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("resume-tty", &args, 1)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
@@ -2205,9 +2322,18 @@ pub(crate) fn rollback_opened_tty_for_frame(
 
 /// (delete-terminal &optional TERMINAL FORCE) -> nil or error
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_delete_terminal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_terminal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("delete-terminal", &args, 0, 2)?;
     let designator = args.first().copied().unwrap_or(Value::NIL);
