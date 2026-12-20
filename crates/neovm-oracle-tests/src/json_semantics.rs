@@ -102,3 +102,20 @@ fn oracle_json_serialize_error_conditions_match_gnu() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_json_parse_string_hash_table_size() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let* ((pairs (mapconcat (lambda (i) (format "\"k%d\":%d" i i))
+                             (number-sequence 1 20) ","))
+       (json20 (concat "{" pairs "}")))
+  (list
+   (hash-table-size (json-parse-string "{}"))
+   (hash-table-size (json-parse-string "{\"a\":1}"))
+   (hash-table-size (json-parse-string "{\"a\":1,\"b\":2}"))
+   (hash-table-size (json-parse-string "{\"a\":1,\"a\":2}"))
+   (hash-table-size (json-parse-string json20))
+   (hash-table-count (json-parse-string json20))))"#;
+    let expect = expect_test::expect![[r#""OK (0 1 2 2 20 20)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

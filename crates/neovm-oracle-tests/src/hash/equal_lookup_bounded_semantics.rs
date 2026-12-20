@@ -142,3 +142,30 @@ fn oracle_prop_equal_hash_iteration_and_printing_keep_insertion_order() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_equal_hash_table_with_closure_keys() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((h-bc (make-hash-table :test 'equal :size 64))
+      (h-lam (make-hash-table :test 'equal :size 64))
+      (bc-ok t)
+      (lam-ok t))
+  (dotimes (i 64)
+    (let ((x i))
+      (puthash (byte-compile (lambda () x)) i h-bc)
+      (puthash (eval `(lambda () ,x) t) i h-lam)))
+  (dotimes (i 64)
+    (let ((x i))
+      (unless (eql (gethash (byte-compile (lambda () x)) h-bc) i)
+        (setq bc-ok nil))
+      (unless (eql (gethash (eval `(lambda () ,x) t) h-lam) i)
+        (setq lam-ok nil))))
+  (list bc-ok
+        lam-ok
+        (hash-table-count h-bc)
+        (hash-table-count h-lam)
+        (gethash (byte-compile (lambda () 999)) h-bc 'missing)
+        (gethash (eval '(lambda () 999) t) h-lam 'missing)))"#;
+    let expect = expect_test::expect![[r#""OK (t t 64 64 missing missing)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

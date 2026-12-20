@@ -501,17 +501,215 @@ fn raw_equal_hash_obj(value: Value, depth: u32) -> u64 {
                 }
                 None => value.bits() as u64,
             },
-            // Closures hash by kind alone. Reading a byte-code object's
-            // slots would materialize a lazy dump stub, and an interpreted
-            // closure's parameter list is parsed on first use -- hashing
-            // must not change the object it hashes, least of all while a
-            // dump is being loaded.
-            VecLikeType::ByteCode => BYTECODE_EQUAL_HASH_TAG,
-            VecLikeType::Lambda => LAMBDA_EQUAL_HASH_TAG,
+            // Closures hash structurally from their read-only fields, matching
+            // GNU `sxhash_obj` -> `sxhash_vector` (`src/fns.c:5520-5531`) so
+            // distinct equal-keyed closures distribute across buckets in O(1)
+            // without materializing lazy pdump stubs or parsing `parsed_params`.
+            VecLikeType::ByteCode => raw_bytecode_equal_hash(value, depth),
+            VecLikeType::Lambda => raw_lambda_equal_hash(value, depth),
             // Everything else is `equal` only when `eq`.
             _ => value.bits() as u64,
         },
         // nil, t, symbols, subrs: identity bits (exact GNU XHASH semantics).
         _ => value.bits() as u64,
+    }
+}
+
+/// Code representation hashed by [`raw_bytecode_hash_from_fields`].
+enum ByteCodeEqualHashCode<'a> {
+    GnuBytes(&'a [u8]),
+    Ops(&'a [crate::tagged::bytecode::opcode::Op]),
+}
+
+fn raw_bytecode_code_hash(code: ByteCodeEqualHashCode<'_>) -> u64 {
+    match code {
+        ByteCodeEqualHashCode::GnuBytes(bytes) => sxhash_combine(1, emacs_hash_char_array(bytes)),
+        ByteCodeEqualHashCode::Ops(ops) => {
+            use std::collections::hash_map::DefaultHasher;
+            use std::hash::{Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            ops.len().hash(&mut hasher);
+            if ops.len() <= SXHASH_MAX_LEN {
+                for op in ops {
+                    op.hash(&mut hasher);
+                }
+            } else {
+                // Bounded O(1) sample (at most `SXHASH_MAX_LEN` ops): hash both
+                // prefix and tail so closures sharing a common prologue still
+                // distribute while large decoded bodies stay O(1) to hash.
+                let prefix = SXHASH_MAX_LEN / 2;
+                let suffix = SXHASH_MAX_LEN - prefix;
+                for op in &ops[..prefix] {
+                    op.hash(&mut hasher);
+                }
+                for op in &ops[ops.len() - suffix..] {
+                    op.hash(&mut hasher);
+                }
+            }
+            sxhash_combine(0, hasher.finish())
+        }
+    }
+}
+
+/// Shared structural hash for both a lazy pdump `ByteCodeObj` stub and its
+/// materialized `ByteCodeFunction` twin.
+///
+/// Only hashes fields that are both compared by `bytecode_slots_equal` AND
+/// identical between a lazy stub's `BytecodeExtras` and its materialized twin
+/// (notably omitting `arglist`, which a stub may synthesize on materialization
+/// when `BC_FLAG_HAS_ARGLIST` is clear).
+#[allow(clippy::too_many_arguments)]
+fn raw_bytecode_hash_from_fields(
+    observable_slot_count: usize,
+    code: ByteCodeEqualHashCode<'_>,
+    constants_len: usize,
+    mut constants: impl Iterator<Item = Value>,
+    env: Option<Value>,
+    max_stack: u64,
+    extra_slots_len: usize,
+    mut extra_slots: impl Iterator<Item = Value>,
+    depth: u32,
+) -> u64 {
+    let mut hash = sxhash_combine(BYTECODE_EQUAL_HASH_TAG, observable_slot_count as u64);
+    hash = sxhash_combine(hash, raw_bytecode_code_hash(code));
+    let mut const_hash = constants_len as u64;
+    for constant in constants.by_ref().take(SXHASH_MAX_LEN) {
+        const_hash = sxhash_combine(const_hash, raw_equal_hash_obj(constant, depth + 2));
+    }
+    hash = sxhash_combine(hash, const_hash);
+    let env_hash = match env {
+        Some(v) => sxhash_combine(1, raw_equal_hash_obj(v, depth + 1)),
+        None => 0,
+    };
+    hash = sxhash_combine(hash, env_hash);
+    hash = sxhash_combine(hash, max_stack);
+    let mut extra_hash = extra_slots_len as u64;
+    for extra in extra_slots.by_ref().take(SXHASH_MAX_LEN) {
+        extra_hash = sxhash_combine(extra_hash, raw_equal_hash_obj(extra, depth + 1));
+    }
+    sxhash_combine(hash, extra_hash)
+}
+
+fn raw_bytecode_equal_hash(value: Value, depth: u32) -> u64 {
+    let Some(header) = value.as_veclike_ptr() else {
+        return BYTECODE_EQUAL_HASH_TAG;
+    };
+    let obj = header as *const crate::tagged::header::ByteCodeObj;
+    // SAFETY: `value` is a live `VecLikeType::ByteCode` object; we read only
+    // immutable structural metadata (never materializing a lazy pdump stub).
+    let data = unsafe { &(*obj).data };
+    if data.is_pdump_stub() {
+        let Some(view) = (unsafe {
+            crate::tagged::pdump_image::stub_bytecode_hash_view(obj, data.closure_slot_count)
+        }) else {
+            return BYTECODE_EQUAL_HASH_TAG;
+        };
+        let code = match view.gnu_bytes {
+            Some(bytes) => ByteCodeEqualHashCode::GnuBytes(bytes),
+            None => ByteCodeEqualHashCode::Ops(&[]),
+        };
+        return raw_bytecode_hash_from_fields(
+            view.observable_slot_count,
+            code,
+            view.constants_len,
+            (0..view.constants_len).map(|i| view.constant_at(i)),
+            view.env,
+            view.max_stack,
+            view.extra_slots_len,
+            (0..view.extra_slots_len).map(|i| view.extra_slot_at(i)),
+            depth,
+        );
+    }
+    let code = match data.gnu_bytecode_bytes() {
+        Some(bytes) => ByteCodeEqualHashCode::GnuBytes(bytes.as_slice()),
+        None => ByteCodeEqualHashCode::Ops(data.ops()),
+    };
+    let constants = data.constants();
+    raw_bytecode_hash_from_fields(
+        data.observable_closure_slot_count(),
+        code,
+        constants.len(),
+        constants.iter().copied(),
+        data.env(),
+        data.max_stack().0 as u64,
+        data.extra_slots.len(),
+        data.extra_slots.iter().copied(),
+        depth,
+    )
+}
+
+/// Structural hash for interpreted `VecLikeType::Lambda` closures, reading
+/// `LambdaObj::data` directly without touching `parsed_params`.
+///
+/// Mirrors `try_closure_equal` (`value/mod.rs`), hashing only the four slots it
+/// compares (`CLOSURE_ARGLIST`, `CLOSURE_CODE`, `CLOSURE_CONSTANTS` with
+/// absent == `nil`, and `CLOSURE_DOC_STRING` with absent == `nil`).
+fn raw_lambda_equal_hash(value: Value, depth: u32) -> u64 {
+    let Some(slots) = value.closure_slots() else {
+        return LAMBDA_EQUAL_HASH_TAG;
+    };
+    let arglist = slots
+        .get(crate::tagged::header::CLOSURE_ARGLIST)
+        .unwrap_or(Value::NIL);
+    let body = slots
+        .get(crate::tagged::header::CLOSURE_CODE)
+        .unwrap_or(Value::NIL);
+    let env = slots
+        .get(crate::tagged::header::CLOSURE_CONSTANTS)
+        .unwrap_or(Value::NIL);
+    let doc = slots
+        .get(crate::tagged::header::CLOSURE_DOC_STRING)
+        .unwrap_or(Value::NIL);
+
+    let mut hash = sxhash_combine(
+        LAMBDA_EQUAL_HASH_TAG,
+        raw_equal_hash_obj(arglist, depth + 1),
+    );
+    hash = sxhash_combine(hash, raw_equal_hash_obj(body, depth + 1));
+    hash = sxhash_combine(hash, raw_equal_hash_obj(env, depth + 1));
+    sxhash_combine(hash, raw_equal_hash_obj(doc, depth + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tagged::bytecode::opcode::Op;
+
+    #[test]
+    fn bytecode_ops_code_hash_is_bounded_and_deterministic() {
+        let mut base: Vec<Op> = (0..64u16).map(Op::Constant).collect();
+        let identical = base.clone();
+        assert_eq!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&identical)),
+        );
+
+        let mut diff_middle = base.clone();
+        diff_middle[32] = Op::Nil;
+        assert_eq!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_middle)),
+            "sampling must stay O(1) bounded to SXHASH_MAX_LEN prefix+tail ops",
+        );
+
+        let mut diff_prefix = base.clone();
+        diff_prefix[0] = Op::True;
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_prefix)),
+        );
+
+        let mut diff_suffix = base.clone();
+        *diff_suffix.last_mut().unwrap() = Op::Pop;
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&diff_suffix)),
+        );
+
+        base.push(Op::Dup);
+        assert_ne!(
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&base)),
+            raw_bytecode_code_hash(ByteCodeEqualHashCode::Ops(&identical)),
+        );
     }
 }

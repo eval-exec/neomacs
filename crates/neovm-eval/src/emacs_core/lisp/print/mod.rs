@@ -4469,10 +4469,10 @@ fn append_bool_vector_bytes(value: &Value, nbits: usize, out: &mut Vec<u8>, opti
 // -- Hash-table printing ----------------------------------------------------
 
 fn append_hash_table_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    let table = value.as_hash_table().unwrap().clone();
+    let table = value.as_hash_table().unwrap();
     out.extend_from_slice(b"#s(hash-table");
 
-    append_hash_table_test_bytes(&table, out, options);
+    append_hash_table_test_bytes(table, out, options);
 
     if let Some(ref weakness) = table.weakness {
         out.extend_from_slice(b" weakness ");

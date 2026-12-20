@@ -697,6 +697,7 @@ fn json_utf8_decode_error(start: usize, end: usize) -> Flow {
 fn insert_json_hash_member_concurrent(table_value: Value, key_value: Value, value: Value) {
     let _ = table_value.with_hash_table_mut_concurrent(|table| {
         table.insert_value_unchecked(key_value, value);
+        table.size = table.size.saturating_add(1);
     });
 }
 
@@ -1279,6 +1280,7 @@ impl<'a> JsonParser<'a> {
                 let _ = unsafe {
                     ht.with_hash_table_mut_inactive(|table| {
                         table.insert_value_unchecked(key_val, val);
+                        table.size = table.size.saturating_add(1);
                     })
                 };
             }

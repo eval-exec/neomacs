@@ -136,6 +136,119 @@ pub(crate) unsafe fn for_each_stub_bytecode_child(
     }
 }
 
+/// Read-only projection of a lazy pdump `ByteCodeObj` stub's immutable,
+/// materialization-invariant structural fields used by `equal_value_hash`.
+///
+/// Every field exposed here agrees bit-for-bit with the materialized
+/// `ByteCodeFunction` twin without allocating, mutating, or materializing the
+/// stub.
+pub(crate) struct StubByteCodeHashView<'a> {
+    pub(crate) observable_slot_count: usize,
+    pub(crate) gnu_bytes: Option<&'a [u8]>,
+    pub(crate) constants_ptr: *const u8,
+    pub(crate) constants_len: usize,
+    pub(crate) env: Option<TaggedValue>,
+    pub(crate) max_stack: u64,
+    pub(crate) extra_slots_ptr: *const u8,
+    pub(crate) extra_slots_len: usize,
+}
+
+impl StubByteCodeHashView<'_> {
+    #[inline]
+    pub(crate) fn constant_at(&self, index: usize) -> TaggedValue {
+        debug_assert!(index < self.constants_len);
+        let ptr = unsafe {
+            self.constants_ptr
+                .add(index * std::mem::size_of::<TaggedValue>())
+        };
+        unsafe {
+            /* SAFETY: `constants_ptr` addresses `constants_len` load-validated `TaggedValue` words in the mapped image. */
+            TaggedValue::from_bits(std::ptr::read_unaligned(ptr.cast::<usize>()))
+        }
+    }
+
+    #[inline]
+    pub(crate) fn extra_slot_at(&self, index: usize) -> TaggedValue {
+        debug_assert!(index < self.extra_slots_len);
+        let ptr = unsafe { self.extra_slots_ptr.add(index * 8) };
+        unsafe {
+            /* SAFETY: `extra_slots_ptr` addresses `extra_slots_len` load-validated `TaggedValue` words in the mapped image. */
+            TaggedValue::from_bits(std::ptr::read_unaligned(ptr.cast::<usize>()))
+        }
+    }
+}
+
+/// Project a lazy pdump `ByteCodeObj` stub's materialization-invariant hash
+/// fields directly from its mapped `BytecodeExtras` region without
+/// materializing the stub.
+///
+/// # Safety
+/// Same preconditions as [`for_each_stub_bytecode_child`]: `obj` must point to
+/// a live, load-validated mapped `ByteCodeObj` stub whose tail-adjacent extras
+/// region is `extras_len` bytes long.
+pub(crate) unsafe fn stub_bytecode_hash_view<'a>(
+    obj: *const crate::tagged::header::ByteCodeObj,
+    extras_len: usize,
+) -> Option<StubByteCodeHashView<'a>> {
+    if extras_len < std::mem::size_of::<BytecodeExtras>() {
+        return None;
+    }
+    let base = obj as *const u8;
+    let extras_ptr = unsafe { base.add(std::mem::size_of::<crate::tagged::header::ByteCodeObj>()) };
+    let header: BytecodeExtras =
+        unsafe { std::ptr::read_unaligned(extras_ptr.cast::<BytecodeExtras>()) };
+    let flags = header.flags;
+
+    let mut observable_slot_count = (header.closure_slot_count as usize).max(4);
+    if flags & (BC_FLAG_HAS_DOCSTRING | BC_FLAG_HAS_DOC_FORM) != 0 {
+        observable_slot_count = observable_slot_count.max(5);
+    }
+    if flags & BC_FLAG_HAS_INTERACTIVE != 0 {
+        observable_slot_count = observable_slot_count.max(6);
+    }
+    if header.n_extra_slots > 0 {
+        observable_slot_count = observable_slot_count.max(6 + header.n_extra_slots as usize);
+    }
+
+    let gnu_bytes = (flags & BC_FLAG_HAS_GNU != 0).then(|| {
+        let gnu_ptr = unsafe { base.offset(header.gnu_rel as isize) };
+        unsafe { std::slice::from_raw_parts(gnu_ptr, header.gnu_len as usize) }
+    });
+    let constants_len = header.const_count as usize;
+    let constants_ptr = if constants_len > 0 {
+        unsafe { base.offset(header.const_rel as isize) }
+    } else {
+        std::ptr::NonNull::<u8>::dangling().as_ptr()
+    };
+    let env = (flags & BC_FLAG_HAS_ENV != 0).then(|| unsafe {
+        /* SAFETY: dumped word */
+        TaggedValue::from_bits(header.env_word as usize)
+    });
+    let ids = (header.n_required as usize).checked_add(header.n_optional as usize)?;
+    let ids_bytes = ids.checked_mul(4)?;
+    let extra_off = std::mem::size_of::<BytecodeExtras>()
+        .checked_add(ids_bytes)?
+        .checked_add(7)?
+        & !7;
+    let extra_bytes = (header.n_extra_slots as usize).checked_mul(8)?;
+    let extra_end = extra_off.checked_add(extra_bytes)?;
+    if extra_end > extras_len {
+        return None;
+    }
+    let extra_slots_ptr = unsafe { extras_ptr.add(extra_off) };
+
+    Some(StubByteCodeHashView {
+        observable_slot_count,
+        gnu_bytes,
+        constants_ptr,
+        constants_len,
+        env,
+        max_stack: header.max_stack,
+        extra_slots_ptr,
+        extra_slots_len: header.n_extra_slots as usize,
+    })
+}
+
 #[doc(hidden)]
 pub const BC_FLAG_LEXICAL: u16 = 1;
 #[doc(hidden)]

@@ -214,3 +214,47 @@ fn minor_keeps_a_live_young_entry_written_after_the_first_partition() {
         assert_eq!(young.cons_car(), TaggedValue::fixnum(2), "{weakness:?}");
     }
 }
+
+#[test]
+fn mark_fixpoint_skips_key_and_value_weak_table_entries() {
+    const LIVE: usize = 128;
+    const DEAD: usize = 128;
+    let mut heap = heap_with_generations();
+    set_tagged_heap(&mut heap);
+    let table = weak_table(&mut heap, HashTableWeakness::KeyAndValue);
+
+    let mut roots = vec![table];
+    for i in 0..LIVE {
+        let k = heap.alloc_cons(TaggedValue::fixnum(i as i64), TaggedValue::NIL);
+        let v = heap.alloc_cons(TaggedValue::fixnum((i + 10_000) as i64), TaggedValue::NIL);
+        insert(table, k, v);
+        roots.push(k);
+        roots.push(v);
+    }
+    for i in 0..DEAD {
+        // Half have only key rooted, half have only value rooted: under
+        // `KeyAndValue` (`:weakness t`), all DEAD entries must be swept.
+        let k = heap.alloc_cons(TaggedValue::fixnum((i + 20_000) as i64), TaggedValue::NIL);
+        let v = heap.alloc_cons(TaggedValue::fixnum((i + 30_000) as i64), TaggedValue::NIL);
+        insert(table, k, v);
+        if i % 2 == 0 {
+            roots.push(k);
+        } else {
+            roots.push(v);
+        }
+    }
+    assert_eq!(table_len(table), LIVE + DEAD);
+
+    WEAK_ENTRY_VISITS.store(0, Ordering::Relaxed);
+    heap.collect_rooted(roots.into_iter());
+    assert_eq!(
+        WEAK_ENTRY_VISITS.load(Ordering::Relaxed),
+        0,
+        "KeyAndValue (:weakness t) tables cannot mark new objects and must skip mark-fixpoint scans"
+    );
+    assert_eq!(
+        table_len(table),
+        LIVE,
+        "sweep pass must still drop every KeyAndValue entry with an unmarked key or value"
+    );
+}
