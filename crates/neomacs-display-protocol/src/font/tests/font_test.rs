@@ -444,3 +444,27 @@ fn monospace_glyphs_preserve_wide_ligature_and_zero_width_advances() {
         policy
     );
 }
+
+#[test]
+fn integer_per_glyph_rounds_fractional_advances_and_roundtrips_serde() {
+    let policy = ResolvedFontAdvance::IntegerPerGlyph;
+    // Issue #1140: FiraCode Nerd Font fractional advances (11pt=6.765, 12pt=7.38, 13pt=7.995)
+    for (measured, expected) in [
+        (7.38, 7.0),
+        (6.765, 7.0),
+        (7.995, 8.0),
+        (0.0, 0.0),
+        (-0.0, 0.0),
+        (14.76, 15.0),
+    ] {
+        let resolved = policy.resolve(measured);
+        assert_eq!(resolved, expected);
+        assert!(resolved.is_sign_positive() || resolved != 0.0);
+    }
+    assert_eq!(policy.cell_advance_px(), None);
+    let encoded = serde_json::to_string(&policy).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ResolvedFontAdvance>(&encoded).unwrap(),
+        policy
+    );
+}

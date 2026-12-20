@@ -675,7 +675,7 @@ fn coretext_layout_and_opened_identity_share_lround_advances() {
         }
     }
 
-    // Variable Noto Sans Mono has `post.isFixedPitch = 0` (`ResolvedFontAdvance::PerGlyph`),
+    // Variable Noto Sans Mono has `post.isFixedPitch = 0` (`ResolvedFontAdvance::IntegerPerGlyph`),
     // so raw swash advance at 16px is 9.6; macOS rounds it via GNU `lround` to 10.0.
     let mut catalog = test_catalog::metrics_service();
     let selection = RealizedFaceFontSelection::new("Noto Sans Mono", 400, false, 16.0);

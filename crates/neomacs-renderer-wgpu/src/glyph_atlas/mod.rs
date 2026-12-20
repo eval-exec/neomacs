@@ -1614,7 +1614,8 @@ impl WgpuGlyphAtlas {
                     if published_space_advance.is_finite() && published_space_advance > 0.0 {
                         published_space_advance
                     } else {
-                        swash.glyph_metrics(&[]).scale(font_size).advance_width(0)
+                        published_glyph_advance
+                            .resolve(swash.glyph_metrics(&[]).scale(font_size).advance_width(0))
                     };
                 return Some(SingleCharGlyph::MissingPrimaryAscii { advance_width });
             }
