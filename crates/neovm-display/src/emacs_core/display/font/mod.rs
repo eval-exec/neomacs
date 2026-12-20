@@ -6619,8 +6619,7 @@ pub(crate) fn font_get_glyphs_slice(
     // operands in errors and preserve unibyte/multibyte representation.
     let selected = if object.is_nil() {
         neovm_edit::emacs_core::editfns::builtin_buffer_substring_no_properties(
-            eval,
-            vec![args[1], args[2]],
+            eval, args[1], args[2],
         )?
     } else if object.is_string() || object.is_vector() {
         // GNU validate_subarray checks both endpoint types before bounds.

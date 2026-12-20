@@ -66,9 +66,11 @@ fn compose_region_internal_sets_composition_property() {
     )
     .expect("compose region");
 
-    let prop = neovm_edit::emacs_core::textprop::builtin_get_text_property(
+    let prop = neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("composition")],
+        Value::fixnum(2),
+        Value::symbol("composition"),
+        Value::NIL,
     )
     .expect("get composition property");
     assert!(prop.is_cons());

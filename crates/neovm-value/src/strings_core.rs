@@ -22,9 +22,7 @@
 //! callers while the buffer substrate calls them below the lisp layer.
 
 use crate::emacs_char;
-use crate::error::{
-    EvalResult, Flow, LispCondition, expect_args, expect_max_args, expect_min_args, signal,
-};
+use crate::error::{EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal};
 use crate::list_scan::proper_list_length_or_signal;
 use crate::value::positions::{CharLen, CharPos0, CharRange};
 use crate::value::text_props::{
@@ -644,7 +642,7 @@ fn reinterpret_unibyte_as_multibyte_bytes(src: &[u8]) -> Vec<u8> {
 /// `(string-to-multibyte STRING)` -- zero-allocation 1-arg entry point.
 #[inline]
 #[doc(hidden)]
-pub fn builtin_string_to_multibyte_1(value: Value) -> EvalResult {
+pub fn builtin_string_to_multibyte(value: Value) -> EvalResult {
     let ls = value.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -660,31 +658,17 @@ pub fn builtin_string_to_multibyte_1(value: Value) -> EvalResult {
     ))
 }
 
-/// `(string-to-multibyte STRING)` -- convert unibyte storage bytes to multibyte chars.
-#[doc(hidden)]
-pub fn builtin_string_to_multibyte(args: Vec<Value>) -> EvalResult {
-    expect_args("string-to-multibyte", &args, 1)?;
-    builtin_string_to_multibyte_1(args[0])
-}
-
 /// `(string-as-unibyte STRING)` -- reinterpret as unibyte byte sequence.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_as_unibyte(args: Vec<Value>) -> EvalResult {
-    builtin_string_as_unibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_as_unibyte_slice(args: &[Value]) -> EvalResult {
-    expect_args("string-as-unibyte", &args, 1)?;
-    let ls = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_string_as_unibyte(value: Value) -> EvalResult {
+    let ls = value.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), value],
         )
     })?;
     if !ls.is_multibyte() {
-        return Ok(args[0]);
+        return Ok(value);
     }
     // Reinterpret: raw-byte chars become their byte value, other chars keep
     // their UTF-8 encoding as raw bytes.
@@ -708,22 +692,15 @@ pub fn builtin_string_as_unibyte_slice(args: &[Value]) -> EvalResult {
 
 /// `(string-as-multibyte STRING)` -- reinterpret unibyte storage as multibyte.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_as_multibyte(args: Vec<Value>) -> EvalResult {
-    builtin_string_as_multibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_as_multibyte_slice(args: &[Value]) -> EvalResult {
-    expect_args("string-as-multibyte", &args, 1)?;
-    let ls = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_string_as_multibyte(value: Value) -> EvalResult {
+    let ls = value.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), value],
         )
     })?;
     if ls.is_multibyte() {
-        return Ok(args[0]);
+        return Ok(value);
     }
     let out = reinterpret_unibyte_as_multibyte_bytes(ls.as_bytes());
     Ok(Value::heap_string(

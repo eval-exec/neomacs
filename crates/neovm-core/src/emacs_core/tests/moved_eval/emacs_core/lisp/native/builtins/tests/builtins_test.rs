@@ -41,12 +41,12 @@ use malachite::integer::Integer;
 use neovm_display::window::DisplayFrameManagerExt;
 use neovm_edit::emacs_core::buffer::builtin_make_overlay;
 use neovm_edit::emacs_core::buffer::{
-    builtin_buffer_modified_p, builtin_buffer_substring, builtin_byte_to_position,
-    builtin_char_after, builtin_char_before, builtin_point, builtin_point_max,
-    builtin_position_bytes, builtin_set_buffer, builtin_widen,
+    builtin_buffer_modified_p_1, builtin_buffer_substring_2, builtin_byte_to_position_1,
+    builtin_char_after_1, builtin_char_before_1, builtin_point_0, builtin_point_max_0,
+    builtin_position_bytes_1, builtin_set_buffer_1, builtin_widen_0,
 };
 use neovm_edit::emacs_core::editfns::{
-    builtin_delete_and_extract_region, builtin_delete_region, builtin_erase_buffer,
+    builtin_delete_and_extract_region, builtin_delete_region_2, builtin_erase_buffer,
 };
 use neovm_value::intern::make_uninterned_symbol;
 use neovm_value::value::{
@@ -755,7 +755,7 @@ fn pure_dispatch_typed_append_flattens_vector_and_string() {
 #[test]
 fn pure_dispatch_typed_append_flattens_bool_vector_logical_bits() {
     crate::test_utils::init_test_tracing();
-    let bool_vector = neovm_text::emacs_core::chartable::builtin_bool_vector(vec![
+    let bool_vector = neovm_text::emacs_core::chartable::builtin_bool_vector(&[
         Value::NIL,
         Value::T,
         Value::NIL,
@@ -868,7 +868,7 @@ fn pure_dispatch_typed_vconcat_flattens_bytecode_slots() {
 #[test]
 fn pure_dispatch_typed_vconcat_flattens_bool_vector_logical_bits() {
     crate::test_utils::init_test_tracing();
-    let bool_vector = neovm_text::emacs_core::chartable::builtin_bool_vector(vec![
+    let bool_vector = neovm_text::emacs_core::chartable::builtin_bool_vector(&[
         Value::NIL,
         Value::T,
         Value::NIL,
@@ -1922,14 +1922,14 @@ fn eval_get_file_buffer_matches_visited_paths() {
         .unwrap()
         .set_file_name_value(Value::string(file.clone()));
 
-    let exact = builtin_get_file_buffer(&mut eval, vec![Value::string(&file)]).unwrap();
+    let exact = builtin_get_file_buffer(&mut eval, &[Value::string(&file)]).unwrap();
     assert_eq!(exact, Value::make_buffer(id));
 
     let truename = std::fs::canonicalize(&path)
         .expect("canonicalize file")
         .to_string_lossy()
         .to_string();
-    let true_match = builtin_get_file_buffer(&mut eval, vec![Value::string(truename)]).unwrap();
+    let true_match = builtin_get_file_buffer(&mut eval, &[Value::string(truename)]).unwrap();
     assert_eq!(true_match, Value::make_buffer(id));
 
     let default_dir = format!("{}/", path.parent().unwrap().to_string_lossy());
@@ -1939,7 +1939,7 @@ fn eval_get_file_buffer_matches_visited_paths() {
         .current_buffer_mut()
         .unwrap()
         .set_buffer_local("default-directory", Value::string(default_dir));
-    let relative = builtin_get_file_buffer(&mut eval, vec![Value::string(basename)]).unwrap();
+    let relative = builtin_get_file_buffer(&mut eval, &[Value::string(basename)]).unwrap();
     assert_eq!(relative, Value::make_buffer(id));
 
     let _ = std::fs::remove_file(path);
@@ -1951,11 +1951,11 @@ fn eval_get_file_buffer_type_and_missing_paths() {
     let mut eval = crate::test_utils::new_context();
     let missing = builtin_get_file_buffer(
         &mut eval,
-        vec![Value::string("/tmp/neovm-no-such-file-for-gfb")],
+        &[Value::string("/tmp/neovm-no-such-file-for-gfb")],
     )
     .unwrap();
     assert!(missing.is_nil());
-    assert!(builtin_get_file_buffer(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_get_file_buffer(&mut eval, &[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -1980,7 +1980,7 @@ fn eval_builtin_rejects_too_many_args() {
 fn eval_buffer_live_p_tracks_killed_buffers() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let buf = builtin_get_buffer_create(&mut eval, vec![Value::string("*blp*")]).unwrap();
+    let buf = builtin_get_buffer_create(&mut eval, &[Value::string("*blp*")]).unwrap();
     let live = builtin_buffer_live_p(&mut eval.edit.buffers, &vec![buf]).unwrap();
     assert_eq!(live, Value::T);
 
@@ -1993,9 +1993,9 @@ fn eval_buffer_live_p_tracks_killed_buffers() {
 fn kill_buffer_optional_arg_and_error_semantics() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let a = builtin_get_buffer_create(&mut eval, vec![Value::string("*kb-opt-a*")]).unwrap();
-    let b = builtin_get_buffer_create(&mut eval, vec![Value::string("*kb-opt-b*")]).unwrap();
-    let _ = builtin_set_buffer(&mut eval, vec![a]).unwrap();
+    let a = builtin_get_buffer_create(&mut eval, &[Value::string("*kb-opt-a*")]).unwrap();
+    let b = builtin_get_buffer_create(&mut eval, &[Value::string("*kb-opt-b*")]).unwrap();
+    let _ = builtin_set_buffer_1(&mut eval, a).unwrap();
 
     // Optional argument omitted kills current buffer and selects another.
     let killed_current = builtin_kill_buffer(&mut eval, vec![]).unwrap();
@@ -2005,7 +2005,7 @@ fn kill_buffer_optional_arg_and_error_semantics() {
         Value::NIL
     );
     assert!(
-        builtin_current_buffer(&mut eval.edit.buffers, vec![])
+        builtin_current_buffer_0(&mut eval.edit.buffers)
             .unwrap()
             .is_buffer()
     );
@@ -2087,7 +2087,7 @@ fn set_buffer_rejects_deleted_buffer_object() {
     let dead = create_unique_test_buffer(&mut eval, "*sb-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
 
-    let err = builtin_set_buffer(&mut eval, vec![dead])
+    let err = builtin_set_buffer_1(&mut eval, dead)
         .expect_err("set-buffer should reject deleted buffer objects");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2110,7 +2110,7 @@ fn set_buffer_does_not_record_buffer_list_order_like_gnu() {
     let first = eval.edit.buffers.create_buffer("*sb-order-a*");
     let second = eval.edit.buffers.create_buffer("*sb-order-b*");
 
-    let result = builtin_set_buffer(&mut eval, vec![Value::make_buffer(second)])
+    let result = builtin_set_buffer_1(&mut eval, Value::make_buffer(second))
         .expect("set-buffer should select live buffer");
     assert_eq!(result, Value::make_buffer(second));
     assert_eq!(eval.edit.buffers.current_buffer_id(), Some(second));
@@ -2139,18 +2139,16 @@ fn eval_buffer_live_p_non_buffer_objects_return_nil() {
 fn get_buffer_create_accepts_optional_second_arg() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let first = builtin_get_buffer_create(
-        &mut eval,
-        vec![Value::string("*gbc-opt*"), Value::fixnum(7)],
-    )
-    .unwrap();
+    let first =
+        builtin_get_buffer_create(&mut eval, &[Value::string("*gbc-opt*"), Value::fixnum(7)])
+            .unwrap();
     let second =
-        builtin_get_buffer_create(&mut eval, vec![Value::string("*gbc-opt*"), Value::NIL]).unwrap();
+        builtin_get_buffer_create(&mut eval, &[Value::string("*gbc-opt*"), Value::NIL]).unwrap();
     assert_eq!(first, second);
 
     let err = builtin_get_buffer_create(
         &mut eval,
-        vec![Value::string("*gbc-opt*"), Value::NIL, Value::NIL],
+        &[Value::string("*gbc-opt*"), Value::NIL, Value::NIL],
     )
     .expect_err("get-buffer-create should reject more than two args");
     match err.into_kind() {
@@ -2170,13 +2168,13 @@ fn get_buffer_create_accepts_live_and_killed_buffer_designators_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let live = builtin_get_buffer_create(&mut eval, vec![Value::string("*gbc-live*")]).unwrap();
-    let live_again = builtin_get_buffer_create(&mut eval, vec![live]).unwrap();
+    let live = builtin_get_buffer_create(&mut eval, &[Value::string("*gbc-live*")]).unwrap();
+    let live_again = builtin_get_buffer_create(&mut eval, &[live]).unwrap();
     assert_eq!(live_again, live);
 
     let dead = create_unique_test_buffer(&mut eval, "*gbc-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
-    let dead_again = builtin_get_buffer_create(&mut eval, vec![dead]).unwrap();
+    let dead_again = builtin_get_buffer_create(&mut eval, &[dead]).unwrap();
     assert_eq!(dead_again, dead);
 }
 
@@ -2185,7 +2183,7 @@ fn buffer_creation_helpers_reject_missing_required_name_arg() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let err = builtin_get_buffer_create(&mut eval, vec![])
+    let err = builtin_get_buffer_create(&mut eval, &[])
         .expect_err("get-buffer-create should reject missing required arg");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2198,7 +2196,7 @@ fn buffer_creation_helpers_reject_missing_required_name_arg() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let err = builtin_generate_new_buffer_name(&mut eval, vec![])
+    let err = builtin_generate_new_buffer_name(&mut eval, &[])
         .expect_err("generate-new-buffer-name should reject missing required arg");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2217,7 +2215,7 @@ fn get_buffer_rejects_non_string_non_buffer_designators() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     for bad in [Value::fixnum(1), Value::NIL, Value::symbol("foo")] {
-        let err = builtin_get_buffer(&mut eval.edit.buffers, vec![bad])
+        let err = builtin_get_buffer(&mut eval.edit.buffers, &[bad])
             .expect_err("get-buffer should reject non-string/non-buffer args");
         match err.into_kind() {
             FlowKind::Signal(sig) => {
@@ -2231,7 +2229,7 @@ fn get_buffer_rejects_non_string_non_buffer_designators() {
     let dead = create_unique_test_buffer(&mut eval, "*gb-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
     assert_eq!(
-        builtin_get_buffer(&mut eval.edit.buffers, vec![dead]).unwrap(),
+        builtin_get_buffer(&mut eval.edit.buffers, &[dead]).unwrap(),
         dead
     );
 }
@@ -2240,28 +2238,28 @@ fn get_buffer_rejects_non_string_non_buffer_designators() {
 fn generate_new_buffer_name_optional_arg_matches_expected_types() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let _ = builtin_get_buffer_create(&mut eval, vec![Value::string("*gnbn-opt*")]).unwrap();
-    let _ = builtin_get_buffer_create(&mut eval, vec![Value::string("*gnbn-opt*<2>")]).unwrap();
+    let _ = builtin_get_buffer_create(&mut eval, &[Value::string("*gnbn-opt*")]).unwrap();
+    let _ = builtin_get_buffer_create(&mut eval, &[Value::string("*gnbn-opt*<2>")]).unwrap();
 
     let with_nil =
-        builtin_generate_new_buffer_name(&mut eval, vec![Value::string("*gnbn-opt*"), Value::NIL])
+        builtin_generate_new_buffer_name(&mut eval, &[Value::string("*gnbn-opt*"), Value::NIL])
             .unwrap();
     let with_true =
-        builtin_generate_new_buffer_name(&mut eval, vec![Value::string("*gnbn-opt*"), Value::T])
+        builtin_generate_new_buffer_name(&mut eval, &[Value::string("*gnbn-opt*"), Value::T])
             .unwrap();
     let with_symbol = builtin_generate_new_buffer_name(
         &mut eval,
-        vec![Value::string("*gnbn-opt*"), Value::symbol("ignored")],
+        &[Value::string("*gnbn-opt*"), Value::symbol("ignored")],
     )
     .unwrap();
     let with_keyword = builtin_generate_new_buffer_name(
         &mut eval,
-        vec![Value::string("*gnbn-opt*"), Value::keyword("ignored")],
+        &[Value::string("*gnbn-opt*"), Value::keyword("ignored")],
     )
     .unwrap();
     let with_string = builtin_generate_new_buffer_name(
         &mut eval,
-        vec![Value::string("*gnbn-opt*"), Value::string("*gnbn-opt*<2>")],
+        &[Value::string("*gnbn-opt*"), Value::string("*gnbn-opt*<2>")],
     )
     .unwrap();
 
@@ -2273,7 +2271,7 @@ fn generate_new_buffer_name_optional_arg_matches_expected_types() {
 
     let err = builtin_generate_new_buffer_name(
         &mut eval,
-        vec![
+        &[
             Value::string("*gnbn-opt*"),
             Value::list(vec![Value::fixnum(1)]),
         ],
@@ -2301,13 +2299,12 @@ fn buffer_size_and_modified_p_return_defaults_for_deleted_buffer_objects() {
 
     let dead_for_size = create_unique_test_buffer(&mut eval, "*bs-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead_for_size]).unwrap();
-    let size = builtin_buffer_size(&mut eval.edit.buffers, vec![dead_for_size]).unwrap();
+    let size = builtin_buffer_size(&mut eval.edit.buffers, &[dead_for_size]).unwrap();
     assert_eq!(size, Value::fixnum(0));
 
     let dead_for_modified = create_unique_test_buffer(&mut eval, "*bm-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead_for_modified]).unwrap();
-    let modified =
-        builtin_buffer_modified_p(&mut eval.edit.buffers, vec![dead_for_modified]).unwrap();
+    let modified = builtin_buffer_modified_p_1(&mut eval.edit.buffers, dead_for_modified).unwrap();
     assert_eq!(modified, Value::NIL);
 }
 
@@ -2316,11 +2313,11 @@ fn buffer_size_counts_full_buffer_characters_ignoring_narrowing() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert(&mut eval, vec![Value::string("aébc")]).unwrap();
-    builtin_narrow_to_region(&mut eval, vec![Value::fixnum(2), Value::fixnum(3)]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("aébc")]).unwrap();
+    builtin_narrow_to_region_2(&mut eval, Value::fixnum(2), Value::fixnum(3)).unwrap();
 
     assert_eq!(
-        builtin_buffer_size(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_size(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(4)
     );
 }
@@ -2342,39 +2339,36 @@ fn buffer_base_buffer_and_last_name_semantics() {
         .expect("indirect buffer");
 
     assert_eq!(
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![Value::NIL]).unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[Value::NIL]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_buffer_base_buffer(
-            &mut eval.edit.buffers,
-            vec![Value::make_buffer(indirect_id)]
-        )
-        .unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[Value::make_buffer(indirect_id)])
+            .unwrap(),
         Value::make_buffer(base_id)
     );
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![Value::NIL]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 
     let created = create_unique_test_buffer(&mut eval, "*bln-created*");
     let created_name = builtin_buffer_name(&mut eval.edit.buffers, &vec![created]).unwrap();
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![created]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[created]).unwrap(),
         created_name,
         "GNU get-buffer-create initializes last_name to the buffer name"
     );
 
-    let base_type = builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![Value::symbol("x")])
+    let base_type = builtin_buffer_base_buffer(&mut eval.edit.buffers, &[Value::symbol("x")])
         .expect_err("buffer-base-buffer should reject non-buffer, non-nil optional arg");
     match base_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2384,7 +2378,7 @@ fn buffer_base_buffer_and_last_name_semantics() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let last_type = builtin_buffer_last_name(&mut eval.edit.buffers, vec![Value::symbol("x")])
+    let last_type = builtin_buffer_last_name(&mut eval.edit.buffers, &[Value::symbol("x")])
         .expect_err("buffer-last-name should reject non-buffer, non-nil optional arg");
     match last_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2394,9 +2388,8 @@ fn buffer_base_buffer_and_last_name_semantics() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let base_arity =
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![Value::NIL, Value::NIL])
-            .expect_err("buffer-base-buffer should reject >1 args");
+    let base_arity = builtin_buffer_base_buffer(&mut eval.edit.buffers, &[Value::NIL, Value::NIL])
+        .expect_err("buffer-base-buffer should reject >1 args");
     match base_arity.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
@@ -2408,7 +2401,7 @@ fn buffer_base_buffer_and_last_name_semantics() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let last_arity = builtin_buffer_last_name(&mut eval.edit.buffers, vec![Value::NIL, Value::NIL])
+    let last_arity = builtin_buffer_last_name(&mut eval.edit.buffers, &[Value::NIL, Value::NIL])
         .expect_err("buffer-last-name should reject >1 args");
     match last_arity.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2426,11 +2419,11 @@ fn buffer_base_buffer_and_last_name_semantics() {
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
 
     assert_eq!(
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![dead]).unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[dead]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![dead]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[dead]).unwrap(),
         live_name
     );
 }
@@ -2444,11 +2437,11 @@ fn make_indirect_buffer_shares_text_and_flattens_base_buffer_chain() {
         panic!("expected buffer object");
     };
 
-    let _ = builtin_set_buffer(&mut eval, vec![base]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string("abcd")]).unwrap();
+    let _ = builtin_set_buffer_1(&mut eval, base).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcd")]).unwrap();
 
     let indirect =
-        builtin_make_indirect_buffer(&mut eval, vec![base, Value::string("*mib-indirect*")])
+        builtin_make_indirect_buffer(&mut eval, &[base, Value::string("*mib-indirect*")])
             .expect("make-indirect-buffer should create a buffer");
     if !indirect.is_buffer() {
         panic!("expected buffer object");
@@ -2457,7 +2450,7 @@ fn make_indirect_buffer_shares_text_and_flattens_base_buffer_chain() {
     let indirect_id = indirect.as_buffer_id().unwrap();
 
     assert_eq!(
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![indirect]).unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[indirect]).unwrap(),
         base
     );
     assert!(
@@ -2479,10 +2472,10 @@ fn make_indirect_buffer_shares_text_and_flattens_base_buffer_chain() {
     );
 
     let second =
-        builtin_make_indirect_buffer(&mut eval, vec![indirect, Value::string("*mib-indirect-2*")])
+        builtin_make_indirect_buffer(&mut eval, &[indirect, Value::string("*mib-indirect-2*")])
             .expect("second indirect buffer should be created");
     assert_eq!(
-        builtin_buffer_base_buffer(&mut eval.edit.buffers, vec![second]).unwrap(),
+        builtin_buffer_base_buffer(&mut eval.edit.buffers, &[second]).unwrap(),
         base
     );
 }
@@ -2493,14 +2486,14 @@ fn make_indirect_buffer_rejects_duplicate_and_empty_names() {
     let mut eval = crate::test_utils::new_context();
     let base = create_unique_test_buffer(&mut eval, "*mib-errors-base*");
 
-    let duplicate = builtin_make_indirect_buffer(&mut eval, vec![base, Value::string("*scratch*")])
+    let duplicate = builtin_make_indirect_buffer(&mut eval, &[base, Value::string("*scratch*")])
         .expect_err("duplicate indirect name should error");
     match duplicate.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let empty = builtin_make_indirect_buffer(&mut eval, vec![base, Value::string("")])
+    let empty = builtin_make_indirect_buffer(&mut eval, &[base, Value::string("")])
         .expect_err("empty indirect name should error");
     match empty.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
@@ -2518,7 +2511,7 @@ fn make_indirect_buffer_clone_and_hook_semantics_follow_buffer_c() {
     };
     let base_id = base.as_buffer_id().unwrap();
 
-    let _ = builtin_set_buffer(&mut eval, vec![base]).unwrap();
+    let _ = builtin_set_buffer_1(&mut eval, base).unwrap();
     let _ = eval.edit.buffers.set_buffer_local_property(
         base_id,
         "major-mode",
@@ -2560,11 +2553,9 @@ fn make_indirect_buffer_clone_and_hook_semantics_follow_buffer_c() {
     eval.obarray_mut()
         .set_symbol_value("mib-buffer-list-ran", Value::NIL);
 
-    let cloned = builtin_make_indirect_buffer(
-        &mut eval,
-        vec![base, Value::string("*mib-clone*"), Value::T],
-    )
-    .expect("clone indirect buffer");
+    let cloned =
+        builtin_make_indirect_buffer(&mut eval, &[base, Value::string("*mib-clone*"), Value::T])
+            .expect("clone indirect buffer");
     if !cloned.is_buffer() {
         panic!("expected buffer object");
     };
@@ -2578,8 +2569,8 @@ fn make_indirect_buffer_clone_and_hook_semantics_follow_buffer_c() {
         Some(Value::symbol("neo-mode"))
     );
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![cloned]).unwrap(),
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![base]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[cloned]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[base]).unwrap(),
         "GNU clone_per_buffer_values copies base last_name into cloned indirect buffers"
     );
     assert_eq!(
@@ -2605,7 +2596,7 @@ fn make_indirect_buffer_clone_and_hook_semantics_follow_buffer_c() {
 
     let _ = builtin_make_indirect_buffer(
         &mut eval,
-        vec![
+        &[
             base,
             Value::string("*mib-clone-inhibit*"),
             Value::T,
@@ -2641,7 +2632,7 @@ fn make_indirect_buffer_clone_copies_lisp_local_var_cells() {
 
     let cloned = builtin_make_indirect_buffer(
         &mut eval,
-        vec![base, Value::string("*mib-local-clone*"), Value::T],
+        &[base, Value::string("*mib-local-clone*"), Value::T],
     )
     .expect("clone indirect buffer");
     let cloned_id = cloned
@@ -2678,7 +2669,7 @@ fn make_indirect_buffer_clone_nil_resets_buffer_state() {
     };
     let base_id = base.as_buffer_id().unwrap();
 
-    let _ = builtin_set_buffer(&mut eval, vec![base]).unwrap();
+    let _ = builtin_set_buffer_1(&mut eval, base).unwrap();
     let _ = eval.edit.buffers.set_buffer_local_property(
         base_id,
         "major-mode",
@@ -2689,16 +2680,15 @@ fn make_indirect_buffer_clone_nil_resets_buffer_state() {
         .buffers
         .set_buffer_local_property(base_id, "mode-name", Value::string("Neo"));
 
-    let indirect =
-        builtin_make_indirect_buffer(&mut eval, vec![base, Value::string("*mib-default*")])
-            .expect("indirect buffer without clone");
+    let indirect = builtin_make_indirect_buffer(&mut eval, &[base, Value::string("*mib-default*")])
+        .expect("indirect buffer without clone");
     if !indirect.is_buffer() {
         panic!("expected buffer object");
     };
     let indirect_id = indirect.as_buffer_id().unwrap();
 
     assert_eq!(
-        builtin_buffer_last_name(&mut eval.edit.buffers, vec![indirect]).unwrap(),
+        builtin_buffer_last_name(&mut eval.edit.buffers, &[indirect]).unwrap(),
         Value::string("*mib-default*"),
         "GNU non-clone make-indirect-buffer keeps the new buffer name as last_name"
     );
@@ -2721,56 +2711,56 @@ fn buffer_modified_tick_semantics() {
     let mut eval = crate::test_utils::new_context();
 
     assert_eq!(
-        builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(1)
     );
 
-    builtin_insert(&mut eval, vec![Value::string("abcdef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcdef")]).unwrap();
     assert_eq!(
-        builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(4)
     );
     assert_eq!(
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
-        Value::fixnum(4)
-    );
-
-    builtin_set_buffer_modified_p(&mut eval, vec![Value::NIL]).unwrap();
-    assert_eq!(
-        builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
-        Value::fixnum(4)
-    );
-    assert_eq!(
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(4)
     );
 
-    builtin_delete_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)]).unwrap();
+    builtin_set_buffer_modified_p(&mut eval, &[Value::NIL]).unwrap();
     assert_eq!(
-        builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
+        Value::fixnum(4)
+    );
+    assert_eq!(
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
+        Value::fixnum(4)
+    );
+
+    builtin_delete_region_2(&mut eval, Value::fixnum(1), Value::fixnum(7)).unwrap();
+    assert_eq!(
+        builtin_buffer_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(7)
     );
     assert_eq!(
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[]).unwrap(),
         Value::fixnum(7)
     );
 
     let dead = create_unique_test_buffer(&mut eval, "*ticks-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
     assert_eq!(
-        builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![dead]).unwrap(),
+        builtin_buffer_modified_tick(&mut eval.edit.buffers, &[dead]).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![dead]).unwrap(),
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[dead]).unwrap(),
         Value::fixnum(1)
     );
 
-    let type_error = builtin_buffer_modified_tick(&mut eval.edit.buffers, vec![Value::symbol("x")])
+    let type_error = builtin_buffer_modified_tick(&mut eval.edit.buffers, &[Value::symbol("x")])
         .expect_err("buffer-modified-tick should reject non-buffer optional arg");
     match type_error.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2781,7 +2771,7 @@ fn buffer_modified_tick_semantics() {
     }
 
     let arity_error =
-        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, vec![Value::NIL, Value::NIL])
+        builtin_buffer_chars_modified_tick(&mut eval.edit.buffers, &[Value::NIL, Value::NIL])
             .expect_err("buffer-chars-modified-tick should reject >1 args");
     match arity_error.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2802,11 +2792,11 @@ fn buffer_modified_tick_semantics() {
 fn subst_char_in_region_replaces_chars_in_accessible_region() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("hello world hello")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("hello world hello")]).unwrap();
 
     builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(18),
             Value::fixnum('l' as i64),
@@ -2816,9 +2806,7 @@ fn subst_char_in_region_replaces_chars_in_accessible_region() {
     .expect("subst-char-in-region should succeed");
 
     assert_eq!(
-        builtin_buffer_string(&mut eval, vec![])
-            .unwrap()
-            .as_utf8_str(),
+        builtin_buffer_string(&mut eval, &[]).unwrap().as_utf8_str(),
         Some("heLLo worLd heLLo")
     );
 }
@@ -2829,7 +2817,7 @@ fn subst_char_in_region_replaces_chars_in_accessible_region() {
 #[test]
 fn subst_char_in_region_records_unchanged_region_dirty_span() {
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("hello world hello")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("hello world hello")]).unwrap();
 
     // Ack the initial insert's dirty span so we measure only the substitution.
     eval.edit
@@ -2848,7 +2836,7 @@ fn subst_char_in_region_records_unchanged_region_dirty_span() {
 
     builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(18),
             Value::fixnum('l' as i64),
@@ -2875,12 +2863,12 @@ fn subst_char_in_region_records_unchanged_region_dirty_span() {
 fn subst_char_in_region_noundo_marks_buffer_modified_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("a\nb\n")]).unwrap();
-    builtin_set_buffer_modified_p(&mut eval, vec![Value::NIL]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("a\nb\n")]).unwrap();
+    builtin_set_buffer_modified_p(&mut eval, &[Value::NIL]).unwrap();
 
     builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(5),
             Value::fixnum('\n' as i64),
@@ -2891,13 +2879,11 @@ fn subst_char_in_region_noundo_marks_buffer_modified_like_gnu() {
     .expect("subst-char-in-region with NOUNDO should succeed");
 
     assert_eq!(
-        builtin_buffer_string(&mut eval, vec![])
-            .unwrap()
-            .as_utf8_str(),
+        builtin_buffer_string(&mut eval, &[]).unwrap().as_utf8_str(),
         Some("a b ")
     );
     assert_eq!(
-        builtin_buffer_modified_p(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_buffer_modified_p_1(&mut eval.edit.buffers, Value::NIL).unwrap(),
         Value::T
     );
 }
@@ -2949,10 +2935,10 @@ fn subst_char_in_region_replaces_raw_byte_chars_in_multibyte_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(2)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(2)]).unwrap();
     builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::fixnum(0x3FFF00 + 200),
@@ -2961,7 +2947,7 @@ fn subst_char_in_region_replaces_raw_byte_chars_in_multibyte_buffer() {
     )
     .expect("subst-char-in-region should replace raw-byte chars");
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     assert_eq!(
         decode_value_char_codes(&result),
         vec![0x3FFF00 + 201, 0x3FFF00 + 201]
@@ -2975,12 +2961,12 @@ fn subst_char_in_region_replaces_nonunicode_emacs_chars() {
 
     builtin_insert(
         &mut eval,
-        vec![Value::fixnum(0x11_0000), Value::fixnum(0x11_0000)],
+        &[Value::fixnum(0x11_0000), Value::fixnum(0x11_0000)],
     )
     .unwrap();
     builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::fixnum(0x11_0000),
@@ -2989,7 +2975,7 @@ fn subst_char_in_region_replaces_nonunicode_emacs_chars() {
     )
     .expect("subst-char-in-region should replace nonunicode chars");
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     assert_eq!(decode_value_char_codes(&result), vec![0x12_0000, 0x12_0000]);
 }
 
@@ -3084,11 +3070,11 @@ fn search_forward_uses_live_marker_bound_after_insertions() {
 fn subst_char_in_region_rejects_different_utf8_lengths() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("aa")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("aa")]).unwrap();
 
     let err = builtin_subst_char_in_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::fixnum('a' as i64),
@@ -3120,7 +3106,7 @@ fn insert_honors_inhibit_read_only_override() {
     eval.obarray_mut()
         .set_symbol_value("inhibit-read-only", Value::T);
 
-    builtin_insert(&mut eval, vec![Value::string("ok")]).expect("insert should bypass read-only");
+    builtin_insert(&mut eval, &[Value::string("ok")]).expect("insert should bypass read-only");
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "ok");
@@ -3134,30 +3120,29 @@ fn insert_inherit_variants_reuse_insert_semantics() {
     assert_eq!(
         builtin_insert_and_inherit(
             &mut eval,
-            vec![
+            &[
                 Value::string("a"),
                 Value::char('b'),
                 Value::fixnum('c' as i64)
-            ],
+            ]
         )
         .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_insert_before_markers_and_inherit(&mut eval, vec![Value::string("d")]).unwrap(),
+        builtin_insert_before_markers_and_inherit(&mut eval, &[Value::string("d")]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_buffer_string(&mut eval, vec![])
+        builtin_buffer_string(&mut eval, &[])
             .unwrap()
             .as_utf8_str()
             .map(str::to_owned),
         Some("abcd".to_string())
     );
 
-    let type_error =
-        builtin_insert_and_inherit(&mut eval, vec![Value::list(vec![Value::fixnum(1)])])
-            .expect_err("insert-and-inherit should reject non char/string values");
+    let type_error = builtin_insert_and_inherit(&mut eval, &[Value::list(vec![Value::fixnum(1)])])
+        .expect_err("insert-and-inherit should reject non char/string values");
     match type_error.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -3190,7 +3175,7 @@ fn insert_copies_string_text_properties_into_buffer() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(text, table);
 
-    assert_eq!(builtin_insert(&mut eval, vec![text]).unwrap(), Value::NIL);
+    assert_eq!(builtin_insert(&mut eval, &[text]).unwrap(), Value::NIL);
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "xy");
@@ -3235,7 +3220,7 @@ fn insert_before_markers_copies_string_text_properties_into_buffer() {
     neovm_value::value::set_string_text_properties_table_for_value(text, table);
 
     assert_eq!(
-        builtin_insert_before_markers(&mut eval, vec![text]).unwrap(),
+        builtin_insert_before_markers(&mut eval, &[text]).unwrap(),
         Value::NIL
     );
 
@@ -3276,7 +3261,7 @@ fn insert_and_inherit_copies_previous_text_properties() {
     }
 
     assert_eq!(
-        builtin_insert_and_inherit(&mut eval, vec![Value::string("X")]).unwrap(),
+        builtin_insert_and_inherit(&mut eval, &[Value::string("X")]).unwrap(),
         Value::NIL
     );
 
@@ -3311,7 +3296,7 @@ fn plain_insert_does_not_inherit_spanning_text_properties() {
     }
 
     assert_eq!(
-        builtin_insert(&mut eval, vec![Value::string("X")]).unwrap(),
+        builtin_insert(&mut eval, &[Value::string("X")]).unwrap(),
         Value::NIL
     );
 
@@ -3359,7 +3344,7 @@ fn insert_inherits_left_multibyte_text_property_at_char_boundary() {
     }
 
     assert_eq!(
-        builtin_insert_and_inherit(&mut eval, vec![Value::string("X")]).unwrap(),
+        builtin_insert_and_inherit(&mut eval, &[Value::string("X")]).unwrap(),
         Value::NIL
     );
 
@@ -3393,11 +3378,7 @@ fn insert_char_nil_count_defaults_to_one_and_can_inherit_text_properties() {
     }
 
     assert_eq!(
-        builtin_insert_char(
-            &mut eval,
-            vec![Value::fixnum('X' as i64), Value::NIL, Value::T],
-        )
-        .unwrap(),
+        builtin_insert_char_3(&mut eval, Value::fixnum('X' as i64), Value::NIL, Value::T).unwrap(),
         Value::NIL
     );
 
@@ -3416,15 +3397,14 @@ fn insert_char_nil_count_defaults_to_one_and_can_inherit_text_properties() {
 fn insert_and_inherit_copies_string_properties_then_inherits_overlapping_names() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("a")]).unwrap();
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    builtin_insert(&mut eval, &[Value::string("a")]).unwrap();
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
@@ -3447,7 +3427,7 @@ fn insert_and_inherit_copies_string_properties_then_inherits_overlapping_names()
     );
     neovm_value::value::set_string_text_properties_table_for_value(text, table);
 
-    builtin_insert_and_inherit(&mut eval, vec![text]).unwrap();
+    builtin_insert_and_inherit(&mut eval, &[text]).unwrap();
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "aX");
@@ -3481,12 +3461,12 @@ fn delete_all_overlays_clears_current_buffer() {
     }
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .expect("first overlay should be created");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(5)],
+        &[Value::fixnum(2), Value::fixnum(5)],
     )
     .expect("second overlay should be created");
 
@@ -3494,7 +3474,7 @@ fn delete_all_overlays_clears_current_buffer() {
     assert_eq!(buf.overlays().len(), 2);
 
     assert_eq!(
-        builtin_delete_all_overlays(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_delete_all_overlays(&mut eval.edit.buffers, &[]).unwrap(),
         Value::NIL
     );
 
@@ -3508,20 +3488,20 @@ fn insert_buffer_substring_inserts_source_region() {
     let mut eval = crate::test_utils::new_context();
     let source_id = eval.edit.buffers.create_buffer("*ibs-source*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("abcdef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcdef")]).unwrap();
 
     let dest_id = eval.edit.buffers.create_buffer("*ibs-dest*");
     eval.edit.buffers.set_current(dest_id);
-    builtin_insert(&mut eval, vec![Value::string("start:")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("start:")]).unwrap();
 
     assert_eq!(
         builtin_insert_buffer_substring(
             &mut eval,
-            vec![
+            &[
                 Value::make_buffer(source_id),
                 Value::fixnum(2),
                 Value::fixnum(5)
-            ],
+            ]
         )
         .unwrap(),
         Value::NIL
@@ -3535,7 +3515,7 @@ fn insert_buffer_substring_inserts_source_region() {
         "start:bcd"
     );
 
-    let bad_designator = builtin_insert_buffer_substring(&mut eval, vec![Value::fixnum(9)])
+    let bad_designator = builtin_insert_buffer_substring(&mut eval, &[Value::fixnum(9)])
         .expect_err("insert-buffer-substring should reject non-buffer designators");
     match bad_designator.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3547,7 +3527,7 @@ fn insert_buffer_substring_inserts_source_region() {
 
     let bad_start = builtin_insert_buffer_substring(
         &mut eval,
-        vec![Value::make_buffer(source_id), Value::string("x")],
+        &[Value::make_buffer(source_id), Value::string("x")],
     )
     .expect_err("insert-buffer-substring should reject non integer-or-marker START");
     match bad_start.into_kind() {
@@ -3568,7 +3548,7 @@ fn insert_buffer_substring_defaults_to_source_accessible_region() {
     let mut eval = crate::test_utils::new_context();
     let source_id = eval.edit.buffers.create_buffer("*ibs-source-defaults*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("abcdef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcdef")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -3578,7 +3558,7 @@ fn insert_buffer_substring_defaults_to_source_accessible_region() {
     eval.edit.buffers.set_current(dest_id);
 
     assert_eq!(
-        builtin_insert_buffer_substring(&mut eval, vec![Value::make_buffer(source_id)]).unwrap(),
+        builtin_insert_buffer_substring(&mut eval, &[Value::make_buffer(source_id)]).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -3597,7 +3577,7 @@ fn insert_buffer_substring_signals_when_bounds_escape_source_narrowing() {
     let mut eval = crate::test_utils::new_context();
     let source_id = eval.edit.buffers.create_buffer("*ibs-source-range*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("abcdef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcdef")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -3605,7 +3585,7 @@ fn insert_buffer_substring_signals_when_bounds_escape_source_narrowing() {
 
     let err = builtin_insert_buffer_substring(
         &mut eval,
-        vec![Value::make_buffer(source_id), Value::fixnum(1)],
+        &[Value::make_buffer(source_id), Value::fixnum(1)],
     )
     .expect_err("insert-buffer-substring should reject out-of-range narrowed START");
     match err.into_kind() {
@@ -3624,7 +3604,7 @@ fn insert_buffer_substring_rejects_deleted_buffer_object() {
     let dead = create_unique_test_buffer(&mut eval, "*ibs-dead*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead]).unwrap();
 
-    let err = builtin_insert_buffer_substring(&mut eval, vec![dead])
+    let err = builtin_insert_buffer_substring(&mut eval, &[dead])
         .expect_err("insert-buffer-substring should reject deleted buffer objects");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3653,7 +3633,7 @@ fn kill_all_local_variables_clears_buffer_locals() {
         .set_current_local_map(crate::emacs_core::keymap::make_sparse_list_keymap());
 
     assert_eq!(
-        builtin_kill_all_local_variables(&mut eval, vec![]).unwrap(),
+        builtin_kill_all_local_variables(&mut eval, &[]).unwrap(),
         Value::NIL
     );
 
@@ -3686,7 +3666,7 @@ fn kill_all_local_variables_crosses_the_global_mode_line_menu_boundary_while_off
     eval.edit.buffers.set_current(offscreen);
 
     let initial = eval.menu_bar_rebuild_generation();
-    builtin_kill_all_local_variables(&mut eval, vec![])
+    builtin_kill_all_local_variables(&mut eval, &[])
         .expect("kill-all-local-variables should reset the offscreen buffer");
 
     // Every GNU major-mode function enters through this primitive. Its final
@@ -3704,7 +3684,7 @@ fn ntake_destructively_truncates_lists() {
         Value::fixnum(3),
         Value::fixnum(4),
     ]);
-    let kept = builtin_ntake(vec![Value::fixnum(2), list]).unwrap();
+    let kept = builtin_ntake(&[Value::fixnum(2), list]).unwrap();
     assert_eq!(kept, Value::list(vec![Value::fixnum(1), Value::fixnum(2)]));
     assert_eq!(
         list_to_vec(&list).expect("list should stay proper after ntake"),
@@ -3713,15 +3693,15 @@ fn ntake_destructively_truncates_lists() {
 
     let unchanged = Value::list(vec![Value::fixnum(5), Value::fixnum(6)]);
     assert_eq!(
-        builtin_ntake(vec![Value::fixnum(10), unchanged]).unwrap(),
+        builtin_ntake(&[Value::fixnum(10), unchanged]).unwrap(),
         unchanged
     );
     assert_eq!(
-        builtin_ntake(vec![Value::fixnum(0), list]).unwrap(),
+        builtin_ntake(&[Value::fixnum(0), list]).unwrap(),
         Value::NIL
     );
 
-    let type_error = builtin_ntake(vec![Value::fixnum(1), Value::fixnum(3)])
+    let type_error = builtin_ntake(&[Value::fixnum(1), Value::fixnum(3)])
         .expect_err("ntake should reject non-list arguments");
     match type_error.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3761,7 +3741,7 @@ fn kill_all_local_variables_preserves_partial_permanent_local_hooks() {
     }
 
     assert_eq!(
-        builtin_kill_all_local_variables(&mut eval, vec![]).unwrap(),
+        builtin_kill_all_local_variables(&mut eval, &[]).unwrap(),
         Value::NIL
     );
 
@@ -3998,11 +3978,11 @@ fn replace_buffer_contents_and_set_buffer_multibyte_runtime_semantics() {
     let mut eval = crate::test_utils::new_context();
     let source_id = eval.edit.buffers.create_buffer("*rbc-source*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("source-text")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("source-text")]).unwrap();
 
     let dest_id = eval.edit.buffers.create_buffer("*rbc-dest*");
     eval.edit.buffers.set_current(dest_id);
-    builtin_insert(&mut eval, vec![Value::string("dest-text")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("dest-text")]).unwrap();
 
     assert_eq!(
         builtin_replace_buffer_contents(&mut eval, vec![Value::make_buffer(source_id)]).unwrap(),
@@ -4118,7 +4098,7 @@ fn buffer_swap_text_preserves_unibyte_raw_bytes() {
 
     eval.edit.buffers.set_current(first_id);
     assert_eq!(
-        builtin_buffer_swap_text(&mut eval, vec![Value::make_buffer(second_id)]).unwrap(),
+        builtin_buffer_swap_text(&mut eval, &[Value::make_buffer(second_id)]).unwrap(),
         Value::NIL
     );
 
@@ -4241,13 +4221,13 @@ fn buffer_swap_text_swaps_owned_backend_and_state() {
         eval.edit.buffers.set_current(second_id);
         let overlay = builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(2), Value::fixnum(4)],
+            &[Value::fixnum(2), Value::fixnum(4)],
         )
         .expect("overlay creation should succeed");
 
         eval.edit.buffers.set_current(first_id);
         assert_eq!(
-            builtin_buffer_swap_text(&mut eval, vec![Value::make_buffer(second_id)]).unwrap(),
+            builtin_buffer_swap_text(&mut eval, &[Value::make_buffer(second_id)]).unwrap(),
             Value::NIL
         );
 
@@ -4316,14 +4296,14 @@ fn buffer_swap_text_rejects_dead_and_indirect_buffers_like_gnu() {
     eval.edit.buffers.set_current(indirect_id);
     let indirect_message = buffer_swap_text_signal_message(builtin_buffer_swap_text(
         &mut eval,
-        vec![Value::make_buffer(other_id)],
+        &[Value::make_buffer(other_id)],
     ));
     assert_eq!(indirect_message, "Cannot swap indirect buffers’s text");
 
     eval.edit.buffers.set_current(base_id);
     let has_indirect_message = buffer_swap_text_signal_message(builtin_buffer_swap_text(
         &mut eval,
-        vec![Value::make_buffer(other_id)],
+        &[Value::make_buffer(other_id)],
     ));
     assert_eq!(
         has_indirect_message,
@@ -4335,7 +4315,7 @@ fn buffer_swap_text_rejects_dead_and_indirect_buffers_like_gnu() {
     eval.edit.buffers.set_current(other_id);
     let dead_message = buffer_swap_text_signal_message(builtin_buffer_swap_text(
         &mut eval,
-        vec![Value::make_buffer(dead_id)],
+        &[Value::make_buffer(dead_id)],
     ));
     assert_eq!(dead_message, "Cannot swap a dead buffer’s text");
 }
@@ -4374,7 +4354,7 @@ fn buffer_swap_text_self_keeps_gnu_side_effects() {
 
     eval.edit.buffers.set_current(buffer_id);
     assert_eq!(
-        builtin_buffer_swap_text(&mut eval, vec![Value::make_buffer(buffer_id)]).unwrap(),
+        builtin_buffer_swap_text(&mut eval, &[Value::make_buffer(buffer_id)]).unwrap(),
         Value::NIL
     );
 
@@ -4399,7 +4379,7 @@ fn compare_buffer_substrings_nil_bounds_use_accessible_region() {
     let mut eval = crate::test_utils::new_context();
     let left_id = eval.edit.buffers.create_buffer("*cbs-left*");
     eval.edit.buffers.set_current(left_id);
-    builtin_insert(&mut eval, vec![Value::string("xaBCy")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("xaBCy")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -4407,7 +4387,7 @@ fn compare_buffer_substrings_nil_bounds_use_accessible_region() {
 
     let right_id = eval.edit.buffers.create_buffer("*cbs-right*");
     eval.edit.buffers.set_current(right_id);
-    builtin_insert(&mut eval, vec![Value::string("zaBCw")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("zaBCw")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -4436,7 +4416,7 @@ fn compare_buffer_substrings_signals_when_bounds_escape_narrowing() {
     let mut eval = crate::test_utils::new_context();
     let left_id = eval.edit.buffers.create_buffer("*cbs-left-range*");
     eval.edit.buffers.set_current(left_id);
-    builtin_insert(&mut eval, vec![Value::string("xaBCy")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("xaBCy")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -4444,7 +4424,7 @@ fn compare_buffer_substrings_signals_when_bounds_escape_narrowing() {
 
     let right_id = eval.edit.buffers.create_buffer("*cbs-right-range*");
     eval.edit.buffers.set_current(right_id);
-    builtin_insert(&mut eval, vec![Value::string("zaBCw")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("zaBCw")]).unwrap();
     let _ = eval
         .edit
         .buffers
@@ -4482,7 +4462,7 @@ fn compare_buffer_substrings_rejects_deleted_buffer_object() {
     eval.edit
         .buffers
         .set_current(expect_buffer_id(&live).expect("buffer id"));
-    builtin_insert(&mut eval, vec![Value::string("abc")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abc")]).unwrap();
 
     let err = builtin_compare_buffer_substrings(
         &mut eval,
@@ -4502,7 +4482,7 @@ fn compare_buffer_substrings_rejects_deleted_buffer_object() {
 fn replace_region_contents_replaces_from_string_and_buffer_sources() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("abXXef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abXXef")]).unwrap();
 
     assert_eq!(
         builtin_replace_region_contents(
@@ -4524,11 +4504,11 @@ fn replace_region_contents_replaces_from_string_and_buffer_sources() {
 
     let source_id = eval.edit.buffers.create_buffer("*rrc-source*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("1234")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("1234")]).unwrap();
 
     let dest_id = eval.edit.buffers.create_buffer("*rrc-dest*");
     eval.edit.buffers.set_current(dest_id);
-    builtin_insert(&mut eval, vec![Value::string("abYYef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abYYef")]).unwrap();
 
     assert_eq!(
         builtin_replace_region_contents(
@@ -4554,11 +4534,11 @@ fn replace_region_contents_accepts_vector_buffer_slices() {
     let mut eval = crate::test_utils::new_context();
     let source_id = eval.edit.buffers.create_buffer("*rrc-slice-source*");
     eval.edit.buffers.set_current(source_id);
-    builtin_insert(&mut eval, vec![Value::string("1234")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("1234")]).unwrap();
 
     let dest_id = eval.edit.buffers.create_buffer("*rrc-slice-dest*");
     eval.edit.buffers.set_current(dest_id);
-    builtin_insert(&mut eval, vec![Value::string("abZZef")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abZZef")]).unwrap();
 
     assert_eq!(
         builtin_replace_region_contents(
@@ -4811,10 +4791,10 @@ fn barf_bury_char_equal_cl_type_and_cancel_semantics() {
 
     drop(cancel_eval);
     let mut eval = parked_eval.resume_for_test().expect("resume barf context");
-    let barf_buffer = builtin_get_buffer_create(&mut eval, vec![Value::string("*barf*")])
+    let barf_buffer = builtin_get_buffer_create(&mut eval, &[Value::string("*barf*")])
         .expect("create buffer for barf-if-buffer-read-only tests");
-    let _ = builtin_set_buffer(&mut eval, vec![barf_buffer]).expect("select barf test buffer");
-    builtin_insert(&mut eval, vec![Value::string("abc")]).expect("seed barf test buffer");
+    let _ = builtin_set_buffer_1(&mut eval, barf_buffer).expect("select barf test buffer");
+    builtin_insert(&mut eval, &[Value::string("abc")]).expect("seed barf test buffer");
 
     assert_eq!(
         builtin_barf_if_buffer_read_only(&mut eval, vec![Value::fixnum(0)]).unwrap(),
@@ -4915,43 +4895,43 @@ fn byte_position_and_clear_bitmap_semantics() {
     let mut eval = crate::test_utils::new_context();
 
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::NIL
     );
 
-    builtin_erase_buffer(&mut eval, vec![]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string("a\u{00E9}")]).unwrap();
+    builtin_erase_buffer(&mut eval).unwrap();
+    builtin_insert(&mut eval, &[Value::string("a\u{00E9}")]).unwrap();
 
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(4)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(4)).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(4)
     );
     let buffer_id = eval
@@ -4966,24 +4946,24 @@ fn byte_position_and_clear_bitmap_semantics() {
         false,
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![marker]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, marker).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(5)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(5)).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(0)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(0)).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(-1)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(-1)).unwrap(),
         Value::NIL
     );
 
     let byte_to_position_type =
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::string("x")])
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::string("x"))
             .expect_err("byte-to-position should enforce fixnum input");
     match byte_to_position_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -4993,11 +4973,12 @@ fn byte_position_and_clear_bitmap_semantics() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let byte_to_position_arity = builtin_byte_to_position(
-        &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(2)],
-    )
-    .expect_err("byte-to-position should reject wrong arity");
+    let byte_to_position_arity = eval
+        .apply(
+            Value::symbol("byte-to-position"),
+            vec![Value::fixnum(1), Value::fixnum(2)],
+        )
+        .expect_err("byte-to-position should reject wrong arity");
     match byte_to_position_arity.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
@@ -5011,7 +4992,7 @@ fn byte_position_and_clear_bitmap_semantics() {
 
     let byte_to_string = builtin_byte_to_string(vec![Value::fixnum(255)]).unwrap();
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(0), byte_to_string]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(0), byte_to_string]).unwrap(),
         Value::fixnum(255)
     );
 
@@ -5207,7 +5188,7 @@ fn buffer_undo_designators_match_deleted_and_missing_buffer_semantics() {
     ));
     assert_eq!(current.get_buffer_local("buffer-undo-list"), Some(Value::T));
 
-    let enable_current = builtin_buffer_enable_undo(&mut eval.edit.buffers, vec![])
+    let enable_current = builtin_buffer_enable_undo(&mut eval.edit.buffers, &[])
         .expect("buffer-enable-undo should work");
     assert_eq!(enable_current, Value::NIL);
     let current = eval.edit.buffers.get(current_id).expect("current buffer");
@@ -5221,7 +5202,7 @@ fn buffer_undo_designators_match_deleted_and_missing_buffer_semantics() {
 
     let enable_missing_name = builtin_buffer_enable_undo(
         &mut eval.edit.buffers,
-        vec![Value::string("*undo-enable-missing*")],
+        &[Value::string("*undo-enable-missing*")],
     )
     .expect_err("buffer-enable-undo missing string should signal");
     match enable_missing_name.into_kind() {
@@ -5238,7 +5219,7 @@ fn buffer_undo_designators_match_deleted_and_missing_buffer_semantics() {
     let dead_for_enable = create_unique_test_buffer(&mut eval, "*undo-enable-deleted*");
     let _ = builtin_kill_buffer(&mut eval, vec![dead_for_enable]).unwrap();
     let enable_deleted =
-        builtin_buffer_enable_undo(&mut eval.edit.buffers, vec![dead_for_enable]).unwrap();
+        builtin_buffer_enable_undo(&mut eval.edit.buffers, &[dead_for_enable]).unwrap();
     assert_eq!(enable_deleted, Value::NIL);
 }
 
@@ -5246,11 +5227,11 @@ fn buffer_undo_designators_match_deleted_and_missing_buffer_semantics() {
 fn other_buffer_prefers_live_alternative_and_enforces_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let _ = builtin_get_buffer_create(&mut eval, vec![Value::string("*Messages*")]).unwrap();
-    let avoid = builtin_get_buffer_create(&mut eval, vec![Value::string("*ob-avoid*")])
+    let _ = builtin_get_buffer_create(&mut eval, &[Value::string("*Messages*")]).unwrap();
+    let avoid = builtin_get_buffer_create(&mut eval, &[Value::string("*ob-avoid*")])
         .expect("create avoid buffer");
-    let _ = builtin_get_buffer_create(&mut eval, vec![Value::string("*ob-alt*")]).unwrap();
-    let _ = builtin_get_buffer_create(&mut eval, vec![Value::string(" hidden")]).unwrap();
+    let _ = builtin_get_buffer_create(&mut eval, &[Value::string("*ob-alt*")]).unwrap();
+    let _ = builtin_get_buffer_create(&mut eval, &[Value::string(" hidden")]).unwrap();
 
     let other = builtin_other_buffer(&mut eval, vec![avoid]).expect("other-buffer");
     assert_eq!(
@@ -5321,8 +5302,8 @@ fn buffer_list_returns_live_buffers_in_creation_order() {
         .buffers
         .find_buffer_by_name("*scratch*")
         .expect("scratch");
-    let a = builtin_get_buffer_create(&mut eval, vec![Value::string("*bl-a*")]).unwrap();
-    let b = builtin_get_buffer_create(&mut eval, vec![Value::string("*bl-b*")]).unwrap();
+    let a = builtin_get_buffer_create(&mut eval, &[Value::string("*bl-a*")]).unwrap();
+    let b = builtin_get_buffer_create(&mut eval, &[Value::string("*bl-b*")]).unwrap();
 
     assert_eq!(
         builtin_buffer_list(&mut eval, vec![]).expect("buffer-list"),
@@ -5342,8 +5323,8 @@ fn buffer_list_moves_selected_buffer_to_front_like_gnu() {
     eval.frame_manager_mut()
         .create_frame("F1", 800, 600, scratch);
     let messages =
-        builtin_get_buffer_create(&mut eval, vec![Value::string("*Messages*")]).expect("messages");
-    let target = builtin_get_buffer_create(&mut eval, vec![Value::string("buffer-list-target")])
+        builtin_get_buffer_create(&mut eval, &[Value::string("*Messages*")]).expect("messages");
+    let target = builtin_get_buffer_create(&mut eval, &[Value::string("buffer-list-target")])
         .expect("target");
 
     // GNU's `switch-to-buffer' (lisp/window.el:9558) reduces to three C
@@ -5378,8 +5359,8 @@ fn bury_buffer_internal_moves_buffer_to_end_like_gnu() {
     eval.frame_manager_mut()
         .create_frame("F1", 800, 600, scratch);
     let messages =
-        builtin_get_buffer_create(&mut eval, vec![Value::string("*Messages*")]).expect("messages");
-    let target = builtin_get_buffer_create(&mut eval, vec![Value::string("bury-order-target")])
+        builtin_get_buffer_create(&mut eval, &[Value::string("*Messages*")]).expect("messages");
+    let target = builtin_get_buffer_create(&mut eval, &[Value::string("bury-order-target")])
         .expect("target");
 
     // GNU's `switch-to-buffer' (lisp/window.el:9558) reduces to three C
@@ -5417,8 +5398,8 @@ fn buffer_list_frame_arg_moves_displayed_buffer_to_front_like_gnu() {
         .create_frame("F1", 800, 600, scratch);
     let frame = Value::make_frame(fid.0);
     let messages =
-        builtin_get_buffer_create(&mut eval, vec![Value::string("*Messages*")]).expect("messages");
-    let target = builtin_get_buffer_create(&mut eval, vec![Value::string("buffer-list-target")])
+        builtin_get_buffer_create(&mut eval, &[Value::string("*Messages*")]).expect("messages");
+    let target = builtin_get_buffer_create(&mut eval, &[Value::string("buffer-list-target")])
         .expect("target");
 
     // GNU's `switch-to-buffer' (lisp/window.el:9558) reduces to three C
@@ -6293,7 +6274,7 @@ fn pure_dispatch_typed_define_hash_table_test_registers_alias() {
     let table = dispatch_builtin_pure("make-hash-table", vec![Value::keyword(":test"), alias])
         .expect("make-hash-table should resolve")
         .expect("make-hash-table should evaluate");
-    let observed = neovm_value::hashtab::builtin_hash_table_test(vec![table])
+    let observed = neovm_value::hashtab::builtin_hash_table_test_1(table)
         .expect("hash-table-test should evaluate");
     assert_eq!(observed, alias);
 
@@ -6332,7 +6313,7 @@ fn pure_dispatch_typed_define_hash_table_test_accepts_equal_including_properties
     let table = dispatch_builtin_pure("make-hash-table", vec![Value::keyword(":test"), alias])
         .expect("make-hash-table should resolve")
         .expect("make-hash-table should evaluate");
-    let observed = neovm_value::hashtab::builtin_hash_table_test(vec![table])
+    let observed = neovm_value::hashtab::builtin_hash_table_test_1(table)
         .expect("hash-table-test should evaluate");
     assert_eq!(observed, alias);
 
@@ -6404,7 +6385,7 @@ fn define_hash_table_test_alias_redefinition_updates_mapping() {
     )
     .expect("make-hash-table should resolve")
     .expect("make-hash-table should evaluate");
-    let first_name = neovm_value::hashtab::builtin_hash_table_test(vec![first])
+    let first_name = neovm_value::hashtab::builtin_hash_table_test_1(first)
         .expect("hash-table-test should evaluate for initial alias mapping");
     assert_eq!(first_name, Value::from_sym_id(intern(alias_name)));
 
@@ -6437,7 +6418,7 @@ fn define_hash_table_test_alias_redefinition_updates_mapping() {
     )
     .expect("make-hash-table should resolve after alias redefinition")
     .expect("make-hash-table should evaluate after alias redefinition");
-    let second_name = neovm_value::hashtab::builtin_hash_table_test(vec![second])
+    let second_name = neovm_value::hashtab::builtin_hash_table_test_1(second)
         .expect("hash-table-test should evaluate after alias redefinition");
     assert_eq!(second_name, Value::from_sym_id(intern(alias_name)));
 
@@ -6952,7 +6933,7 @@ fn pure_dispatch_buffer_placeholder_mutators_match_compat_contracts() {
             Value::string("new-name")
         );
         assert_eq!(
-            builtin_buffer_last_name(&mut eval.edit.buffers, vec![Value::make_buffer(buf_id)])
+            builtin_buffer_last_name(&mut eval.edit.buffers, &[Value::make_buffer(buf_id)])
                 .unwrap(),
             Value::string("old-name")
         );
@@ -7020,7 +7001,7 @@ fn rename_and_generate_buffer_names_preserve_lisp_string_identity_and_properties
     );
     neovm_value::value::set_string_text_properties_table_for_value(free_name, free_properties);
 
-    let generated = builtin_generate_new_buffer_name(&mut eval, vec![free_name])
+    let generated = builtin_generate_new_buffer_name(&mut eval, &[free_name])
         .expect("an unused buffer name should be accepted");
     assert!(
         neovm_value::value::eq_value(&free_name, &generated),
@@ -9958,13 +9939,12 @@ fn negative_match_group_signals_args_out_of_range() {
 fn buffer_region_negative_bounds_signal_without_panicking() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("abc")]).expect("insert should succeed");
+    builtin_insert(&mut eval, &[Value::string("abc")]).expect("insert should succeed");
     let current =
-        builtin_current_buffer(&mut eval.edit.buffers, vec![]).expect("current-buffer should work");
+        builtin_current_buffer_0(&mut eval.edit.buffers).expect("current-buffer should work");
 
-    let substring_err =
-        builtin_buffer_substring(&mut eval, vec![Value::fixnum(-1), Value::fixnum(2)])
-            .expect_err("negative start should signal");
+    let substring_err = builtin_buffer_substring_2(&mut eval, Value::fixnum(-1), Value::fixnum(2))
+        .expect_err("negative start should signal");
     match substring_err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -9973,7 +9953,7 @@ fn buffer_region_negative_bounds_signal_without_panicking() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let delete_err = builtin_delete_region(&mut eval, vec![Value::fixnum(-1), Value::fixnum(2)])
+    let delete_err = builtin_delete_region_2(&mut eval, Value::fixnum(-1), Value::fixnum(2))
         .expect_err("negative start should signal");
     match delete_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -9983,7 +9963,7 @@ fn buffer_region_negative_bounds_signal_without_panicking() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let narrow_err = builtin_narrow_to_region(&mut eval, vec![Value::fixnum(-1), Value::fixnum(2)])
+    let narrow_err = builtin_narrow_to_region_2(&mut eval, Value::fixnum(-1), Value::fixnum(2))
         .expect_err("negative start should signal");
     match narrow_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -9994,12 +9974,12 @@ fn buffer_region_negative_bounds_signal_without_panicking() {
     }
 
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![Value::fixnum(-1)])
+        builtin_char_after_1(&mut eval.edit.buffers, Value::fixnum(-1))
             .expect("char-after should succeed"),
         Value::NIL
     );
     assert_eq!(
-        builtin_char_before(&mut eval.edit.buffers, vec![Value::fixnum(0)])
+        builtin_char_before_1(&mut eval.edit.buffers, Value::fixnum(0))
             .expect("char-before should succeed"),
         Value::NIL
     );
@@ -10009,12 +9989,12 @@ fn buffer_region_negative_bounds_signal_without_panicking() {
 fn goto_char_rejects_bignum_but_fix_position_builtins_clamp_it() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("abc")]).expect("insert should succeed");
+    builtin_insert(&mut eval, &[Value::string("abc")]).expect("insert should succeed");
 
     let positive_big = Value::bignum(Integer::from(1u64) << 100u32);
     let negative_big = Value::bignum(-(Integer::from(1u64) << 100u32));
 
-    let goto_err = builtin_goto_char(&mut eval, vec![positive_big])
+    let goto_err = builtin_goto_char_1(&mut eval, positive_big)
         .expect_err("GNU goto-char rejects bignum even though fix_position accepts it");
     match goto_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -10028,22 +10008,22 @@ fn goto_char_rejects_bignum_but_fix_position_builtins_clamp_it() {
     }
 
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![positive_big])
+        builtin_char_after_1(&mut eval.edit.buffers, positive_big)
             .expect("char-after should succeed"),
         Value::NIL
     );
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![negative_big])
+        builtin_char_after_1(&mut eval.edit.buffers, negative_big)
             .expect("char-after should succeed"),
         Value::NIL
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![positive_big])
+        builtin_position_bytes_1(&mut eval.edit.buffers, positive_big)
             .expect("position-bytes should clamp positive bignum"),
         Value::NIL
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![negative_big])
+        builtin_position_bytes_1(&mut eval.edit.buffers, negative_big)
             .expect("position-bytes should clamp negative bignum"),
         Value::NIL
     );
@@ -10053,14 +10033,14 @@ fn goto_char_rejects_bignum_but_fix_position_builtins_clamp_it() {
 fn compute_motion_validates_positions_and_offsets_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("abc")]).expect("insert should succeed");
-    builtin_narrow_to_region(&mut eval, vec![Value::fixnum(2), Value::fixnum(3)])
+    builtin_insert(&mut eval, &[Value::string("abc")]).expect("insert should succeed");
+    builtin_narrow_to_region_2(&mut eval, Value::fixnum(2), Value::fixnum(3))
         .expect("narrow-to-region should succeed");
     let frompos = Value::cons(Value::fixnum(0), Value::fixnum(0));
 
     let from_err = neovm_edit::emacs_core::indent::compute_motion(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             frompos,
             Value::fixnum(3),
@@ -10084,7 +10064,7 @@ fn compute_motion_validates_positions_and_offsets_like_gnu() {
 
     let to_err = neovm_edit::emacs_core::indent::compute_motion(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             frompos,
             Value::fixnum(4),
@@ -10109,7 +10089,7 @@ fn compute_motion_validates_positions_and_offsets_like_gnu() {
     let positive_big = Value::bignum(Integer::from(1u64) << 100u32);
     let bignum_err = neovm_edit::emacs_core::indent::compute_motion(
         &mut eval,
-        vec![
+        &[
             positive_big,
             frompos,
             Value::fixnum(3),
@@ -10137,7 +10117,7 @@ fn compute_motion_validates_positions_and_offsets_like_gnu() {
 
     let cons_bignum_err = neovm_edit::emacs_core::indent::compute_motion(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::cons(positive_big, Value::fixnum(0)),
             Value::fixnum(3),
@@ -10158,7 +10138,7 @@ fn compute_motion_validates_positions_and_offsets_like_gnu() {
 
     let offsets_err = neovm_edit::emacs_core::indent::compute_motion(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             frompos,
             Value::fixnum(3),
@@ -10182,12 +10162,12 @@ fn compute_motion_validates_positions_and_offsets_like_gnu() {
 fn delete_region_normalizes_reversed_bounds() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("abc")]).expect("insert should succeed");
+    builtin_insert(&mut eval, &[Value::string("abc")]).expect("insert should succeed");
 
-    builtin_delete_region(&mut eval, vec![Value::fixnum(3), Value::fixnum(2)])
+    builtin_delete_region_2(&mut eval, Value::fixnum(3), Value::fixnum(2))
         .expect("delete-region should accept reversed bounds");
 
-    let text = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should succeed");
+    let text = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should succeed");
     assert_eq!(text.as_utf8_str(), Some("ac"));
 }
 
@@ -10195,7 +10175,7 @@ fn delete_region_normalizes_reversed_bounds() {
 fn delete_and_extract_region_preserves_buffer_text_properties() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_insert(&mut eval, vec![Value::string("AAABBBCCC")]).expect("insert should succeed");
+    builtin_insert(&mut eval, &[Value::string("AAABBBCCC")]).expect("insert should succeed");
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     let _ = eval
         .edit
@@ -10208,7 +10188,7 @@ fn delete_and_extract_region_preserves_buffer_text_properties() {
         );
 
     let extracted =
-        builtin_delete_and_extract_region(&mut eval, vec![Value::fixnum(4), Value::fixnum(7)])
+        builtin_delete_and_extract_region(&mut eval, Value::fixnum(4), Value::fixnum(7))
             .expect("delete-and-extract-region should succeed");
 
     assert_eq!(extracted.as_utf8_str(), Some("BBB"));
@@ -11796,7 +11776,7 @@ fn treesit_query_capture_runs_against_cached_json_grammar() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
 
     let parser = crate::emacs_core::builtins::builtin_treesit_parser_create(
         &mut eval,
@@ -11837,7 +11817,7 @@ fn treesit_query_compile_and_capture_accept_sexp_queries() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
 
     let query = Value::list(vec![
         Value::list(vec![Value::symbol("object")]),
@@ -11886,7 +11866,7 @@ fn treesit_search_and_match_work_against_cached_json_grammar() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
 
     let parser = crate::emacs_core::builtins::builtin_treesit_parser_create(
         &mut eval,
@@ -11942,7 +11922,7 @@ fn treesit_parse_string_and_linecol_cache_are_runtime_backed() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("a\nbc")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("a\nbc")]).unwrap();
     crate::emacs_core::builtins::builtin_treesit_linecol_cache_set(
         &mut eval,
         vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)],
@@ -11997,7 +11977,7 @@ fn treesit_parser_create_enables_linecol_tracking_for_configured_languages() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("{\"x\": 1}")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("{\"x\": 1}")]).unwrap();
 
     let parser = crate::emacs_core::builtins::builtin_treesit_parser_create(
         &mut eval,
@@ -12029,15 +12009,15 @@ fn treesit_linecol_cache_invalidates_when_edit_moves_before_cached_point() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("a\nbc")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("a\nbc")]).unwrap();
 
     crate::emacs_core::builtins::builtin_treesit_linecol_cache_set(
         &mut eval,
         vec![Value::fixnum(2), Value::fixnum(2), Value::fixnum(3)],
     )
     .unwrap();
-    builtin_goto_char(&mut eval, vec![Value::fixnum(1)]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string("z")]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(1)).unwrap();
+    builtin_insert(&mut eval, &[Value::string("z")]).unwrap();
 
     let cache =
         crate::emacs_core::builtins::builtin_treesit_linecol_cache(&mut eval, vec![]).unwrap();
@@ -12058,7 +12038,7 @@ fn treesit_parser_changed_regions_reports_buffer_edits() {
         .edit
         .buffers
         .switch_current(buffer.as_buffer_id().unwrap());
-    builtin_insert(&mut eval, vec![Value::string("{\"a\": 1}")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("{\"a\": 1}")]).unwrap();
 
     let parser = crate::emacs_core::builtins::builtin_treesit_parser_create(
         &mut eval,
@@ -12068,8 +12048,8 @@ fn treesit_parser_changed_regions_reports_buffer_edits() {
     let _ = crate::emacs_core::builtins::builtin_treesit_parser_root_node(&mut eval, vec![parser])
         .unwrap();
 
-    builtin_goto_char(&mut eval, vec![Value::fixnum(8)]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string(", \"b\": 2")]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(8)).unwrap();
+    builtin_insert(&mut eval, &[Value::string(", \"b\": 2")]).unwrap();
 
     let changed = crate::emacs_core::builtins::builtin_treesit_parser_changed_regions(
         &mut eval,
@@ -15946,20 +15926,35 @@ fn insert_char_nonunicode_char_code_bounds_match_oracle() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
-    builtin_insert_char(&mut eval, vec![Value::fixnum(0x11_0000), Value::fixnum(1)])
-        .expect("insert-char should accept nonunicode char code");
-    let first = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
+    builtin_insert_char_3(
+        &mut eval,
+        Value::fixnum(0x11_0000),
+        Value::fixnum(1),
+        Value::NIL,
+    )
+    .expect("insert-char should accept nonunicode char code");
+    let first = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     assert_eq!(decode_value_char_codes(&first), vec![0x11_0000]);
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
-    builtin_insert_char(&mut eval, vec![Value::fixnum(0x20_0000), Value::fixnum(2)])
-        .expect("insert-char should repeat nonunicode char code");
-    let second = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
+    builtin_insert_char_3(
+        &mut eval,
+        Value::fixnum(0x20_0000),
+        Value::fixnum(2),
+        Value::NIL,
+    )
+    .expect("insert-char should repeat nonunicode char code");
+    let second = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     assert_eq!(decode_value_char_codes(&second), vec![0x20_0000, 0x20_0000]);
 
-    let overflow = builtin_insert_char(&mut eval, vec![Value::fixnum(0x40_0000), Value::fixnum(1)])
-        .expect_err("insert-char should reject out-of-range character code");
+    let overflow = builtin_insert_char_3(
+        &mut eval,
+        Value::fixnum(0x40_0000),
+        Value::fixnum(1),
+        Value::NIL,
+    )
+    .expect_err("insert-char should reject out-of-range character code");
     match overflow.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -15977,22 +15972,22 @@ fn insert_nonunicode_integer_arguments_match_oracle() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
-    builtin_insert(&mut eval, vec![Value::fixnum(0x11_0000)])
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
+    builtin_insert(&mut eval, &[Value::fixnum(0x11_0000)])
         .expect("insert should accept nonunicode integer char code");
-    let first = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    let first = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     assert_eq!(decode_value_char_codes(&first), vec![0x11_0000]);
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
     builtin_insert(
         &mut eval,
-        vec![Value::fixnum(0x20_0000), Value::fixnum(0x20_0000)],
+        &[Value::fixnum(0x20_0000), Value::fixnum(0x20_0000)],
     )
     .expect("insert should repeat nonunicode integer char codes");
-    let second = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    let second = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     assert_eq!(decode_value_char_codes(&second), vec![0x20_0000, 0x20_0000]);
 
-    let overflow = builtin_insert(&mut eval, vec![Value::fixnum(0x40_0000)])
+    let overflow = builtin_insert(&mut eval, &[Value::fixnum(0x40_0000)])
         .expect_err("insert should reject out-of-range integer char code");
     match overflow.into_kind() {
         FlowKind::Signal(sig) => {
@@ -16011,27 +16006,26 @@ fn insert_byte_matches_gnu_multibyte_and_unibyte_storage() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(65), Value::fixnum(2)])
+    builtin_insert_byte(&mut eval, &[Value::fixnum(65), Value::fixnum(2)])
         .expect("insert-byte should insert ASCII bytes");
-    let ascii = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    let ascii = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     let ascii_ls = ascii
         .as_lisp_string()
         .expect("buffer-string should return string");
     assert!(ascii_ls.is_multibyte());
     assert_eq!(ascii_ls.as_utf8_str(), Some("AA"));
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)])
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)])
         .expect("insert-byte should insert raw byte chars in multibyte buffers");
-    let multibyte =
-        builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    let multibyte = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     let multibyte_ls = multibyte
         .as_lisp_string()
         .expect("buffer-string should return string");
     assert!(multibyte_ls.is_multibyte());
     assert_eq!(decode_value_char_codes(&multibyte), vec![0x3FFF00 + 200]);
 
-    builtin_erase_buffer(&mut eval, vec![]).expect("erase-buffer should succeed");
+    builtin_erase_buffer(&mut eval).expect("erase-buffer should succeed");
     let current_id = eval
         .edit
         .buffers
@@ -16041,9 +16035,9 @@ fn insert_byte_matches_gnu_multibyte_and_unibyte_storage() {
         .buffers
         .set_buffer_multibyte_flag(current_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)])
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)])
         .expect("insert-byte should insert plain bytes in unibyte buffers");
-    let unibyte = builtin_buffer_string(&mut eval, vec![]).expect("buffer-string should evaluate");
+    let unibyte = builtin_buffer_string(&mut eval, &[]).expect("buffer-string should evaluate");
     let unibyte_ls = unibyte
         .as_lisp_string()
         .expect("buffer-string should return string");
@@ -16065,9 +16059,9 @@ fn buffer_string_returns_unibyte_storage_for_unibyte_buffer() {
         .buffers
         .set_buffer_multibyte_flag(current_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    builtin_insert(&mut eval, vec![Value::string("é")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("é")]).unwrap();
 
-    let value = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let value = builtin_buffer_string(&mut eval, &[]).unwrap();
     let ls = value.as_lisp_string().expect("buffer-string result");
     assert!(!ls.is_multibyte());
     assert_eq!(ls.as_bytes(), &[0xE9]);
@@ -16084,39 +16078,39 @@ fn set_buffer_multibyte_t_preserves_positions_for_consecutive_eight_bit() {
     let mut eval = crate::test_utils::new_context();
     builtin_set_buffer_multibyte(&mut eval, vec![Value::NIL]).unwrap();
     for b in [255i64, 254, 255] {
-        builtin_insert_byte(&mut eval, vec![Value::fixnum(b), Value::fixnum(1)]).unwrap();
+        builtin_insert_byte(&mut eval, &[Value::fixnum(b), Value::fixnum(1)]).unwrap();
     }
-    builtin_goto_char(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(2)).unwrap();
     builtin_set_buffer_multibyte(&mut eval, vec![Value::T]).unwrap();
 
     // 3 eight-bit characters, point preserved at character 2.
     assert_eq!(
-        builtin_point_max(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_max_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(4)
     );
     assert_eq!(
-        builtin_point(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_char_after_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(0x3FFF00 + 255)
     );
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_char_after_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(0x3FFF00 + 254)
     );
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_char_after_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(0x3FFF00 + 255)
     );
     // position-bytes mirrors the eight-bit byte layout (char N -> byte 2N-1).
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(5)
     );
 }
@@ -16126,64 +16120,64 @@ fn set_buffer_multibyte_reinterprets_bytes_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert(&mut eval, vec![Value::string("é")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("é")]).unwrap();
     assert_eq!(
         builtin_set_buffer_multibyte(&mut eval, vec![Value::NIL]).unwrap(),
         Value::NIL
     );
 
-    let unibyte = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let unibyte = builtin_buffer_string(&mut eval, &[]).unwrap();
     let unibyte_ls = unibyte.as_lisp_string().expect("unibyte buffer-string");
     assert!(!unibyte_ls.is_multibyte());
     assert_eq!(unibyte_ls.as_bytes(), &[0xC3, 0xA9]);
     assert_eq!(
-        builtin_point_max(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_max_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(2)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(2)]).unwrap(),
         Value::fixnum(169)
     );
 
-    builtin_erase_buffer(&mut eval, vec![]).unwrap();
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(195), Value::fixnum(1)]).unwrap();
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(169), Value::fixnum(1)]).unwrap();
+    builtin_erase_buffer(&mut eval).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(195), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(169), Value::fixnum(1)]).unwrap();
     assert_eq!(
         builtin_set_buffer_multibyte(&mut eval, vec![Value::T]).unwrap(),
         Value::T
     );
-    let multibyte = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let multibyte = builtin_buffer_string(&mut eval, &[]).unwrap();
     let multibyte_ls = multibyte.as_lisp_string().expect("multibyte buffer-string");
     assert!(multibyte_ls.is_multibyte());
     assert_eq!(multibyte_ls.as_utf8_str(), Some("é"));
     assert_eq!(
-        builtin_point_max(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_max_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(3)
     );
 
-    builtin_erase_buffer(&mut eval, vec![]).unwrap();
+    builtin_erase_buffer(&mut eval).unwrap();
     builtin_set_buffer_multibyte(&mut eval, vec![Value::NIL]).unwrap();
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)]).unwrap();
     assert_eq!(
         builtin_set_buffer_multibyte(&mut eval, vec![Value::symbol("to")]).unwrap(),
         Value::symbol("to")
     );
-    let raw = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let raw = builtin_buffer_string(&mut eval, &[]).unwrap();
     assert_eq!(decode_value_char_codes(&raw), vec![0x3FFF00 + 200]);
     assert_eq!(
-        builtin_point_max(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_max_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(3)
     );
 }
@@ -16198,7 +16192,7 @@ fn set_buffer_multibyte_remaps_last_window_start_as_lisp_position() {
         .current_buffer_id()
         .expect("current buffer");
 
-    builtin_insert(&mut eval, vec![Value::string("éx")]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("éx")]).unwrap();
     neovm_edit::test_support::authority::set_last_window_start_for_test(
         eval.edit
             .buffers
@@ -16233,8 +16227,8 @@ fn set_buffer_multibyte_rejects_narrowed_and_indirect_buffers() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert(&mut eval, vec![Value::string("abcdef")]).unwrap();
-    builtin_narrow_to_region(&mut eval, vec![Value::fixnum(2), Value::fixnum(5)]).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abcdef")]).unwrap();
+    builtin_narrow_to_region_2(&mut eval, Value::fixnum(2), Value::fixnum(5)).unwrap();
     let narrowed = builtin_set_buffer_multibyte(&mut eval, vec![Value::NIL]).unwrap_err();
     match narrowed.into_kind() {
         FlowKind::Signal(sig) => {
@@ -16247,7 +16241,7 @@ fn set_buffer_multibyte_rejects_narrowed_and_indirect_buffers() {
         other => panic!("expected signal, got: {other:?}"),
     }
 
-    builtin_widen(&mut eval, vec![]).unwrap();
+    builtin_widen_0(&mut eval).unwrap();
     let base = eval
         .edit
         .buffers
@@ -16255,7 +16249,7 @@ fn set_buffer_multibyte_rejects_narrowed_and_indirect_buffers() {
         .expect("current buffer");
     let indirect = builtin_make_indirect_buffer(
         &mut eval,
-        vec![
+        &[
             Value::make_buffer(base),
             Value::string("*set-buffer-multibyte-indirect*"),
         ],
@@ -16358,9 +16352,9 @@ fn insert_string_converts_props_from_multibyte_source_to_unibyte_buffer() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(text, table);
 
-    builtin_insert(&mut eval, vec![text]).unwrap();
+    builtin_insert(&mut eval, &[text]).unwrap();
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     let ls = result.as_lisp_string().expect("buffer-string result");
     assert!(!ls.is_multibyte());
     assert_eq!(ls.as_bytes(), &[0xE9, b'z']);
@@ -16382,26 +16376,26 @@ fn byte_position_helpers_count_multibyte_raw_bytes() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)]).unwrap();
 
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_position_bytes(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_position_bytes_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(2)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_byte_to_position(&mut eval.edit.buffers, vec![Value::fixnum(3)]).unwrap(),
+        builtin_byte_to_position_1(&mut eval.edit.buffers, Value::fixnum(3)).unwrap(),
         Value::fixnum(2)
     );
 }
@@ -16411,28 +16405,25 @@ fn set_buffer_multibyte_preserves_marker_and_text_properties() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert(&mut eval, vec![Value::string("é")]).unwrap();
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    builtin_insert(&mut eval, &[Value::string("é")]).unwrap();
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
-    builtin_goto_char(&mut eval, vec![Value::fixnum(2)]).unwrap();
-    let marker = neovm_edit::emacs_core::marker::builtin_point_marker_in_buffers(
-        &mut eval.edit.buffers,
-        vec![],
-    )
-    .expect("point-marker should succeed");
+    builtin_goto_char_1(&mut eval, Value::fixnum(2)).unwrap();
+    let marker =
+        neovm_edit::emacs_core::marker::builtin_point_marker_in_buffers(&mut eval.edit.buffers)
+            .expect("point-marker should succeed");
 
     builtin_set_buffer_multibyte(&mut eval, vec![Value::NIL]).unwrap();
 
     assert_eq!(
-        builtin_point(&mut eval.edit.buffers, vec![]).unwrap(),
+        builtin_point_0(&mut eval.edit.buffers).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
@@ -16445,25 +16436,31 @@ fn set_buffer_multibyte_preserves_marker_and_text_properties() {
     );
 
     assert_eq!(
-        neovm_edit::emacs_core::textprop::builtin_get_text_property(
+        neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::symbol("face")]
+            Value::fixnum(1),
+            Value::symbol("face"),
+            Value::NIL
         )
         .unwrap(),
         Value::symbol("bold")
     );
     assert_eq!(
-        neovm_edit::emacs_core::textprop::builtin_get_text_property(
+        neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
             &mut eval,
-            vec![Value::fixnum(2), Value::symbol("face")]
+            Value::fixnum(2),
+            Value::symbol("face"),
+            Value::NIL
         )
         .unwrap(),
         Value::symbol("bold")
     );
     assert_eq!(
-        neovm_edit::emacs_core::textprop::builtin_get_text_property(
+        neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
             &mut eval,
-            vec![Value::fixnum(3), Value::symbol("face")]
+            Value::fixnum(3),
+            Value::symbol("face"),
+            Value::NIL
         )
         .unwrap(),
         Value::NIL
@@ -16488,9 +16485,9 @@ fn insert_unibyte_string_converts_props_into_multibyte_buffer() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(text, table);
 
-    builtin_insert(&mut eval, vec![text]).unwrap();
+    builtin_insert(&mut eval, &[text]).unwrap();
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     let ls = result.as_lisp_string().expect("buffer-string result");
     assert!(ls.is_multibyte());
     assert_eq!(
@@ -16515,19 +16512,25 @@ fn char_queries_return_nonunicode_emacs_character_codes() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert_char(&mut eval, vec![Value::fixnum(0x20_0000), Value::fixnum(1)]).unwrap();
+    builtin_insert_char_3(
+        &mut eval,
+        Value::fixnum(0x20_0000),
+        Value::fixnum(1),
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(
-        builtin_char_after(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap(),
+        builtin_char_after_1(&mut eval.edit.buffers, Value::fixnum(1)).unwrap(),
         Value::fixnum(0x20_0000)
     );
     assert_eq!(
-        neovm_edit::emacs_core::editfns::builtin_following_char(&mut eval, vec![]).unwrap(),
+        neovm_edit::emacs_core::editfns::builtin_following_char_0(&mut eval).unwrap(),
         Value::fixnum(0)
     );
-    builtin_goto_char(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(2)).unwrap();
     assert_eq!(
-        neovm_edit::emacs_core::editfns::builtin_preceding_char(&mut eval, vec![]).unwrap(),
+        neovm_edit::emacs_core::editfns::builtin_preceding_char(&mut eval).unwrap(),
         Value::fixnum(0x20_0000)
     );
 }
@@ -16538,15 +16541,21 @@ fn delete_char_handles_nonunicode_storage_units() {
     let mut eval = crate::test_utils::new_context();
     crate::test_utils::load_gnu_undo_auto_runtime(&mut eval);
     let test_buffer = create_unique_test_buffer(&mut eval, "*delete-char-nonunicode*");
-    builtin_set_buffer(&mut eval, vec![test_buffer]).unwrap();
+    builtin_set_buffer_1(&mut eval, test_buffer).unwrap();
 
-    builtin_insert_char(&mut eval, vec![Value::fixnum(0x20_0000), Value::fixnum(1)]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string("A")]).unwrap();
-    builtin_goto_char(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_insert_char_3(
+        &mut eval,
+        Value::fixnum(0x20_0000),
+        Value::fixnum(1),
+        Value::NIL,
+    )
+    .unwrap();
+    builtin_insert(&mut eval, &[Value::string("A")]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(1)).unwrap();
     neovm_edit::emacs_core::editfns::builtin_delete_char(&mut eval, &vec![Value::fixnum(1)])
         .unwrap();
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     assert_eq!(decode_value_char_codes(&result), vec![b'A' as u32]);
 }
 
@@ -16556,7 +16565,7 @@ fn delete_char_handles_unibyte_high_bytes() {
     let mut eval = crate::test_utils::new_context();
     crate::test_utils::load_gnu_undo_auto_runtime(&mut eval);
     let test_buffer = create_unique_test_buffer(&mut eval, "*delete-char-unibyte*");
-    builtin_set_buffer(&mut eval, vec![test_buffer]).unwrap();
+    builtin_set_buffer_1(&mut eval, test_buffer).unwrap();
 
     let current_id = eval
         .edit
@@ -16567,13 +16576,13 @@ fn delete_char_handles_unibyte_high_bytes() {
         .buffers
         .set_buffer_multibyte_flag(current_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)]).unwrap();
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(65), Value::fixnum(1)]).unwrap();
-    builtin_goto_char(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(65), Value::fixnum(1)]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(1)).unwrap();
     neovm_edit::emacs_core::editfns::builtin_delete_char(&mut eval, &vec![Value::fixnum(1)])
         .unwrap();
 
-    let result = builtin_buffer_string(&mut eval, vec![]).unwrap();
+    let result = builtin_buffer_string(&mut eval, &[]).unwrap();
     let ls = result.as_lisp_string().expect("buffer-string result");
     assert!(!ls.is_multibyte());
     assert_eq!(ls.as_bytes(), &[65]);
@@ -18933,24 +18942,24 @@ fn get_byte_string_semantics_match_oracle_edges() {
     let mut eval = crate::test_utils::new_context();
 
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(0), Value::string("abc")]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(0), Value::string("abc")]).unwrap(),
         Value::fixnum(97)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(1), Value::string("abc")]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(1), Value::string("abc")]).unwrap(),
         Value::fixnum(98)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::NIL, Value::string("abc")]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::NIL, Value::string("abc")]).unwrap(),
         Value::fixnum(97)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::NIL, Value::string("")]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::NIL, Value::string("")]).unwrap(),
         Value::fixnum(0)
     );
 
     let out_of_range =
-        builtin_get_byte(&mut eval, vec![Value::fixnum(3), Value::string("abc")]).unwrap_err();
+        builtin_get_byte(&mut eval, &[Value::fixnum(3), Value::string("abc")]).unwrap_err();
     match out_of_range.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -18960,7 +18969,7 @@ fn get_byte_string_semantics_match_oracle_edges() {
     }
 
     let empty_explicit_position =
-        builtin_get_byte(&mut eval, vec![Value::fixnum(0), Value::string("")]).unwrap_err();
+        builtin_get_byte(&mut eval, &[Value::fixnum(0), Value::string("")]).unwrap_err();
     match empty_explicit_position.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -18970,7 +18979,7 @@ fn get_byte_string_semantics_match_oracle_edges() {
     }
 
     let negative =
-        builtin_get_byte(&mut eval, vec![Value::fixnum(-1), Value::string("abc")]).unwrap_err();
+        builtin_get_byte(&mut eval, &[Value::fixnum(-1), Value::string("abc")]).unwrap_err();
     match negative.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -18982,7 +18991,7 @@ fn get_byte_string_semantics_match_oracle_edges() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let non_ascii = builtin_get_byte(&mut eval, vec![Value::fixnum(0), Value::string("é")])
+    let non_ascii = builtin_get_byte(&mut eval, &[Value::fixnum(0), Value::string("é")])
         .expect_err("multibyte non-byte8 should signal");
     match non_ascii.into_kind() {
         FlowKind::Signal(sig) => {
@@ -19000,19 +19009,16 @@ fn get_byte_string_semantics_match_oracle_edges() {
 fn get_byte_buffer_semantics_match_oracle_edges() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_erase_buffer(&mut eval, vec![]).unwrap();
-    builtin_insert(&mut eval, vec![Value::string("abc")]).unwrap();
+    builtin_erase_buffer(&mut eval).unwrap();
+    builtin_insert(&mut eval, &[Value::string("abc")]).unwrap();
 
+    assert_eq!(builtin_get_byte(&mut eval, &[]).unwrap(), Value::fixnum(0));
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![]).unwrap(),
-        Value::fixnum(0)
-    );
-    assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(1)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(1)]).unwrap(),
         Value::fixnum(97)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(2)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(2)]).unwrap(),
         Value::fixnum(98)
     );
     let buffer_id = eval
@@ -19027,21 +19033,21 @@ fn get_byte_buffer_semantics_match_oracle_edges() {
         false,
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![marker]).unwrap(),
+        builtin_get_byte(&mut eval, &[marker]).unwrap(),
         Value::fixnum(98)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(3)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(3)]).unwrap(),
         Value::fixnum(99)
     );
 
-    builtin_goto_char(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    builtin_goto_char_1(&mut eval, Value::fixnum(2)).unwrap();
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::NIL]).unwrap(),
         Value::fixnum(98)
     );
 
-    let zero = builtin_get_byte(&mut eval, vec![Value::fixnum(0)]).unwrap_err();
+    let zero = builtin_get_byte(&mut eval, &[Value::fixnum(0)]).unwrap_err();
     match zero.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -19053,7 +19059,7 @@ fn get_byte_buffer_semantics_match_oracle_edges() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let end = builtin_get_byte(&mut eval, vec![Value::fixnum(4)]).unwrap_err();
+    let end = builtin_get_byte(&mut eval, &[Value::fixnum(4)]).unwrap_err();
     match end.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -19065,7 +19071,7 @@ fn get_byte_buffer_semantics_match_oracle_edges() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    builtin_erase_buffer(&mut eval, vec![]).unwrap();
+    builtin_erase_buffer(&mut eval).unwrap();
     let current_id = eval
         .edit
         .buffers
@@ -19075,14 +19081,14 @@ fn get_byte_buffer_semantics_match_oracle_edges() {
         .buffers
         .set_buffer_multibyte_flag(current_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(200), Value::fixnum(1)]).unwrap();
-    builtin_insert_byte(&mut eval, vec![Value::fixnum(65), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(200), Value::fixnum(1)]).unwrap();
+    builtin_insert_byte(&mut eval, &[Value::fixnum(65), Value::fixnum(1)]).unwrap();
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(1)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(1)]).unwrap(),
         Value::fixnum(200)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(2)]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(2)]).unwrap(),
         Value::fixnum(65)
     );
 }
@@ -19094,11 +19100,11 @@ fn get_byte_unibyte_string_returns_raw_byte_values() {
     let s = builtin_unibyte_string(vec![Value::fixnum(255), Value::fixnum(65)]).unwrap();
 
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(0), s]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(0), s]).unwrap(),
         Value::fixnum(255)
     );
     assert_eq!(
-        builtin_get_byte(&mut eval, vec![Value::fixnum(1), s]).unwrap(),
+        builtin_get_byte(&mut eval, &[Value::fixnum(1), s]).unwrap(),
         Value::fixnum(65)
     );
 }
@@ -19142,14 +19148,13 @@ fn buffer_text_pixel_size_honors_display_align_to() {
         Value::symbol(":align-to"),
         Value::fixnum(80),
     ]);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            spec,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        spec,
+        Value::NIL,
     )
     .expect("put display align-to property");
 
@@ -19199,14 +19204,13 @@ fn buffer_text_pixel_size_honors_display_space_width() {
         Value::symbol(":width"),
         Value::fixnum(20),
     ]);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            spec,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        spec,
+        Value::NIL,
     )
     .expect("put display :width property");
 
@@ -19427,7 +19431,7 @@ fn overlay_put_and_move_bump_overlay_modified_tick() {
 
     let overlay = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .expect("make-overlay");
 
@@ -19439,7 +19443,7 @@ fn overlay_put_and_move_bump_overlay_modified_tick() {
         .overlay_modified_tick();
     neovm_edit::emacs_core::buffer::builtin_overlay_put(
         &mut eval,
-        vec![overlay, Value::symbol("face"), Value::symbol("bold")],
+        &[overlay, Value::symbol("face"), Value::symbol("bold")],
     )
     .expect("overlay-put");
     let after_put = eval
@@ -19455,7 +19459,7 @@ fn overlay_put_and_move_bump_overlay_modified_tick() {
 
     neovm_edit::emacs_core::buffer::builtin_move_overlay(
         &mut eval,
-        vec![overlay, Value::fixnum(5), Value::fixnum(8)],
+        &[overlay, Value::fixnum(5), Value::fixnum(8)],
     )
     .expect("move-overlay");
     let after_move = eval

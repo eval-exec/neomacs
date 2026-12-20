@@ -309,7 +309,7 @@ fn subst_char_no_match() {
 fn string_to_multibyte_identity() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("hello");
-    let result = builtin_string_to_multibyte(vec![s]).unwrap();
+    let result = builtin_string_to_multibyte(s).unwrap();
     assert!(equal_value(&s, &result, 0));
 }
 
@@ -320,7 +320,7 @@ fn string_to_multibyte_converts_unibyte_high_bytes_to_raw_byte_chars() {
     let v = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = builtin_string_to_multibyte(vec![v]).unwrap();
+    let result = builtin_string_to_multibyte(v).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(ls.is_multibyte());
     assert_eq!(ls.sbytes(), 2); // raw byte 0xFF -> 2-byte overlong
@@ -375,7 +375,7 @@ fn string_to_unibyte_preserves_existing_unibyte_storage() {
 #[test]
 fn string_as_unibyte_utf8_bytes_for_unicode() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_as_unibyte(vec![Value::string("é")]).unwrap();
+    let result = builtin_string_as_unibyte(Value::string("é")).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     assert_eq!(ls.sbytes(), 2);
@@ -385,7 +385,7 @@ fn string_as_unibyte_utf8_bytes_for_unicode() {
 #[test]
 fn string_as_unibyte_ascii_passthrough_bytes() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_as_unibyte(vec![Value::string("test")]).unwrap();
+    let result = builtin_string_as_unibyte(Value::string("test")).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     assert_eq!(ls.sbytes(), 4);
@@ -399,7 +399,7 @@ fn string_as_unibyte_preserves_unibyte_storage_bytes() {
     let v = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = builtin_string_as_unibyte(vec![v]).unwrap();
+    let result = builtin_string_as_unibyte(v).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     assert_eq!(ls.sbytes(), 1);
@@ -410,7 +410,7 @@ fn string_as_unibyte_preserves_unibyte_storage_bytes() {
 fn string_as_multibyte_identity_for_multibyte_input() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("test");
-    let result = builtin_string_as_multibyte(vec![s]).unwrap();
+    let result = builtin_string_as_multibyte(s).unwrap();
     assert!(equal_value(&s, &result, 0));
 }
 
@@ -421,7 +421,7 @@ fn string_as_multibyte_converts_unibyte_high_bytes_to_raw_byte_chars() {
     let v = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = builtin_string_as_multibyte(vec![v]).unwrap();
+    let result = builtin_string_as_multibyte(v).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(ls.is_multibyte());
     assert_eq!(ls.sbytes(), 2); // raw byte 0xFF -> 2-byte overlong

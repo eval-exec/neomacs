@@ -384,7 +384,7 @@ fn prepare_string(
     let arguments = [Value::fixnum(0), Value::fixnum(length), merged, copied];
     let property_result = neovm_edit::emacs_core::textprop::builtin_set_text_properties_in_buffers(
         &mut eval.edit.buffers,
-        arguments.to_vec(),
+        &arguments,
     );
     if property_result.is_err() {
         let form = Value::cons(

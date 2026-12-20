@@ -20,7 +20,7 @@ fn hash_table_keys_values_basics() {
         panic!("expected hash table");
     }
 
-    let keys = builtin_hash_table_keys(vec![table]).unwrap();
+    let keys = builtin_hash_table_keys(table).unwrap();
     let keys = list_to_vec(&keys).expect("proper list");
     assert_eq!(keys.len(), 2);
     assert!(
@@ -29,7 +29,7 @@ fn hash_table_keys_values_basics() {
     );
     assert!(keys.iter().any(|v| v.as_bare_symbol_name() == Some("beta")));
 
-    let values = builtin_hash_table_values(vec![table]).unwrap();
+    let values = builtin_hash_table_values(table).unwrap();
     let values = list_to_vec(&values).expect("proper list");
     assert_eq!(values.len(), 2);
     assert!(values.iter().any(|v| v.as_int() == Some(1)));
@@ -39,18 +39,16 @@ fn hash_table_keys_values_basics() {
 #[test]
 fn hash_table_keys_values_errors() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_hash_table_keys(vec![]).is_err());
-    assert!(builtin_hash_table_values(vec![]).is_err());
-    assert!(builtin_hash_table_keys(vec![Value::NIL]).is_err());
-    assert!(builtin_hash_table_values(vec![Value::NIL]).is_err());
+    assert!(builtin_hash_table_keys(Value::NIL).is_err());
+    assert!(builtin_hash_table_values(Value::NIL).is_err());
 }
 
 #[test]
 fn hash_table_rehash_defaults() {
     crate::test_utils::init_test_tracing();
     let table = builtin_make_hash_table(vec![]).unwrap();
-    let size = builtin_hash_table_rehash_size(vec![table]).unwrap();
-    let threshold = builtin_hash_table_rehash_threshold(vec![table]).unwrap();
+    let size = builtin_hash_table_rehash_size_1(table).unwrap();
+    let threshold = builtin_hash_table_rehash_threshold_1(table).unwrap();
 
     assert_eq!(size, Value::make_float(1.5));
     assert_eq!(threshold, Value::make_float(0.8125));
@@ -69,8 +67,8 @@ fn hash_table_rehash_options_are_ignored() {
     ])
     .unwrap();
 
-    let size = builtin_hash_table_rehash_size(vec![table]).unwrap();
-    let threshold = builtin_hash_table_rehash_threshold(vec![table]).unwrap();
+    let size = builtin_hash_table_rehash_size_1(table).unwrap();
+    let threshold = builtin_hash_table_rehash_threshold_1(table).unwrap();
 
     assert_eq!(size, Value::make_float(1.5));
     assert_eq!(threshold, Value::make_float(0.8125));
@@ -149,23 +147,19 @@ fn remhash_unlinks_entry_slot_without_compacting_table_order() {
 #[test]
 fn sxhash_variants_return_fixnums_and_preserve_hash_contracts() {
     crate::test_utils::init_test_tracing();
+    assert!(builtin_sxhash_eq(Value::symbol("foo")).unwrap().is_fixnum());
     assert!(
-        builtin_sxhash_eq(vec![Value::symbol("foo")])
+        builtin_sxhash_eql(Value::symbol("foo"))
             .unwrap()
             .is_fixnum()
     );
     assert!(
-        builtin_sxhash_eql(vec![Value::symbol("foo")])
+        builtin_sxhash_equal(Value::symbol("foo"))
             .unwrap()
             .is_fixnum()
     );
     assert!(
-        builtin_sxhash_equal(vec![Value::symbol("foo")])
-            .unwrap()
-            .is_fixnum()
-    );
-    assert!(
-        builtin_sxhash_equal_including_properties(vec![Value::symbol("foo")])
+        builtin_sxhash_equal_including_properties(Value::symbol("foo"))
             .unwrap()
             .is_fixnum()
     );
@@ -173,16 +167,16 @@ fn sxhash_variants_return_fixnums_and_preserve_hash_contracts() {
     let left = Value::string("x");
     let right = Value::string("x");
     assert_eq!(
-        builtin_sxhash_equal(vec![left]).unwrap(),
-        builtin_sxhash_equal(vec![right]).unwrap()
+        builtin_sxhash_equal(left).unwrap(),
+        builtin_sxhash_equal(right).unwrap()
     );
     assert_eq!(
-        builtin_sxhash_equal_including_properties(vec![left]).unwrap(),
-        builtin_sxhash_equal_including_properties(vec![right]).unwrap()
+        builtin_sxhash_equal_including_properties(left).unwrap(),
+        builtin_sxhash_equal_including_properties(right).unwrap()
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::list(vec![Value::fixnum(1), Value::fixnum(2)])]).unwrap(),
-        builtin_sxhash_equal(vec![Value::list(vec![Value::fixnum(1), Value::fixnum(2)])]).unwrap()
+        builtin_sxhash_equal(Value::list(vec![Value::fixnum(1), Value::fixnum(2)])).unwrap(),
+        builtin_sxhash_equal(Value::list(vec![Value::fixnum(1), Value::fixnum(2)])).unwrap()
     );
 }
 
@@ -197,12 +191,12 @@ fn sxhash_equal_handles_raw_unibyte_strings() {
     ]));
 
     assert_eq!(
-        builtin_sxhash_equal(vec![left]).unwrap(),
-        builtin_sxhash_equal(vec![right]).unwrap()
+        builtin_sxhash_equal(left).unwrap(),
+        builtin_sxhash_equal(right).unwrap()
     );
     assert_eq!(
-        builtin_sxhash_equal_including_properties(vec![left]).unwrap(),
-        builtin_sxhash_equal_including_properties(vec![right]).unwrap()
+        builtin_sxhash_equal_including_properties(left).unwrap(),
+        builtin_sxhash_equal_including_properties(right).unwrap()
     );
 }
 
@@ -210,23 +204,23 @@ fn sxhash_equal_handles_raw_unibyte_strings() {
 fn sxhash_equal_matches_oracle_for_small_int_and_string_values() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::string("a")]).unwrap(),
+        builtin_sxhash_equal(Value::string("a")).unwrap(),
         Value::fixnum(109)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::string("b")]).unwrap(),
+        builtin_sxhash_equal(Value::string("b")).unwrap(),
         Value::fixnum(110)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::string("ab")]).unwrap(),
+        builtin_sxhash_equal(Value::string("ab")).unwrap(),
         Value::fixnum(31265)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::fixnum(1)]).unwrap(),
+        builtin_sxhash_equal(Value::fixnum(1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::fixnum(2)]).unwrap(),
+        builtin_sxhash_equal(Value::fixnum(2)).unwrap(),
         Value::fixnum(2)
     );
 }
@@ -235,44 +229,44 @@ fn sxhash_equal_matches_oracle_for_small_int_and_string_values() {
 fn sxhash_eq_eql_fixnum_and_char_match_oracle_values() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(1)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(1)).unwrap(),
         Value::fixnum(6)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(2)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(2)).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(3)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(3)).unwrap(),
         Value::fixnum(4)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(65)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(65)).unwrap(),
         Value::fixnum(86)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(97)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(97)).unwrap(),
         Value::fixnum(126)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(-1)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(-1)).unwrap(),
         Value::fixnum(-1_152_921_504_606_846_969)
     );
     assert_eq!(
-        builtin_sxhash_eq(vec![Value::fixnum(-2)]).unwrap(),
+        builtin_sxhash_eq(Value::fixnum(-2)).unwrap(),
         Value::fixnum(-1_152_921_504_606_846_973)
     );
 
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::fixnum(65)]).unwrap(),
+        builtin_sxhash_eql(Value::fixnum(65)).unwrap(),
         Value::fixnum(86)
     );
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::char('A')]).unwrap(),
+        builtin_sxhash_eql(Value::char('A')).unwrap(),
         Value::fixnum(86)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::fixnum(65)]).unwrap(),
+        builtin_sxhash_equal(Value::fixnum(65)).unwrap(),
         Value::fixnum(81)
     );
 }
@@ -281,19 +275,19 @@ fn sxhash_eq_eql_fixnum_and_char_match_oracle_values() {
 fn sxhash_float_matches_oracle_fixnum_values() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::make_float(1.0)]).unwrap(),
+        builtin_sxhash_eql(Value::make_float(1.0)).unwrap(),
         Value::fixnum(-1_149_543_804_886_319_104)
     );
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::make_float(2.0)]).unwrap(),
+        builtin_sxhash_eql(Value::make_float(2.0)).unwrap(),
         Value::fixnum(1_152_921_504_606_846_976)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::make_float(1.0)]).unwrap(),
+        builtin_sxhash_equal(Value::make_float(1.0)).unwrap(),
         Value::fixnum(-1_149_543_804_886_319_104)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::make_float(2.0)]).unwrap(),
+        builtin_sxhash_equal(Value::make_float(2.0)).unwrap(),
         Value::fixnum(1_152_921_504_606_846_976)
     );
 }
@@ -386,25 +380,25 @@ fn unintern_missing_string_does_not_intern_new_canonical_symbol() {
 fn sxhash_float_signed_zero_and_nan_semantics_match_oracle() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::make_float(0.0)]).unwrap(),
+        builtin_sxhash_eql(Value::make_float(0.0)).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_sxhash_eql(vec![Value::make_float(-0.0)]).unwrap(),
+        builtin_sxhash_eql(Value::make_float(-0.0)).unwrap(),
         Value::fixnum(-2_305_843_009_213_693_952)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::make_float(0.0)]).unwrap(),
+        builtin_sxhash_equal(Value::make_float(0.0)).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_sxhash_equal(vec![Value::make_float(-0.0)]).unwrap(),
+        builtin_sxhash_equal(Value::make_float(-0.0)).unwrap(),
         Value::fixnum(-2_305_843_009_213_693_952)
     );
 
     let nan = Value::make_float(f64::NAN);
-    let nan_eql = builtin_sxhash_eql(vec![nan]).unwrap();
-    let nan_equal = builtin_sxhash_equal(vec![nan]).unwrap();
+    let nan_eql = builtin_sxhash_eql(nan).unwrap();
+    let nan_equal = builtin_sxhash_equal(nan).unwrap();
     assert_eq!(nan_eql, nan_equal);
 
     for test_name in ["eql", "equal"] {
@@ -435,16 +429,16 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
     let nan_a = Value::make_float(f64::from_bits(0x7ff8_0000_0000_0000));
     let nan_b = Value::make_float(f64::from_bits(0x7ff8_0000_0000_0001));
     assert_eq!(
-        builtin_sxhash_eql(vec![nan_a]).unwrap(),
-        builtin_sxhash_equal(vec![nan_a]).unwrap()
+        builtin_sxhash_eql(nan_a).unwrap(),
+        builtin_sxhash_equal(nan_a).unwrap()
     );
     assert_eq!(
-        builtin_sxhash_eql(vec![nan_b]).unwrap(),
-        builtin_sxhash_equal(vec![nan_b]).unwrap()
+        builtin_sxhash_eql(nan_b).unwrap(),
+        builtin_sxhash_equal(nan_b).unwrap()
     );
     assert_ne!(
-        builtin_sxhash_eql(vec![nan_a]).unwrap(),
-        builtin_sxhash_eql(vec![nan_b]).unwrap()
+        builtin_sxhash_eql(nan_a).unwrap(),
+        builtin_sxhash_eql(nan_b).unwrap()
     );
 
     for test_name in ["eql", "equal"] {
@@ -471,7 +465,7 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
         );
 
         let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+            builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
                 .expect("bucket diagnostics");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut hashes = Vec::new();
@@ -497,16 +491,16 @@ fn internal_hash_table_introspection_empty_defaults() {
     crate::test_utils::init_test_tracing();
     let table = builtin_make_hash_table(vec![]).unwrap();
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_internal_hash_table_histogram(vec![table]).unwrap(),
+        builtin_internal_hash_table_histogram_1(table).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![table]).unwrap(),
+        builtin_internal_hash_table_index_size_1(table).unwrap(),
         Value::fixnum(1)
     );
 }
@@ -517,14 +511,14 @@ fn internal_hash_table_index_size_uses_declared_size() {
     let table_one = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![table_one]).unwrap(),
+        builtin_internal_hash_table_index_size_1(table_one).unwrap(),
         Value::fixnum(2)
     );
 
     let table_mid = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(37)])
         .expect("size 37 table");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![table_mid]).unwrap(),
+        builtin_internal_hash_table_index_size_1(table_mid).unwrap(),
         Value::fixnum(64)
     );
 }
@@ -537,13 +531,13 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![tiny]).unwrap(),
+        builtin_internal_hash_table_index_size_1(tiny).unwrap(),
         Value::fixnum(2)
     );
     let _ = builtin_puthash(vec![Value::fixnum(2), Value::symbol("y"), tiny])
         .expect("puthash for second tiny entry");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![tiny]).unwrap(),
+        builtin_internal_hash_table_index_size_1(tiny).unwrap(),
         Value::fixnum(32)
     );
 
@@ -551,7 +545,7 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), default_table])
         .expect("puthash for default table");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![default_table]).unwrap(),
+        builtin_internal_hash_table_index_size_1(default_table).unwrap(),
         Value::fixnum(8)
     );
 
@@ -563,13 +557,13 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
             .expect("puthash while filling size 10 table");
     }
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![mid]).unwrap(),
+        builtin_internal_hash_table_index_size_1(mid).unwrap(),
         Value::fixnum(16)
     );
     let _ = builtin_puthash(vec![Value::fixnum(10), Value::fixnum(10), mid])
         .expect("puthash crossing size 10 threshold");
     assert_eq!(
-        builtin_internal_hash_table_index_size(vec![mid]).unwrap(),
+        builtin_internal_hash_table_index_size_1(mid).unwrap(),
         Value::fixnum(64)
     );
 }
@@ -581,16 +575,10 @@ fn hash_table_size_tracks_growth_boundaries() {
         .expect("size 1 table");
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
-    assert_eq!(
-        builtin_hash_table_size(vec![tiny]).unwrap(),
-        Value::fixnum(1)
-    );
+    assert_eq!(builtin_hash_table_size_1(tiny).unwrap(), Value::fixnum(1));
     let _ = builtin_puthash(vec![Value::fixnum(2), Value::symbol("y"), tiny])
         .expect("puthash for second tiny entry");
-    assert_eq!(
-        builtin_hash_table_size(vec![tiny]).unwrap(),
-        Value::fixnum(24)
-    );
+    assert_eq!(builtin_hash_table_size_1(tiny).unwrap(), Value::fixnum(24));
 
     let default_table = builtin_make_hash_table(vec![]).expect("default table");
     let _ = builtin_puthash(vec![
@@ -600,7 +588,7 @@ fn hash_table_size_tracks_growth_boundaries() {
     ])
     .expect("puthash for default table");
     assert_eq!(
-        builtin_hash_table_size(vec![default_table]).unwrap(),
+        builtin_hash_table_size_1(default_table).unwrap(),
         Value::fixnum(6)
     );
 
@@ -611,10 +599,7 @@ fn hash_table_size_tracks_growth_boundaries() {
         let _ = builtin_puthash(vec![Value::fixnum(i), Value::fixnum(i), mid])
             .expect("puthash while filling size 10 table");
     }
-    assert_eq!(
-        builtin_hash_table_size(vec![mid]).unwrap(),
-        Value::fixnum(40)
-    );
+    assert_eq!(builtin_hash_table_size_1(mid).unwrap(), Value::fixnum(40));
 }
 
 #[test]
@@ -667,7 +652,7 @@ fn internal_hash_table_buckets_report_hash_diagnostics() {
     }
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     let mut seen = std::collections::BTreeMap::new();
@@ -704,7 +689,7 @@ fn internal_hash_table_buckets_match_oracle_small_string_hashes() {
     let _ = builtin_puthash(vec![Value::string("b"), Value::fixnum(2), table]).expect("puthash b");
 
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists"),
         Value::list(vec![
             Value::list(vec![Value::cons(Value::string("b"), Value::fixnum(114))]),
@@ -737,7 +722,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
             Value::symbol("char")
         );
         assert_eq!(
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+            builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
                 .expect("bucket alists"),
             Value::list(vec![Value::list(vec![Value::cons(
                 Value::fixnum(65),
@@ -756,7 +741,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
     let _ = builtin_puthash(vec![Value::char('A'), Value::symbol("char"), table])
         .expect("puthash char");
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists"),
         Value::list(vec![Value::list(vec![Value::cons(
             Value::fixnum(65),
@@ -793,7 +778,7 @@ fn internal_hash_table_buckets_eq_pointer_keys_keep_distinct_hashes() {
     );
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     let mut hashes = Vec::new();
@@ -842,7 +827,7 @@ fn internal_hash_table_buckets_equal_preserve_first_key_identity_on_overwrite() 
     );
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+        builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     assert_eq!(outer.len(), 1);
@@ -862,7 +847,7 @@ fn internal_hash_table_buckets_match_oracle_small_float_hashes() {
     crate::test_utils::init_test_tracing();
     fn collect_float_hashes(table: Value) -> std::collections::BTreeMap<u64, i64> {
         let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+            builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
                 .expect("bucket alists");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut seen = std::collections::BTreeMap::new();
@@ -909,7 +894,7 @@ fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
     crate::test_utils::init_test_tracing();
     fn collect_hashes(table: Value) -> Vec<i64> {
         let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+            builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
                 .expect("bucket alists");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut seen = Vec::new();
@@ -956,14 +941,11 @@ fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
 fn internal_hash_table_introspection_type_errors() {
     crate::test_utils::init_test_tracing();
     assert!(
-        builtin_internal_hash_table_buckets(
-            vec![Value::NIL],
-            crate::emacs_core::print::print_value
-        )
-        .is_err()
+        builtin_internal_hash_table_buckets_1(Value::NIL, crate::emacs_core::print::print_value,)
+            .is_err()
     );
-    assert!(builtin_internal_hash_table_histogram(vec![Value::NIL]).is_err());
-    assert!(builtin_internal_hash_table_index_size(vec![Value::NIL]).is_err());
+    assert!(builtin_internal_hash_table_histogram_1(Value::NIL).is_err());
+    assert!(builtin_internal_hash_table_index_size_1(Value::NIL).is_err());
 }
 
 // GNU `Sunintern` is `2, 2`: the OBARRAY argument is mandatory (may be nil, but

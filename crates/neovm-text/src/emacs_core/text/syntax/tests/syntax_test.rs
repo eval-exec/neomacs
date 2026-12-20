@@ -659,7 +659,7 @@ fn make_syntax_table_returns_syntax_char_table() {
     let table = builtin_make_syntax_table(vec![]).unwrap();
     let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 
@@ -681,7 +681,7 @@ fn standard_syntax_table_returns_char_table() {
     let table = builtin_standard_syntax_table(vec![]).unwrap();
     let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 
@@ -693,7 +693,7 @@ fn copy_syntax_table_returns_fresh_syntax_table() {
 
     let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![copied]).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![copied]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(copied).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 
     assert!(

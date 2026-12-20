@@ -26,7 +26,7 @@ pub static BUFFER_LINE_STATISTICS_SUBR: SubrSpec =
 
 #[inline]
 fn buffer_line_statistics_entry(ctx: &mut Context, buffer: Value) -> EvalResult {
-    neovm_edit::emacs_core::buffer::builtin_buffer_line_statistics_slice(
+    neovm_edit::emacs_core::buffer::builtin_buffer_line_statistics(
         &mut ctx.edit.buffers,
         std::slice::from_ref(&buffer),
     )

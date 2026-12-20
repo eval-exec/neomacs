@@ -26,7 +26,7 @@ pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
         "make-indirect-buffer",
         |ctx, a0, a1, a2, a3| {
             let args = &[a0, a1, a2, a3][..];
-            neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer_slice(ctx, args)
+            neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer(ctx, args)
         },
         FixedMin4::Two
     ))
@@ -455,7 +455,7 @@ pub(crate) fn builtin_next_char_property_change_in_buffers(
     // return next-property-change(POS, nil, temp).
     let overlay_next = neovm_edit::emacs_core::buffer::builtin_next_overlay_change_in_buffers(
         buffers,
-        vec![args[0]],
+        &[args[0]],
     )?;
     let mut temp = overlay_next;
     if let Some(limit) = args.get(1)
@@ -469,10 +469,7 @@ pub(crate) fn builtin_next_char_property_change_in_buffers(
             temp = Value::fixnum(lim_int);
         }
     }
-    super::textprop::builtin_next_property_change_in_buffers(
-        buffers,
-        vec![args[0], Value::NIL, temp],
-    )
+    super::textprop::builtin_next_property_change_in_buffers(buffers, &[args[0], Value::NIL, temp])
 }
 
 /// `pos-bol` as registered: fixed arity 1, called straight off the bytecode
@@ -630,7 +627,7 @@ pub(crate) fn builtin_previous_char_property_change_in_buffers(
     // return previous-property-change(POS, nil, temp).
     let overlay_prev = neovm_edit::emacs_core::buffer::builtin_previous_overlay_change_in_buffers(
         buffers,
-        vec![args[0]],
+        &[args[0]],
     )?;
     let mut temp = overlay_prev;
     if let Some(limit) = args.get(1)
@@ -693,7 +690,7 @@ pub fn builtin_previous_single_char_property_change_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    neovm_edit::emacs_core::textprop::builtin_previous_single_char_property_change_in_buffers_with_symbols_slice(
+    neovm_edit::emacs_core::textprop::builtin_previous_single_char_property_change_in_buffers_with_symbols(
         eval.variables(),
         crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(&eval.frames)),
         &eval.edit.buffers,
@@ -1037,7 +1034,7 @@ pub fn builtin_compare_buffer_substrings_slice(
     } else {
         None
     };
-    neovm_edit::emacs_core::buffer::compare_buffer_substrings_with_canon_slice(
+    neovm_edit::emacs_core::buffer::compare_buffer_substrings_with_canon(
         &eval.edit.buffers,
         args,
         canon,

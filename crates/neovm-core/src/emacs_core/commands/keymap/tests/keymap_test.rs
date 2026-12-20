@@ -30,15 +30,13 @@ fn displayed_string_keymap_precedes_buffer_position_maps() {
         crate::tagged::SymbolMode::Bare,
     )
     .expect("define displayed string mouse binding");
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(10),
-            Value::fixnum(17),
-            Value::symbol("keymap"),
-            string_keymap,
-            displayed,
-        ],
+        Value::fixnum(10),
+        Value::fixnum(17),
+        Value::symbol("keymap"),
+        string_keymap,
+        displayed,
     )
     .expect("put displayed string keymap");
 
@@ -1610,14 +1608,13 @@ fn event_position_outside_narrowing_clips_before_full_buffer_property_lookup() {
         .expect("current buffer")
         .id();
     let property_map = make_sparse_list_keymap();
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("local-map"),
-            property_map,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("local-map"),
+        property_map,
+        Value::NIL,
     )
     .expect("install full-buffer local-map property");
     eval.eval_str("(narrow-to-region 1 3)")
@@ -1670,14 +1667,13 @@ fn event_position_before_narrowing_inherits_map_from_preceding_full_buffer_char(
         .expect("current buffer")
         .id();
     let property_map = make_sparse_list_keymap();
-    crate::emacs_core::textprop::builtin_put_text_property(
+    crate::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("local-map"),
-            property_map,
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("local-map"),
+        property_map,
+        Value::NIL,
     )
     .expect("install local-map immediately before BEGV");
     eval.eval_str("(narrow-to-region 3 5)")

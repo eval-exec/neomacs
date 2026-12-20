@@ -5566,7 +5566,7 @@ pub fn builtin_internal_describe_syntax_value_slice(
     } else if let Some((syntax_code, matching)) = syntax_descriptor_parts(syntax) {
         let Some(class) = neovm_text::emacs_core::syntax::SyntaxClass::from_code(syntax_code)
         else {
-            neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("invalid")])?;
+            neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("invalid")])?;
             return Ok(syntax);
         };
         let flags =
@@ -5578,7 +5578,7 @@ pub fn builtin_internal_describe_syntax_value_slice(
         } else if let Some(ch) = matching.as_fixnum().and_then(|n| char::from_u32(n as u32)) {
             out.push(ch);
         } else {
-            neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("invalid")])?;
+            neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("invalid")])?;
             return Ok(syntax);
         }
         if flags.contains(neovm_text::emacs_core::syntax::SyntaxFlags::COMMENT_START_FIRST) {
@@ -5650,7 +5650,7 @@ pub fn builtin_internal_describe_syntax_value_slice(
     } else {
         "invalid".to_string()
     };
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(text)])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(text)])?;
     Ok(syntax)
 }
 

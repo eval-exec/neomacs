@@ -9,7 +9,7 @@ use neovm_value::value::Value;
 use neovm_value::value::list_to_vec;
 
 use neovm_eval::emacs_core::builtins::{
-    builtin_current_buffer, builtin_get_pos_property, builtin_goto_char, builtin_insert,
+    builtin_current_buffer_0, builtin_get_pos_property, builtin_goto_char_1, builtin_insert,
     builtin_make_indirect_buffer, builtin_next_char_property_change,
     builtin_previous_char_property_change, builtin_previous_property_change,
 };
@@ -36,20 +36,23 @@ fn put_and_get_text_property() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
     // Put 'face -> bold on positions 1..6 (1-based, "hello")
-    let result = builtin_put_text_property(
+    let result = builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     );
     assert!(result.is_ok());
 
     // Get at position 3 (1-based, 'l')
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(3), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     match result {
         Ok(v) if v.as_bare_symbol_id().is_some() => {
             assert_eq!(
@@ -143,8 +146,12 @@ fn interval_tree_presence_follows_inserted_propertized_text() {
 fn get_text_property_returns_nil_when_absent() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(1), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 }
 
@@ -170,8 +177,12 @@ fn buffer_substring_runs_access_fontify_functions_before_copying_properties() {
 fn get_text_property_out_of_range_signal_uses_gnu_point_range_payload() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(0), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(0),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -192,21 +203,23 @@ fn previous_single_property_change_steps_back_over_multibyte_char() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("a汉b"); // 汉 = U+6C49, 3 internal bytes
     // face=bold on Lisp positions [1,3): covers 'a' and '汉', but not 'b'.
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(3),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .expect("put-text-property");
     // Scanning back from end (pos 4) must walk over the 3-byte 汉 by a whole
     // character and report the bold->nil boundary at position 3.
-    let result = builtin_previous_single_property_change(
+    let result = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(4), Value::symbol("face")],
+        Value::fixnum(4),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .expect("previous-single-property-change must not panic");
     assert_eq!(result, Value::fixnum(3));
@@ -216,14 +229,13 @@ fn previous_single_property_change_steps_back_over_multibyte_char() {
 fn previous_property_change_steps_back_over_multibyte_char() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("a汉b"); // 汉 = U+6C49, 3 internal bytes
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(3),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .expect("put-text-property");
 
@@ -270,20 +282,23 @@ fn propertize_copies_interval_plist_spines_like_gnu_copy_sequence() {
 fn put_text_property_outside_range() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(3),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
     // Position 4 is outside the propertized range.
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(4), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(4),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 }
 
@@ -291,28 +306,23 @@ fn put_text_property_outside_range() {
 fn indirect_buffers_share_text_property_updates() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let base = builtin_current_buffer(&mut eval.edit.buffers, vec![]).unwrap();
+    let base = builtin_current_buffer_0(&mut eval.edit.buffers).unwrap();
     let indirect =
-        builtin_make_indirect_buffer(&mut eval, vec![base, Value::string("*tp-indirect*")])
+        builtin_make_indirect_buffer(&mut eval, &[base, Value::string("*tp-indirect*")]).unwrap();
+
+    builtin_put_text_property_5(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        base,
+    )
+    .unwrap();
+
+    let via_indirect =
+        builtin_get_text_property_3(&mut eval, Value::fixnum(3), Value::symbol("face"), indirect)
             .unwrap();
-
-    builtin_put_text_property(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            base,
-        ],
-    )
-    .unwrap();
-
-    let via_indirect = builtin_get_text_property(
-        &mut eval,
-        vec![Value::fixnum(3), Value::symbol("face"), indirect],
-    )
-    .unwrap();
     assert!(via_indirect.is_bare_symbol_named("bold"));
 
     builtin_remove_text_properties(
@@ -326,11 +336,9 @@ fn indirect_buffers_share_text_property_updates() {
     )
     .unwrap();
 
-    let via_base = builtin_get_text_property(
-        &mut eval,
-        vec![Value::fixnum(3), Value::symbol("face"), base],
-    )
-    .unwrap();
+    let via_base =
+        builtin_get_text_property_3(&mut eval, Value::fixnum(3), Value::symbol("face"), base)
+            .unwrap();
     assert!(via_base.is_nil());
 }
 
@@ -353,13 +361,14 @@ fn buffer_string_preserves_raw_default_interval_after_plain_replacement() {
     );
     neovm_value::value::set_string_text_properties_table_for_value(key, props);
 
-    builtin_insert(&mut eval, vec![key]).expect("insert propertized string");
-    builtin_insert(&mut eval, vec![Value::string("' rest")]).expect("insert plain string");
-    builtin_goto_char(&mut eval, vec![Value::fixnum(4)]).expect("goto inserted quote");
-    builtin_insert(&mut eval, vec![Value::string("X")]).expect("insert replacement");
-    neovm_edit::emacs_core::editfns::builtin_delete_region(
+    builtin_insert(&mut eval, &[key]).expect("insert propertized string");
+    builtin_insert(&mut eval, &[Value::string("' rest")]).expect("insert plain string");
+    builtin_goto_char_1(&mut eval, Value::fixnum(4)).expect("goto inserted quote");
+    builtin_insert(&mut eval, &[Value::string("X")]).expect("insert replacement");
+    neovm_edit::emacs_core::editfns::builtin_delete_region_2(
         &mut eval,
-        vec![Value::fixnum(5), Value::fixnum(6)],
+        Value::fixnum(5),
+        Value::fixnum(6),
     )
     .expect("delete original quote");
 
@@ -392,32 +401,30 @@ fn plain_insert_splits_inserted_nil_interval_like_gnu_graft() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_insert(&mut eval, vec![Value::string("AAAAABBBBB")]).expect("insert base text");
-    builtin_put_text_property(
+    builtin_insert(&mut eval, &[Value::string("AAAAABBBBB")]).expect("insert base text");
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .expect("put bold face");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(6),
-            Value::fixnum(11),
-            Value::symbol("face"),
-            Value::symbol("italic"),
-        ],
+        Value::fixnum(6),
+        Value::fixnum(11),
+        Value::symbol("face"),
+        Value::symbol("italic"),
+        Value::NIL,
     )
     .expect("put italic face");
 
-    builtin_goto_char(&mut eval, vec![Value::fixnum(3)]).expect("goto first insert");
-    builtin_insert(&mut eval, vec![Value::string("SPLIT")]).expect("insert split");
-    builtin_goto_char(&mut eval, vec![Value::fixnum(6)]).expect("goto second insert");
-    builtin_insert(&mut eval, vec![Value::string("HERE")]).expect("insert here");
+    builtin_goto_char_1(&mut eval, Value::fixnum(3)).expect("goto first insert");
+    builtin_insert(&mut eval, &[Value::string("SPLIT")]).expect("insert split");
+    builtin_goto_char_1(&mut eval, Value::fixnum(6)).expect("goto second insert");
+    builtin_insert(&mut eval, &[Value::string("HERE")]).expect("insert here");
 
     let buffer = eval.edit.buffers.current_buffer().expect("current buffer");
     let shape: Vec<_> = buffer
@@ -468,7 +475,7 @@ fn inheriting_insert_uses_predeclared_text_property_stickiness_identities() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(1));
     }
 
-    neovm_edit::emacs_core::buffer::builtin_insert_and_inherit(&mut eval, vec![Value::string("X")])
+    neovm_edit::emacs_core::buffer::builtin_insert_and_inherit(&mut eval, &[Value::string("X")])
         .expect("warm insertion path");
     eval.edit
         .buffers
@@ -477,7 +484,7 @@ fn inheriting_insert_uses_predeclared_text_property_stickiness_identities() {
         .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(1));
 
     neovm_value::intern::reset_intern_calls();
-    neovm_edit::emacs_core::buffer::builtin_insert_and_inherit(&mut eval, vec![Value::string("Y")])
+    neovm_edit::emacs_core::buffer::builtin_insert_and_inherit(&mut eval, &[Value::string("Y")])
         .expect("repeat insertion path");
 
     const GNU_PREDECLARED_STICKINESS_IDENTITIES: &[&str] = &[
@@ -501,14 +508,13 @@ fn inheriting_insert_uses_predeclared_text_property_stickiness_identities() {
 fn get_char_property_delegates() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcdef");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(5),
-            Value::symbol("help-echo"),
-            Value::string("tooltip"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(5),
+        Value::symbol("help-echo"),
+        Value::string("tooltip"),
+        Value::NIL,
     )
     .unwrap();
 
@@ -534,7 +540,7 @@ fn overlay_lifecycle_bumps_overlay_modified_tick() {
         .overlay_modified_tick();
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
     let after_make = eval
@@ -550,7 +556,7 @@ fn overlay_lifecycle_bumps_overlay_modified_tick() {
     // Putting a display-affecting property bumps it too (already worked).
     builtin_overlay_put(
         &mut eval,
-        vec![ov, Value::symbol("face"), Value::symbol("highlight")],
+        &[ov, Value::symbol("face"), Value::symbol("highlight")],
     )
     .unwrap();
     let after_put = eval
@@ -564,7 +570,7 @@ fn overlay_lifecycle_bumps_overlay_modified_tick() {
     );
 
     // Deleting bumps it too (already worked).
-    builtin_delete_overlay(&mut eval, vec![ov]).unwrap();
+    builtin_delete_overlay(&mut eval, &[ov]).unwrap();
     let after_delete = eval
         .buffer_manager()
         .current_buffer()
@@ -590,14 +596,10 @@ fn get_char_property_and_overlay_shape() {
 
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(4)],
+        &[Value::fixnum(2), Value::fixnum(4)],
     )
     .unwrap();
-    builtin_overlay_put(
-        &mut eval,
-        vec![ov, Value::symbol("foo"), Value::symbol("bar")],
-    )
-    .unwrap();
+    builtin_overlay_put(&mut eval, &[ov, Value::symbol("foo"), Value::symbol("bar")]).unwrap();
     let result = builtin_get_char_property_and_overlay(
         &mut eval,
         vec![Value::fixnum(3), Value::symbol("foo")],
@@ -620,20 +622,19 @@ fn get_char_property_and_overlay_shape() {
 fn get_char_property_prefers_highest_priority_overlay() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("face"),
-            Value::symbol("text"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::symbol("text"),
+        Value::NIL,
     )
     .unwrap();
 
     let low = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::NIL,
@@ -644,7 +645,7 @@ fn get_char_property_prefers_highest_priority_overlay() {
     .unwrap();
     let high = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::NIL,
@@ -656,22 +657,22 @@ fn get_char_property_prefers_highest_priority_overlay() {
 
     builtin_overlay_put(
         &mut eval,
-        vec![low, Value::symbol("face"), Value::symbol("low")],
+        &[low, Value::symbol("face"), Value::symbol("low")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![low, Value::symbol("priority"), Value::fixnum(1)],
+        &[low, Value::symbol("priority"), Value::fixnum(1)],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![high, Value::symbol("face"), Value::symbol("high")],
+        &[high, Value::symbol("face"), Value::symbol("high")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![
+        &[
             high,
             Value::symbol("priority"),
             Value::cons(Value::fixnum(10), Value::fixnum(0)),
@@ -704,12 +705,12 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
     let mut eval = eval_with_text("abcd");
     let first = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(5)],
+        &[Value::fixnum(1), Value::fixnum(5)],
     )
     .unwrap();
     let second = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(5)],
+        &[Value::fixnum(1), Value::fixnum(5)],
     )
     .unwrap();
 
@@ -731,12 +732,12 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
 
     builtin_overlay_put(
         &mut eval,
-        vec![first, Value::symbol("face"), Value::symbol("first")],
+        &[first, Value::symbol("face"), Value::symbol("first")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![second, Value::symbol("face"), Value::symbol("second")],
+        &[second, Value::symbol("face"), Value::symbol("second")],
     )
     .unwrap();
     assert_eq!(
@@ -759,12 +760,12 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
         .as_bare_symbol_name(),
         Some("second")
     );
-    let raw = builtin_overlays_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let raw = builtin_overlays_at(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert_eq!(list_to_vec(&raw).unwrap(), vec![second, first]);
     // Sorted output is descending precedence (GNU sorts ascending and
     // reverses, buffer.c:3917), so the later creation -- the greater serial --
     // is first and is the winner.  The order is exact, not just stable.
-    let sorted = builtin_overlays_at(&mut eval, vec![Value::fixnum(2), Value::T]).unwrap();
+    let sorted = builtin_overlays_at(&mut eval, &[Value::fixnum(2), Value::T]).unwrap();
     let sorted_ids = list_to_vec(&sorted).unwrap();
     assert_eq!(sorted_ids, vec![second, first]);
     assert_eq!(
@@ -775,7 +776,7 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
         sorted_ids[1].as_overlay_data().unwrap().serial,
         first_serial
     );
-    let repeated = builtin_overlays_at(&mut eval, vec![Value::fixnum(2), Value::T]).unwrap();
+    let repeated = builtin_overlays_at(&mut eval, &[Value::fixnum(2), Value::T]).unwrap();
     assert_eq!(list_to_vec(&repeated).unwrap(), sorted_ids);
 
     let result =
@@ -786,7 +787,7 @@ fn get_char_property_same_range_overlays_use_the_creation_serial_tiebreaker() {
     // A full collection must not change either the serials (they live in the
     // overlay objects, not in their addresses) or the order they induce.
     eval.gc_collect_exact();
-    let after_gc = builtin_overlays_at(&mut eval, vec![Value::fixnum(2), Value::T]).unwrap();
+    let after_gc = builtin_overlays_at(&mut eval, &[Value::fixnum(2), Value::T]).unwrap();
     let after_gc_ids = list_to_vec(&after_gc).unwrap();
     assert_eq!(after_gc_ids, vec![second, first]);
     assert_eq!(
@@ -808,60 +809,55 @@ fn get_pos_property_respects_overlay_advance_and_text_stickiness() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
 
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("carry"),
-            Value::symbol("before"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("carry"),
+        Value::symbol("before"),
+        Value::NIL,
     )
     .unwrap();
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("rear-nonsticky"),
-            Value::list(vec![Value::symbol("carry")]),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("rear-nonsticky"),
+        Value::list(vec![Value::symbol("carry")]),
+        Value::NIL,
     )
     .unwrap();
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("carry"),
-            Value::symbol("after"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("carry"),
+        Value::symbol("after"),
+        Value::NIL,
     )
     .unwrap();
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("front-sticky"),
-            Value::list(vec![Value::symbol("carry")]),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("front-sticky"),
+        Value::list(vec![Value::symbol("carry")]),
+        Value::NIL,
     )
     .unwrap();
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(3),
-            Value::symbol("face"),
-            Value::symbol("text"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::symbol("text"),
+        Value::NIL,
     )
     .unwrap();
 
     let low = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::NIL,
@@ -872,7 +868,7 @@ fn get_pos_property_respects_overlay_advance_and_text_stickiness() {
     .unwrap();
     let high = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::NIL,
@@ -883,22 +879,22 @@ fn get_pos_property_respects_overlay_advance_and_text_stickiness() {
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![low, Value::symbol("face"), Value::symbol("low")],
+        &[low, Value::symbol("face"), Value::symbol("low")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![low, Value::symbol("priority"), Value::fixnum(1)],
+        &[low, Value::symbol("priority"), Value::fixnum(1)],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![high, Value::symbol("face"), Value::symbol("high")],
+        &[high, Value::symbol("face"), Value::symbol("high")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![high, Value::symbol("priority"), Value::fixnum(10)],
+        &[high, Value::symbol("priority"), Value::fixnum(10)],
     )
     .unwrap();
 
@@ -920,15 +916,13 @@ fn get_pos_property_on_string_delegates_to_text_property() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let string = Value::string("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            string,
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        string,
     )
     .unwrap();
 
@@ -946,15 +940,13 @@ fn string_multibyte_text_property_intervals_are_char_indexed() {
     let mut eval = crate::test_utils::new_context();
     let string = Value::string("éx");
 
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(0),
-            Value::fixnum(1),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            string,
-        ],
+        Value::fixnum(0),
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        string,
     )
     .unwrap();
 
@@ -970,14 +962,13 @@ fn buffer_multibyte_text_property_intervals_are_char_indexed() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("éx");
 
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
@@ -999,23 +990,19 @@ fn string_text_properties_handle_raw_unibyte_storage() {
         0xFF, b'A', 0x80, b'Z',
     ]));
 
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            string,
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        string,
     )
     .unwrap();
 
-    let result = builtin_get_text_property(
-        &mut eval,
-        vec![Value::fixnum(3), Value::symbol("face"), string],
-    )
-    .unwrap();
+    let result =
+        builtin_get_text_property_3(&mut eval, Value::fixnum(3), Value::symbol("face"), string)
+            .unwrap();
     assert_eq!(result.as_bare_symbol_name(), Some("bold"));
 }
 
@@ -1027,28 +1014,32 @@ fn string_property_change_navigation_handles_raw_unibyte_storage() {
         0xFF, b'A', 0x80, b'Z',
     ]));
 
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            string,
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        string,
     )
     .unwrap();
 
-    let next = builtin_next_single_property_change(
+    let next = builtin_next_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("face"), string],
+        Value::fixnum(1),
+        Value::symbol("face"),
+        string,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(next, Value::fixnum(2));
 
-    let prev = builtin_previous_single_property_change(
+    let prev = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(4), Value::symbol("face"), string],
+        Value::fixnum(4),
+        Value::symbol("face"),
+        string,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(prev, Value::fixnum(2));
@@ -1079,19 +1070,18 @@ fn get_display_property_finds_the_spec_inside_the_display_property() {
     crate::test_utils::init_test_tracing();
     let height_2 = Value::list(vec![Value::symbol("height"), Value::make_float(2.0)]);
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            Value::list(vec![height_2]),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        Value::list(vec![height_2]),
+        Value::NIL,
     )
     .unwrap();
     let got = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::symbol("height"),
             Value::NIL,
@@ -1103,7 +1093,7 @@ fn get_display_property_finds_the_spec_inside_the_display_property() {
     // Inside the run, before it: nil.
     let before = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("height"),
             Value::NIL,
@@ -1114,7 +1104,7 @@ fn get_display_property_finds_the_spec_inside_the_display_property() {
     assert!(before.is_nil());
     let inside = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(3),
             Value::symbol("height"),
             Value::NIL,
@@ -1125,19 +1115,18 @@ fn get_display_property_finds_the_spec_inside_the_display_property() {
     assert_eq!(inside.as_float(), Some(2.0));
 
     // A simple spec `(height 2.0)' and a vector of specs behave alike.
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            Value::vector(vec![Value::NIL, height_2]),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        Value::vector(vec![Value::NIL, height_2]),
+        Value::NIL,
     )
     .unwrap();
     let from_vector = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::symbol("height"),
             Value::NIL,
@@ -1150,7 +1139,7 @@ fn get_display_property_finds_the_spec_inside_the_display_property() {
     // PROPERTIES non-nil replaces the text properties entirely.
     let from_properties = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("height"),
             Value::NIL,
@@ -1166,19 +1155,18 @@ fn get_display_property_value_shapes_match_gnu_find_display_property() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
     let check = |eval: &mut Context, display: Value| -> (Value, Value) {
-        builtin_put_text_property(
+        builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(2),
-                Value::fixnum(4),
-                Value::symbol("display"),
-                display,
-            ],
+            Value::fixnum(2),
+            Value::fixnum(4),
+            Value::symbol("display"),
+            display,
+            Value::NIL,
         )
         .unwrap();
         let height = builtin_get_display_property(
             eval,
-            vec![
+            &[
                 Value::fixnum(2),
                 Value::symbol("height"),
                 Value::NIL,
@@ -1188,7 +1176,7 @@ fn get_display_property_value_shapes_match_gnu_find_display_property() {
         .unwrap();
         let width = builtin_get_display_property(
             eval,
-            vec![
+            &[
                 Value::fixnum(2),
                 Value::symbol("width"),
                 Value::NIL,
@@ -1229,12 +1217,12 @@ fn get_display_property_reads_text_properties_not_overlays() {
     let mut eval = eval_with_text("abcd");
     let overlay = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![
+        &[
             overlay,
             Value::symbol("display"),
             Value::list(vec![Value::symbol("height"), Value::make_float(2.0)]),
@@ -1243,7 +1231,7 @@ fn get_display_property_reads_text_properties_not_overlays() {
     .unwrap();
     let got = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::symbol("height"),
             Value::NIL,
@@ -1262,19 +1250,18 @@ fn get_display_property_on_a_bare_symbol_display_value_is_nil() {
     // nil.  Attested GNU 11-15: nil, nil.
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            Value::symbol("dv"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        Value::symbol("dv"),
+        Value::NIL,
     )
     .unwrap();
     let as_spec = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::symbol("display"),
             Value::NIL,
@@ -1285,7 +1272,7 @@ fn get_display_property_on_a_bare_symbol_display_value_is_nil() {
     assert!(as_spec.is_nil());
     let other = builtin_get_display_property(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("p"), Value::NIL, Value::NIL],
+        &[Value::fixnum(2), Value::symbol("p"), Value::NIL, Value::NIL],
     )
     .unwrap();
     assert!(other.is_nil());
@@ -1298,7 +1285,7 @@ fn get_display_property_properties_must_be_a_list() {
     let mut eval = eval_with_text("abcd");
     let result = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("height"),
             Value::NIL,
@@ -1318,17 +1305,29 @@ fn add_text_properties_multiple() {
         Value::symbol("mouse-face"),
         Value::symbol("highlight"),
     ]);
-    let result =
-        builtin_add_text_properties(&mut eval, vec![Value::fixnum(1), Value::fixnum(6), props]);
+    let result = builtin_add_text_properties_4(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(6),
+        props,
+        Value::NIL,
+    );
     assert!(result.is_ok());
 
-    let face = builtin_get_text_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")])
-        .unwrap();
+    let face = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::NIL,
+    )
+    .unwrap();
     assert!(face.is_bare_symbol_named("bold"));
 
-    let mouse = builtin_get_text_property(
+    let mouse = builtin_get_text_property_3(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("mouse-face")],
+        Value::fixnum(2),
+        Value::symbol("mouse-face"),
+        Value::NIL,
     )
     .unwrap();
     assert!(mouse.is_bare_symbol_named("highlight"));
@@ -1339,8 +1338,13 @@ fn add_text_properties_odd_plist_signals_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
     let props = Value::list(vec![Value::symbol("face")]);
-    let result =
-        builtin_add_text_properties(&mut eval, vec![Value::fixnum(1), Value::fixnum(3), props]);
+    let result = builtin_add_text_properties_4(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(3),
+        props,
+        Value::NIL,
+    );
     assert!(result.is_err());
 }
 
@@ -1350,28 +1354,32 @@ fn add_face_text_property_basic_and_merge_order() {
     let mut eval = eval_with_text("abc");
     builtin_add_face_text_property(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(3), Value::symbol("bold")],
+        &[Value::fixnum(1), Value::fixnum(3), Value::symbol("bold")],
     )
     .unwrap();
-    let face = builtin_get_text_property(&mut eval, vec![Value::fixnum(2), Value::symbol("face")])
-        .unwrap();
+    let face = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(face, Value::symbol("bold"));
 
     drop(eval);
     let mut eval = eval_with_text("abc");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("italic"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("italic"),
+        Value::NIL,
     )
     .unwrap();
     builtin_add_face_text_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::symbol("bold"),
@@ -1379,9 +1387,13 @@ fn add_face_text_property_basic_and_merge_order() {
         ],
     )
     .unwrap();
-    let appended =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(1), Value::symbol("face")])
-            .unwrap();
+    let appended = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         appended,
         Value::list(vec![Value::symbol("italic"), Value::symbol("bold")])
@@ -1389,19 +1401,18 @@ fn add_face_text_property_basic_and_merge_order() {
 
     drop(eval);
     let mut eval = eval_with_text("abc");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("italic"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("italic"),
+        Value::NIL,
     )
     .unwrap();
     builtin_add_face_text_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::symbol("bold"),
@@ -1409,9 +1420,13 @@ fn add_face_text_property_basic_and_merge_order() {
         ],
     )
     .unwrap();
-    let prepended =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(1), Value::symbol("face")])
-            .unwrap();
+    let prepended = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         prepended,
         Value::list(vec![Value::symbol("bold"), Value::symbol("italic")])
@@ -1421,12 +1436,12 @@ fn add_face_text_property_basic_and_merge_order() {
     let mut eval = eval_with_text("abc");
     builtin_add_face_text_property(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(3), Value::symbol("bold")],
+        &[Value::fixnum(1), Value::fixnum(3), Value::symbol("bold")],
     )
     .unwrap();
     builtin_add_face_text_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::symbol("bold"),
@@ -1434,9 +1449,13 @@ fn add_face_text_property_basic_and_merge_order() {
         ],
     )
     .unwrap();
-    let duplicate =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(1), Value::symbol("face")])
-            .unwrap();
+    let duplicate = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(duplicate, Value::symbol("bold"));
 }
 
@@ -1447,7 +1466,7 @@ fn add_face_text_property_argument_contracts() {
 
     let begin_err = builtin_add_face_text_property(
         &mut eval,
-        vec![Value::string("1"), Value::fixnum(2), Value::symbol("bold")],
+        &[Value::string("1"), Value::fixnum(2), Value::symbol("bold")],
     )
     .unwrap_err();
     match begin_err.into_kind() {
@@ -1463,7 +1482,7 @@ fn add_face_text_property_argument_contracts() {
 
     let object_err = builtin_add_face_text_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::symbol("bold"),
@@ -1485,7 +1504,7 @@ fn add_face_text_property_argument_contracts() {
 
     let string_obj = builtin_add_face_text_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::symbol("bold"),
@@ -1501,14 +1520,13 @@ fn add_face_text_property_argument_contracts() {
 fn remove_text_properties_basic() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
@@ -1516,8 +1534,12 @@ fn remove_text_properties_basic() {
     builtin_remove_text_properties(&mut eval, &vec![Value::fixnum(1), Value::fixnum(6), props])
         .unwrap();
 
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(3), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(3),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 }
 
@@ -1525,20 +1547,19 @@ fn remove_text_properties_basic() {
 fn set_text_properties_replaces_existing_values() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("p"),
-            Value::symbol("v"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("p"),
+        Value::symbol("v"),
+        Value::NIL,
     )
     .unwrap();
 
     let result = builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::list(vec![Value::symbol("q"), Value::symbol("z")]),
@@ -1548,9 +1569,11 @@ fn set_text_properties_replaces_existing_values() {
     assert!(result.is_t());
 
     let q =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(2), Value::symbol("q")]).unwrap();
+        builtin_get_text_property_3(&mut eval, Value::fixnum(2), Value::symbol("q"), Value::NIL)
+            .unwrap();
     let p =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(2), Value::symbol("p")]).unwrap();
+        builtin_get_text_property_3(&mut eval, Value::fixnum(2), Value::symbol("p"), Value::NIL)
+            .unwrap();
     assert!(q.is_bare_symbol_named("z"));
     assert!(p.is_nil());
 }
@@ -1568,11 +1591,10 @@ fn set_text_properties_preserves_replacement_plist_order() {
         Value::symbol("z"),
         Value::fixnum(3),
     ]);
-    builtin_set_text_properties(&mut eval, vec![Value::fixnum(1), Value::fixnum(4), props])
-        .unwrap();
+    builtin_set_text_properties(&mut eval, &[Value::fixnum(1), Value::fixnum(4), props]).unwrap();
 
-    let observed =
-        builtin_text_properties_at(&mut eval, vec![Value::fixnum(1)]).expect("plist lookup");
+    let observed = builtin_text_properties_at_2(&mut eval, Value::fixnum(1), Value::NIL)
+        .expect("plist lookup");
     assert_eq!(
         crate::emacs_core::print::print_value(&observed),
         "(x 1 y 2 z 3)"
@@ -1595,11 +1617,11 @@ fn set_text_properties_preserves_string_replacement_plist_order() {
     ]);
     builtin_set_text_properties(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(3), props, string],
+        &[Value::fixnum(0), Value::fixnum(3), props, string],
     )
     .unwrap();
 
-    let observed = builtin_text_properties_at(&mut eval, vec![Value::fixnum(0), string])
+    let observed = builtin_text_properties_at_2(&mut eval, Value::fixnum(0), string)
         .expect("string plist lookup");
     assert_eq!(
         crate::emacs_core::print::print_value(&observed),
@@ -1615,7 +1637,7 @@ fn set_text_properties_replaces_covered_string_intervals_with_one_run() {
 
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(1),
             Value::list(vec![Value::symbol("face"), Value::symbol("bold")]),
@@ -1625,7 +1647,7 @@ fn set_text_properties_replaces_covered_string_intervals_with_one_run() {
     .unwrap();
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(3),
             Value::list(vec![Value::symbol("help-echo"), Value::string("mid")]),
@@ -1635,7 +1657,7 @@ fn set_text_properties_replaces_covered_string_intervals_with_one_run() {
     .unwrap();
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::list(vec![Value::symbol("help-echo"), Value::string("mid")]),
@@ -1659,7 +1681,7 @@ fn set_text_properties_replaces_covered_buffer_intervals_with_one_run() {
 
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::list(vec![Value::symbol("face"), Value::symbol("bold")]),
@@ -1668,7 +1690,7 @@ fn set_text_properties_replaces_covered_buffer_intervals_with_one_run() {
     .unwrap();
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(3),
             Value::fixnum(4),
             Value::list(vec![Value::symbol("help-echo"), Value::string("mid")]),
@@ -1677,7 +1699,7 @@ fn set_text_properties_replaces_covered_buffer_intervals_with_one_run() {
     .unwrap();
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::list(vec![Value::symbol("help-echo"), Value::string("mid")]),
@@ -1702,7 +1724,7 @@ fn remove_list_of_text_properties_returns_t_only_when_changed() {
     let mut eval = eval_with_text("abcd");
     builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::list(vec![Value::symbol("q"), Value::symbol("z")]),
@@ -1710,22 +1732,20 @@ fn remove_list_of_text_properties_returns_t_only_when_changed() {
     )
     .unwrap();
 
-    let first = builtin_remove_list_of_text_properties(
+    let first = builtin_remove_list_of_text_properties_4(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::list(vec![Value::symbol("q")]),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::list(vec![Value::symbol("q")]),
+        Value::NIL,
     )
     .unwrap();
-    let second = builtin_remove_list_of_text_properties(
+    let second = builtin_remove_list_of_text_properties_4(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::list(vec![Value::symbol("q")]),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::list(vec![Value::symbol("q")]),
+        Value::NIL,
     )
     .unwrap();
     assert!(first.is_t());
@@ -1736,18 +1756,17 @@ fn remove_list_of_text_properties_returns_t_only_when_changed() {
 fn text_properties_at_returns_plist() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
-    let result = builtin_text_properties_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let result = builtin_text_properties_at_2(&mut eval, Value::fixnum(2), Value::NIL).unwrap();
     // Should be a plist with at least 'face 'bold.
     let items = list_to_vec(&result).unwrap();
     assert!(items.len() >= 2);
@@ -1757,7 +1776,7 @@ fn text_properties_at_returns_plist() {
 fn text_properties_at_empty_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_text_properties_at(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_text_properties_at_2(&mut eval, Value::fixnum(1), Value::NIL).unwrap();
     // Empty plist is nil.
     assert!(result.is_nil());
 }
@@ -1766,19 +1785,18 @@ fn text_properties_at_empty_returns_nil() {
 fn next_property_change_basic() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
     // From position 1, next change should be at position 6.
-    let result = builtin_next_property_change(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_next_property_change(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(result.is_fixnum());
 }
 
@@ -1786,23 +1804,20 @@ fn next_property_change_basic() {
 fn next_property_change_with_limit() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
     // Limit at 4 — the actual change is at 6, so should return 4.
-    let result = builtin_next_property_change(
-        &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::fixnum(4)],
-    )
-    .unwrap();
+    let result =
+        builtin_next_property_change(&mut eval, &[Value::fixnum(1), Value::NIL, Value::fixnum(4)])
+            .unwrap();
     assert!(result.is_fixnum());
 }
 
@@ -1810,7 +1825,7 @@ fn next_property_change_with_limit() {
 fn next_property_change_no_change() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_next_property_change(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_next_property_change(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1845,20 +1860,22 @@ fn property_change_limits_coerce_bignums_like_gnu() {
 fn next_single_property_change_basic() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
-    let result = builtin_next_single_property_change(
+    let result = builtin_next_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("face")],
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(result.is_fixnum());
@@ -1875,14 +1892,13 @@ fn next_single_property_change_coalesces_and_reports_trailing_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("0123456789");
     let put = |eval: &mut _, s, e, k, v| {
-        builtin_put_text_property(
+        builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(s),
-                Value::fixnum(e),
-                Value::from_sym_id(intern(k)),
-                v,
-            ],
+            Value::fixnum(s),
+            Value::fixnum(e),
+            Value::from_sym_id(intern(k)),
+            v,
+            Value::NIL,
         )
         .unwrap();
     };
@@ -1894,9 +1910,12 @@ fn next_single_property_change_coalesces_and_reports_trailing_nil() {
 
     // From 1, the next `face` change must skip the [4,7) invisible boundary
     // (face is still bold there) and land at 7 where face becomes italic.
-    let at7 = builtin_next_single_property_change(
+    let at7 = builtin_next_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("face")],
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(
@@ -1908,9 +1927,12 @@ fn next_single_property_change_coalesces_and_reports_trailing_nil() {
     // From 7, face=italic is constant to the buffer end, so next-single-property-change
     // returns nil (GNU: nil when the property never changes before point-max). This
     // exercises the cursor walk running to the last interval with no reported change.
-    let at_end = builtin_next_single_property_change(
+    let at_end = builtin_next_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(7), Value::symbol("face")],
+        Value::fixnum(7),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(
@@ -1928,14 +1950,13 @@ fn previous_single_property_change_coalesces_backward_and_reports_point_min() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("0123456789");
     let put = |eval: &mut _, s, e, k, v| {
-        builtin_put_text_property(
+        builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(s),
-                Value::fixnum(e),
-                Value::from_sym_id(intern(k)),
-                v,
-            ],
+            Value::fixnum(s),
+            Value::fixnum(e),
+            Value::from_sym_id(intern(k)),
+            v,
+            Value::NIL,
         )
         .unwrap();
     };
@@ -1944,9 +1965,12 @@ fn previous_single_property_change_coalesces_backward_and_reports_point_min() {
     put(&mut eval, 7, 11, "face", Value::symbol("italic"));
 
     // From 8 (face=italic), scanning back the previous face change is at 7.
-    let at7 = builtin_previous_single_property_change(
+    let at7 = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(8), Value::symbol("face")],
+        Value::fixnum(8),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(
@@ -1959,9 +1983,12 @@ fn previous_single_property_change_coalesces_backward_and_reports_point_min() {
     // at 4 all the way to point-min, so previous-single-property-change is nil
     // (GNU: nil when the property is constant to the start). A walk that wrongly
     // stopped at the invisible boundary would instead return 4.
-    let at_min = builtin_previous_single_property_change(
+    let at_min = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(6), Value::symbol("face")],
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(
@@ -1974,9 +2001,12 @@ fn previous_single_property_change_coalesces_backward_and_reports_point_min() {
 fn next_single_property_change_nil_when_none() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_next_single_property_change(
+    let result = builtin_next_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("face")],
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(result.is_nil());
@@ -1986,21 +2016,23 @@ fn next_single_property_change_nil_when_none() {
 fn previous_single_property_change_basic() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
     // From position 8 (past the propertized region), looking backward for 'face change.
-    let result = builtin_previous_single_property_change(
+    let result = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(8), Value::symbol("face")],
+        Value::fixnum(8),
+        Value::symbol("face"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(result.is_fixnum());
@@ -2010,20 +2042,22 @@ fn previous_single_property_change_basic() {
 fn previous_single_property_change_from_interval_end_boundary() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("p"),
-            Value::symbol("v"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("p"),
+        Value::symbol("v"),
+        Value::NIL,
     )
     .unwrap();
 
-    let result = builtin_previous_single_property_change(
+    let result = builtin_previous_single_property_change_4(
         &mut eval,
-        vec![Value::fixnum(4), Value::symbol("p")],
+        Value::fixnum(4),
+        Value::symbol("p"),
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     assert!(result.is_fixnum());
@@ -2051,14 +2085,13 @@ fn previous_single_property_change_does_not_escape_narrowing() {
 fn text_property_any_found() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello world");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(6),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(3),
+        Value::fixnum(6),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .unwrap();
 
@@ -2178,35 +2211,32 @@ fn a_not_all_any_scan_advances_over_a_plist_put_name() {
 fn text_property_not_all_reports_first_mismatch() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
-    builtin_put_text_property(
+    builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("p"),
-            Value::symbol("v"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("p"),
+        Value::symbol("v"),
+        Value::NIL,
     )
     .unwrap();
 
-    let mismatch = builtin_text_property_not_all(
+    let mismatch = builtin_text_property_not_all_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(5),
-            Value::symbol("p"),
-            Value::symbol("v"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::symbol("p"),
+        Value::symbol("v"),
+        Value::NIL,
     )
     .unwrap();
-    let no_mismatch = builtin_text_property_not_all(
+    let no_mismatch = builtin_text_property_not_all_5(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(4),
-            Value::symbol("p"),
-            Value::symbol("v"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(4),
+        Value::symbol("p"),
+        Value::symbol("v"),
+        Value::NIL,
     )
     .unwrap();
     assert!(mismatch.is_fixnum());
@@ -2219,14 +2249,14 @@ fn make_and_delete_overlay() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
     assert!(ov.is_overlay());
 
     // Delete it.
-    let result = builtin_delete_overlay(&mut eval, vec![ov]);
+    let result = builtin_delete_overlay(&mut eval, &[ov]);
     assert!(result.is_ok());
 }
 
@@ -2236,17 +2266,17 @@ fn overlay_put_and_get() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
     builtin_overlay_put(
         &mut eval,
-        vec![ov, Value::symbol("face"), Value::symbol("bold")],
+        &[ov, Value::symbol("face"), Value::symbol("bold")],
     )
     .unwrap();
 
-    let result = builtin_overlay_get(&mut eval, vec![ov, Value::symbol("face")]).unwrap();
+    let result = builtin_overlay_get(&mut eval, &[ov, Value::symbol("face")]).unwrap();
     assert!(result.is_bare_symbol_named("bold"));
 }
 
@@ -2256,32 +2286,32 @@ fn deleted_overlay_preserves_plist_and_identity() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
 
     builtin_overlay_put(
         &mut eval,
-        vec![ov, Value::symbol("face"), Value::symbol("bold")],
+        &[ov, Value::symbol("face"), Value::symbol("bold")],
     )
     .unwrap();
-    builtin_delete_overlay(&mut eval, vec![ov]).unwrap();
+    builtin_delete_overlay(&mut eval, &[ov]).unwrap();
 
     let overlayp = builtin_overlayp(&mut eval, &vec![ov]).unwrap();
     assert!(overlayp.is_t());
 
-    let face = builtin_overlay_get(&mut eval, vec![ov, Value::symbol("face")]).unwrap();
+    let face = builtin_overlay_get(&mut eval, &[ov, Value::symbol("face")]).unwrap();
     assert_eq!(face.as_bare_symbol_name(), Some("bold"));
 
-    let properties = builtin_overlay_properties(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let properties = builtin_overlay_properties(&mut eval.edit.buffers, ov).unwrap();
     assert_eq!(
         crate::emacs_core::print::print_value(&properties),
         "(face bold)"
     );
 
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
+    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_nil());
     assert!(end.is_nil());
     assert!(buffer.is_nil());
@@ -2293,11 +2323,11 @@ fn overlay_get_absent_property() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
-    let result = builtin_overlay_get(&mut eval, vec![ov, Value::symbol("missing")]).unwrap();
+    let result = builtin_overlay_get(&mut eval, &[ov, Value::symbol("missing")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -2324,7 +2354,7 @@ fn overlayp_true() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
@@ -2346,11 +2376,11 @@ fn overlays_at_finds_overlay() {
     let mut eval = eval_with_text("hello world");
     let _ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(3)]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(3)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 1);
 }
@@ -2361,11 +2391,11 @@ fn overlays_at_outside() {
     let mut eval = eval_with_text("hello world");
     let _ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
 
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(5)]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(5)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 0);
 }
@@ -2376,21 +2406,21 @@ fn overlays_at_unsorted_matches_gnu_same_start_itree_order() {
     let mut eval = eval_with_text("hello world");
     let first = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let second = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let third = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(3)]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(3)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items, vec![third, second, first]);
 }
@@ -2462,16 +2492,16 @@ fn overlays_at_sorted_matches_gnu_same_range_identity_order() {
     let mut eval = eval_with_text("hello world");
     let first = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let second = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(3), Value::T]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(3), Value::T]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items, vec![second, first]);
 }
@@ -2482,32 +2512,32 @@ fn overlays_at_sorted_returns_highest_priority_first() {
     let mut eval = eval_with_text("hello world");
     let low = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let high = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let nil_priority = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
     builtin_overlay_put(
         &mut eval,
-        vec![low, Value::symbol("priority"), Value::fixnum(1)],
+        &[low, Value::symbol("priority"), Value::fixnum(1)],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![high, Value::symbol("priority"), Value::fixnum(10)],
+        &[high, Value::symbol("priority"), Value::fixnum(10)],
     )
     .unwrap();
 
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(3), Value::T]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(3), Value::T]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items, vec![high, low, nil_priority]);
 }
@@ -2518,18 +2548,18 @@ fn overlays_in_basic() {
     let mut eval = eval_with_text("hello world");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(4), Value::fixnum(10)],
+        &[Value::fixnum(4), Value::fixnum(10)],
     )
     .unwrap();
 
     let result = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(12)],
+        &[Value::fixnum(1), Value::fixnum(12)],
     )
     .unwrap();
     let items = list_to_vec(&result).unwrap();
@@ -2542,28 +2572,28 @@ fn overlays_in_empty_region_matches_gnu_boundary_rules() {
     let mut eval = eval_with_text("abcdef");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(3), Value::fixnum(3)],
+        &[Value::fixnum(3), Value::fixnum(3)],
     )
     .unwrap();
 
     let at_start = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(1)],
+        &[Value::fixnum(1), Value::fixnum(1)],
     )
     .expect("overlays-in at start");
     let inside = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(3), Value::fixnum(3)],
+        &[Value::fixnum(3), Value::fixnum(3)],
     )
     .expect("overlays-in inside");
     let at_end = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(6), Value::fixnum(6)],
+        &[Value::fixnum(6), Value::fixnum(6)],
     )
     .expect("overlays-in at end");
 
@@ -2584,7 +2614,7 @@ fn overlays_in_beg_greater_than_end_returns_nil_like_gnu() {
     let mut eval = eval_with_text("abcdef");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(5)],
+        &[Value::fixnum(2), Value::fixnum(5)],
     )
     .unwrap();
 
@@ -2592,7 +2622,7 @@ fn overlays_in_beg_greater_than_end_returns_nil_like_gnu() {
     for (beg, end) in [(5, 2), (6, 1), (4, 3)] {
         let result = builtin_overlays_in(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(beg), Value::fixnum(end)],
+            &[Value::fixnum(beg), Value::fixnum(end)],
         )
         .unwrap();
         assert!(
@@ -2604,13 +2634,13 @@ fn overlays_in_beg_greater_than_end_returns_nil_like_gnu() {
     // BEG == END and the normal BEG < END case still work.
     let equal = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(3), Value::fixnum(3)],
+        &[Value::fixnum(3), Value::fixnum(3)],
     )
     .unwrap();
     assert_eq!(list_to_vec(&equal).unwrap().len(), 1);
     let forward = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(5)],
+        &[Value::fixnum(2), Value::fixnum(5)],
     )
     .unwrap();
     assert_eq!(list_to_vec(&forward).unwrap().len(), 1);
@@ -2638,26 +2668,18 @@ fn get_char_property_coerces_non_fixnum_overlay_priority_to_zero_like_gnu() {
         let mut eval = eval_with_text("abcdef");
         let o1 = builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(2), Value::fixnum(5)],
+            &[Value::fixnum(2), Value::fixnum(5)],
         )
         .unwrap();
         let o2 = builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(2), Value::fixnum(5)],
+            &[Value::fixnum(2), Value::fixnum(5)],
         )
         .unwrap();
-        builtin_overlay_put(
-            &mut eval,
-            vec![o1, Value::symbol("face"), Value::symbol("a")],
-        )
-        .unwrap();
-        builtin_overlay_put(&mut eval, vec![o1, Value::symbol("priority"), p1_make()]).unwrap();
-        builtin_overlay_put(
-            &mut eval,
-            vec![o2, Value::symbol("face"), Value::symbol("b")],
-        )
-        .unwrap();
-        builtin_overlay_put(&mut eval, vec![o2, Value::symbol("priority"), p2_make()]).unwrap();
+        builtin_overlay_put(&mut eval, &[o1, Value::symbol("face"), Value::symbol("a")]).unwrap();
+        builtin_overlay_put(&mut eval, &[o1, Value::symbol("priority"), p1_make()]).unwrap();
+        builtin_overlay_put(&mut eval, &[o2, Value::symbol("face"), Value::symbol("b")]).unwrap();
+        builtin_overlay_put(&mut eval, &[o2, Value::symbol("priority"), p2_make()]).unwrap();
         let face =
             builtin_get_char_property(&mut eval, vec![Value::fixnum(3), Value::symbol("face")])
                 .unwrap();
@@ -2685,25 +2707,25 @@ fn next_previous_overlay_change_boundaries() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("abcd");
     let no_overlay_next =
-        builtin_next_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap();
+        builtin_next_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(1)]).unwrap();
     let no_overlay_prev =
-        builtin_previous_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(4)]).unwrap();
+        builtin_previous_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(4)]).unwrap();
     assert!(no_overlay_next.is_fixnum());
     assert!(no_overlay_prev.is_fixnum());
 
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(4)],
+        &[Value::fixnum(2), Value::fixnum(4)],
     )
     .unwrap();
     let next_from_1 =
-        builtin_next_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(1)]).unwrap();
+        builtin_next_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(1)]).unwrap();
     let next_from_2 =
-        builtin_next_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap();
+        builtin_next_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(2)]).unwrap();
     let prev_from_4 =
-        builtin_previous_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(4)]).unwrap();
+        builtin_previous_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(4)]).unwrap();
     let prev_from_2 =
-        builtin_previous_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap();
+        builtin_previous_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(2)]).unwrap();
     assert!(next_from_1.is_fixnum());
     assert!(next_from_2.is_fixnum());
     assert!(prev_from_4.is_fixnum());
@@ -2716,22 +2738,22 @@ fn overlay_change_boundaries_respect_narrowing_limits() {
     let mut eval = eval_with_text("abcdef");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(1)],
+        &[Value::fixnum(1), Value::fixnum(1)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(2)],
+        &[Value::fixnum(2), Value::fixnum(2)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(4), Value::fixnum(4)],
+        &[Value::fixnum(4), Value::fixnum(4)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(7), Value::fixnum(7)],
+        &[Value::fixnum(7), Value::fixnum(7)],
     )
     .unwrap();
 
@@ -2742,9 +2764,9 @@ fn overlay_change_boundaries_respect_narrowing_limits() {
         .unwrap();
 
     let next_at_zv =
-        builtin_next_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(6)]).unwrap();
+        builtin_next_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(6)]).unwrap();
     let prev_at_begv =
-        builtin_previous_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(2)]).unwrap();
+        builtin_previous_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(2)]).unwrap();
 
     assert_eq!(next_at_zv.as_fixnum(), Some(6));
     assert_eq!(prev_at_begv.as_fixnum(), Some(2));
@@ -2756,14 +2778,14 @@ fn move_overlay_changes_range() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
-    builtin_move_overlay(&mut eval, vec![ov, Value::fixnum(3), Value::fixnum(8)]).unwrap();
+    builtin_move_overlay(&mut eval, &[ov, Value::fixnum(3), Value::fixnum(8)]).unwrap();
 
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_fixnum());
     assert!(end.is_fixnum());
 }
@@ -2774,16 +2796,16 @@ fn move_overlay_evaporates_zero_width_overlay() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
-    builtin_overlay_put(&mut eval, vec![ov, Value::symbol("evaporate"), Value::T]).unwrap();
+    builtin_overlay_put(&mut eval, &[ov, Value::symbol("evaporate"), Value::T]).unwrap();
 
-    builtin_move_overlay(&mut eval, vec![ov, Value::fixnum(4), Value::fixnum(4)]).unwrap();
+    builtin_move_overlay(&mut eval, &[ov, Value::fixnum(4), Value::fixnum(4)]).unwrap();
 
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
+    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_nil());
     assert!(end.is_nil());
     assert!(buffer.is_nil());
@@ -2795,17 +2817,17 @@ fn move_deleted_evaporating_overlay_into_empty_range_keeps_it_deleted() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
-    builtin_overlay_put(&mut eval, vec![ov, Value::symbol("evaporate"), Value::T]).unwrap();
-    builtin_delete_overlay(&mut eval, vec![ov]).unwrap();
+    builtin_overlay_put(&mut eval, &[ov, Value::symbol("evaporate"), Value::T]).unwrap();
+    builtin_delete_overlay(&mut eval, &[ov]).unwrap();
 
-    builtin_move_overlay(&mut eval, vec![ov, Value::fixnum(4), Value::fixnum(4)]).unwrap();
+    builtin_move_overlay(&mut eval, &[ov, Value::fixnum(4), Value::fixnum(4)]).unwrap();
 
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
+    let buffer = builtin_overlay_buffer(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_nil());
     assert!(end.is_nil());
     assert!(buffer.is_nil());
@@ -2817,12 +2839,12 @@ fn overlay_start_and_end() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(2), Value::fixnum(8)],
+        &[Value::fixnum(2), Value::fixnum(8)],
     )
     .unwrap();
 
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_fixnum());
     assert!(end.is_fixnum());
 }
@@ -2833,11 +2855,11 @@ fn overlay_buffer_returns_buffer() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
 
-    let result = builtin_overlay_buffer(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let result = builtin_overlay_buffer(&mut eval.edit.buffers, ov).unwrap();
     assert!(result.is_buffer());
 }
 
@@ -2847,22 +2869,22 @@ fn overlay_properties_returns_plist() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
 
     builtin_overlay_put(
         &mut eval,
-        vec![ov, Value::symbol("face"), Value::symbol("bold")],
+        &[ov, Value::symbol("face"), Value::symbol("bold")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![ov, Value::symbol("priority"), Value::fixnum(10)],
+        &[ov, Value::symbol("priority"), Value::fixnum(10)],
     )
     .unwrap();
 
-    let result = builtin_overlay_properties(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let result = builtin_overlay_properties(&mut eval.edit.buffers, ov).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 4); // 2 properties * 2 (key+value)
 }
@@ -2873,11 +2895,11 @@ fn overlay_properties_empty() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
 
-    let result = builtin_overlay_properties(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let result = builtin_overlay_properties(&mut eval.edit.buffers, ov).unwrap();
     // Empty plist is nil.
     assert!(result.is_nil());
 }
@@ -2888,20 +2910,20 @@ fn remove_overlays_all() {
     let mut eval = eval_with_text("hello world");
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(3), Value::fixnum(10)],
+        &[Value::fixnum(3), Value::fixnum(10)],
     )
     .unwrap();
 
-    builtin_remove_overlays(&mut eval, vec![]).unwrap();
+    builtin_remove_overlays(&mut eval, &[]).unwrap();
 
     let result = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(12)],
+        &[Value::fixnum(1), Value::fixnum(12)],
     )
     .unwrap();
     let items = list_to_vec(&result).unwrap();
@@ -2914,30 +2936,30 @@ fn remove_overlays_by_property() {
     let mut eval = eval_with_text("hello world");
     let ov1 = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(6)],
+        &[Value::fixnum(1), Value::fixnum(6)],
     )
     .unwrap();
     let ov2 = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(3), Value::fixnum(10)],
+        &[Value::fixnum(3), Value::fixnum(10)],
     )
     .unwrap();
 
     builtin_overlay_put(
         &mut eval,
-        vec![ov1, Value::symbol("face"), Value::symbol("bold")],
+        &[ov1, Value::symbol("face"), Value::symbol("bold")],
     )
     .unwrap();
     builtin_overlay_put(
         &mut eval,
-        vec![ov2, Value::symbol("face"), Value::symbol("italic")],
+        &[ov2, Value::symbol("face"), Value::symbol("italic")],
     )
     .unwrap();
 
     // Remove only overlays with face = bold.
     builtin_remove_overlays(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::symbol("face"),
@@ -2948,7 +2970,7 @@ fn remove_overlays_by_property() {
 
     let result = builtin_overlays_in(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(12)],
+        &[Value::fixnum(1), Value::fixnum(12)],
     )
     .unwrap();
     let items = list_to_vec(&result).unwrap();
@@ -2959,7 +2981,7 @@ fn remove_overlays_by_property() {
 fn put_text_property_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_put_text_property(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]);
+    let result = eval.eval_str("(put-text-property 1 3)");
     assert!(result.is_err());
 }
 
@@ -2967,17 +2989,7 @@ fn put_text_property_wrong_args() {
 fn put_text_property_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_put_text_property(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(put-text-property 1 2 'face 'bold nil nil)");
     assert!(result.is_err());
 }
 
@@ -2985,7 +2997,7 @@ fn put_text_property_rejects_too_many_args() {
 fn get_text_property_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_get_text_property(&mut eval, vec![]);
+    let result = eval.eval_str("(get-text-property)");
     assert!(result.is_err());
 }
 
@@ -2993,15 +3005,7 @@ fn get_text_property_wrong_args() {
 fn get_text_property_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_get_text_property(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::symbol("face"),
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(get-text-property 1 'face nil nil)");
     assert!(result.is_err());
 }
 
@@ -3043,7 +3047,7 @@ fn get_display_property_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_get_display_property(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("face"),
             Value::NIL,
@@ -3058,7 +3062,7 @@ fn get_display_property_rejects_too_many_args() {
 fn overlay_put_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_overlay_put(&mut eval, vec![Value::fixnum(42), Value::symbol("face")]);
+    let result = builtin_overlay_put(&mut eval, &[Value::fixnum(42), Value::symbol("face")]);
     assert!(result.is_err());
 }
 
@@ -3066,8 +3070,7 @@ fn overlay_put_wrong_args() {
 fn text_properties_at_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result =
-        builtin_text_properties_at(&mut eval, vec![Value::fixnum(1), Value::NIL, Value::NIL]);
+    let result = eval.eval_str("(text-properties-at 1 nil nil)");
     assert!(result.is_err());
 }
 
@@ -3093,17 +3096,7 @@ fn text_property_any_rejects_too_many_args() {
 fn text_property_not_all_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_text_property_not_all(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(text-property-not-all 1 2 'face 'bold nil nil)");
     assert!(result.is_err());
 }
 
@@ -3113,7 +3106,7 @@ fn set_text_properties_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_set_text_properties(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::NIL,
@@ -3128,16 +3121,7 @@ fn set_text_properties_rejects_too_many_args() {
 fn remove_list_of_text_properties_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_remove_list_of_text_properties(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(remove-list-of-text-properties 1 2 nil nil nil)");
     assert!(result.is_err());
 }
 
@@ -3147,7 +3131,7 @@ fn remove_overlays_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_remove_overlays(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
+        &[Value::NIL, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
     );
     assert!(result.is_err());
 }
@@ -3156,7 +3140,7 @@ fn remove_overlays_rejects_too_many_args() {
 fn make_overlay_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_make_overlay(&mut eval.edit.buffers, vec![Value::fixnum(1)]);
+    let result = builtin_make_overlay(&mut eval.edit.buffers, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -3166,7 +3150,7 @@ fn make_overlay_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::NIL,
@@ -3182,7 +3166,7 @@ fn make_overlay_rejects_too_many_args() {
 fn overlays_at_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(1), Value::NIL, Value::NIL]);
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(1), Value::NIL, Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -3190,7 +3174,7 @@ fn overlays_at_rejects_too_many_args() {
 fn next_overlay_change_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_next_overlay_change(&mut eval.edit.buffers, vec![]);
+    let result = builtin_next_overlay_change(&mut eval.edit.buffers, &[]);
     assert!(result.is_err());
 }
 
@@ -3199,7 +3183,7 @@ fn previous_overlay_change_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
     let result =
-        builtin_previous_overlay_change(&mut eval.edit.buffers, vec![Value::fixnum(1), Value::NIL]);
+        builtin_previous_overlay_change(&mut eval.edit.buffers, &[Value::fixnum(1), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -3209,7 +3193,7 @@ fn next_property_change_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_next_property_change(
         &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::NIL, Value::NIL, Value::NIL],
     );
     assert!(result.is_err());
 }
@@ -3218,16 +3202,7 @@ fn next_property_change_rejects_too_many_args() {
 fn next_single_property_change_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_next_single_property_change(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::symbol("face"),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(next-single-property-change 1 'face nil nil nil)");
     assert!(result.is_err());
 }
 
@@ -3235,16 +3210,7 @@ fn next_single_property_change_rejects_too_many_args() {
 fn previous_single_property_change_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_text("hello");
-    let result = builtin_previous_single_property_change(
-        &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::symbol("face"),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-        ],
-    );
+    let result = eval.eval_str("(previous-single-property-change 1 'face nil nil nil)");
     assert!(result.is_err());
 }
 
@@ -3254,7 +3220,7 @@ fn move_overlay_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_move_overlay(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(1),
             Value::fixnum(2),
@@ -3272,7 +3238,7 @@ fn overlay_front_advance() {
     // Create overlay with front-advance = t
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(3),
             Value::fixnum(8),
             Value::NIL, // buffer
@@ -3283,7 +3249,7 @@ fn overlay_front_advance() {
     .unwrap();
 
     // Verify overlay was created.
-    let start = builtin_overlay_start(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let start = builtin_overlay_start(&mut eval.edit.buffers, ov).unwrap();
     assert!(start.is_fixnum());
 }
 
@@ -3293,7 +3259,7 @@ fn overlay_rear_advance() {
     let mut eval = eval_with_text("hello world");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(3),
             Value::fixnum(8),
             Value::NIL,
@@ -3303,7 +3269,7 @@ fn overlay_rear_advance() {
     )
     .unwrap();
 
-    let end = builtin_overlay_end(&mut eval.edit.buffers, vec![ov]).unwrap();
+    let end = builtin_overlay_end(&mut eval.edit.buffers, ov).unwrap();
     assert!(end.is_fixnum());
 }
 
@@ -3312,8 +3278,12 @@ fn text_property_on_empty_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     // Scratch buffer is empty.
-    let result =
-        builtin_get_text_property(&mut eval, vec![Value::fixnum(1), Value::symbol("face")]);
+    let result = builtin_get_text_property_3(
+        &mut eval,
+        Value::fixnum(1),
+        Value::symbol("face"),
+        Value::NIL,
+    );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 }
 
@@ -3321,7 +3291,7 @@ fn text_property_on_empty_buffer() {
 fn overlays_at_empty_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_overlays_at(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_overlays_at(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -3331,13 +3301,13 @@ fn delete_overlay_twice_is_ok() {
     let mut eval = eval_with_text("hello");
     let ov = builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(3)],
+        &[Value::fixnum(1), Value::fixnum(3)],
     )
     .unwrap();
 
-    builtin_delete_overlay(&mut eval, vec![ov]).unwrap();
+    builtin_delete_overlay(&mut eval, &[ov]).unwrap();
     // Second delete should not crash.
-    let result = builtin_delete_overlay(&mut eval, vec![ov]);
+    let result = builtin_delete_overlay(&mut eval, &[ov]);
     assert!(result.is_ok());
 }
 
@@ -3661,11 +3631,9 @@ fn set_text_properties_nil_on_a_propertyless_buffer_is_gnu_nil() {
         .expect("buffer")
         .modified_tick();
 
-    let result = builtin_set_text_properties(
-        &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(6), Value::NIL],
-    )
-    .expect("set-text-properties");
+    let result =
+        builtin_set_text_properties(&mut eval, &[Value::fixnum(1), Value::fixnum(6), Value::NIL])
+            .expect("set-text-properties");
 
     assert_eq!(
         result,
@@ -3867,18 +3835,15 @@ fn text_property_mutations_root_fresh_heap_args_across_before_change_gc() {
 
     // 3. builtin_add_face_text_property with a freshly consed face plist.
     let fresh_face = Value::list(vec![Value::symbol(":weight"), Value::symbol("bold")]);
-    builtin_add_face_text_property(
-        &mut eval,
-        vec![Value::fixnum(5), Value::fixnum(7), fresh_face],
-    )
-    .expect("add-face-text-property");
+    builtin_add_face_text_property(&mut eval, &[Value::fixnum(5), Value::fixnum(7), fresh_face])
+        .expect("add-face-text-property");
 
     // 4. builtin_set_text_properties with a freshly consed plist.
     let fresh_set_val = Value::cons(Value::fixnum(30), Value::fixnum(40));
     let fresh_set_plist = Value::list(vec![Value::symbol("p-set"), fresh_set_val]);
     builtin_set_text_properties(
         &mut eval,
-        vec![Value::fixnum(7), Value::fixnum(9), fresh_set_plist],
+        &[Value::fixnum(7), Value::fixnum(9), fresh_set_plist],
     )
     .expect("set-text-properties");
 

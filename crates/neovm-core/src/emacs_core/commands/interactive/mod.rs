@@ -779,7 +779,7 @@ fn interactive_current_buffer_default(buffers: &crate::buffer::BufferManager) ->
 
 fn interactive_other_buffer_default(buffers: &mut crate::buffer::BufferManagerMut<'_>) -> Value {
     let avoid = interactive_current_buffer_default(buffers);
-    super::builtins::other_buffer_impl(buffers, vec![avoid]).unwrap_or(Value::NIL)
+    super::builtins::other_buffer_impl(buffers, &[avoid]).unwrap_or(Value::NIL)
 }
 
 fn interactive_last_input_event_with_parameters_in_state(
@@ -2168,9 +2168,10 @@ pub(crate) fn builtin_self_insert_command_2(
                 // C (but not the trailing padding spaces).  neomacs `insert' instead
                 // advances point past the whole inserted string, so set point
                 // explicitly to start + n to match GNU.
-                super::editfns::builtin_delete_region(
+                super::editfns::builtin_delete_region_2(
                     eval,
-                    vec![Value::fixnum(start_char), Value::fixnum(end_char)],
+                    Value::fixnum(start_char),
+                    Value::fixnum(end_char),
                 )?;
                 // GNU `internal_self_insert' uses `replace_range (..., inherit=t)'
                 // in overwrite mode (cmds.c), so the replacement inherits text

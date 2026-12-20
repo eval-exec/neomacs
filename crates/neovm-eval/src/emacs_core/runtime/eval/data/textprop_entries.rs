@@ -58,7 +58,7 @@ pub fn builtin_get_char_property_and_overlay_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_with_window_lookup_slice(
+    neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_with_window_lookup(
         eval.variables(),
         &eval.edit.buffers,
         crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(

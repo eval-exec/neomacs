@@ -2223,20 +2223,20 @@ fn describe_vector_insert_entry(
     first: &mut bool,
 ) -> EvalResult {
     if *first {
-        neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("\n")])?;
+        neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("\n")])?;
         *first = false;
     }
 
     let key_text = describe_vector_key_name(key);
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(&key_text)])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(&key_text)])?;
 
     // GNU keymap.c:describe_vector_princ indents to column 16 with minimum
     // one separating column before calling the element describer.
     let key_width = key_text.chars().count();
     let spaces = if key_width < 16 { 16 - key_width } else { 1 };
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(" ".repeat(spaces))])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(" ".repeat(spaces))])?;
     eval.apply(formatter, vec![value])?;
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("\n")])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("\n")])?;
     Ok(Value::NIL)
 }
 

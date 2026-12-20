@@ -965,14 +965,13 @@ fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observatio
         .get_mut(buffer)
         .unwrap()
         .insert("abcdefg");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(7),
-            Value::fixnum(8),
-            Value::symbol("help-echo"),
-            Value::string("semantic tip"),
-        ],
+        Value::fixnum(7),
+        Value::fixnum(8),
+        Value::symbol("help-echo"),
+        Value::string("semantic tip"),
+        Value::NIL,
     )
     .unwrap();
     let frame_id = eval
@@ -2844,14 +2843,13 @@ fn geometry_only_echo_area_hit_cannot_publish_live_minibuffer_help_echo() {
         .get_mut(minibuffer_buffer)
         .expect("minibuffer buffer")
         .insert("abcdefghij");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(7),
-            Value::fixnum(8),
-            Value::symbol("help-echo"),
-            Value::string("unrelated live minibuffer help"),
-        ],
+        Value::fixnum(7),
+        Value::fixnum(8),
+        Value::symbol("help-echo"),
+        Value::string("unrelated live minibuffer help"),
+        Value::NIL,
     )
     .expect("seed unrelated live-buffer help");
 

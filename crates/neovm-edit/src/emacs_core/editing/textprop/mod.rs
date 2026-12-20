@@ -2030,15 +2030,9 @@ pub(crate) fn report_interval_modification<H: EditHost>(
 }
 
 /// (put-text-property BEG END PROP VAL &optional OBJECT)
-#[doc(hidden)]
-pub fn builtin_put_text_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args_range("put-text-property", &args, 4, 5)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_put_text_property_5(&mut *host, arg(0), arg(1), arg(2), arg(3), arg(4))
-}
+///
 /// `put-text-property` as registered: fixed arity 5, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a5` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_put_text_property_5<H: EditHost>(
     host: &mut H,
@@ -2150,16 +2144,9 @@ fn put_text_property_in_buffer_byte_range(
 }
 
 /// (get-text-property POS PROP &optional OBJECT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_get_text_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args_range("get-text-property", &args, 2, 3)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_get_text_property_3(&mut *host, arg(0), arg(1), arg(2))
-}
+///
 /// `get-text-property` as registered: fixed arity 3, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a3` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_get_text_property_3<H: EditHost>(
     host: &mut H,
@@ -2577,13 +2564,13 @@ fn eq_member(list: &Value, prop: Value) -> bool {
 pub(crate) fn builtin_get_char_property_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_get_char_property_with_window_lookup(
         vars,
         buffers,
         |_| WindowBufferLookup::NotAvailable,
-        &args,
+        args,
     )
 }
 
@@ -2715,19 +2702,8 @@ pub fn builtin_get_char_property_with_window_lookup<
 }
 
 /// (add-text-properties BEG END PROPS &optional OBJECT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_add_text_properties<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("add-text-properties", &args, 3, 4)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_add_text_properties_4(&mut *host, arg(0), arg(1), arg(2), arg(3))
-}
 /// `add-text-properties` as registered: fixed arity 4, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a4` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_add_text_properties_4<H: EditHost>(
     host: &mut H,
@@ -2885,16 +2861,7 @@ fn merge_face_property(
 
 /// `(add-face-text-property START END FACE &optional APPENDP OBJECT)`
 #[doc(hidden)]
-#[inline]
-pub fn builtin_add_face_text_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_add_face_text_property_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_add_face_text_property_slice<H: EditHost>(
-    host: &mut H,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_add_face_text_property<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("add-face-text-property", &args, 3)?;
     expect_max_args("add-face-text-property", &args, 5)?;
     // GNU backs this with the same `add_text_properties_1` (textprop.c:1368):
@@ -2928,14 +2895,14 @@ pub fn builtin_add_face_text_property_slice<H: EditHost>(
             args.get(4).copied().unwrap_or(Value::NIL),
         ];
         with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
-            builtin_add_face_text_property_in_buffers_slice(buffers, args)
+            builtin_add_face_text_property_in_buffers(buffers, args)
         })
     } else {
-        builtin_add_face_text_property_in_buffers_slice(&mut host.edit_and_vars().0.buffers, args)
+        builtin_add_face_text_property_in_buffers(&mut host.edit_and_vars().0.buffers, args)
     }
 }
 
-pub(crate) fn builtin_add_face_text_property_in_buffers_slice(
+pub(crate) fn builtin_add_face_text_property_in_buffers(
     buffers: &mut BufferManager,
     args: &[Value],
 ) -> EvalResult {
@@ -3137,13 +3104,7 @@ pub(crate) fn builtin_remove_text_properties_in_buffers(
 
 /// (set-text-properties BEG END PROPS &optional OBJECT)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_set_text_properties<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_set_text_properties_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_set_text_properties_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+pub fn builtin_set_text_properties<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("set-text-properties", &args, 3)?;
     expect_max_args("set-text-properties", &args, 4)?;
     {
@@ -3172,25 +3133,15 @@ pub fn builtin_set_text_properties_slice<H: EditHost>(host: &mut H, args: &[Valu
                 args.get(3).copied().unwrap_or(Value::NIL),
             ];
             with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
-                builtin_set_text_properties_in_buffers_slice(buffers, args)
+                builtin_set_text_properties_in_buffers(buffers, args)
             })
         }
-        None => {
-            builtin_set_text_properties_in_buffers_slice(&mut host.edit_and_vars().0.buffers, args)
-        }
+        None => builtin_set_text_properties_in_buffers(&mut host.edit_and_vars().0.buffers, args),
     }
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_set_text_properties_in_buffers(
-    buffers: &mut BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_text_properties_in_buffers_slice(buffers, &args)
-}
-
-pub fn builtin_set_text_properties_in_buffers_slice(
     buffers: &mut BufferManager,
     args: &[Value],
 ) -> EvalResult {
@@ -3310,19 +3261,9 @@ impl StringTextPropertyTarget {
 }
 
 /// (remove-list-of-text-properties BEG END LIST &optional OBJECT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_remove_list_of_text_properties<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("remove-list-of-text-properties", &args, 3, 4)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_remove_list_of_text_properties_4(&mut *host, arg(0), arg(1), arg(2), arg(3))
-}
+///
 /// `remove-list-of-text-properties` as registered: fixed arity 4, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a4` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_remove_list_of_text_properties_4<H: EditHost>(
     host: &mut H,
@@ -3421,19 +3362,9 @@ pub(crate) fn builtin_remove_list_of_text_properties_in_buffers(
 }
 
 /// (text-properties-at POS &optional OBJECT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_text_properties_at<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("text-properties-at", &args, 1, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_text_properties_at_2(&mut *host, arg(0), arg(1))
-}
+///
 /// `text-properties-at` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_text_properties_at_2<H: EditHost>(
     host: &mut H,
@@ -3481,20 +3412,10 @@ pub fn builtin_text_properties_at_in_buffers(
     Ok(buf.expose_text_properties_plist_at_emacs_byte_pos(byte_pos))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (next-single-property-change POS PROP &optional OBJECT LIMIT)
-pub(crate) fn builtin_next_single_property_change<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("next-single-property-change", &args, 2, 4)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_next_single_property_change_4(&mut *host, arg(0), arg(1), arg(2), arg(3))
-}
+///
 /// `next-single-property-change` as registered: fixed arity 4, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a4` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_next_single_property_change_4<H: EditHost>(
     host: &mut H,
@@ -3951,19 +3872,9 @@ pub fn emacs_byte_pos_of_preceding_char(buf: &Buffer, byte_pos: EmacsBytePos) ->
 }
 
 /// (previous-single-property-change POS PROP &optional OBJECT LIMIT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_previous_single_property_change<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("previous-single-property-change", &args, 2, 4)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_previous_single_property_change_4(&mut *host, arg(0), arg(1), arg(2), arg(3))
-}
+///
 /// `previous-single-property-change` as registered: fixed arity 4, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a4` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_previous_single_property_change_4<H: EditHost>(
     host: &mut H,
@@ -4092,26 +4003,12 @@ pub(crate) fn builtin_previous_single_property_change_in_state<'a, Vars: EditVar
 
 /// (next-property-change POS &optional OBJECT LIMIT)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_next_property_change<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_next_property_change_slice(host, &args)
+pub fn builtin_next_property_change<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    builtin_next_property_change_in_buffers(&host.edit_and_vars().0.buffers, args)
 }
 
 #[doc(hidden)]
-pub fn builtin_next_property_change_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    builtin_next_property_change_in_buffers_slice(&host.edit_and_vars().0.buffers, args)
-}
-
-#[doc(hidden)]
-#[inline]
 pub fn builtin_next_property_change_in_buffers(
-    buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_next_property_change_in_buffers_slice(buffers, &args)
-}
-
-pub fn builtin_next_property_change_in_buffers_slice(
     buffers: &BufferManager,
     args: &[Value],
 ) -> EvalResult {
@@ -4344,19 +4241,9 @@ pub(crate) fn builtin_text_property_any_in_state<'a, Vars: EditVariableRead<'a>>
 }
 
 /// (text-property-not-all BEG END PROP VAL &optional OBJECT)
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_text_property_not_all<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("text-property-not-all", &args, 4, 5)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_text_property_not_all_5(&mut *host, arg(0), arg(1), arg(2), arg(3), arg(4))
-}
+///
 /// `text-property-not-all` as registered: fixed arity 5, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a5` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_text_property_not_all_5<H: EditHost>(
     host: &mut H,
@@ -4473,22 +4360,12 @@ pub(crate) fn builtin_text_property_not_all_in_state<'a, Vars: EditVariableRead<
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_get_char_property_and_overlay_in_state<'a, Vars: EditVariableRead<'a>>(
-    vars: Vars,
-    buffers: &BufferManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_get_char_property_and_overlay_in_state_slice(vars, buffers, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_get_char_property_and_overlay_in_state_slice<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
     args: &[Value],
 ) -> EvalResult {
-    builtin_get_char_property_and_overlay_with_window_lookup_slice(
+    builtin_get_char_property_and_overlay_with_window_lookup(
         vars,
         buffers,
         |_| WindowBufferLookup::NotAvailable,
@@ -4497,27 +4374,7 @@ pub fn builtin_get_char_property_and_overlay_in_state_slice<'a, Vars: EditVariab
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_get_char_property_and_overlay_with_window_lookup<
-    'a,
-    Vars: EditVariableRead<'a>,
-    F: Fn(WindowId) -> WindowBufferLookup,
->(
-    vars: Vars,
-    buffers: &BufferManager,
-    window_lookup: F,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_get_char_property_and_overlay_with_window_lookup_slice(
-        vars,
-        buffers,
-        window_lookup,
-        &args,
-    )
-}
-
-#[doc(hidden)]
-pub fn builtin_get_char_property_and_overlay_with_window_lookup_slice<
     'a,
     Vars: EditVariableRead<'a>,
     F: Fn(WindowId) -> WindowBufferLookup,
@@ -4539,18 +4396,12 @@ pub fn builtin_get_char_property_and_overlay_with_window_lookup_slice<
 
 /// (get-display-property POSITION SPEC &optional OBJECT PROPERTIES)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_get_display_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_get_display_property_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_get_display_property_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+pub fn builtin_get_display_property<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let (edit, vars) = host.edit_and_vars();
-    builtin_get_display_property_in_state_slice(vars, &edit.buffers, args)
+    builtin_get_display_property_in_state(vars, &edit.buffers, args)
 }
 
-pub(crate) fn builtin_get_display_property_in_state_slice<'a, Vars: EditVariableRead<'a>>(
+pub(crate) fn builtin_get_display_property_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
     args: &[Value],
@@ -4631,7 +4482,7 @@ fn find_display_property(disp: Value, spec: Value) -> Value {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (remove-overlays &optional BEG END NAME VAL)
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_remove_overlays<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_remove_overlays<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("remove-overlays", &args, 4)?;
     let buf_id = {
         let (edit, _vars) = host.edit_and_vars();
@@ -5400,7 +5251,7 @@ pub(crate) fn builtin_previous_single_char_property_change_in_buffers<
     vars: Vars,
     window_lookup: F,
     buffers: &crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_previous_single_char_property_change_in_buffers_with_symbols(
         vars,
@@ -5412,28 +5263,7 @@ pub(crate) fn builtin_previous_single_char_property_change_in_buffers<
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
-    'a,
-    Vars: EditVariableRead<'a>,
-    F: Fn(WindowId) -> WindowBufferLookup,
->(
-    vars: Vars,
-    window_lookup: F,
-    buffers: &crate::buffer::BufferManager,
-    args: Vec<Value>,
-    mode: SymbolMode,
-) -> EvalResult {
-    builtin_previous_single_char_property_change_in_buffers_with_symbols_slice(
-        vars,
-        window_lookup,
-        buffers,
-        &args,
-        mode,
-    )
-}
-
-pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols_slice<
     'a,
     Vars: EditVariableRead<'a>,
     F: Fn(WindowId) -> WindowBufferLookup,

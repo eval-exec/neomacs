@@ -608,17 +608,8 @@ pub fn pos_eol_compute(
     ))
 }
 
-pub(crate) fn builtin_line_beginning_position<H: EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("line-beginning-position", &args, 0, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_line_beginning_position_1(host, arg(0))
-}
 /// `line-beginning-position` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_line_beginning_position_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult {
     let args: [Value; 1] = [n];
@@ -644,14 +635,9 @@ pub fn builtin_line_beginning_position_1<H: EditHost>(host: &mut H, n: Value) ->
 }
 
 /// (line-end-position &optional N)
-pub(crate) fn builtin_line_end_position<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args_range("line-end-position", &args, 0, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_line_end_position_1(host, arg(0))
-}
+///
 /// `line-end-position` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_line_end_position_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult {
     let args: [Value; 1] = [n];
@@ -699,21 +685,19 @@ impl LineNumberScope {
 
 /// (line-number-at-pos &optional POS ABSOLUTE)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_line_number_at_pos(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
-    builtin_line_number_at_pos_slice(buffers, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_line_number_at_pos_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
+pub fn builtin_line_number_at_pos(
+    buffers: &BufferManager,
+    pos_arg: Value,
+    absolute: Value,
+) -> EvalResult {
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let current_buffer_id = buf.id;
-    let byte_pos = if args.is_empty() || args[0].is_nil() {
+    let byte_pos = if pos_arg.is_nil() {
         buf.point_emacs_byte_pos()
     } else {
-        match args[0].kind() {
+        match pos_arg.kind() {
             ValueKind::Veclike(VecLikeType::Marker) => {
-                let marker = args[0].as_marker_data().unwrap();
+                let marker = pos_arg.as_marker_data().unwrap();
                 if marker.buffer_id() == Some(current_buffer_id) && marker.chained() {
                     marker.bytepos
                 } else {
@@ -726,7 +710,7 @@ pub fn builtin_line_number_at_pos_slice(buffers: &BufferManager, args: &[Value])
                 if pos < beg || pos > z {
                     return Err(signal(
                         LispCondition::ArgsOutOfRange,
-                        vec![args[0], Value::fixnum(beg), Value::fixnum(z)],
+                        vec![pos_arg, Value::fixnum(beg), Value::fixnum(z)],
                     ));
                 }
                 char_pos_to_byte(buf, LispCharPos1::new(pos))
@@ -734,12 +718,12 @@ pub fn builtin_line_number_at_pos_slice(buffers: &BufferManager, args: &[Value])
             _ => {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("fixnump"), args[0]],
+                    vec![Value::symbol("fixnump"), pos_arg],
                 ));
             }
         }
     };
-    let scope = if args.get(1).is_some_and(|v| v.is_truthy()) {
+    let scope = if absolute.is_truthy() {
         LineNumberScope::Absolute
     } else {
         LineNumberScope::Accessible(buf.accessible_emacs_byte_region())
@@ -758,7 +742,7 @@ pub fn builtin_line_number_at_pos_slice(buffers: &BufferManager, args: &[Value])
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (count-lines BEG END)
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_count_lines(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_count_lines(buffers: &BufferManager, args: &[Value]) -> EvalResult {
     expect_min_args("count-lines", &args, 2)?;
     expect_max_args("count-lines", &args, 3)?;
     let current_id = buffers.current_buffer_id().ok_or_else(no_buffer)?;
@@ -860,7 +844,7 @@ pub fn builtin_beginning_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalR
     // `SET_PT (XFIXNUM (Fline_beginning_position (n)))`. Delegate to our
     // line-beginning-position builtin so field constraints
     // (`Fconstrain_to_field`) apply uniformly.
-    let constrained = builtin_line_beginning_position(host, vec![Value::fixnum(n)])?;
+    let constrained = builtin_line_beginning_position_1(host, Value::fixnum(n))?;
     let target_char = match constrained.kind() {
         ValueKind::Fixnum(v) => v,
         _ => return Ok(Value::NIL),
@@ -916,7 +900,7 @@ pub fn builtin_end_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult 
         };
         (current_id, old_byte)
     };
-    let constrained = builtin_line_end_position(host, vec![Value::fixnum(n)])?;
+    let constrained = builtin_line_end_position_1(host, Value::fixnum(n))?;
     let target_char = match constrained.kind() {
         ValueKind::Fixnum(v) => v,
         _ => return Ok(Value::NIL),
@@ -1031,18 +1015,8 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
 /// (backward-char &optional N)
 #[doc(hidden)]
 #[inline]
-pub fn builtin_backward_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_backward_char_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backward_char_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    neovm_value::error::expect_args_range("backward-char", &args, 0, 1)?;
-    move_characters(
-        host,
-        args.first().copied().unwrap_or(Value::NIL),
-        CharacterMotion::Backward,
-    )
+pub fn builtin_backward_char<H: EditHost>(host: &mut H, n: Value) -> EvalResult {
+    move_characters(host, n, CharacterMotion::Backward)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1455,14 +1429,7 @@ pub fn builtin_skip_chars_backward_2(
 
 /// (region-beginning) -> integer
 #[doc(hidden)]
-#[inline]
-pub fn builtin_region_beginning(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
-    builtin_region_beginning_slice(buffers, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_region_beginning_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
-    expect_args("region-beginning", &args, 0)?;
+pub fn builtin_region_beginning(buffers: &BufferManager) -> EvalResult {
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let mark = buf.mark_emacs_byte_pos().ok_or_else(|| {
         signal(
@@ -1480,14 +1447,7 @@ pub fn builtin_region_beginning_slice(buffers: &BufferManager, args: &[Value]) -
 
 /// (region-end) -> integer
 #[doc(hidden)]
-#[inline]
-pub fn builtin_region_end(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
-    builtin_region_end_slice(buffers, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_region_end_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
-    expect_args("region-end", &args, 0)?;
+pub fn builtin_region_end(buffers: &BufferManager) -> EvalResult {
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let mark = buf.mark_emacs_byte_pos().ok_or_else(|| {
         signal(

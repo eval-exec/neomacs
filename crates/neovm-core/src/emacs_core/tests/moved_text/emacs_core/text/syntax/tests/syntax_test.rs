@@ -604,8 +604,7 @@ fn syntax_table_eval_returns_char_table() {
     let table = builtin_syntax_table(&mut eval, vec![]).unwrap();
     let is_ct = neovm_text::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype =
-        neovm_text::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = neovm_text::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 

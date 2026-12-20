@@ -14,8 +14,7 @@ use neovm_value::value::*;
 // the stage-3 split (C12); `crate::emacs_core::misc::<name>` keeps working.
 #[doc(hidden)]
 pub use neovm_value::strings_core::{
-    builtin_string_as_multibyte, builtin_string_as_multibyte_slice, builtin_string_as_unibyte,
-    builtin_string_as_unibyte_slice, builtin_string_to_multibyte,
+    builtin_string_as_multibyte, builtin_string_as_unibyte, builtin_string_to_multibyte,
 };
 use strum::{EnumString, IntoStaticStr};
 

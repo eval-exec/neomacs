@@ -8626,7 +8626,7 @@ impl crate::emacs_core::eval::Context {
             neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_in_state(
                 self.variables(),
                 &self.edit.buffers,
-                vec![
+                &[
                     Value::fixnum(buffer_position),
                     Value::symbol("help-echo"),
                     Value::make_buffer(buffer_id),

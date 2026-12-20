@@ -59,7 +59,7 @@ fn c0_c1_pairs_split_into_eight_bit_characters() {
         assert_eq!(metrics.chars, chars.len(), "chars {src:02X?}");
         assert_eq!(metrics.nbytes, out.len(), "nbytes {src:02X?}");
         let value = Value::heap_string(LispString::from_unibyte(src.to_vec()));
-        let converted = builtin_string_as_multibyte(vec![value]).expect("string-as-multibyte");
+        let converted = builtin_string_as_multibyte(value).expect("string-as-multibyte");
         let ls = converted.as_lisp_string().expect("string");
         assert!(ls.is_multibyte());
         assert_eq!(ls.sbytes(), out.len());
@@ -86,7 +86,7 @@ fn valid_non_eight_bit_sequences_are_preserved() {
         assert_eq!(metrics.chars, chars.len());
         assert_eq!(metrics.nbytes, src.len());
         let value = Value::heap_string(LispString::from_unibyte(src.to_vec()));
-        let converted = builtin_string_as_multibyte(vec![value]).expect("string-as-multibyte");
+        let converted = builtin_string_as_multibyte(value).expect("string-as-multibyte");
         assert_eq!(
             lisp_string_char_codes(converted.as_lisp_string().expect("string")),
             *chars

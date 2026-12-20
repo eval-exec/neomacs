@@ -27,8 +27,8 @@ fn make_marker_empty() {
 fn builtin_markerp_works() {
     crate::test_utils::init_test_tracing();
     let m = make_marker_value(None, None, false);
-    assert!(builtin_markerp(vec![m]).unwrap().is_truthy());
-    assert!(builtin_markerp(vec![Value::fixnum(5)]).unwrap().is_nil());
+    assert!(builtin_markerp(m).unwrap().is_truthy());
+    assert!(builtin_markerp(Value::fixnum(5)).unwrap().is_nil());
 }
 
 #[test]
@@ -76,10 +76,10 @@ fn builtin_marker_buffer_returns_live_buffer() {
 fn builtin_marker_insertion_type_roundtrip() {
     crate::test_utils::init_test_tracing();
     let m = make_marker_value(None, None, false);
-    assert!(builtin_marker_insertion_type(vec![m]).unwrap().is_nil());
+    assert!(builtin_marker_insertion_type(m).unwrap().is_nil());
 
-    call_set_marker_insertion_type(vec![m, Value::T]).unwrap();
-    assert!(builtin_marker_insertion_type(vec![m]).unwrap().is_truthy());
+    call_set_marker_insertion_type(m, Value::T).unwrap();
+    assert!(builtin_marker_insertion_type(m).unwrap().is_truthy());
 }
 
 #[test]
@@ -160,10 +160,10 @@ fn marker_accessors_require_zero_arguments() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    assert!(builtin_point_marker_in_buffers(&mut eval.edit.buffers, vec![Value::NIL]).is_err());
-    assert!(builtin_point_min_marker_in_buffers(&mut eval.edit.buffers, vec![Value::NIL]).is_err());
-    assert!(builtin_point_max_marker_in_buffers(&mut eval.edit.buffers, vec![Value::NIL]).is_err());
-    assert!(builtin_mark_marker(&mut eval.edit.buffers, vec![Value::NIL]).is_err());
+    assert!(eval.eval_str("(point-marker nil)").is_err());
+    assert!(eval.eval_str("(point-min-marker nil)").is_err());
+    assert!(eval.eval_str("(point-max-marker nil)").is_err());
+    assert!(eval.eval_str("(mark-marker nil)").is_err());
 }
 
 #[test]
@@ -203,10 +203,10 @@ fn point_min_and_max_markers_follow_narrowing() {
         EmacsByteRange::from_usize('é'.len_utf8(), "ééz".len()),
     );
 
-    let min_marker = builtin_point_min_marker_in_buffers(&mut eval.edit.buffers, vec![])
-        .expect("point-min-marker");
-    let max_marker = builtin_point_max_marker_in_buffers(&mut eval.edit.buffers, vec![])
-        .expect("point-max-marker");
+    let min_marker =
+        builtin_point_min_marker_in_buffers(&mut eval.edit.buffers).expect("point-min-marker");
+    let max_marker =
+        builtin_point_max_marker_in_buffers(&mut eval.edit.buffers).expect("point-max-marker");
 
     // The position helper installs its own context. Park this one so the
     // marker values stay allocated on a heap that is no longer active.
@@ -236,7 +236,7 @@ fn mark_marker_follows_cached_mark_char_position() {
         neovm_edit::buffer::EmacsBytePos::new('é'.len_utf8()),
     );
 
-    let marker = builtin_mark_marker(&mut eval.edit.buffers, vec![]).expect("mark-marker");
+    let marker = builtin_mark_marker(&mut eval.edit.buffers).expect("mark-marker");
     let _parked = eval.park_for_test();
     assert_eq!(
         call_marker_position(vec![marker]).unwrap(),
@@ -255,7 +255,7 @@ fn mark_marker_with_no_mark_returns_detached() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     // Don't set a mark; default buffer has no mark.
-    let marker = builtin_mark_marker(&mut eval.edit.buffers, vec![]).expect("mark-marker");
+    let marker = builtin_mark_marker(&mut eval.edit.buffers).expect("mark-marker");
     let _parked = eval.park_for_test();
     assert!(
         call_marker_buffer(vec![marker]).unwrap().is_nil(),
@@ -501,8 +501,10 @@ fn call_marker_buffer(args: Vec<Value>) -> EvalResult {
     marker_test_ctx(|ctx| builtin_marker_buffer_in_buffers(&ctx.edit.buffers, &args))
 }
 
-fn call_set_marker_insertion_type(args: Vec<Value>) -> EvalResult {
-    marker_test_ctx(|ctx| builtin_set_marker_insertion_type_in_buffers(&mut ctx.edit.buffers, args))
+fn call_set_marker_insertion_type(marker: Value, insertion_type: Value) -> EvalResult {
+    marker_test_ctx(|ctx| {
+        builtin_set_marker_insertion_type_in_buffers(&mut ctx.edit.buffers, marker, insertion_type)
+    })
 }
 
 fn call_copy_marker(args: Vec<Value>) -> EvalResult {

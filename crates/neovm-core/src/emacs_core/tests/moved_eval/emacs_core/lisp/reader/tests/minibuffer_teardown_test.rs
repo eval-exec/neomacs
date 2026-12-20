@@ -50,7 +50,7 @@ fn run_teardown_and_collect(
     let _ = ev.edit.buffers.switch_current(minibuf_id);
     let overlay = neovm_edit::emacs_core::buffer::builtin_make_overlay(
         &mut ev.edit.buffers,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(1),
             Value::NIL,

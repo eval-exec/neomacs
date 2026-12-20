@@ -8074,7 +8074,7 @@ fn capture_line_based_scroll_goal(
     }
     let result = neovm_edit::emacs_core::indent::compute_motion(
         eval,
-        vec![
+        &[
             Value::fixnum(start_lisp.as_i64()),
             Value::cons(Value::fixnum(0), Value::fixnum(0)),
             Value::fixnum(pt_lisp.as_i64()),

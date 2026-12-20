@@ -14,7 +14,7 @@ fn make_category_table_matches_gnu_shape() {
     let default =
         super::super::chartable::builtin_char_table_range(vec![table, Value::NIL], None).unwrap();
     assert!(
-        super::super::chartable::builtin_bool_vector_p(vec![default])
+        super::super::chartable::builtin_bool_vector_p(default)
             .unwrap()
             .is_truthy()
     );

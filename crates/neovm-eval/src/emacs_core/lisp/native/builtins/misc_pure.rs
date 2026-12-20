@@ -45,7 +45,7 @@ pub static STANDARD_SYNTAX_TABLE_SUBR: SubrSpec =
 pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-table-subtype",
-        |_ctx, table| neovm_value::chartab::builtin_char_table_subtype_1(table),
+        |_ctx, table| neovm_value::chartab::builtin_char_table_subtype(table),
         FixedMin1::One,
     ));
 

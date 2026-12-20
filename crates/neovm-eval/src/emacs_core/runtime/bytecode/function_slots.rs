@@ -386,7 +386,7 @@ impl TryFrom<Value> for BytecodeString {
 impl BytecodeString {
     pub(crate) fn into_unibyte(self, origin: BytecodeSlotOrigin) -> Result<UnibyteCode, Flow> {
         let normalized = if self.value.string_is_multibyte() {
-            crate::emacs_core::misc::builtin_string_as_unibyte(vec![self.value])
+            crate::emacs_core::misc::builtin_string_as_unibyte(self.value)
                 .map_err(|_| origin.invalid_flow())?
         } else {
             self.value

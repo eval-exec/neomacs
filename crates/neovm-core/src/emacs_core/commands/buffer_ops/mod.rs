@@ -13,7 +13,7 @@ use crate::buffer::{
 use crate::emacs_core::buffer::{
     BufferMultibyteConversionMode, buffer_insert_lisp_string_from_lisp_string,
     buffer_insert_piece_from_string, buffer_slice_value_range, build_multibyte_conversion_byte_map,
-    builtin_narrow_to_region, convert_buffer_string_for_multibyte, current_buffer_multibyte,
+    builtin_narrow_to_region_2, convert_buffer_string_for_multibyte, current_buffer_multibyte,
     decode_chars_with_byte_offsets, eq_fixnum_zero, expect_integer_or_marker_in_buffers,
     is_hidden_buffer, lisp_string_byte_to_char, lisp_string_from_buffer_bytes,
     other_buffer_designator, remap_old_byte_to_new_boundary, remap_text_property_table,
@@ -69,7 +69,7 @@ pub(crate) fn builtin_replace_region_contents_slice(
             }
         }
         let narrow_result =
-            builtin_narrow_to_region(eval, vec![Value::fixnum(start), Value::fixnum(end)])
+            builtin_narrow_to_region_2(eval, Value::fixnum(start), Value::fixnum(end))
                 .and_then(|_| eval.funcall_general(source, Vec::<Value>::new()));
         let narrow_result = eval.unbind_to_with_result(count, narrow_result);
         source = narrow_result?;

@@ -449,7 +449,7 @@ fn expect_int(value: &Value) -> Result<i64, Flow> {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_set<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("bookmark-set", &args, 1)?;
     if args.len() > 2 {
@@ -506,7 +506,7 @@ pub(crate) fn builtin_bookmark_set<H: crate::emacs_core::edit_host::EditHost>(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_bookmark_jump<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.is_empty() || args.len() > 2 {
         return Err(signal(
@@ -565,7 +565,7 @@ pub(crate) fn builtin_bookmark_jump<H: crate::emacs_core::edit_host::EditHost>(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_bookmark_delete<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.is_empty() || args.len() > 2 {
         return Err(signal(
@@ -594,7 +594,7 @@ pub(crate) fn builtin_bookmark_delete<H: crate::emacs_core::edit_host::EditHost>
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_bookmark_rename<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.is_empty() || args.len() > 2 {
         return Err(signal(
@@ -687,7 +687,7 @@ pub(crate) fn builtin_bookmark_rename<H: crate::emacs_core::edit_host::EditHost>
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_all_names<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("bookmark-all-names", &args, 0)?;
     let names: Vec<Value> = host
@@ -706,7 +706,7 @@ pub(crate) fn builtin_bookmark_all_names<H: crate::emacs_core::edit_host::EditHo
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_get_filename<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("bookmark-get-filename", &args, 1)?;
 
@@ -731,7 +731,7 @@ pub(crate) fn builtin_bookmark_get_filename<H: crate::emacs_core::edit_host::Edi
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_get_position<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("bookmark-get-position", &args, 1)?;
 
@@ -755,7 +755,7 @@ pub(crate) fn builtin_bookmark_get_position<H: crate::emacs_core::edit_host::Edi
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_get_annotation<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("bookmark-get-annotation", &args, 1)?;
 
@@ -780,7 +780,7 @@ pub(crate) fn builtin_bookmark_get_annotation<H: crate::emacs_core::edit_host::E
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_bookmark_set_annotation<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("bookmark-set-annotation", &args, 2)?;
     let name = expect_lisp_string(&args[0])?;
@@ -863,7 +863,7 @@ fn set_bookmark_timestamp<H: crate::emacs_core::edit_host::EditHost>(
 
 pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 3 {
         return Err(signal(
@@ -898,7 +898,7 @@ pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     {
         let _ = builtin_bookmark_load(
             host,
-            vec![
+            &[
                 Value::heap_string(configured_default.clone()),
                 Value::T,
                 Value::T,
@@ -947,7 +947,7 @@ pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_bookmark_load<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.is_empty() || args.len() > 4 {
         return Err(signal(

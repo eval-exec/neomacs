@@ -324,14 +324,13 @@ fn attach_display_image_to_current_buffer(ev: &mut Context) {
         .expect("current buffer")
         .id();
     ev.edit.buffers.get_mut(buf_id).expect("buffer").insert("x");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         ev,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("display"),
-            img,
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("display"),
+        img,
+        Value::NIL,
     )
     .expect("put display property");
 }
@@ -688,14 +687,13 @@ fn a_worker_image_element_extent_keeps_spec_rooted_across_hop_gc() {
             .set_buffer_local_property(buf_id, "buffer-invisibility-spec", invis)
             .expect("set buffer-invisibility-spec");
         ev.edit.buffers.get_mut(buf_id).expect("buffer").insert("x");
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             ev,
-            vec![
-                Value::fixnum(1),
-                Value::fixnum(2),
-                Value::symbol("display"),
-                img,
-            ],
+            Value::fixnum(1),
+            Value::fixnum(2),
+            Value::symbol("display"),
+            img,
+            Value::NIL,
         )
         .expect("put display property");
         buf_id

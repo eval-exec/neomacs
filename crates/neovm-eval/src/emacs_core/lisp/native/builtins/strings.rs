@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 pub static STRING_TO_MULTIBYTE_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-multibyte",
-        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte_1(value),
+        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte(value),
         FixedMin1::One,
     ));
 

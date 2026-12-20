@@ -800,14 +800,10 @@ pub(crate) fn builtin_put_unicode_property_internal_with_symbols_slice(
 #[doc(hidden)]
 pub use neovm_value::boolvec::{
     builtin_bool_vector, builtin_bool_vector_count_consecutive,
-    builtin_bool_vector_count_consecutive_slice, builtin_bool_vector_count_population,
-    builtin_bool_vector_count_population_slice, builtin_bool_vector_exclusive_or,
-    builtin_bool_vector_exclusive_or_slice, builtin_bool_vector_intersection,
-    builtin_bool_vector_intersection_slice, builtin_bool_vector_not, builtin_bool_vector_not_slice,
-    builtin_bool_vector_p, builtin_bool_vector_set_difference,
-    builtin_bool_vector_set_difference_slice, builtin_bool_vector_slice,
-    builtin_bool_vector_subsetp, builtin_bool_vector_subsetp_slice, builtin_bool_vector_union,
-    builtin_bool_vector_union_slice, builtin_make_bool_vector,
+    builtin_bool_vector_count_population, builtin_bool_vector_exclusive_or,
+    builtin_bool_vector_intersection, builtin_bool_vector_not, builtin_bool_vector_p,
+    builtin_bool_vector_set_difference, builtin_bool_vector_subsetp, builtin_bool_vector_union,
+    builtin_make_bool_vector,
 };
 // ---------------------------------------------------------------------------
 // Tests
