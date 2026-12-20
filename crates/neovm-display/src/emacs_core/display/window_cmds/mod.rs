@@ -1909,7 +1909,9 @@ fn should_record_window_history_buffer(
     buffer_id: BufferId,
 ) -> bool {
     if is_minibuffer_window(frames, fid, wid) {
-        return minibuffers.has_buffer(buffer_id);
+        // GNU `record-window-buffer` (`lisp/window.el:4615-4619`):
+        // `(minibufferp buffer t)`.
+        return buffers.is_live_minibuffer(buffer_id, minibuffers.innermost_depth());
     }
     buffers
         .get(buffer_id)

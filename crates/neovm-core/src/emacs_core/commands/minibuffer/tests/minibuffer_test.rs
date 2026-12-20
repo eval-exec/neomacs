@@ -746,7 +746,7 @@ fn enter_exit_lifecycle() {
             "init"
         );
         assert!(state.active);
-        assert_eq!(state.depth, 1);
+        assert_eq!(state.depth().get(), 1);
     }
 
     // Modify content
@@ -2358,5 +2358,73 @@ fn inhibit_interaction_stops_command_loop_minibuffer_reads() {
     assert_eq!(
         crate::emacs_core::print::print_value(&result),
         "((inhibited-interaction) (inhibited-interaction) (inhibited-interaction))"
+    );
+}
+
+/// Enter a depth-1 session on the pool's buffer at LEVEL.
+fn enter_depth_one_at(
+    eval: &mut crate::emacs_core::eval::Context,
+    level: CommandLoopLevel,
+) -> BufferId {
+    let minibuffer = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(MinibufferDepth::new(1))
+        .minibuffer();
+    let permit = eval
+        .minibuffers()
+        .prepare_entry(RecursiveMinibufferPolicy::Allow)
+        .expect("entry permit");
+    eval.minibuffers_mut().enter_with_permit(
+        permit,
+        minibuffer,
+        level,
+        &LispString::from_utf8("Prompt: "),
+        None,
+        None,
+    );
+    minibuffer.buffer()
+}
+
+fn innermost_command_loop_p(
+    eval: &mut crate::emacs_core::eval::Context,
+    buffer: BufferId,
+) -> Value {
+    builtin_minibuffer_innermost_command_loop_p_ctx(eval, vec![Value::make_buffer(buffer)]).unwrap()
+}
+
+/// GNU `Fminibuffer_innermost_command_loop_p` (`src/minibuf.c:444-450`):
+/// the buffer's active depth, found by identity, and the command-loop level
+/// recorded when that depth was entered (`Vcommand_loop_level_list`).
+#[test]
+fn innermost_command_loop_p_finds_the_session_by_identity() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let level = eval.command_loop_level();
+    let buffer = enter_depth_one_at(&mut eval, level);
+    assert_eq!(innermost_command_loop_p(&mut eval, buffer), Value::T);
+    eval.edit
+        .buffers
+        .rename_buffer(buffer, Value::string("renamed-minibuffer"))
+        .expect("rename");
+    assert_eq!(
+        innermost_command_loop_p(&mut eval, buffer),
+        Value::T,
+        "the session is found by identity, not by name"
+    );
+    let lookalike = eval.edit.buffers.create_buffer(" *Minibuf-1*");
+    assert_eq!(innermost_command_loop_p(&mut eval, lookalike), Value::NIL);
+}
+
+#[test]
+fn innermost_command_loop_p_compares_the_level_recorded_at_entry() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let outer = CommandLoopLevel::new(eval.command_loop_level().get() + 1);
+    let buffer = enter_depth_one_at(&mut eval, outer);
+    assert_eq!(
+        innermost_command_loop_p(&mut eval, buffer),
+        Value::NIL,
+        "a session entered at another command-loop level is not innermost"
     );
 }

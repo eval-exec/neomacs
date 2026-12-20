@@ -9,7 +9,6 @@ use crate::window::{DisplayFrameExt, DisplayFrameManagerCrateExt, DisplayFrameMa
 use crate::window::{FrameFullscreen, FrameParam};
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize};
 use neovm_eval::emacs_core::print::format_eval_result;
 use neovm_value::display_vocab::WindowSystemKind;
@@ -277,21 +276,15 @@ fn active_minibuffer_window_tracks_live_minibuffer_state() {
     ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
 
     let (ef_frames, mut ef_buffers) = ev.frame_manager_and_buffer_view_mut();
-    let fid = super::ensure_selected_frame_id_in_state(ef_frames, &mut ef_buffers);
-    let minibuffer_buffer_id = {
-        let frame = ev.frame_manager().get(fid).expect("selected frame");
-        let minibuffer_wid = frame.minibuffer_window.expect("minibuffer window");
-        frame
-            .find_window(minibuffer_wid)
-            .and_then(|window| window.buffer_id())
-            .expect("minibuffer buffer")
-    };
-    let pooled_minibuffer = ev.edit.buffers.install_minibuffer_for_test(
-        neovm_edit::buffer::MinibufferDepth::new(ev.minibuffers().depth() + 1),
-        minibuffer_buffer_id,
-    );
-    ev.minibuffers_mut()
-        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
+    super::ensure_selected_frame_id_in_state(ef_frames, &mut ef_buffers);
+    // `read-from-minibuffer` at depth 1 edits the pool's ` *Minibuf-1*`.
+    let depth_one = ev
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    ev.activate_minibuffer_window_for_buffer(depth_one, LispString::from_utf8("M-x "), None)
         .expect("active minibuffer state");
 
     let minibuffer_window = super::builtin_minibuffer_window(&mut ev, vec![]).unwrap();
@@ -1490,23 +1483,17 @@ fn get_buffer_window_list_includes_active_minibuffer_by_default() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let (sb_frames, mut sb_buffers) = ev.frame_manager_and_buffer_view_mut();
-    let fid = super::seed_batch_startup_frame_in_state(sb_frames, &mut sb_buffers);
-    let minibuffer_buffer = {
-        let frame = ev.frame_manager().get(fid).expect("frame should exist");
-        let minibuffer_wid = frame.minibuffer_window.expect("minibuffer window");
-        frame
-            .find_window(minibuffer_wid)
-            .and_then(|window| window.buffer_id())
-            .expect("minibuffer buffer")
-    };
-    let pooled_minibuffer = ev.edit.buffers.install_minibuffer_for_test(
-        neovm_edit::buffer::MinibufferDepth::new(ev.minibuffers().depth() + 1),
-        minibuffer_buffer,
-    );
-    ev.minibuffers_mut()
-        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
+    super::seed_batch_startup_frame_in_state(sb_frames, &mut sb_buffers);
+    // The active session shows the pool's depth-1 buffer in the mini-window
+    // and makes it current, as `read-from-minibuffer` does.
+    let depth_one = ev
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    ev.activate_minibuffer_window_for_buffer(depth_one, LispString::from_utf8("M-x "), None)
         .expect("active minibuffer state");
-    ev.edit.buffers.set_current(minibuffer_buffer);
 
     let active_minibuffer =
         super::builtin_active_minibuffer_window(&mut ev, vec![]).expect("active minibuffer");

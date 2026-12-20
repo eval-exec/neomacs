@@ -1,6 +1,6 @@
 //! Minibuffer state owned by the evaluator layer (stage-4 W2/E5).
 
-use neovm_edit::buffer::BufferId;
+use neovm_edit::buffer::{BufferId, MinibufferDepth, PooledMinibuffer};
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
@@ -47,9 +47,35 @@ pub enum CompletionStyle {
     Basic,
 }
 
+/// GNU `command_loop_level` (`src/keyboard.c`): the recursive-edit level,
+/// 0 at top level. A minibuffer records the level it was entered at
+/// (`Vcommand_loop_level_list`, `src/minibuf.c:1036-1043`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommandLoopLevel(usize);
+
+impl CommandLoopLevel {
+    pub const TOP_LEVEL: Self = Self(0);
+
+    #[inline]
+    pub const fn new(level: usize) -> Self {
+        Self(level)
+    }
+
+    #[inline]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
 /// Tracks one active minibuffer interaction (possibly recursive).
+///
+/// The session's identity is fixed when it is entered: the pool's buffer for
+/// its depth (GNU `get_minibuffer (minibuf_level + 1)`) and the command-loop
+/// level of that entry. Neither has a setter.
 pub struct MinibufferState {
-    pub buffer_id: BufferId,
+    // Written only by the entry constructor (`MinibufferStateExt::new`).
+    pub(super) minibuffer: PooledMinibuffer,
+    pub(super) command_loop_level: CommandLoopLevel,
     pub prompt: LispString,
     pub prompt_end: usize,
     pub initial_input: LispString,
@@ -70,10 +96,31 @@ pub struct MinibufferState {
     pub require_match: Value,
     pub default_value: Option<LispString>,
     pub active: bool,
-    /// Recursive minibuffer depth at which this state was entered.
-    pub depth: usize,
-    /// Command-loop depth active when this minibuffer was entered.
-    pub command_loop_depth: usize,
+}
+
+impl MinibufferState {
+    /// The pool buffer this session edits, with its depth.
+    #[inline]
+    pub fn minibuffer(&self) -> PooledMinibuffer {
+        self.minibuffer
+    }
+
+    #[inline]
+    pub fn buffer_id(&self) -> BufferId {
+        self.minibuffer.buffer()
+    }
+
+    /// The depth this session serves, `1..=minibuf_level`.
+    #[inline]
+    pub fn depth(&self) -> MinibufferDepth {
+        self.minibuffer.depth()
+    }
+
+    /// The command-loop level this session was entered at.
+    #[inline]
+    pub fn command_loop_level(&self) -> CommandLoopLevel {
+        self.command_loop_level
+    }
 }
 
 /// Named history lists (e.g. "minibuffer-history", "file-name-history", ...).
@@ -151,7 +198,8 @@ impl GcTrace for MinibufferManager {
         for state in state_stack {
             // No rest pattern: a newly retained field needs a tracing decision.
             let MinibufferState {
-                buffer_id: _,
+                minibuffer: _,
+                command_loop_level: _,
                 prompt,
                 prompt_end: _,
                 initial_input,
@@ -163,8 +211,6 @@ impl GcTrace for MinibufferManager {
                 require_match,
                 default_value,
                 active: _,
-                depth: _,
-                command_loop_depth: _,
             } = state;
             for text in [prompt, initial_input, content]
                 .into_iter()

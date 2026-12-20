@@ -29,7 +29,7 @@ impl Context {
             };
             if let Some(minibuffer_wid) = frame.minibuffer_window
                 && let Some(window) = frame.find_window(minibuffer_wid)
-                && window.buffer_id() == Some(state.buffer_id)
+                && window.buffer_id() == Some(state.buffer_id())
             {
                 return Some(minibuffer_wid);
             }
@@ -105,16 +105,29 @@ impl Context {
             neovm_edit::buffer::MinibufferDepth::new(self.minibuffers.depth() + 1),
             minibuf_id,
         );
+        let command_loop_level = self.command_loop_level();
         let entry_level = {
-            let state = self.minibuffers.read_from_minibuffer_lisp(
+            let permit = self
+                .minibuffers
+                .prepare_entry(
+                    crate::emacs_core::eval::data::minibuffer_entry::RecursiveMinibufferPolicy::Allow,
+                )
+                .map_err(
+                    crate::emacs_core::eval::data::minibuffer_entry::MinibufferEntryRejection::into_flow,
+                )?;
+            let entry_level = permit.level();
+            let initial = initial_input.map(
+                crate::emacs_core::eval::data::minibuffer_entry::MinibufferInitialContents::at_end,
+            );
+            self.minibuffers.enter_with_permit(
+                permit,
                 minibuffer,
+                command_loop_level,
                 &prompt,
-                initial_input.as_ref(),
+                initial.as_ref(),
                 None,
-            )?;
-            let depth = std::num::NonZeroUsize::new(state.depth)
-                .expect("an active minibuffer has nonzero depth");
-            neovm_value::minibuffer_state::MinibufferEntryLevel::from_depth(depth)
+            );
+            entry_level
         };
 
         let frame_id = {

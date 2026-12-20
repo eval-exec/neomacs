@@ -1,6 +1,5 @@
 use crate::emacs_core::dispnew::pure::*;
 use crate::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::Value;
@@ -568,17 +567,22 @@ fn force_window_update_buffer_on_hidden_frame_marks_nothing() {
 #[test]
 fn force_window_update_buffer_shown_only_in_active_minibuffer_marks_nothing() {
     let mut eval = crate::test_utils::new_context();
-    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
-    let frame = eval.frame_manager().get(frame_id).unwrap();
-    let window = frame.minibuffer_window.expect("minibuffer window");
-    let buffer = frame.find_window(window).unwrap().buffer_id().unwrap();
-    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
-        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
-        buffer,
-    );
-    eval.minibuffers_mut()
-        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
-        .expect("activate the minibuffer");
+    crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    // The depth-1 session's buffer, shown only in the active mini-window.
+    let buffer = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    let window = eval
+        .activate_minibuffer_window_for_buffer(
+            buffer,
+            crate::heap_types::LispString::from_utf8("M-x "),
+            None,
+        )
+        .expect("activate the minibuffer")
+        .expect("minibuffer window");
     let before = eval.body_redisplay_revision(window, buffer);
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(
         &mut eval,
