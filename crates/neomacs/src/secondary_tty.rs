@@ -784,7 +784,17 @@ fn read_secondary_tty(
             bytes[..read as usize].to_vec(),
             target.terminal.0,
         );
-        let (quit_count, remainder) = event.intercept_quit_char(quit_requested.quit_char());
+        // GNU's store-time check (`src/keyboard.c:3790-3812`): while input is
+        // locked to another keyboard, this terminal's quit character is
+        // ordinary input, which the evaluator queues on its keyboard.
+        let (quit_count, remainder) = match quit_requested.quit_disposition(
+            neovm_core::emacs_core::eval::QuitInputSource::Terminal(target.terminal.0),
+        ) {
+            neovm_core::emacs_core::eval::QuitDisposition::Interrupt => {
+                event.intercept_quit_char(quit_requested.quit_char())
+            }
+            neovm_core::emacs_core::eval::QuitDisposition::QueueForKeyboard => (0, Some(event)),
+        };
         if quit_count != 0 {
             quit_requested.request_n(quit_count);
         }
