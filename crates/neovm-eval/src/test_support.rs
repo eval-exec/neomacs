@@ -821,6 +821,13 @@ pub mod authority {
         )
     }
 
+    pub fn subr_entry_function_is_fixed_a2(entry: &SubrEntry) -> bool {
+        matches!(
+            entry.function,
+            Some(crate::emacs_core::eval::subr_abi::SubrFn::A2(_))
+        )
+    }
+
     /// One typed change for the forged-registration tests (item 6).
     /// `BodyFrom` can only splice a REAL HOF builtin body, never an
     /// arbitrary fn pointer.
