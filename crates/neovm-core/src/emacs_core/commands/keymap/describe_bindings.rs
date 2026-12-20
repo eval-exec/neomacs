@@ -465,8 +465,14 @@ fn describe_buffer_binding_sections(
 
     // GNU prefers `overriding-terminal-local-map`, falls back to
     // `overriding-local-map`, and when either is in force describes ONLY it.
-    let overriding =
-        named_map("overriding-terminal-local-map").or_else(|| named_map("overriding-local-map"));
+    let overriding = super::KeymapTerminalVariable::OverridingTerminalLocalMap
+        .value(eval.variables())
+        .filter(|map| !map.is_nil())
+        .or_else(|| {
+            super::KeymapBufferVariable::OverridingLocalMap
+                .value_in_current_buffer(eval)
+                .filter(|map| !map.is_nil())
+        });
     if let Some(overriding) = overriding {
         sections.push(BindingSection {
             title: "\u{c}\nOverriding Bindings".to_string(),

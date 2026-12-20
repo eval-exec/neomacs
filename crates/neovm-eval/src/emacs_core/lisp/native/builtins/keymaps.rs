@@ -8,7 +8,7 @@ use neovm_value::tagged::SymbolMode;
 // Keymap builtins
 // ===========================================================================
 use super::keymap::{
-    KeyEvent, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS,
+    KeyEvent, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, OverridingMapPolicy,
     collect_minor_mode_maps_in_state, current_active_maps_for_position,
     expand_meta_prefix_char_events_in_obarray, get_keymap_in_obarray, get_keymap_in_runtime,
     is_list_keymap, key_event_to_emacs_event, list_keymap_accessible, list_keymap_copy,
@@ -679,8 +679,8 @@ pub(crate) fn builtin_current_active_maps_impl(
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("current-active-maps", args, 2)?;
-    let obey_overriding_local_maps = args.first().is_some_and(|v| v.is_truthy());
-    let maps = current_active_maps_for_position(ctx, obey_overriding_local_maps, args.get(1))?;
+    let overriding_policy = OverridingMapPolicy::from(args.first().is_some_and(|v| v.is_truthy()));
+    let maps = current_active_maps_for_position(ctx, overriding_policy, args.get(1))?;
     Ok(Value::list(maps))
 }
 

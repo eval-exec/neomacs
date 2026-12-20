@@ -53,8 +53,9 @@ fn displayed_string_keymap_precedes_buffer_position_maps() {
         Value::NIL,
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("resolve active maps for displayed string");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("resolve active maps for displayed string");
 
     assert_eq!(maps.first(), Some(&string_keymap));
 
@@ -108,11 +109,18 @@ fn chrome_string_without_maps_preserves_tab_line_but_clears_mode_line_maps() {
     let tab_line_position = position_for("tab-line");
     let mode_line_position = position_for("mode-line");
 
-    let tab_line_maps = current_active_maps_for_position(&mut eval, true, Some(&tab_line_position))
-        .expect("resolve tab-line maps");
-    let mode_line_maps =
-        current_active_maps_for_position(&mut eval, true, Some(&mode_line_position))
-            .expect("resolve mode-line maps");
+    let tab_line_maps = current_active_maps_for_position(
+        &mut eval,
+        OverridingMapPolicy::Obey,
+        Some(&tab_line_position),
+    )
+    .expect("resolve tab-line maps");
+    let mode_line_maps = current_active_maps_for_position(
+        &mut eval,
+        OverridingMapPolicy::Obey,
+        Some(&mode_line_position),
+    )
+    .expect("resolve mode-line maps");
 
     assert!(tab_line_maps.contains(&buffer_local_map));
     assert!(!mode_line_maps.contains(&buffer_local_map));
@@ -1575,8 +1583,9 @@ fn event_position_past_point_max_falls_back_to_the_buffer_local_map() {
         Value::cons(Value::fixnum(2524), Value::fixnum(22)),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("an out-of-range event position must not signal");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("an out-of-range event position must not signal");
 
     assert!(
         maps.contains(&buffer_local_map),
@@ -1634,8 +1643,9 @@ fn event_position_outside_narrowing_clips_before_full_buffer_property_lookup() {
         Value::fixnum(5),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("a full-buffer event position must remain valid under narrowing");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("a full-buffer event position must remain valid under narrowing");
 
     assert!(
         maps.contains(&property_map),
@@ -1693,8 +1703,9 @@ fn event_position_before_narrowing_inherits_map_from_preceding_full_buffer_char(
         Value::fixnum(1),
     ]);
 
-    let maps = current_active_maps_for_position(&mut eval, true, Some(&position))
-        .expect("a full-buffer event position must remain valid under narrowing");
+    let maps =
+        current_active_maps_for_position(&mut eval, OverridingMapPolicy::Obey, Some(&position))
+            .expect("a full-buffer event position must remain valid under narrowing");
 
     assert!(
         maps.contains(&property_map),

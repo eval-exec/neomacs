@@ -1485,14 +1485,32 @@ fn oracle_prop_buffer_local_overriding_local_map_and_meta_prefix_1161() {
                               (define-key m2 [?\M-q] 'repro-1161-let)
                               (list (key-binding [?\M-a])
                                     (lookup-key m2 [?\C-x ?q])
-                                    (mapcar #'car (accessible-keymaps m))))))))
+                                    (mapcar #'car (accessible-keymaps m)))))))
+                       (short-posn-slot5
+                        (let ((prop-map (make-sparse-keymap))
+                              (b-posn (generate-new-buffer " *repro-1161-posn*")))
+                          (define-key prop-map "a" 'repro-1161-jump)
+                          (define-key local-map "a" 'repro-1161-shadow)
+                          (unwind-protect
+                              (save-window-excursion
+                                (set-window-buffer (selected-window) b-posn)
+                                (with-current-buffer b-posn
+                                  (insert "xy")
+                                  (put-text-property 1 2 'local-map prop-map)
+                                  (use-local-map local-map)
+                                  (goto-char 2)
+                                  (list (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0))
+                                        (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0 nil nil))
+                                        (key-binding "a" nil nil (list (selected-window) 1 '(0 . 0) 0 nil 1)))))
+                            (kill-buffer b-posn)))))
                   (list kb-local exec-local active-t active-nil
                         kb-let kb-let-nil kb-after-let kb-term
                         pos-out-of-range-len
                         from-buf2 from-buf1-to-buf2
                         local-nil-suppresses-global
                         raw-values
-                        local-meta))))
+                        local-meta
+                        short-posn-slot5))))
           (kill-buffer buf1)
           (kill-buffer buf2)
           (kill-buffer buf3)
@@ -1502,7 +1520,7 @@ fn oracle_prop_buffer_local_overriding_local_map_and_meta_prefix_1161() {
     (fmakunbound 'repro-1161-let)
     (fmakunbound 'repro-1161-term)))"#;
     let expect = expect_test::expect![[
-        r#""OK (repro-1161-jump jump (repro-1161-jump digit-argument) (repro-1161-shadow repro-1161-shadow digit-argument) repro-1161-let repro-1161-shadow repro-1161-jump repro-1161-term 2 (repro-1161-shadow repro-1161-jump repro-1161-jump (repro-1161-jump digit-argument)) repro-1161-shadow (repro-1161-let repro-1161-shadow) ((not-a-keymap 2 self-insert-command) (repro-1161-sym-map repro-1161-jump) (not-a-keymap self-insert-command)) (repro-1161-jump repro-1161-let ([] [24] [134217826])))""#
+        r#""OK (repro-1161-jump jump (repro-1161-jump digit-argument) (repro-1161-shadow repro-1161-shadow digit-argument) repro-1161-let repro-1161-shadow repro-1161-jump repro-1161-term 2 (repro-1161-shadow repro-1161-jump repro-1161-jump (repro-1161-jump digit-argument)) repro-1161-shadow (repro-1161-let repro-1161-shadow) ((not-a-keymap 2 self-insert-command) (repro-1161-sym-map repro-1161-jump) (not-a-keymap self-insert-command)) (repro-1161-jump repro-1161-let ([] [24] [134217826])) (repro-1161-shadow repro-1161-shadow repro-1161-jump))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
