@@ -336,6 +336,14 @@ fn a_departing_pane_reads_from_the_previous_composition() {
         "a closing pop-in no longer selects the previous composition"
     );
     assert!(
+        source.contains("pane.mat.is_some()"),
+        "a pixel-snapped close whose size matches its slot must stay a pop-in while its mat is set"
+    );
+    assert!(
+        source.contains("pane.source == PaneSource::Previous && previous.is_none()"),
+        "closing decorations must not draw when the previous picture was discarded"
+    );
+    assert!(
         source.contains("pass.set_bind_group(1, texture, &[]);"),
         "the picture draw no longer binds the texture it was given"
     );

@@ -2,13 +2,18 @@ use super::*;
 use crate::motion_spec::MotionSpec;
 
 #[test]
-fn the_window_animation_master_ships_on_as_one_spring() {
+fn the_window_animation_master_ships_off_and_enables_as_one_spring() {
     let defaults = WindowAnimationsConfig::default();
-    assert!(defaults.enabled, "window animations ship on");
+    assert!(!defaults.enabled, "window animations ship off");
+    assert_eq!(defaults.motion(), MotionSpec::Instant);
     assert!((defaults.damping_ratio - 1.0).abs() < 1e-6);
     assert_eq!(defaults.stiffness, 800);
-    let MotionSpec::Spring(spec) = defaults.motion() else {
-        panic!("the layout motion is a spring");
+    let on = WindowAnimationsConfig {
+        enabled: true,
+        ..defaults
+    };
+    let MotionSpec::Spring(spec) = on.motion() else {
+        panic!("the layout motion is a spring once enabled");
     };
     assert!((spec.damping.get() - 1.0).abs() < 1e-6, "critically damped");
     assert!((spec.omega.get() - 28.284_271).abs() < 1e-3);
@@ -30,6 +35,7 @@ fn slowdown_divides_omega() {
     // ever multiplied by t, so dividing it is the same motion played slower --
     // which is the whole reason a spring can be watched at all.
     let slow = WindowAnimationsConfig {
+        enabled: true,
         slowdown: 10.0,
         ..WindowAnimationsConfig::default()
     };
@@ -57,6 +63,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     // whose `:set` calls it, so rejecting one value silently reverts the user's
     // whole profile. Clamping still produces a watchable animation.
     let wild = WindowAnimationsConfig {
+        enabled: true,
         damping_ratio: 1e9,
         stiffness: 0,
         ..WindowAnimationsConfig::default()
@@ -68,6 +75,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     assert!(spec.omega.get() > 0.0, "stiffness floored to 1");
 
     let nan = WindowAnimationsConfig {
+        enabled: true,
         damping_ratio: f32::NAN,
         ..WindowAnimationsConfig::default()
     };
@@ -77,6 +85,7 @@ fn out_of_range_taste_parameters_are_clamped_not_rejected() {
     assert!((spec.damping.get() - 1.0).abs() < 1e-6);
 
     let wild_slowdown = WindowAnimationsConfig {
+        enabled: true,
         slowdown: f32::INFINITY,
         ..WindowAnimationsConfig::default()
     };

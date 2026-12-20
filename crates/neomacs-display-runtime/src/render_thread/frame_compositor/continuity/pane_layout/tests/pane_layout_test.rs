@@ -109,6 +109,78 @@ fn placed(sample: &LayoutSample, id: i64) -> PanePlacement {
 // =======================================================================
 
 #[test]
+fn a_window_that_kept_its_rect_is_left_out_of_the_morph() {
+    // Three windows. The divider between the second and the third moves.
+    // The first window's origin and size are the same, so it stays in the
+    // settled picture: no scale, no fade, no border.
+    let before = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        window(3, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 500.0, 600.0)),
+        window(3, rect(900.0, 0.0, 300.0, 600.0)),
+    ];
+    let origin = origin();
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    assert!(
+        morph.changes().all(|change| change.window() != live(1)),
+        "a window whose box did not move is not a pane of the morph"
+    );
+    let sample = morph.sample(frame_at(origin, 50), grid());
+    assert!(
+        sample.panes.iter().all(|pane| pane.window != live(1)),
+        "the still window is not drawn as a pop-in, a fade, or a sliding picture"
+    );
+    assert!(sample.panes.iter().any(|pane| pane.window == live(2)));
+    assert!(sample.panes.iter().any(|pane| pane.window == live(3)));
+}
+
+#[test]
+fn a_retarget_does_not_pop_in_a_window_that_kept_its_rect() {
+    // A later layout, while the neighbours are still travelling, used to
+    // see the still window as absent from the morph and start a pop-in on
+    // it. Its box has not moved, so it stays out.
+    let before = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        window(3, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 500.0, 600.0)),
+        window(3, rect(900.0, 0.0, 300.0, 600.0)),
+    ];
+    let origin = origin();
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let further = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 600.0, 600.0)),
+        window(3, rect(1000.0, 0.0, 200.0, 600.0)),
+    ];
+    morph.retarget(
+        &further,
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the neighbours still have ground to cover");
+    assert!(
+        spliced.changes().all(|change| change.window() != live(1)),
+        "the splice must not record the still window as entering"
+    );
+    let sample = spliced.sample(frame_at(origin, 50), grid());
+    assert!(
+        sample.panes.iter().all(|pane| pane.window != live(1)),
+        "the splice frame must not draw a card for the window that stayed put"
+    );
+}
+
+#[test]
 fn an_unchanged_layout_is_not_a_morph() {
     let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
     let after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
@@ -567,6 +639,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
         window: live(2),
         to: rect(0.0, 300.0, 800.0, 300.0),
         insets,
+        resume: 0.0,
     };
 
     let mut first = Vec::new();
@@ -807,6 +880,7 @@ fn an_entering_pane_with_no_retreating_neighbour_stays_centered_on_its_slot() {
         window: live(2),
         to: rect(400.0, 0.0, 400.0, 600.0),
         insets: ChromeInsets::default(),
+        resume: 0.0,
     };
     let mut drawn = Vec::new();
     place(entering, at_progress(0.5), &[], &mut drawn);
@@ -1279,6 +1353,182 @@ fn a_window_the_new_layout_drops_keeps_the_position_it_had_reached() {
     assert!(
         matches!(exited, PaneChange::Exited { from, .. } if (from.x - travelled.x).abs() < 1e-3),
         "the leaving pane is recorded where it had travelled to, not where it started"
+    );
+}
+
+#[test]
+fn a_retarget_keeps_the_opening_card_at_the_scale_it_had_reached() {
+    // Halfway through C-x 3 the new window is a 200×300 card in the right
+    // 200px, half faded. A second layout that still moves the left window
+    // used to turn that card into a box starting at the gap, so the picture
+    // jumped to the gap at full opacity for the splice frame.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let before_splice = morph.sample(frame_at(origin, 50), grid());
+    let card = placed(&before_splice, 2);
+    assert!(
+        (card.bounds.x - 600.0).abs() < 1.0
+            && (card.bounds.y - 150.0).abs() < 1.0
+            && (card.bounds.width - 200.0).abs() < 1.0
+            && (card.bounds.height - 300.0).abs() < 1.0
+            && (card.opacity - 0.5).abs() < 1e-3,
+        "halfway the card is 200×300 at the seam, half faded: {:?} {}",
+        card.bounds,
+        card.opacity
+    );
+
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 300.0, 600.0)),
+            window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the left window still has ground to cover");
+    assert!(
+        spliced.changes().any(|change| matches!(
+            change,
+            PaneChange::Entered { window, resume, .. }
+                if window == live(2) && (resume - 0.5).abs() < 1e-3
+        )),
+        "the opening window stays a pop-in at the mix it had reached"
+    );
+    let carried = placed(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (carried.bounds.x - card.bounds.x).abs() < 1.0
+            && (carried.bounds.y - card.bounds.y).abs() < 1.0
+            && (carried.bounds.width - card.bounds.width).abs() < 1.0
+            && (carried.bounds.height - card.bounds.height).abs() < 1.0
+            && (carried.opacity - card.opacity).abs() < 1e-3
+            && carried.mat == card.mat,
+        "the splice frame must keep the card {:?}, not snap to the gap: {:?} mat {:?}",
+        card.bounds,
+        carried.bounds,
+        carried.mat
+    );
+}
+
+#[test]
+fn an_opening_card_with_no_seam_does_not_snap_full_size_when_retargeted() {
+    // The new window's slot is ground the neighbour never gives up, so the
+    // gap is the slot itself and the card is the centered pop-in. Measuring
+    // that gap and finding it already equal to the destination used to drop
+    // the card, which is a snap to full size while the neighbour is still
+    // moving.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 800.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 800.0, 400.0)),
+        window(2, rect(0.0, 0.0, 400.0, 400.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let card = placed(&morph.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (card.bounds.x - 50.0).abs() < 1.0
+            && (card.bounds.y - 50.0).abs() < 1.0
+            && (card.bounds.width - 300.0).abs() < 1.0
+            && (card.bounds.height - 300.0).abs() < 1.0,
+        "no seam, so the card is the centered pop-in, three quarters of its slot: {:?}",
+        card.bounds
+    );
+
+    morph.retarget(
+        &after,
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the shrinking window still has ground to cover");
+    assert!(
+        spliced.changes().any(|change| matches!(
+            change,
+            PaneChange::Entered { window, resume, .. }
+                if window == live(2) && (resume - 0.5).abs() < 1e-3
+        )),
+        "a centered pop-in must stay entered across a retarget to the same slot"
+    );
+    let carried = placed(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (carried.bounds.width - 300.0).abs() < 1.0
+            && (carried.bounds.height - 300.0).abs() < 1.0
+            && (carried.opacity - 0.5).abs() < 1e-3,
+        "the card must not snap to the full 400×400 slot: {:?} {}",
+        carried.bounds,
+        carried.opacity
+    );
+}
+
+#[test]
+fn a_retarget_keeps_the_closing_card_at_the_scale_it_had_reached() {
+    // Halfway, the deleted window is 300×450 centered on the rect it
+    // occupied, half faded. Restarting the close at mix 0 draws that rect
+    // at full size and full opacity. The source rect stays the original
+    // picture; carrying the scaled card would sample the wrong pixels and
+    // shrink a card that is already small.
+    let origin = origin();
+    let before = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let card = departing(&morph.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (card.bounds.x - 450.0).abs() < 1.0
+            && (card.bounds.y - 75.0).abs() < 1.0
+            && (card.bounds.width - 300.0).abs() < 1.0
+            && (card.bounds.height - 450.0).abs() < 1.0
+            && (card.opacity - 0.5).abs() < 1e-3,
+        "halfway the close is 300×450 and half faded: {:?}",
+        card.bounds
+    );
+
+    morph.retarget(
+        &[window(1, rect(0.0, 0.0, 700.0, 600.0))],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the survivor is still growing toward a new width");
+    let exited = spliced
+        .changes()
+        .find(|change| matches!(change, PaneChange::Exited { window, .. } if *window == live(2)))
+        .expect("window 2 is still closing");
+    assert!(
+        matches!(
+            exited,
+            PaneChange::Exited { from, resume, .. }
+                if (from.x - 400.0).abs() < 1e-3
+                    && (from.width - 400.0).abs() < 1e-3
+                    && (from.height - 600.0).abs() < 1e-3
+                    && (resume - 0.5).abs() < 1e-3
+        ),
+        "the close keeps the original source rect and the mix it had reached: {exited:?}"
+    );
+    let carried = departing(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (carried.bounds.x - card.bounds.x).abs() < 1.0
+            && (carried.bounds.y - card.bounds.y).abs() < 1.0
+            && (carried.bounds.width - card.bounds.width).abs() < 1.0
+            && (carried.bounds.height - card.bounds.height).abs() < 1.0
+            && (carried.opacity - card.opacity).abs() < 1e-3
+            && carried.sample_size == Some((400.0, 600.0)),
+        "the splice frame must keep the closing card {:?}, not restore it full size: {:?}",
+        card.bounds,
+        carried.bounds
     );
 }
 

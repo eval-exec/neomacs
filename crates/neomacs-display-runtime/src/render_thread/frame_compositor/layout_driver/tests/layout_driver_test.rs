@@ -183,6 +183,49 @@ fn a_commit_that_moves_nothing_does_not_restart_a_motion_in_flight() {
 }
 
 #[test]
+fn a_commit_that_leaves_one_window_still_does_not_animate_it() {
+    // Windows 2 and 3 trade width. Window 1's origin and size stay. The
+    // commits that arrive while that motion runs — a blink, a mode line —
+    // must not start a pop-in on window 1, and must not restart the motion.
+    let origin = origin();
+    let before = vec![
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        window(3, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = vec![
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 500.0, 600.0)),
+        window(3, rect(900.0, 0.0, 300.0, 600.0)),
+    ];
+    let mut driver = commit(LayoutDriver::Settled, &before, &after, origin);
+    for ms in [10, 20, 30, 40, 50] {
+        driver = commit(
+            driver,
+            &after,
+            &after,
+            origin.plus(Duration::from_millis(ms)),
+        );
+    }
+    assert!(driver.wants_frames(), "the neighbours are still travelling");
+    let (_, composition) = driver.on_frame(presentation(), frame_at(origin, 50), grid());
+    assert!(
+        composition
+            .blits
+            .iter()
+            .all(|blit| blit.mat.is_none() && (blit.opacity - 1.0).abs() < 1e-3),
+        "a window that kept its box has no fade, border, or shadow"
+    );
+    assert!(
+        composition.blits.iter().any(|blit| {
+            blit.source == neomacs_renderer_wgpu::PaneSource::Previous
+                && (blit.bounds.x - 850.0).abs() < 1.0
+        }),
+        "the motion was restarted: window 3 should still be crossing x=850"
+    );
+}
+
+#[test]
 fn a_commit_that_wants_the_panes_elsewhere_retargets() {
     let origin = origin();
     let driver = commit(LayoutDriver::Settled, &one_pane(), &two_panes(), origin);

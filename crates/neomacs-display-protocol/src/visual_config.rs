@@ -92,11 +92,11 @@ pub struct BufferTransitionConfig {
 impl Default for BufferTransitionConfig {
     fn default() -> Self {
         Self {
-            // On, matching Lisp `neomacs-buffer-transition-enabled'. The effect
-            // matches `neomacs-buffer-transition-effect' (`page-curl'): the
-            // outgoing buffer peels from a corner like a page. Set the option to nil
-            // for an instant switch. Scroll stays off.
-            enabled: true,
+            // Off, matching Lisp `neomacs-buffer-transition-enabled'. The effect
+            // matches `neomacs-buffer-transition-effect' (`page-curl') once that
+            // option is turned on: the outgoing buffer peels from a corner like
+            // a page. Scroll stays off.
+            enabled: false,
             duration: Duration::from_millis(200),
             effect: TransitionEffect::PageCurl,
             easing: TransitionEasing::EaseOutQuad,
@@ -163,7 +163,9 @@ pub struct VisualConfig {
     pub cursor_size_transition: CursorSizeTransitionConfig,
     pub buffer_transition: BufferTransitionConfig,
     pub scroll_transition: ScrollTransitionConfig,
-    /// The layout spring. One clock for every box; pictures stay opaque.
+    /// The layout spring. One clock for every box. A window that stays keeps
+    /// an opaque picture. A window that opens fades in, and one that closes
+    /// fades out.
     #[serde(default)]
     pub window_animations: WindowAnimationsConfig,
     /// Global controls over every child-frame-animation slot below.

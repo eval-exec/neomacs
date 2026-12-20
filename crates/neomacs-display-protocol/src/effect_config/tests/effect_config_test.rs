@@ -305,11 +305,12 @@ fn buffer_transition_is_the_canonical_transition_configuration() {
 
 #[test]
 fn transition_defaults_match_lisp() {
-    // lisp/neomacs-effects.el: buffer switches ship on as `page-curl'.
+    // lisp/neomacs-effects.el: buffer switches ship off. The effect is
+    // `page-curl' once `neomacs-buffer-transition-enabled' is turned on.
     // Scroll and cursor-size transitions stay off. The cursor-size duration
     // is 0.1s and applies once that option is enabled.
     let config = VisualConfig::default();
-    assert!(config.buffer_transition.enabled);
+    assert!(!config.buffer_transition.enabled);
     assert_eq!(config.buffer_transition.effect, TransitionEffect::PageCurl);
     assert!(!config.scroll_transition.enabled);
     assert!(!config.cursor_size_transition.enabled);
@@ -2729,6 +2730,7 @@ fn the_window_animation_master_reaches_the_registry_as_scalars() {
         .apply_effects(&[EffectOperation::set(
             "window-animations",
             [
+                ("enabled", EffectValue::Bool(true)),
                 ("stiffness", EffectValue::Number(1000.0)),
                 ("damping-ratio", EffectValue::Number(1.0)),
             ],
@@ -2767,15 +2769,15 @@ fn a_disabled_window_animation_master_resolves_to_instant() {
 }
 
 #[test]
-fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
+fn default_visual_config_animates_the_cursor() {
     use crate::motion_spec::MotionSpec;
 
     let config = VisualConfig::default();
 
     // Cursor motion, the cursor color cycle, and GNU's own cursor blink
-    // (which follows `blink-cursor-mode') stay on. Window layout animation
-    // and buffer switches ship on. Child frames, scroll, cursor-size, and
-    // the decorative gallery stay off.
+    // (which follows `blink-cursor-mode') stay on. Window layout animation,
+    // buffer switches, child frames, scroll, cursor-size, and the decorative
+    // gallery stay off.
     assert!(
         config.visual_effects.enabled,
         "neomacs-visual-effects-mode ships on"
@@ -2790,8 +2792,8 @@ fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
         "the cursor color cycle stays on"
     );
     assert!(
-        config.window_animations.enabled,
-        "window animations ship on"
+        !config.window_animations.enabled,
+        "window animations ship off"
     );
     assert!(
         !config.child_frame_animations.enabled,
@@ -2799,8 +2801,8 @@ fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
     );
     assert!(!config.cursor_size_transition.enabled);
     assert!(
-        config.buffer_transition.enabled,
-        "buffer transitions ship on"
+        !config.buffer_transition.enabled,
+        "buffer transitions ship off"
     );
     assert!(!config.scroll_transition.enabled);
     assert!(
@@ -2811,11 +2813,13 @@ fn default_visual_config_animates_cursor_window_layout_and_buffer_switches() {
     );
 
     // The flags above are only the control plane; assert the motion the
-    // renderer actually receives. Layout is one spring. The four child-frame
-    // slots stay instant because their master ships disabled.
-    assert!(
-        matches!(config.window_animations.motion(), MotionSpec::Spring(_)),
-        "window layout ships as one spring"
+    // renderer actually receives. Layout is instant until the user turns the
+    // master on. The four child-frame slots stay instant because their master
+    // ships disabled.
+    assert_eq!(
+        config.window_animations.motion(),
+        MotionSpec::Instant,
+        "window layout ships instant"
     );
     for (label, motion) in [
         (
@@ -2936,13 +2940,13 @@ fn partial_json_objects_inherit_struct_defaults_for_missing_fields() {
 
     let parsed: VisualConfig = serde_json::from_value(value).unwrap();
     assert!(
-        parsed.window_animations.enabled,
-        "window_animations.enabled must inherit Default::default() (true) when omitted"
+        !parsed.window_animations.enabled,
+        "window_animations.enabled must inherit Default::default() (false) when omitted"
     );
     assert_eq!(parsed.window_animations.slowdown, 2.0);
     assert!(
-        parsed.buffer_transition.enabled,
-        "buffer_transition.enabled must inherit Default::default() (true) when omitted"
+        !parsed.buffer_transition.enabled,
+        "buffer_transition.enabled must inherit Default::default() (false) when omitted"
     );
     assert_eq!(parsed.buffer_transition.effect, TransitionEffect::Slide);
     assert!(

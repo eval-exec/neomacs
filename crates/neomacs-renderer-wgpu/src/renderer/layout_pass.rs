@@ -276,7 +276,13 @@ impl WgpuRenderer {
             ];
             // A pop-in samples a different size than the rect it draws. A
             // window whose box is only moving samples its rect at 1:1.
-            let popin = (pane.content_size.0 - pane.bounds.width).abs() > 0.5
+            // `mat` stays set while the card is short of its slot, including
+            // the frame where the device grid snaps the card's edges back
+            // onto that slot. Size alone misses that frame, and a close
+            // would then join the body and draw on top of the window that
+            // is covering it.
+            let popin = pane.mat.is_some()
+                || (pane.content_size.0 - pane.bounds.width).abs() > 0.5
                 || (pane.content_size.1 - pane.bounds.height).abs() > 0.5;
             let bucket = match (pane.source, popin) {
                 (PaneSource::Destination, false) => &mut body_dest,
@@ -308,6 +314,13 @@ impl WgpuRenderer {
         let mut open_under = Vec::new();
         let mut open_over = Vec::new();
         for pane in panes {
+            // A discarded previous picture leaves the close running. Its
+            // shadow and border would paint over the settled frame with no
+            // card under them. An opening window's marks do not need that
+            // picture.
+            if pane.source == PaneSource::Previous && previous.is_none() {
+                continue;
+            }
             let Some(slot) = pane.mat else {
                 continue;
             };

@@ -21,10 +21,10 @@ profile, and `behavior` lists cursor/window animation policy.  With no scope it
 returns the complete `VisualConfig` registry.  `neomacs-effect-get` and
 `neomacs-effect-schema` remain available for inspection.
 
-Animation behavior has one option per property.  Window layout animation and
-buffer switches already default on.  The example tunes those and opts into
-the families that still ship off.  Cursor motion and the cursor color cycle
-are already on and are tuned in place:
+Animation behavior has one option per property.  Window layout animation
+and buffer switches ship off.  The example opts into those families and
+tunes the window spring.  Cursor motion and the cursor color cycle are
+already on and are tuned in place:
 
 ```elisp
 (setopt neomacs-window-animations-enabled t
@@ -69,28 +69,28 @@ sampled values to 0.05–20.
 
 ## Defaults
 
-Cursor motion, cursor blink, the cursor color cycle, window layout
-animation, and buffer switches animate by default.  A layout change is one
-spring (`neomacs-window-animations-stiffness` 800,
+Cursor motion, cursor blink, and the cursor color cycle run by default.
+A layout change is instant until `neomacs-window-animations-enabled` is on.
+The motion then is one spring (`neomacs-window-animations-stiffness` 800,
 `neomacs-window-animations-damping-ratio` 1.0): the boxes move, a window
 that stays keeps its picture clipped and opaque.  A window that opens
 scales on both axes, from half size, inside the ground its neighbour has
 given up, and meets the moving edge.  A window that closes scales and fades
 the same way in reverse, under those windows, so it shows only in the ground they
 have not reached.  A border and shadow — shades of the frame background —
-show only while it is not yet full size.  A buffer switch turns a page
-(`neomacs-buffer-transition-effect` is `page-curl`, 0.2 seconds; the page
+show only while it is not yet full size.  A buffer switch is instant.
+`neomacs-buffer-transition-effect` is `page-curl` (0.2 seconds; the page
 peels from a corner, and the back of the sheet is a shade of the frame
-background).
-`neomacs-buffer-transition-mode` toggles
-`neomacs-buffer-transition-enabled`.  Child-frame animations, scroll
-transitions, cursor-size transitions, and the decorative gallery start off.
+background) and applies once `neomacs-buffer-transition-enabled` is on.
+`neomacs-buffer-transition-mode` toggles that option.  Window-layout
+animations, child-frame animations, buffer transitions, scroll transitions,
+cursor-size transitions, and the decorative gallery start off.
 Cursor blink follows GNU's `blink-cursor-mode` rather than an effect
 default.  Setting `neomacs-cursor-blink-enabled` directly overrides that
 mirror until `blink-cursor-mode` or `blink-cursor-interval` next changes.
 `(blink-cursor-mode -1)` turns blinking off.  Setting
-`neomacs-window-animations-enabled` to nil also frees the offscreen texture
-ring.  `neomacs-window-animations-mode` toggles that option, and
+`neomacs-window-animations-enabled` to t keeps the offscreen texture ring.
+`neomacs-window-animations-mode` toggles that option, and
 `neomacs-child-frame-animations-mode` does the same for popups.
 `neomacs-window-animations-slowdown` only stretches the same spring.
 

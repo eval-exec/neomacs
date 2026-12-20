@@ -10,23 +10,24 @@
 ;; an option with `setopt' or through \\[customize] is the whole interface.
 ;; (`setq' stores the value but does not push it to the renderer.)
 ;;
-;; Animation defaults: window animations and buffer transitions are on.
-;; A window layout change is one spring.  A window that stays has its box
+;; Animation defaults: window animations and buffer transitions are off.
+;; A window layout change is instant until `neomacs-window-animations-mode'
+;; is on.  The motion then is one spring.  A window that stays has its box
 ;; move, with the picture clipped and opaque.  A window that opens scales
 ;; on both axes, from half size, inside the ground its neighbour has given
 ;; up, and meets that moving edge.  A window that closes does the same in
 ;; reverse, under the resize, so the two do not share pixels.
-;; A buffer switch uses `page-curl' by default:
-;; the outgoing buffer peels from a corner and the new one is already
-;; underneath.  Child-frame animations, scroll and cursor-size
-;; transitions, and the decorative gallery are off.  Cursor motion and
-;; the cursor color cycle stay on, and cursor blink follows GNU's
+;; A buffer switch is instant until `neomacs-buffer-transition-mode' is on.
+;; The effect then is `page-curl': the outgoing buffer peels from a corner
+;; and the new one is already underneath.  Child-frame animations, scroll
+;; and cursor-size transitions, and the decorative gallery are off.  Cursor
+;; motion and the cursor color cycle stay on, and cursor blink follows GNU's
 ;; `blink-cursor-mode'.
 ;; `neomacs-visual-effects-mode' is the global minor mode that allows every
 ;; Neomacs-only animation and decorative effect.  It ships on.  Turn it off
 ;; and none of them are allowed.  Each family master is a minor mode plus an
-;; `-enabled' option.  The window master and the buffer master ship t.  The
-;; child-frame master ships nil.
+;; `-enabled' option.  The window master, the buffer master, and the
+;; child-frame master ship nil.
 ;;
 ;; The properties themselves are defined in Rust and published by
 ;; `neomacs-effect-schema', which reports each property's kind, its bounds and,
@@ -67,9 +68,10 @@ disagree about where their shared edge is, and a one-pixel gap on a moving
 seam is far more visible than the motion itself.
 
 `neomacs-window-animations-mode' and `neomacs-window-animations-enabled'
-ship t.  Stiffness and damping are the feel.  Slowdown only stretches the
-same spring so it can be watched.  Set the option to nil, or turn the mode
-off, for an instant layout."
+ship nil.  Stiffness and damping are the feel once the mode is on.  Slowdown
+only stretches the same spring so it can be watched.  Turn the mode on, or
+set the option to t, for the spring.  While it is nil a layout change is
+instant."
   :group 'neomacs
   :prefix "neomacs-window-")
 
@@ -81,14 +83,14 @@ off, for an instant layout."
 (defgroup neomacs-transitions nil
   "How a window's contents change.
 
-A buffer switch turns a page by default.  With `page-curl', the outgoing
-buffer peels from a corner and the incoming buffer is already underneath.
-`auto' is horizontal, and `forward' carries the bottom-right corner off
-the left side.
+A buffer switch is instant until the mode is on.  With `page-curl', the
+outgoing buffer peels from a corner and the incoming buffer is already
+underneath.  `auto' is horizontal, and `forward' carries the bottom-right
+corner off the left side.
 
 `neomacs-buffer-transition-mode' and `neomacs-buffer-transition-enabled'
-ship t.  Effect, duration, easing, axis and direction are the feel.  Set
-the option to nil, or turn the mode off, for an instant switch.
+ship nil.  Effect, duration, easing, axis and direction are the feel once
+the mode is on.  Turn the mode on, or set the option to t, for a page turn.
 
 Scroll stays off.  `neomacs-scroll-transition-enabled' opts in."
   :group 'neomacs
@@ -322,14 +324,16 @@ frame's own lifecycle rather than about a layout: one for a popup appearing,
 one for one being dismissed, one for one whose anchor moved, one for one whose
 size changes.  Each slot is one curve, spring or easing.  No geometry is
 shared with other panes, so each child frame runs its own clock freely.
-Window layout is a different event: one spring, and the pictures stay opaque.
+Window layout is a different event: one spring.  A window that stays keeps
+an opaque picture clipped by the moving edges.  A window that opens fades
+in, and a window that closes fades out.
 
 `open' and `close' are on when the master is on, but
 `neomacs-child-frame-animations-enabled' ships nil, so all four slots are
 dormant by default.  A popup fading in costs nothing beyond drawing the popup across
 its own animation, and a dismissed popup's ground was always the parent frame
-showing through.  A deleted window is uncovered by its neighbour rather than
-faded, and a popup has no such neighbour.
+showing through.  A deleted window fades out under the neighbour that grows
+over it, and a popup has no such neighbour.
 
 `movement' and `resize' ship off, deliberately.  Both animate toward where
 Emacs says the popup *will* be while it is not there yet, and a tooltip whose
@@ -379,12 +383,13 @@ does it."
 
 ;;;; Global controls
 
-(defcustom neomacs-window-animations-enabled t
+(defcustom neomacs-window-animations-enabled nil
   "Whether window-layout animations run.
 
-When t, the default, a layout change moves the window boxes on one spring.
-The pictures stay opaque and are clipped by the moving edges.  When nil, a
-layout change is instant and the offscreen texture ring is not kept.
+When nil, the default, a layout change is instant and the offscreen texture
+ring is not kept.  When t, a layout change moves the window boxes on one
+spring.  A window that stays keeps an opaque picture clipped by the moving
+edges.  A window that opens fades in, and a window that closes fades out.
 
 `neomacs-window-animations-mode' toggles this.  `setq' stores the value but
 does not push it to the renderer.  Use the mode command, `setopt', or
@@ -410,12 +415,14 @@ moving."
 (define-minor-mode neomacs-window-animations-mode
   "Animate window layout changes.
 
-When on, the default, the window boxes move on one spring and the pictures
-stay opaque.  When off, layout changes are instant.
+When off, the default, layout changes are instant.  When on, the window
+boxes move on one spring.  A window that stays keeps an opaque picture
+clipped by the moving edges.  A window that opens fades in, and a window
+that closes fades out.
 
 The boolean is `neomacs-window-animations-enabled'."
   :global t
-  :init-value t
+  :init-value nil
   :lighter nil
   :variable neomacs-window-animations-enabled
   (neomacs-effects--set 'window-animations :enabled
@@ -675,11 +682,11 @@ between characters of different widths."
 
 ;;;; Content transitions
 
-(defcustom neomacs-buffer-transition-enabled t
+(defcustom neomacs-buffer-transition-enabled nil
   "Whether switching the buffer shown in a window is animated.
 
-When t, the default, the switch uses `neomacs-buffer-transition-effect'.
-When nil the new buffer is drawn on the next frame.
+When nil, the default, the new buffer is drawn on the next frame.  When t,
+the switch uses `neomacs-buffer-transition-effect'.
 
 `neomacs-buffer-transition-mode' toggles this.  `setq' stores the value but
 does not push it to the renderer.  Use the mode command, `setopt', or
@@ -700,14 +707,14 @@ Customize."
 (define-minor-mode neomacs-buffer-transition-mode
   "Animate switching the buffer shown in a window.
 
-When on, the default, a switch uses `neomacs-buffer-transition-effect'.
-`page-curl', the default effect, peels the outgoing buffer from a corner
-and the incoming buffer is already underneath.  When off, the switch is
-instant.
+When off, the default, the switch is instant.  When on, a switch uses
+`neomacs-buffer-transition-effect'.  `page-curl', the default effect, peels
+the outgoing buffer from a corner and the incoming buffer is already
+underneath.
 
 The boolean is `neomacs-buffer-transition-enabled'."
   :global t
-  :init-value t
+  :init-value nil
   :lighter nil
   :variable neomacs-buffer-transition-enabled
   (neomacs-effects--set 'buffer-transition :enabled

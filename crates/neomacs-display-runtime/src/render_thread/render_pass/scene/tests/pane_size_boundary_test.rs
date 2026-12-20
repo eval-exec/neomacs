@@ -150,6 +150,25 @@ fn fractional_outgoing_panes_use_final_native_conversion_and_settle_direct() {
             );
             for x in 2..W - 2 {
                 let bg = px(&data, x, 40);
+                // A pop-in's shadow sits in the mat, outside the card. That
+                // column is dark paper, not the green row this checks.
+                let cx = x as f32 + 0.5;
+                let cy = 40.5;
+                let shadow = composition.blits.iter().any(|blit| {
+                    let Some(mat) = blit.mat else {
+                        return false;
+                    };
+                    let inside = |rect: Rect| {
+                        cx >= rect.x
+                            && cx < rect.x + rect.width
+                            && cy >= rect.y
+                            && cy < rect.y + rect.height
+                    };
+                    inside(mat) && !inside(blit.bounds)
+                });
+                if shadow {
+                    continue;
+                }
                 witnessed_fractional |= bg[3] < 250;
                 assert!(
                     bg[1].abs_diff(bg[3]) <= 2,
