@@ -1,14 +1,10 @@
 //! Native Lisp declarations for renderer effects.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs--effect-set",
-        NativeFn::ContextSlice(set),
-        SubrArity::new(1, None),
-    )),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs--effect-set", set, 1)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-effect-get",
         |ctx, fixed_arg_0| get(ctx, &[fixed_arg_0]),

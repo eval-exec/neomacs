@@ -138,27 +138,27 @@ fn test_show_help_echo_fresh(ctx: &mut Context, _args: &[Value]) -> EvalResult {
 }
 
 fn register_test_subrs(ev: &mut Context) {
-    use neovm_eval::emacs_core::builtins::SubrArity;
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrSpec};
-    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin6, SubrSpec};
+    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-show-tip",
-        NativeFn::ContextSlice(crate::emacs_core::display::builtin_x_show_tip_eval_slice),
-        SubrArity::new(1, Some(6)),
+        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::display::builtin_x_show_tip_eval_slice(
+            ctx,
+            &[a0, a1, a2, a3, a4, a5]
+        ),
+        FixedMin6::One
     )));
-    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-hide-tip",
-        NativeFn::ContextSlice(crate::emacs_core::display::builtin_x_hide_tip_eval_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::display::builtin_x_hide_tip_eval_slice(ctx, &[])
     )));
-    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-test-show-help-echo",
-        NativeFn::ContextSlice(test_show_help_echo),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| test_show_help_echo(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "neomacs-test-show-help-echo-fresh",
-        NativeFn::ContextSlice(test_show_help_echo_fresh),
-        SubrArity::new(0, Some(0)),
+        |ctx| test_show_help_echo_fresh(ctx, &[])
     )));
 }
 

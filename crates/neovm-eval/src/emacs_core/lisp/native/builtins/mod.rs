@@ -628,8 +628,8 @@ pub fn dispatch_builtin_by_id(
 
 #[doc(hidden)]
 pub use super::subr::{
-    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NativeFn, NoEvalPlaceholder,
-    NoEvalPolicy, SubrArity, SubrSpec,
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NoEvalPlaceholder,
+    NoEvalPolicy, SubrSpec,
 };
 use neovm_value::intern::WellKnown;
 

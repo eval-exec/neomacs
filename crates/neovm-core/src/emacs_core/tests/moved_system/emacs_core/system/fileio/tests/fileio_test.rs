@@ -9186,7 +9186,7 @@ fn panicking_empty_file_coding_probe(eval: &mut Context, _args: &[Value]) -> Eva
 
 fn assert_empty_file_coding_panic_restores_source(filename_fallback: bool) {
     use neovm_eval::emacs_core::eval::SpecBinding;
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coding-panic.txt");
@@ -9199,10 +9199,10 @@ fn assert_empty_file_coding_panic_restores_source(filename_fallback: bool) {
         .buffers
         .set_buffer_multibyte_flag(source, multibyte)
         .expect("source mode");
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::fixed2(
         "neovm-panicking-file-coding",
-        NativeFn::ContextSlice(panicking_empty_file_coding_probe),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| panicking_empty_file_coding_probe(ctx, &[a0, a1]),
+        FixedMin2::One,
     ));
     eval.eval_str("(defalias 'undo-auto-amalgamate (lambda (&rest _) nil)) (setq buffer-undo-list (list (cons 8 9)) coding-system-for-read nil)").unwrap();
     eval.eval_str(if filename_fallback {
@@ -9289,7 +9289,7 @@ fn panicking_nonempty_file_coding_probe(eval: &mut Context, args: &[Value]) -> E
 
 #[test]
 fn nonempty_auto_coding_native_panic_restores_current_buffer() {
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nonempty-coding-panic.txt");
@@ -9298,10 +9298,10 @@ fn nonempty_auto_coding_native_panic_restores_current_buffer() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let source = eval.edit.buffers.current_buffer_id().expect("source");
     eval.edit.buffers.create_buffer(" *coding-panic-other*");
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::fixed2(
         "neovm-panicking-file-coding",
-        NativeFn::ContextSlice(panicking_nonempty_file_coding_probe),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| panicking_nonempty_file_coding_probe(ctx, &[a0, a1]),
+        FixedMin2::Two,
     ));
     eval.eval_str("(defalias 'undo-auto-amalgamate (lambda (&rest _) nil)) (insert \"original\") (goto-char 3) (setq buffer-undo-list (list (cons 8 9)) coding-system-for-read nil set-auto-coding-function 'neovm-panicking-file-coding)").unwrap();
     let original_undo = eval.edit.buffers.get(source).unwrap().get_undo_list();
@@ -9554,7 +9554,7 @@ fn p410_panicking_format_decode(eval: &mut Context, _args: &[Value]) -> EvalResu
 /// the callback-selected buffer and the disabled undo list (fileio.c:5198).
 #[test]
 fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let source = eval.edit.buffers.current_buffer_id().expect("source");
     let target = eval.edit.buffers.create_buffer(" *p410-panic-target*");
@@ -9575,10 +9575,10 @@ fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
         eval.try_set_runtime_binding_by_id(intern(name), Value::NIL)
             .expect("initial dynamic value");
     }
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::fixed3(
         "format-decode",
-        NativeFn::ContextSlice(p410_panicking_format_decode),
-        SubrArity::new(3, Some(3)),
+        |ctx, a0, a1, a2| p410_panicking_format_decode(ctx, &[a0, a1, a2]),
+        FixedMin3::Three,
     ));
     let original_count = eval.specpdl().len();
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

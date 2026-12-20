@@ -106,10 +106,10 @@ fn gd_b_safe_call_preserves_values_and_nonlocal_throws() {
         ctx.safe_funcall(args[0], vec![])
     }
     let mut ctx = crate::test_utils::new_context();
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed1(
         "gd-b-safe-call",
-        NativeFn::ContextSlice(call_safe),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| call_safe(ctx, &[a0]),
+        FixedMin1::One,
     ));
     assert_eq!(
         format_eval_result(&ctx.eval_str(
@@ -223,21 +223,15 @@ fn clear_echo_message_entry_points_propagate_throw_and_preserve_message_buf_prin
     }
 
     let mut ctx = crate::test_utils::new_context();
-    ctx.register_subr(SubrSpec::new(
-        "gd-b-test-clear-current",
-        NativeFn::ContextSlice(clear_current),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
-        "gd-b-test-clear-key-echo",
-        NativeFn::ContextSlice(clear_key_echo),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
-        "gd-b-test-clear-for-kbd",
-        NativeFn::ContextSlice(clear_for_kbd),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("gd-b-test-clear-current", |ctx| {
+        clear_current(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed0("gd-b-test-clear-key-echo", |ctx| {
+        clear_key_echo(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed0("gd-b-test-clear-for-kbd", |ctx| {
+        clear_for_kbd(ctx, &[])
+    }));
     ctx.eval_str("(setq clear-message-function (lambda () (throw 'clear-escape 'escaped)))")
         .expect("install throwing clear-message-function");
 

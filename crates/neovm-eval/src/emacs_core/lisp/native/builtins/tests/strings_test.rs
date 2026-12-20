@@ -784,7 +784,7 @@ fn format_maps_format_string_properties_across_conversion_fields_like_gnu() {
 #[test]
 fn format_and_format_message_root_args_across_watcher_gc() {
     use crate::emacs_core::eval::Context;
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::intern::intern;
 
     fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
@@ -802,10 +802,10 @@ fn format_and_format_message_root_args_across_watcher_gc() {
     ctx.setup_thread_locals();
     let escape = intern("print-escape-nonascii");
     ctx.obarray.set_symbol_value_id(escape, Value::NIL);
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "format-gc-watcher",
-        NativeFn::ContextSlice(gc_watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| gc_watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,

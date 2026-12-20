@@ -1,7 +1,7 @@
 //! The resolved subr's physical width survives argument-side registration.
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::print::print_value;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin3, SubrSpec};
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 
@@ -12,47 +12,45 @@ fn slice_operands(_: &mut Context, args: &[Value]) -> EvalResult {
 #[test]
 fn fixed_dispatch_source_funcall_apply_and_callback_slots() {
     use crate::emacs_core::eval::CheckedNativeCallback;
-    for function in [NativeFn::ContextSlice(slice_operands)] {
-        let mut ctx = Context::new(crate::test_utils::unit_runtime());
-        ctx.register_subr(SubrSpec::new(
-            "fixed-dispatch-legacy-operands",
-            function,
-            SubrArity::new(1, Some(3)),
-        ));
-        for form in [
-            "(fixed-dispatch-legacy-operands 42)",
-            "(funcall 'fixed-dispatch-legacy-operands 42)",
-            "(apply 'fixed-dispatch-legacy-operands '(42))",
-        ] {
-            let result = ctx.eval_str(form).expect("valid optional native call");
-            assert_eq!(print_value(&result), "(42 nil nil)", "{form}");
-        }
-        let subr = ctx
-            .obarray()
-            .symbol_function("fixed-dispatch-legacy-operands")
-            .unwrap();
-        let proof = CheckedNativeCallback::resolve(subr, 1).unwrap();
-        let epoch = ctx.obarray().function_epoch();
-        let result = ctx
-            .apply1_checked_subr(
-                Value::symbol("fixed-dispatch-legacy-operands"),
-                subr,
-                epoch,
-                proof,
-                Value::fixnum(42),
-            )
-            .expect("valid cached Rust callback");
-        assert_eq!(print_value(&result), "(42 nil nil)");
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.register_subr(SubrSpec::fixed3(
+        "fixed-dispatch-legacy-operands",
+        |ctx, a0, a1, a2| slice_operands(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    ));
+    for form in [
+        "(fixed-dispatch-legacy-operands 42)",
+        "(funcall 'fixed-dispatch-legacy-operands 42)",
+        "(apply 'fixed-dispatch-legacy-operands '(42))",
+    ] {
+        let result = ctx.eval_str(form).expect("valid optional native call");
+        assert_eq!(print_value(&result), "(42 nil nil)", "{form}");
     }
+    let subr = ctx
+        .obarray()
+        .symbol_function("fixed-dispatch-legacy-operands")
+        .unwrap();
+    let proof = CheckedNativeCallback::resolve(subr, 1).unwrap();
+    let epoch = ctx.obarray().function_epoch();
+    let result = ctx
+        .apply1_checked_subr(
+            Value::symbol("fixed-dispatch-legacy-operands"),
+            subr,
+            epoch,
+            proof,
+            Value::fixnum(42),
+        )
+        .expect("valid cached Rust callback");
+    assert_eq!(print_value(&result), "(42 nil nil)");
 }
 
 fn replace_width(ctx: &mut Context) -> EvalResult {
     // Same entrypoint, different public arity. Both must remain frozen for
     // the outer call; a late name lookup would wrongly pass only one slot.
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::variadic(
         "fixed-dispatch-frozen-width",
-        NativeFn::ContextSlice(slice_operands),
-        SubrArity::new(1, None),
+        slice_operands,
+        1,
     ));
     Ok(Value::fixnum(42))
 }
@@ -61,10 +59,10 @@ fn replace_width(ctx: &mut Context) -> EvalResult {
 fn fixed_dispatch_freezes_width_before_argument_registration() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed3(
         "fixed-dispatch-frozen-width",
-        NativeFn::ContextSlice(slice_operands),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| slice_operands(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
     ));
     ctx.register_subr(SubrSpec::fixed0(
         "fixed-dispatch-replace-width",
@@ -100,10 +98,10 @@ fn collect_live_suffix_after_gc(ctx: &mut Context, args: &[Value]) -> EvalResult
 #[test]
 fn fixed_dispatch_live_suffix_survives_exact_gc_beyond_visible_frame() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed3(
         "fixed-dispatch-growing",
-        NativeFn::ContextSlice(collect_live_suffix_after_gc),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| collect_live_suffix_after_gc(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
     ));
     let before = ctx.gc_count;
     let result = ctx

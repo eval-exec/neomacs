@@ -2,7 +2,7 @@
 use super::super::*;
 use crate::emacs_core::eval::{Context, SpecBinding};
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
 use neovm_value::error::EvalResult;
 
 #[test]
@@ -78,10 +78,10 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
         ctx.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
         ctx.obarray
             .set_symbol_value_id(intern("printer-panic-unlet-ran"), Value::NIL);
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed4(
             "printer-body-panic-watcher",
-            NativeFn::ContextSlice(record_unlet),
-            SubrArity::new(4, Some(4)),
+            |ctx, a0, a1, a2, a3| record_unlet(ctx, &[a0, a1, a2, a3]),
+            FixedMin4::Four,
         ));
         let depth = ctx.specpdl.len();
         let had_root_frame = ctx.vm_frame_root_slots_checked(0, 0).is_some();
@@ -161,10 +161,10 @@ fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
         let other = ctx.edit.buffers.create_buffer("printer-finish-panic-other");
         let symbol = intern("printer-finish-panic-binding");
         ctx.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
-        ctx.register_subr(SubrSpec::new(
+        ctx.register_subr(SubrSpec::fixed4(
             "printer-finish-panic-watcher",
-            NativeFn::ContextSlice(panic_unlet),
-            SubrArity::new(4, Some(4)),
+            |ctx, a0, a1, a2, a3| panic_unlet(ctx, &[a0, a1, a2, a3]),
+            FixedMin4::Four,
         ));
         let depth = ctx.specpdl.len();
         let had_root_frame = ctx.vm_frame_root_slots_checked(0, 0).is_some();

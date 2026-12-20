@@ -2,10 +2,58 @@
 //! GNU 31.1 eval.c:3254-3311 and bytecode.c:792-822 retain original frame counts.
 use super::*;
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::subr::{SubrArity, SubrSpec};
+use crate::emacs_core::subr::{
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+    SubrSpec,
+};
 
 fn collect_slice(_ctx: &mut Context, args: &[Value]) -> EvalResult {
     Ok(Value::list(args.to_vec()))
+}
+
+fn fixed_collect_spec(name: &'static str, width: u16) -> SubrSpec {
+    match width {
+        0 => SubrSpec::fixed0(name, |ctx| collect_slice(ctx, &[])),
+        1 => SubrSpec::fixed1(name, |ctx, a0| collect_slice(ctx, &[a0]), FixedMin1::Zero),
+        2 => SubrSpec::fixed2(
+            name,
+            |ctx, a0, a1| collect_slice(ctx, &[a0, a1]),
+            FixedMin2::Zero,
+        ),
+        3 => SubrSpec::fixed3(
+            name,
+            |ctx, a0, a1, a2| collect_slice(ctx, &[a0, a1, a2]),
+            FixedMin3::Zero,
+        ),
+        4 => SubrSpec::fixed4(
+            name,
+            |ctx, a0, a1, a2, a3| collect_slice(ctx, &[a0, a1, a2, a3]),
+            FixedMin4::Zero,
+        ),
+        5 => SubrSpec::fixed5(
+            name,
+            |ctx, a0, a1, a2, a3, a4| collect_slice(ctx, &[a0, a1, a2, a3, a4]),
+            FixedMin5::Zero,
+        ),
+        6 => SubrSpec::fixed6(
+            name,
+            |ctx, a0, a1, a2, a3, a4, a5| collect_slice(ctx, &[a0, a1, a2, a3, a4, a5]),
+            FixedMin6::Zero,
+        ),
+        7 => SubrSpec::fixed7(
+            name,
+            |ctx, a0, a1, a2, a3, a4, a5, a6| collect_slice(ctx, &[a0, a1, a2, a3, a4, a5, a6]),
+            FixedMin7::Zero,
+        ),
+        8 => SubrSpec::fixed8(
+            name,
+            |ctx, a0, a1, a2, a3, a4, a5, a6, a7| {
+                collect_slice(ctx, &[a0, a1, a2, a3, a4, a5, a6, a7])
+            },
+            FixedMin8::Zero,
+        ),
+        other => panic!("unsupported fixed width {other}"),
+    }
 }
 
 fn call_staged(ctx: &mut Context, spec: SubrSpec, supplied: &[Value]) -> Value {
@@ -24,29 +72,23 @@ fn call_staged(ctx: &mut Context, spec: SubrSpec, supplied: &[Value]) -> Value {
 }
 
 #[test]
-fn fixed_physical_width_legacy_entries_receive_all_slots() {
+fn fixed_physical_width_fixed_entries_receive_all_slots() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    for function in [SubrFn::ManySlice(collect_slice)] {
-        for width in 0..=8 {
-            let spec = SubrSpec::native(
-                "physical-width-fixed-probe",
-                function,
-                SubrArity::new(0, Some(width)),
-            );
-            for supplied in [vec![], vec![Value::fixnum(71)]] {
-                if supplied.len() > width as usize {
-                    continue;
-                }
-                let actual = call_staged(&mut ctx, spec, &supplied);
-                let mut expected = supplied;
-                expected.resize(width as usize, Value::NIL);
-                assert_eq!(
-                    crate::emacs_core::print::print_value(&actual),
-                    crate::emacs_core::print::print_value(&Value::list(expected)),
-                    "fixed physical width {width} must be independent of omission",
-                );
+    for width in 0..=8 {
+        let spec = fixed_collect_spec("physical-width-fixed-probe", width);
+        for supplied in [vec![], vec![Value::fixnum(71)]] {
+            if supplied.len() > width as usize {
+                continue;
             }
+            let actual = call_staged(&mut ctx, spec, &supplied);
+            let mut expected = supplied;
+            expected.resize(width as usize, Value::NIL);
+            assert_eq!(
+                crate::emacs_core::print::print_value(&actual),
+                crate::emacs_core::print::print_value(&Value::list(expected)),
+                "fixed physical width {width} must be independent of omission",
+            );
         }
     }
 }
@@ -55,23 +97,17 @@ fn fixed_physical_width_legacy_entries_receive_all_slots() {
 fn fixed_physical_width_many_entries_keep_exact_supplied_values() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    for function in [SubrFn::ManySlice(collect_slice)] {
-        let spec = SubrSpec::native(
-            "physical-width-many-probe",
-            function,
-            SubrArity::new(0, None),
+    let spec = SubrSpec::variadic("physical-width-many-probe", collect_slice, 0);
+    for supplied in [
+        vec![],
+        vec![Value::fixnum(71)],
+        vec![Value::fixnum(71), Value::NIL],
+    ] {
+        let actual = call_staged(&mut ctx, spec, &supplied);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual),
+            crate::emacs_core::print::print_value(&Value::list(supplied)),
         );
-        for supplied in [
-            vec![],
-            vec![Value::fixnum(71)],
-            vec![Value::fixnum(71), Value::NIL],
-        ] {
-            let actual = call_staged(&mut ctx, spec, &supplied);
-            assert_eq!(
-                crate::emacs_core::print::print_value(&actual),
-                crate::emacs_core::print::print_value(&Value::list(supplied)),
-            );
-        }
     }
 }
 
@@ -79,16 +115,8 @@ fn fixed_physical_width_many_entries_keep_exact_supplied_values() {
 fn fixed_physical_width_uses_resolved_entry_after_function_cell_replacement() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::native(
-        "physical-width-frozen-probe",
-        SubrFn::ManySlice(collect_slice),
-        SubrArity::new(0, Some(3)),
-    ));
-    ctx.register_subr(SubrSpec::native(
-        "physical-width-replacement-probe",
-        SubrFn::ManySlice(collect_slice),
-        SubrArity::new(0, Some(1)),
-    ));
+    ctx.register_subr(fixed_collect_spec("physical-width-frozen-probe", 3));
+    ctx.register_subr(fixed_collect_spec("physical-width-replacement-probe", 1));
     let symbol = intern("physical-width-frozen-probe");
     let frozen = ctx.obarray.symbol_function_id(symbol).unwrap();
     let callee = ResolvedBuiltinCallee::from_subr_value(frozen).unwrap();
@@ -118,17 +146,15 @@ fn fixed_physical_width_uses_resolved_entry_after_function_cell_replacement() {
 }
 
 #[test]
-fn fixed_physical_width_finite_slice_does_not_take_many_arithmetic_shortcut() {
+fn fixed_physical_width_fixed_plus_does_not_take_many_arithmetic_shortcut() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    // The legacy constructor still accepts a finite slice entry. Its name
-    // cannot authorize the genuine-MANY integer shortcut past that contract.
     let result = call_staged(
         &mut ctx,
-        SubrSpec::native(
+        SubrSpec::fixed3(
             "+",
-            SubrFn::ManySlice(collect_slice),
-            SubrArity::new(1, Some(3)),
+            |ctx, a0, a1, a2| collect_slice(ctx, &[a0, a1, a2]),
+            FixedMin3::One,
         ),
         &[Value::fixnum(71)],
     );
@@ -162,10 +188,10 @@ fn fixed_physical_width_slice_survives_reentry_stack_growth_and_exact_gc() {
     let payload = Value::cons(Value::fixnum(71), Value::NIL);
     let result = call_staged(
         &mut ctx,
-        SubrSpec::native(
+        SubrSpec::fixed3(
             "physical-width-reentry-probe",
-            SubrFn::ManySlice(collect_slice_after_reentry),
-            SubrArity::new(1, Some(3)),
+            |ctx, a0, a1, a2| collect_slice_after_reentry(ctx, &[a0, a1, a2]),
+            FixedMin3::One,
         ),
         &[payload],
     );

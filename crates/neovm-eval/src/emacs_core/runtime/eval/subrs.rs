@@ -9,7 +9,7 @@ use crate::emacs_core::subr::{
     FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7,
 };
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{SubrArity, SubrSpec};
 
 /// Evaluator-owned dispatch attached to a Lisp-visible subroutine declaration.
 ///
@@ -194,21 +194,9 @@ crate::emacs_core::subr::define_subrs! {
         |ctx, fixed_arg_0| neovm_internal_panic_slice(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "apply",
-        NativeFn::ContextSlice(builtin_apply_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "funcall",
-        NativeFn::ContextSlice(builtin_funcall_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "funcall-interactively",
-        NativeFn::ContextSlice(builtin_funcall_interactively_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("apply", builtin_apply_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("funcall", builtin_funcall_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("funcall-interactively", builtin_funcall_interactively_slice, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "funcall-with-delayed-message",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
@@ -260,11 +248,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin3::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "sort",
-        NativeFn::ContextSlice(builtin_sort_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("sort", builtin_sort_slice, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "functionp",
             builtin_functionp_1,
@@ -310,11 +294,7 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::One,
     ))
         .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "handler-bind-1",
-            NativeFn::ContextSlice(builtin_handler_bind_1_slice),
-            SubrArity::new(1, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("handler-bind-1", builtin_handler_bind_1_slice, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "symbol-value",
@@ -407,26 +387,10 @@ crate::emacs_core::subr::define_subrs! {
         builtin_intern_soft_2,
         FixedMin2::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "run-hook-with-args",
-        NativeFn::ContextSlice(builtin_run_hook_with_args),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "run-hook-with-args-until-success",
-        NativeFn::ContextSlice(builtin_run_hook_with_args_until_success),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "run-hook-with-args-until-failure",
-        NativeFn::ContextSlice(builtin_run_hook_with_args_until_failure_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "run-hook-wrapped",
-        NativeFn::ContextSlice(builtin_run_hook_wrapped),
-        SubrArity::new(2, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args", builtin_run_hook_with_args, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args-until-success", builtin_run_hook_with_args_until_success, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args-until-failure", builtin_run_hook_with_args_until_failure_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-wrapped", builtin_run_hook_wrapped, 2)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "featurep",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -973,27 +937,11 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-idle-time", |ctx| {
         builtin_current_idle_time_slice(ctx, &[])
     })),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "format",
-        NativeFn::ContextSlice(builtin_format_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "format-message",
-        NativeFn::ContextSlice(builtin_format_message_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "message-box",
-            NativeFn::ContextSlice(builtin_message_box_slice),
-            SubrArity::new(1, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("format", builtin_format_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("format-message", builtin_format_message_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-box", builtin_message_box_slice, 1))
         .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "message-or-box",
-            NativeFn::ContextSlice(builtin_message_or_box_slice),
-            SubrArity::new(1, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-or-box", builtin_message_or_box_slice, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-message", |ctx| builtin_current_message(ctx, &[]))),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -1417,11 +1365,7 @@ crate::emacs_core::subr::define_subrs! {
                 "sPosix search backward: ",
             ),
         ),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "run-hooks",
-        NativeFn::ContextSlice(run_hooks_traced_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hooks", run_hooks_traced_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "load",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
@@ -1438,11 +1382,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin5::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "message",
-            NativeFn::ContextSlice(message_traced),
-            SubrArity::new(1, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message", message_traced, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-aliases",
@@ -1589,11 +1529,7 @@ crate::emacs_core::subr::define_subrs! {
         builtin_memql_2,
         FixedMin2::Two
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "nconc",
-        NativeFn::ContextSlice(builtin_nconc_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("nconc", builtin_nconc_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("daemonp", |ctx| builtin_daemonp_slice(ctx, &[]))),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("daemon-initialized", |ctx| {
         builtin_daemon_initialized_slice(ctx, &[])
@@ -1702,11 +1638,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "find-operation-coding-system",
-            NativeFn::ContextSlice(builtin_find_operation_coding_system_slice),
-            SubrArity::new(1, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("find-operation-coding-system", builtin_find_operation_coding_system_slice, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "keymap-prompt",
@@ -2199,69 +2131,21 @@ crate::emacs_core::subr::define_subrs! {
         builtin_define_hash_table_test_3,
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-clipboard-set",
-        NativeFn::ContextSlice(builtin_neomacs_clipboard_set_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-clipboard-get",
-        NativeFn::ContextSlice(builtin_neomacs_clipboard_get_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-primary-selection-set",
-        NativeFn::ContextSlice(builtin_neomacs_primary_selection_set_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-primary-selection-get",
-        NativeFn::ContextSlice(builtin_neomacs_primary_selection_get_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-set", builtin_neomacs_clipboard_set_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-get", builtin_neomacs_clipboard_get_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-set", builtin_neomacs_primary_selection_set_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-get", builtin_neomacs_primary_selection_get_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("neomacs-primary-selection-owner", |ctx| {
         builtin_neomacs_primary_selection_owner_slice(ctx, &[])
     })),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-selection-get",
-        NativeFn::ContextSlice(builtin_neomacs_selection_get_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-selection-set",
-        NativeFn::ContextSlice(builtin_neomacs_selection_set_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-selection-exists-p",
-        NativeFn::ContextSlice(builtin_neomacs_selection_exists_p_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-selection-owner",
-        NativeFn::ContextSlice(builtin_neomacs_selection_owner_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-buffer-text-backend",
-        NativeFn::ContextSlice(builtin_neomacs_buffer_text_backend_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-default-buffer-text-backend",
-        NativeFn::ContextSlice(builtin_neomacs_default_buffer_text_backend_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-set-default-buffer-text-backend",
-        NativeFn::ContextSlice(builtin_neomacs_set_default_buffer_text_backend_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-set-buffer-text-backend",
-        NativeFn::ContextSlice(builtin_neomacs_set_buffer_text_backend_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-get", builtin_neomacs_selection_get_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-set", builtin_neomacs_selection_set_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-exists-p", builtin_neomacs_selection_exists_p_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-owner", builtin_neomacs_selection_owner_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-buffer-text-backend", builtin_neomacs_buffer_text_backend_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-default-buffer-text-backend", builtin_neomacs_default_buffer_text_backend_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-default-buffer-text-backend", builtin_neomacs_set_default_buffer_text_backend_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-buffer-text-backend", builtin_neomacs_set_buffer_text_backend_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "buffer-local-toplevel-value",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -2456,16 +2340,8 @@ crate::emacs_core::subr::define_subrs! {
         crate::emacs_core::builtins_extra::builtin_neomacs_heap_layout_stats_slice(&args)
     })),
     // -- Arithmetic --
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "+",
-        NativeFn::ContextSlice(crate::emacs_core::builtins::arithmetic::builtin_add_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "-",
-        NativeFn::ContextSlice(crate::emacs_core::builtins::arithmetic::builtin_sub_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("+", crate::emacs_core::builtins::arithmetic::builtin_add_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("-", crate::emacs_core::builtins::arithmetic::builtin_sub_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "%",
         builtin_percent,
@@ -2486,42 +2362,14 @@ crate::emacs_core::subr::define_subrs! {
         builtin_sub1_1,
         FixedMin1::One
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "max",
-        NativeFn::ContextSlice(builtin_max_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "min",
-        NativeFn::ContextSlice(builtin_min_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("max", builtin_max_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("min", builtin_min_slice, 1)),
     // -- Numeric comparisons --
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "=",
-        NativeFn::ContextSlice(builtin_num_eq_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "<",
-        NativeFn::ContextSlice(builtin_num_lt_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "<=",
-        NativeFn::ContextSlice(builtin_num_le_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        ">",
-        NativeFn::ContextSlice(builtin_num_gt_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        ">=",
-        NativeFn::ContextSlice(builtin_num_ge_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("=", builtin_num_eq_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("<", builtin_num_lt_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("<=", builtin_num_le_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic(">", builtin_num_gt_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic(">=", builtin_num_ge_slice, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "/=",
         builtin_num_ne_2,
@@ -2657,11 +2505,7 @@ crate::emacs_core::subr::define_subrs! {
         builtin_setcdr_2,
         FixedMin2::Two
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "list",
-        NativeFn::ContextSlice(builtin_list_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("list", builtin_list_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "length",
         builtin_length_1,
@@ -2677,11 +2521,7 @@ crate::emacs_core::subr::define_subrs! {
         builtin_nthcdr_2,
         FixedMin2::Two
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "append",
-        NativeFn::ContextSlice(builtin_append_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("append", builtin_append_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "nreverse",
         builtin_nreverse_1,
@@ -2982,11 +2822,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "vector",
-        NativeFn::ContextSlice(builtin_vector_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("vector", builtin_vector_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "aref",
         builtin_aref_2,
@@ -3000,11 +2836,7 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Three,
     )),
     // -- Hash table --
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "make-hash-table",
-        NativeFn::ContextSlice(builtin_make_hash_table_in_state),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("make-hash-table", builtin_make_hash_table_in_state, 0)),
     const {
             crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
                 "gethash",
@@ -3122,11 +2954,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "define-coding-system-internal",
-            NativeFn::ContextSlice(define_coding_system_internal_slice),
-            SubrArity::new(13, None),
-        ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("define-coding-system-internal", define_coding_system_internal_slice, 13))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "define-coding-system-alias",
@@ -3135,11 +2963,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "set-coding-system-priority",
-        NativeFn::ContextSlice(set_coding_system_priority_slice),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-coding-system-priority", set_coding_system_priority_slice, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-keyboard-coding-system-internal",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -3403,19 +3227,11 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin5::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "insert-and-inherit",
-        NativeFn::ContextSlice(|ctx, args| builtin_insert_and_inherit_slice(ctx, args)),
-        SubrArity::new(0, None),
-    ))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("insert-and-inherit", |ctx, args| builtin_insert_and_inherit_slice(ctx, args), 0))
     .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "insert-before-markers-and-inherit",
-        NativeFn::ContextSlice(|ctx, args| {
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("insert-before-markers-and-inherit", |ctx, args| {
             builtin_insert_before_markers_and_inherit_slice(ctx, args)
-        }),
-        SubrArity::new(0, None),
-    ))
+        }, 0))
     .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "insert-buffer-substring",
@@ -3583,9 +3399,7 @@ crate::emacs_core::subr::define_subrs! {
     // computed from its charsets, so a charset defined, redefined or aliased
     // after the memo filled would leave it stale: both writers drop the
     // coding-system memo too (GNU charset.c Fdefine_charset_internal).
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "define-charset-internal",
-        NativeFn::ContextSlice(|ctx, args| {
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("define-charset-internal", |ctx, args| {
             ctx.coding_systems().invalidate_lookup_cache();
             let name = args.first().copied();
             let defined = neovm_text::emacs_core::charset::builtin_define_charset_internal_in_state_slice(
@@ -3599,9 +3413,7 @@ crate::emacs_core::subr::define_subrs! {
                 push_onto_charset_list(ctx, name);
             }
             Ok(defined)
-        }),
-        SubrArity::new(17, None),
-    )),
+        }, 17)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "define-charset-alias",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -4130,21 +3942,9 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "json-parse-buffer",
-        NativeFn::ContextSlice(neovm_text::emacs_core::json::builtin_json_parse_buffer_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "json-insert",
-        NativeFn::ContextSlice(neovm_text::emacs_core::json::builtin_json_insert_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "insert-before-markers",
-        NativeFn::ContextSlice(|ctx, args| builtin_insert_before_markers_slice(ctx, args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-buffer", neovm_text::emacs_core::json::builtin_json_parse_buffer_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-insert", neovm_text::emacs_core::json::builtin_json_insert_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("insert-before-markers", |ctx, args| builtin_insert_before_markers_slice(ctx, args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "delete-char",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -4282,11 +4082,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "string",
-        NativeFn::ContextSlice(|_ctx, args| builtin_string_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("string", |_ctx, args| builtin_string_slice(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "ngettext",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
@@ -5109,26 +4905,10 @@ crate::emacs_core::subr::define_subrs! {
         ),
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-frame-geometry",
-        NativeFn::ContextSlice(builtin_neomacs_frame_geometry_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-mouse-absolute-pixel-position",
-        NativeFn::ContextSlice(builtin_neomacs_mouse_absolute_pixel_position_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-set-mouse-absolute-pixel-position",
-        NativeFn::ContextSlice(builtin_neomacs_set_mouse_absolute_pixel_position_slice),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-core-backend",
-        NativeFn::ContextSlice(|_ctx, args| builtin_neomacs_core_backend_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-frame-geometry", builtin_neomacs_frame_geometry_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-mouse-absolute-pixel-position", builtin_neomacs_mouse_absolute_pixel_position_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-mouse-absolute-pixel-position", builtin_neomacs_set_mouse_absolute_pixel_position_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-core-backend", |_ctx, args| builtin_neomacs_core_backend_slice(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("debugger-trap", |_ctx| {
         let args = [];
         builtin_debugger_trap_slice(&args)
@@ -5215,16 +4995,8 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::One,
     )),
     // -- Logical / bitwise --
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "logior",
-        NativeFn::ContextSlice(|_ctx, args| builtin_logior_slice(args)),
-        SubrArity::new(0, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "logxor",
-        NativeFn::ContextSlice(|_ctx, args| builtin_logxor_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("logior", |_ctx, args| builtin_logior_slice(args), 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("logxor", |_ctx, args| builtin_logxor_slice(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "lognot",
         |_ctx, fixed_arg_0| {
@@ -5344,11 +5116,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "vconcat",
-        NativeFn::ContextSlice(|_ctx, args| builtin_vconcat_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("vconcat", |_ctx, args| builtin_vconcat_slice(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "clrhash",
         |_ctx, fixed_arg_0| builtin_clrhash_1(fixed_arg_0),
@@ -5637,11 +5405,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "bool-vector",
-        NativeFn::ContextSlice(|_ctx, args| neovm_text::emacs_core::chartable::builtin_bool_vector_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("bool-vector", |_ctx, args| neovm_text::emacs_core::chartable::builtin_bool_vector_slice(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "bool-vector-count-population",
         |_ctx, fixed_arg_0| {
@@ -5715,11 +5479,7 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin1::Zero,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "set-charset-priority",
-        NativeFn::ContextSlice(neovm_text::emacs_core::charset::builtin_set_charset_priority_in_state_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-charset-priority", neovm_text::emacs_core::charset::builtin_set_charset_priority_in_state_slice, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "char-charset",
         |ctx, fixed_arg_0, fixed_arg_1| {
@@ -5882,16 +5642,8 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Two,
     )),
     // -- JSON --
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "json-serialize",
-        NativeFn::ContextSlice(neovm_text::emacs_core::json::builtin_json_serialize_in_state_slice),
-        SubrArity::new(1, None),
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "json-parse-string",
-        NativeFn::ContextSlice(neovm_text::emacs_core::json::builtin_json_parse_string_in_state_slice),
-        SubrArity::new(1, None),
-    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-serialize", neovm_text::emacs_core::json::builtin_json_serialize_in_state_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-string", neovm_text::emacs_core::json::builtin_json_parse_string_in_state_slice, 1)),
     // -- Marker --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "markerp",

@@ -550,7 +550,10 @@ mod unit_runtime {
     };
     use neovm_eval::emacs_core::eval::perf::PerfHooks;
     use neovm_eval::emacs_core::eval::process_hooks::ProcessHooks;
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{
+        FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+        SubrSpec,
+    };
     use neovm_eval::test_utils::CanonicalEvalStep;
     use neovm_value::display_vocab::FrameId;
     use neovm_value::error::EvalResult;
@@ -1216,7 +1219,7 @@ mod unit_runtime {
                                 row.name
                             )
                         });
-                        let (_, min, max, function) = UPPER_SUBRS[index];
+                        let (_, min, max, make_spec) = UPPER_SUBRS[index];
                         assert_eq!(
                             (min, max),
                             (row.min, row.max),
@@ -1229,11 +1232,7 @@ mod unit_runtime {
                             row.name
                         );
                         consumed[index] = true;
-                        ctx.register_subr(SubrSpec::new(
-                            row.name,
-                            NativeFn::ContextSlice(function),
-                            SubrArity::new(row.min, row.max),
-                        ));
+                        ctx.register_subr(make_spec());
                     }
                 }
             }

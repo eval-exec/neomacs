@@ -16,7 +16,7 @@
 
 use crate::emacs_core::eval::{Context, ThreadingMode};
 use crate::emacs_core::print::print_value;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin3, SubrSpec};
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -68,18 +68,13 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
 /// designator is the probe subr itself, taken before `null` is rebound to a
 /// one-argument probe: the held subr's width must decide the padding.
 /// Returns the printed `(VALUE PARALLEL-P)`.
-fn run_owner_route(
-    function: NativeFn,
-    maximum: Option<u16>,
-    supplied: &[&str],
-    hold_subr_across_fset: bool,
-) -> String {
-    let mut probes = vec![SubrSpec::new("null", function, SubrArity::new(1, maximum))];
+fn run_owner_route(probe: SubrSpec, supplied: &[&str], hold_subr_across_fset: bool) -> String {
+    let mut probes = vec![probe];
     if hold_subr_across_fset {
-        probes.push(SubrSpec::new(
+        probes.push(SubrSpec::fixed1(
             "identity",
-            NativeFn::ContextSlice(slice_probe),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| slice_probe(ctx, &[a0]),
+            FixedMin1::One,
         ));
     }
     let mut ctx = green_context(probes);
@@ -146,35 +141,33 @@ fn run_owner_route(
 }
 
 #[test]
-fn fixed_width_owner_direct_adapter_pads_legacy_slice_and_vec() {
+fn fixed_width_owner_direct_adapter_pads_fixed_slots() {
     crate::test_utils::init_test_tracing();
-    for function in [NativeFn::ContextSlice(slice_probe)] {
-        for supplied in [&["7"][..], &["7", "nil"][..]] {
-            assert_eq!(
-                run_owner_route(function, Some(3), supplied, false),
-                "(14080 t)"
-            );
-        }
+    let probe = SubrSpec::fixed3(
+        "null",
+        |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
+    );
+    for supplied in [&["7"][..], &["7", "nil"][..]] {
+        assert_eq!(run_owner_route(probe, supplied, false), "(14080 t)");
     }
 }
 
 #[test]
 fn fixed_width_owner_direct_adapter_preserves_many_prefix() {
     crate::test_utils::init_test_tracing();
-    for function in [NativeFn::ContextSlice(slice_probe)] {
-        assert_eq!(run_owner_route(function, None, &["7"], false), "(23 t)");
-        assert_eq!(
-            run_owner_route(function, None, &["7", "nil"], false),
-            "(624 t)"
-        );
-    }
+    let probe = SubrSpec::variadic("null", slice_probe, 1);
+    assert_eq!(run_owner_route(probe, &["7"], false), "(23 t)");
+    assert_eq!(run_owner_route(probe, &["7", "nil"], false), "(624 t)");
 }
 
 #[test]
 fn fixed_width_owner_direct_adapter_uses_held_subr_width_after_fset() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(
-        run_owner_route(NativeFn::ContextSlice(slice_probe), Some(3), &["7"], true),
-        "(14080 t)",
+    let probe = SubrSpec::fixed3(
+        "null",
+        |ctx, a0, a1, a2| slice_probe(ctx, &[a0, a1, a2]),
+        FixedMin3::One,
     );
+    assert_eq!(run_owner_route(probe, &["7"], true), "(14080 t)");
 }

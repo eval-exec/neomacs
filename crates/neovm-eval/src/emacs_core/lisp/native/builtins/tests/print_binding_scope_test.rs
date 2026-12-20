@@ -124,7 +124,7 @@ fn print_target_escape_cached_forwarded_bind_survives_selection_restore() {
 fn print_target_escape_watched_refusal_preserves_binding_and_buffer_cleanup() {
     use crate::emacs_core::eval::{Context, VarCacheTier, set_var_cache_tiers_for_test};
     #[doc(hidden)]
-    pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     fn watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let seen = Value::make_buffer(ctx.edit.buffers.current_buffer_id().unwrap());
         if args.get(2) == Some(&Value::symbol("let")) {
@@ -152,10 +152,10 @@ fn print_target_escape_watched_refusal_preserves_binding_and_buffer_cleanup() {
     ctx.obarray.set_symbol_value_id(escape, Value::NIL);
     ctx.obarray
         .set_symbol_value_id(intern("target-watch-other"), Value::make_buffer(other));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "target-escape-watcher",
-        NativeFn::ContextSlice(watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,

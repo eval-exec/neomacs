@@ -264,10 +264,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             ),
         ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "insert",
-        NativeFn::ContextSlice(|ctx, args| builtin_insert_slice(ctx, args)),
-        SubrArity::new(0, None),
+        |ctx, args| builtin_insert_slice(ctx, args),
+        0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "insert-byte",
@@ -829,10 +829,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         FixedMin2::Two
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::IDENTITY_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "propertize",
-        NativeFn::ContextSlice(|_ctx, args| builtin_propertize_slice(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_propertize_slice(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "capitalize",
@@ -1083,15 +1083,15 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "make-byte-code",
-        NativeFn::ContextSlice(|_ctx, args| builtin_make_byte_code_slice(args)),
-        SubrArity::new(4, None),
+        |_ctx, args| builtin_make_byte_code_slice(args),
+        4
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "make-closure",
-        NativeFn::ContextSlice(|_ctx, args| builtin_make_closure(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_make_closure(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "make-temp-file-internal",
@@ -1163,10 +1163,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_neomacs_frame_snapshot(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "record",
-        NativeFn::ContextSlice(|_ctx, args| builtin_record_slice(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_record_slice(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "reconsider-frame-fonts",
@@ -1291,12 +1291,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_font(ctx);
     crate::emacs_core::display_subrs::register_neomacs_frame_edges(ctx);
     crate::emacs_core::display_subrs::register_effects_modifiers_chrome(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "neomacs-display-monitor-attributes-list",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display::builtin_neomacs_display_monitor_attributes_list
-        ),
-        SubrArity::new(0, None),
+        crate::emacs_core::display::builtin_neomacs_display_monitor_attributes_list,
+        0
     )));
     crate::emacs_core::display_subrs::register_window_discard_buffer_from_window(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -1473,22 +1471,22 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // Additional native subr declarations.
     // -----------------------------------------------------------------------
 
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "*",
-        NativeFn::ContextSlice(|_ctx, args| builtin_mul(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_mul(args),
+        0
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "/",
-        NativeFn::ContextSlice(|_ctx, args| builtin_div(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_div(args),
+        1
     )));
 
     // -- Logical / bitwise --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "logand",
-        NativeFn::ContextSlice(|_ctx, args| builtin_logand_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_logand_slice(args),
+        0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "ash",
@@ -1511,15 +1509,15 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
 
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::SUBSTRING_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "concat",
-        NativeFn::ContextSlice(|_ctx, args| builtin_concat_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_concat_slice(args),
+        0
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "unibyte-string",
-        NativeFn::ContextSlice(|_ctx, args| builtin_unibyte_string_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_unibyte_string_slice(args),
+        0
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::NUMBER_TO_STRING_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::STRING_TO_MULTIBYTE_SUBR);
