@@ -219,12 +219,15 @@ fn macos_packaging_script_validates_custom_icon_override() {
     let mktemp_pos = contents
         .find("custom_icon_stage=\"$(mktemp")
         .expect("custom_icon_stage mktemp");
+    let copy_pos = contents
+        .find("cp \"$custom_icon\" \"$custom_icon_stage\"")
+        .expect("custom_icon_stage copy");
     let wipe_pos = contents
         .find("rm -rf \"$app_bundle\"")
         .expect("app bundle wipe");
     assert!(
-        stage_pos < mktemp_pos && mktemp_pos < wipe_pos,
-        "custom icon must be staged into temp storage before deleting $app_bundle"
+        stage_pos < mktemp_pos && mktemp_pos < copy_pos && copy_pos < wipe_pos,
+        "custom icon must be staged and copied into temp storage before deleting $app_bundle"
     );
 }
 

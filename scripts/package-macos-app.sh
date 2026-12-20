@@ -99,7 +99,10 @@ if [[ -n "$custom_icon" ]]; then
   fi
   # Stage the custom icon outside $app_bundle before packaging deletes the old
   # bundle, so `--icon dist/neomacs.app/Contents/Resources/neomacs.icns` works.
+  # Normalize to an absolute path before `cd "$repo_root"` in case TMPDIR is relative.
   custom_icon_stage="$(mktemp "${TMPDIR:-/tmp}/neomacs-custom-icon.XXXXXX")"
+  [[ "$custom_icon_stage" == /* ]] || custom_icon_stage="./$custom_icon_stage"
+  custom_icon_stage="$(cd "$(dirname "$custom_icon_stage")" && pwd)/$(basename "$custom_icon_stage")"
   trap cleanup_staged_icon EXIT
   cp "$custom_icon" "$custom_icon_stage"
 fi
