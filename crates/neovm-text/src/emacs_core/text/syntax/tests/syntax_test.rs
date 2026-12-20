@@ -869,14 +869,6 @@ impl<'a> EditVariableRead<'a> for UnboundVariables<'a> {
         self.0
     }
 
-    fn value(self, _id: neovm_value::intern::SymId) -> Option<Value> {
-        None
-    }
-
-    fn value_by_name(self, _name: &str) -> Option<Value> {
-        None
-    }
-
     fn value_in_buffer(
         self,
         _buf: Option<&Buffer>,
@@ -885,7 +877,27 @@ impl<'a> EditVariableRead<'a> for UnboundVariables<'a> {
         None
     }
 
-    fn value_or_nil(self, _id: neovm_value::intern::SymId) -> Value {
+    fn value_without_buffer(
+        self,
+        _access: neovm_edit::emacs_core::edit_host::BufferlessAccess,
+        _id: neovm_value::intern::SymId,
+    ) -> Option<Value> {
+        None
+    }
+
+    fn value_by_name_without_buffer(
+        self,
+        _access: neovm_edit::emacs_core::edit_host::BufferlessAccess,
+        _name: &str,
+    ) -> Option<Value> {
+        None
+    }
+
+    fn value_or_nil_without_buffer(
+        self,
+        _access: neovm_edit::emacs_core::edit_host::BufferlessAccess,
+        _id: neovm_value::intern::SymId,
+    ) -> Value {
         Value::NIL
     }
 }

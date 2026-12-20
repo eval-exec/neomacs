@@ -59,10 +59,16 @@ impl CodingAccess<'_> {
                     #[cfg(any(test, feature = "test-support"))]
                     Self::SplitState => {
                         let keyboard = _vars
-                            .value_by_name("keyboard-coding-system")
+                            .value_by_name_without_buffer(
+                                neovm_value::symbol::BufferlessAccess::Test,
+                                "keyboard-coding-system",
+                            )
                             .and_then(|value| value.as_bare_symbol_id());
                         let terminal = _vars
-                            .value_by_name("terminal-coding-system")
+                            .value_by_name_without_buffer(
+                                neovm_value::symbol::BufferlessAccess::Test,
+                                "terminal-coding-system",
+                            )
                             .and_then(|value| value.as_bare_symbol_id());
                         (
                             keyboard
@@ -108,7 +114,9 @@ impl CodingAccess<'_> {
         };
         let mut bytes = buffer_coding.with_frame(self.frame_mnemonics(frame, vars));
         if matches!(detail, CodingDetail::WithEndOfLine) {
-            let eol = coding_name.and_then(|name| coding_system_eol_indicator_value(vars, name));
+            let eol = coding_name.and_then(|name| {
+                coding_system_eol_indicator_value(vars, buffers.current_buffer(), name)
+            });
             match eol {
                 Some(indicator) => {
                     // GNU copies source bytes without donating string properties
@@ -240,9 +248,10 @@ fn coding_system_mnemonic_char(
 }
 
 /// Derive EOL type indicator from coding system name, using the
-/// `eol-mnemonic-*` variables from the obarray (matches GNU semantics).
+/// `eol-mnemonic-*` variables in `buf` (matches GNU semantics).
 fn coding_system_eol_indicator_value(
     vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
     cs_name: neovm_value::intern::SymId,
 ) -> Option<Value> {
     let cs_name = neovm_value::intern::resolve_sym(cs_name);
@@ -255,7 +264,7 @@ fn coding_system_eol_indicator_value(
     } else {
         WellKnown::EolMnemonicUndecided
     };
-    vars.value(variable.id())
+    vars.value_in_buffer(buf, variable.id())
         .filter(|value| value.is_string() || value.as_char().is_some())
 }
 

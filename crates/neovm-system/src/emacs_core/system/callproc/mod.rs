@@ -942,13 +942,15 @@ fn parse_optional_infile(args: &[Value], index: usize) -> Result<Option<LispStri
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn obarray_lisp_string_variable(
+fn buffer_or_global_lisp_string_variable(
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
     name: &str,
     fallback: &str,
 ) -> Result<LispString, Flow> {
-    let value = vars.value_by_name(name).unwrap_or(Value::NIL);
+    let value = vars
+        .value_in_buffer(buf, neovm_value::intern::intern(name))
+        .unwrap_or(Value::NIL);
     if value.is_nil() {
         Ok(LispString::from_utf8(fallback))
     } else {
@@ -1508,9 +1510,18 @@ pub(crate) fn builtin_call_process_shell_command(
     let destination = args.get(2).copied().unwrap_or(Value::NIL);
     let display = args.get(3).is_some_and(|v| v.is_truthy());
     let shell_command = shell_command_with_legacy_args(&args[0], args.get(4..).unwrap_or(&[]))?;
-    let shell_program = obarray_lisp_string_variable(eval.variables(), "shell-file-name", "sh")?;
-    let shell_switch =
-        obarray_lisp_string_variable(eval.variables(), "shell-command-switch", "-c")?;
+    let shell_program = buffer_or_global_lisp_string_variable(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        "shell-file-name",
+        "sh",
+    )?;
+    let shell_switch = buffer_or_global_lisp_string_variable(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        "shell-command-switch",
+        "-c",
+    )?;
     let shell_args = vec![shell_switch, shell_command];
     let operation_args =
         shell_call_process_operation_args(&shell_program, &shell_args, destination);
@@ -1584,9 +1595,18 @@ pub(crate) fn builtin_process_file_shell_command(
     let destination = args.get(2).copied().unwrap_or(Value::NIL);
     let display = args.get(3).is_some_and(|v| v.is_truthy());
     let shell_command = shell_command_with_legacy_args(&args[0], args.get(4..).unwrap_or(&[]))?;
-    let shell_program = obarray_lisp_string_variable(eval.variables(), "shell-file-name", "sh")?;
-    let shell_switch =
-        obarray_lisp_string_variable(eval.variables(), "shell-command-switch", "-c")?;
+    let shell_program = buffer_or_global_lisp_string_variable(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        "shell-file-name",
+        "sh",
+    )?;
+    let shell_switch = buffer_or_global_lisp_string_variable(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        "shell-command-switch",
+        "-c",
+    )?;
     let shell_args = vec![shell_switch, shell_command];
     let operation_args =
         shell_call_process_operation_args(&shell_program, &shell_args, destination);

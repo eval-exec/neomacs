@@ -127,16 +127,19 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         );
         assert_eq!(
             ctx.variables()
-                .value(id)
+                .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, id)
                 .map(|v| print_value(&v))
                 .as_deref(),
             Some(expected),
-            "{name}: VariableView::value"
+            "{name}: VariableView::value_without_buffer"
         );
         assert_eq!(
-            print_value(&ctx.variables().value_or_nil(id)),
+            print_value(
+                &ctx.variables()
+                    .value_or_nil_without_buffer(neovm_value::symbol::BufferlessAccess::Test, id)
+            ),
             expected,
-            "{name}: VariableView::value_or_nil"
+            "{name}: VariableView::value_or_nil_without_buffer"
         );
         assert_eq!(
             ctx.variable_value_in_current_buffer(id)
@@ -156,8 +159,18 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         ctx.find_symbol_value_by_id(void_id).unwrap(),
         SymbolValueLookup::Unbound
     ));
-    assert_eq!(ctx.variables().value(void_id), None);
-    assert_eq!(print_value(&ctx.variables().value_or_nil(void_id)), "nil");
+    assert_eq!(
+        ctx.variables()
+            .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, void_id),
+        None
+    );
+    assert_eq!(
+        print_value(
+            &ctx.variables()
+                .value_or_nil_without_buffer(neovm_value::symbol::BufferlessAccess::Test, void_id)
+        ),
+        "nil"
+    );
 
     // Derived live `*-consed` Int forwarder (`cons-cells-consed`) must stay live
     // when projected and still be shadowable by `let`.
@@ -517,8 +530,8 @@ fn projected_var_fast_read_projects_pending_cg_quit_flag_across_all_four_pillars
         let cur_buf = ctx.edit.buffers.current_buffer();
         let view = ctx.variables();
         let view_iq = view
-            .value(iq_sym)
-            .expect("VariableView::value(inhibit-quit)");
+            .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, iq_sym)
+            .expect("VariableView::value_without_buffer(inhibit-quit)");
         assert_eq!(
             view_iq.bits(),
             expect_iq.bits(),
@@ -536,8 +549,11 @@ fn projected_var_fast_read_projects_pending_cg_quit_flag_across_all_four_pillars
             qf_proj.arm(),
             neovm_value::forward::CanonicalArm::Forwarded(_)
         ) {
-            let view_qf = view.value(qf_sym).expect("VariableView::value(quit-flag)");
-            let view_nil_qf = view.value_or_nil(qf_sym);
+            let view_qf = view
+                .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, qf_sym)
+                .expect("VariableView::value_without_buffer(quit-flag)");
+            let view_nil_qf = view
+                .value_or_nil_without_buffer(neovm_value::symbol::BufferlessAccess::Test, qf_sym);
             let view_buf_qf = view
                 .value_in_buffer(cur_buf, qf_sym)
                 .expect("VariableView::value_in_buffer(quit-flag)");

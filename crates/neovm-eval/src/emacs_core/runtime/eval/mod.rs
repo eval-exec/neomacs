@@ -1286,7 +1286,8 @@ pub(crate) fn compiler_function_override_in_obarray(
     mode: neovm_value::tagged::SymbolMode,
 ) -> Option<Value> {
     let overrides_sym = internal_compiler_function_overrides_sym();
-    let mut cursor = vars.value_or_nil(overrides_sym);
+    let mut cursor =
+        vars.value_or_nil_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, overrides_sym);
     while cursor.is_cons() {
         let entry = cursor.cons_car();
         cursor = cursor.cons_cdr();
@@ -2645,7 +2646,9 @@ pub(crate) fn refresh_features_from_variable_in_state(
     features: &mut Vec<SymId>,
     mode: neovm_value::tagged::SymbolMode,
 ) {
-    let current = vars.value_by_name("features").unwrap_or(Value::NIL);
+    let current = vars
+        .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+        .unwrap_or(Value::NIL);
     let mut parsed = Vec::new();
     if let Some(items) = list_to_vec(&current) {
         for item in items {
@@ -2690,7 +2693,10 @@ pub(crate) fn add_feature_id_in_state(
     if features.contains(&id) {
         return;
     }
-    let current = vars.view().value_by_name("features").unwrap_or(Value::NIL);
+    let current = vars
+        .view()
+        .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+        .unwrap_or(Value::NIL);
     // Emacs pushes newly-provided features at the front.
     features.insert(0, id);
     vars.store_by_name("features", Value::cons(Value::from_sym_id(id), current));
@@ -2751,7 +2757,10 @@ fn add_feature_value_in_state(
     refresh_features_from_variable_in_state(vars.view(), features, mode);
     if !features.contains(&id) {
         features.insert(0, id);
-        let current = vars.view().value_by_name("features").unwrap_or(Value::NIL);
+        let current = vars
+            .view()
+            .value_by_name_without_buffer(BufferlessAccess::ProcessOrFrameGlobal, "features")
+            .unwrap_or(Value::NIL);
         vars.store_by_name("features", Value::cons(original, current));
     }
 }
@@ -5335,8 +5344,11 @@ pub(crate) fn parse_eval_lexical_arg(arg: Option<Value>) -> Result<(bool, Option
     Ok((true, Some(arg)))
 }
 
-fn lexical_binding_in_obarray(vars: VariableView<'_>) -> bool {
-    vars.value(lexical_binding_symbol())
+fn lexical_binding_in_buffer(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+) -> bool {
+    vars.value_in_buffer(buf, lexical_binding_symbol())
         .is_some_and(|v| v.is_truthy())
 }
 
@@ -6490,11 +6502,12 @@ impl Context {
     #[doc(hidden)]
     pub fn clear_top_level_eval_state(&mut self) {
         self.unbind_to(0);
-        self.lexenv = if lexical_binding_in_obarray(self.variables()) {
-            top_level_lexenv_sentinel()
-        } else {
-            Value::NIL
-        };
+        self.lexenv =
+            if lexical_binding_in_buffer(self.variables(), self.edit.buffers.current_buffer()) {
+                top_level_lexenv_sentinel()
+            } else {
+                Value::NIL
+            };
         self.condition_stack.clear();
         self.depth = 0;
         // Named-call resolution is a runtime memoization layer, not part of
@@ -9118,6 +9131,7 @@ pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
 pub use command_error::builtin_command_error_default_function;
+pub use neovm_value::symbol::BufferlessAccess;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]
 pub use variable_access::{

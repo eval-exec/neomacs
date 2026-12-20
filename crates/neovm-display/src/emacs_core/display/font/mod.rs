@@ -3350,7 +3350,13 @@ fn list_fonts_for_pattern(
         .map(|value| font_list_query(eval, &value, frame_id))
         .transpose()?;
     let query = font_list_query(eval, &args[0], frame_id)?;
-    let ignored = eval.variable_value_or_nil(intern("face-ignored-fonts"));
+    let ignored = eval
+        .variables()
+        .value_in_buffer(
+            eval.edit.buffers.current_buffer(),
+            intern("face-ignored-fonts"),
+        )
+        .unwrap_or(Value::NIL);
     let patterns: Vec<_> = list_iter(ignored)
         .filter_map(|pattern| pattern.as_lisp_string().cloned())
         .collect();
@@ -4171,7 +4177,7 @@ fn face_remapping_value_for_current_buffer(eval: &neovm_eval::emacs_core::eval::
             // the localized arm is accepted here on purpose: there is no buffer
             // to ask. Ledger 196.
             eval.variables()
-                .value_without_buffer_by_name("face-remapping-alist")
+                .classify_without_buffer_by_name("face-remapping-alist")
                 .any_arm()
                 .unwrap_or(Value::NIL)
         })
@@ -6917,7 +6923,13 @@ fn font_script_matches(
     spec_value: Value,
     font: &Value,
 ) -> Result<bool, Flow> {
-    let table = eval.variable_value_or_nil(intern("script-representative-chars"));
+    let table = eval
+        .variables()
+        .value_in_buffer(
+            eval.edit.buffers.current_buffer(),
+            intern("script-representative-chars"),
+        )
+        .unwrap_or(Value::NIL);
     let Some(entry) = font_alist_assq(table, spec_value) else {
         return Ok(true);
     };

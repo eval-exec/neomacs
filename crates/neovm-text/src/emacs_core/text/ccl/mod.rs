@@ -194,7 +194,10 @@ impl CclVariableHooks {
         // SAFETY: the raw view is reconstructed from a value this signature's
         // `'a` keeps live for the duration of the call.
         let view = unsafe { V::view_from_raw(raw) };
-        view.value_by_name(name)
+        view.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::NoBufferInScope,
+            name,
+        )
     }
 
     /// # Safety

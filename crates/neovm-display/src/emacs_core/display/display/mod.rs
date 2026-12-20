@@ -71,7 +71,10 @@ fn dynamic_or_global_symbol_value_in_state_fixed(
     vars: VariableView<'_>,
     symbol: WellKnown,
 ) -> Option<Value> {
-    vars.value(symbol.id())
+    vars.value_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        symbol.id(),
+    )
 }
 
 fn display_string_text(value: &Value) -> Option<String> {
@@ -4361,6 +4364,7 @@ fn display_cannot_be_opened_error(
 ) -> Flow {
     let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
         eval.symbol_mode(),
     );
     let message = neovm_text::emacs_core::coding::requote_c_error_message(

@@ -1799,17 +1799,7 @@ pub(crate) fn dynamic_buffer_or_global_symbol_value<'a, Vars: EditVariableRead<'
     // directly is correct in both cases. `get_buffer_local`
     // returns None for conditional slots with the bit clear,
     // which would otherwise lose the live value here.
-    if let Some(buf) = buf
-        && let Some(info) = crate::buffer::buffer::lookup_buffer_slot(name)
-    {
-        return Some(buf.slots[info.offset.index()]);
-    }
-    if let Some(buf) = buf
-        && let Some(value) = buf.get_buffer_local(name)
-    {
-        return Some(value);
-    }
-    vars.value_by_name(name)
+    vars.value_in_buffer(buf, neovm_value::intern::intern(name))
 }
 
 /// [`dynamic_buffer_or_global_symbol_value`] for a fixed GNU spelling.
@@ -1824,18 +1814,7 @@ pub fn dynamic_buffer_or_global_symbol_value_fixed<'a, Vars: EditVariableRead<'a
     buf: Option<&Buffer>,
     symbol: &neovm_value::intern::WellKnown,
 ) -> Option<Value> {
-    let id = symbol.id();
-    if let Some(buf) = buf
-        && let Some(info) = crate::buffer::buffer::lookup_buffer_slot_by_sym_id(id)
-    {
-        return Some(buf.slots[info.offset.index()]);
-    }
-    if let Some(buf) = buf
-        && let Some(value) = buf.get_buffer_local_by_sym_id(id)
-    {
-        return Some(value);
-    }
-    vars.value(id)
+    vars.value_in_buffer(buf, symbol.id())
 }
 
 /// A GNU tab stop width: only 1..=1000 are valid; other Lisp values mean eight.
@@ -2170,7 +2149,7 @@ impl DisplayCharacterHeaders {
         let display_table = vars
             .value_in_buffer(Some(buf), buffer_display_table_sym_id())
             .filter(|v| !v.is_nil())
-            .or_else(|| vars.value(standard_display_table_sym_id()))
+            .or_else(|| vars.value_in_buffer(Some(buf), standard_display_table_sym_id()))
             .filter(|v| !v.is_nil());
         Self {
             end: buf.accessible_emacs_byte_region().end(),
@@ -3051,7 +3030,7 @@ fn scan_for_column<H: EditHost>(
         let buf = edit.buffers.get(buffer_id);
         vars.value_in_buffer(buf, buffer_display_table_sym_id())
             .filter(|v| !v.is_nil())
-            .or_else(|| vars.value(standard_display_table_sym_id()))
+            .or_else(|| vars.value_in_buffer(buf, standard_display_table_sym_id()))
             .filter(|v| !v.is_nil())
     };
 
@@ -3908,10 +3887,8 @@ pub fn compute_motion<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult
                 Value::NIL,
             ]));
         };
-        let tab_width = crate::buffer::buffer::lookup_buffer_slot("tab-width")
-            .map(|info| buf.slots[info.offset.index()])
-            .or_else(|| buf.get_buffer_local("tab-width"))
-            .or_else(|| vars.value_by_name("tab-width"))
+        let tab_width = vars
+            .value_in_buffer(Some(buf), tab_width_sym_id())
             .and_then(|value: Value| match value.kind() {
                 ValueKind::Fixnum(n) if n > 0 => Some(n as usize),
                 _ => None,

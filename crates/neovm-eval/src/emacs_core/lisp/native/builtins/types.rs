@@ -559,13 +559,14 @@ pub fn builtin_char_equal_2(eval: &mut super::eval::Context, c1: Value, c2: Valu
     if left == right {
         return Ok(Value::bool_val(true));
     }
-    let case_fold = super::misc_eval::dynamic_or_global_symbol_value_in_state(
-        eval.variables(),
-        &[],
-        "case-fold-search",
-    )
-    .map(|v| !v.is_nil())
-    .unwrap_or(true);
+    static CASE_FOLD_SEARCH: std::sync::OnceLock<neovm_value::intern::SymId> =
+        std::sync::OnceLock::new();
+    let case_fold_sym =
+        *CASE_FOLD_SEARCH.get_or_init(|| neovm_value::intern::intern("case-fold-search"));
+    let case_fold = eval
+        .variables()
+        .value_in_buffer(eval.edit.buffers.current_buffer(), case_fold_sym)
+        .is_none_or(|v| !v.is_nil());
     if !case_fold {
         return Ok(Value::bool_val(false));
     }

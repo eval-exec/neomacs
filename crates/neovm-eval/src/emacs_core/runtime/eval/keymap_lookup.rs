@@ -2183,7 +2183,10 @@ impl KeymapTerminalVariable {
 
     /// Read this terminal-local variable from `vars`.
     pub fn value(self, vars: VariableView<'_>) -> Option<Value> {
-        vars.value(self.symbol_id())
+        vars.value_without_buffer(
+            neovm_value::symbol::BufferlessAccess::TerminalLocal,
+            self.symbol_id(),
+        )
     }
 }
 

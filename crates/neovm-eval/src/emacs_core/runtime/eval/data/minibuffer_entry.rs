@@ -277,7 +277,10 @@ pub trait MinibufferManagerExt {
 
     fn add_to_history_lisp(&mut self, name: SymId, value: LispString, max_length: usize);
 
-    fn history_length_from_obarray(vars: VariableView<'_>) -> usize;
+    fn history_length_from_obarray(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> usize;
 
     fn current(&self) -> Option<&MinibufferState>;
 
@@ -542,9 +545,12 @@ impl MinibufferManagerExt for MinibufferManager {
         self.history.add(name, value, max_length);
     }
 
-    /// Read the effective `history-length` from the obarray, defaulting to 100.
-    fn history_length_from_obarray(vars: VariableView<'_>) -> usize {
-        match vars.value_by_name("history-length") {
+    /// Read the effective `history-length`, defaulting to 100.
+    fn history_length_from_obarray(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> usize {
+        match vars.value_in_buffer(buf, neovm_value::intern::intern("history-length")) {
             Some(v) if v.is_fixnum() && v.xfixnum() > 0 => v.xfixnum() as usize,
             _ => 100,
         }
@@ -1167,8 +1173,11 @@ fn gnu_compare_strings(a: &[u32], b: &[u32], len: usize, ignore_case: bool) -> S
 }
 
 fn is_global_obarray_proxy_in_state(vars: VariableView<'_>, value: &Value) -> bool {
-    vars.value(CompletionStateVariable::Obarray.symbol_id())
-        .is_some_and(|proxy| proxy == *value)
+    vars.value_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        CompletionStateVariable::Obarray.symbol_id(),
+    )
+    .is_some_and(|proxy| proxy == *value)
 }
 
 fn completion_candidates_from_global_obarray_in_state(

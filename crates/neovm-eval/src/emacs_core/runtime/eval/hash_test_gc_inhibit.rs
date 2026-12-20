@@ -33,7 +33,12 @@ impl Context {
             self.gc_runtime_settings_cache.gc_cons_percentage,
             self.tagged_heap.gc_threshold_is_overridden(),
             self.gc_runtime_settings_cache.memory_full.is_full(),
-            !self.variable_value_or_nil(syms.startup_ceiling).is_nil(),
+            !self
+                .variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    syms.startup_ceiling,
+                )
+                .is_nil(),
         )
     }
 

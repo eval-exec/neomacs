@@ -394,7 +394,7 @@ pub(crate) fn adjust_for_intangible<'a, Vars: EditVariableRead<'a>>(
     direction: i32,
 ) -> EmacsBytePos {
     let inhibit = vars
-        .value(inhibit_point_motion_hooks_sym())
+        .value_in_buffer(buffers.current_buffer(), inhibit_point_motion_hooks_sym())
         .unwrap_or(Value::NIL);
     if inhibit.is_truthy() {
         return pos;

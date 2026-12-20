@@ -903,10 +903,14 @@ pub(crate) enum DisplaySourceFaceScope {
 impl DisplaySourceFaceScope {
     pub(crate) fn frame_local_with_vars(vars: VariableView<'_>) -> Self {
         Self::FrameLocalWithVars {
-            char_property_alias_alist: vars
-                .value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id()),
-            default_text_properties: vars
-                .value(crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id()),
+            char_property_alias_alist: vars.value_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+                crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+            ),
+            default_text_properties: vars.value_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+                crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id(),
+            ),
         }
     }
 
@@ -932,17 +936,26 @@ impl DisplaySourceFaceScope {
             font_encoding_charset_alist: buffer
                 .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist)
                 .or_else(|| {
-                    vars.value(crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist.sym_id())
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist.sym_id(),
+                    )
                 }),
             char_property_alias_alist: buffer
                 .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist)
                 .or_else(|| {
-                    vars.value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id())
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+                    )
                 }),
             default_text_properties: buffer
                 .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::DefaultTextProperties)
                 .or_else(|| {
-                    vars.value(crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id())
+                    vars.value_without_buffer(
+                        neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                        crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id(),
+                    )
                 }),
         }
     }

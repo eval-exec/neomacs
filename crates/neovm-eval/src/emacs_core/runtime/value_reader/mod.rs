@@ -723,7 +723,10 @@ impl ReaderEnvironment<'_> {
     #[doc(hidden)]
     pub fn value(self, name: &str) -> Option<Value> {
         match self {
-            Self::Variables(vars) => vars.value_by_name(name),
+            Self::Variables(vars) => vars.value_by_name_without_buffer(
+                neovm_value::symbol::BufferlessAccess::NoBufferInScope,
+                name,
+            ),
             Self::LiveEval(host) => host.variable(name),
             Self::Callable(source) => source.variable(name),
         }
@@ -734,8 +737,10 @@ impl ReaderEnvironment<'_> {
         match self {
             Self::Variables(vars) => {
                 let sym = symbol.as_symbol_id(mode)?;
-                if let Some(overrides) = vars.value_by_name("overriding-plist-environment")
-                    && overrides.is_cons()
+                if let Some(overrides) = vars.value_by_name_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    "overriding-plist-environment",
+                ) && overrides.is_cons()
                 {
                     let mut cursor = overrides;
                     while cursor.is_cons() {
@@ -809,10 +814,16 @@ impl<'a> ReaderObarrayBinding<'a> {
         // that name a custom value cannot be distinguished from the global
         // one, so keep the canonical path rather than interning into the
         // wrong structure during bootstrap.
-        let Some(proxy) = vars.value_by_name("neovm--obarray-object") else {
+        let Some(proxy) = vars.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            "neovm--obarray-object",
+        ) else {
             return Self::Global;
         };
-        match vars.value_by_name("obarray") {
+        match vars.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            "obarray",
+        ) {
             None => Self::Global,
             Some(value) if value.bits() == proxy.bits() => Self::Global,
             Some(value) => Self::Custom(value),
@@ -3354,9 +3365,18 @@ impl<'a> Reader<'a> {
                 if !matches!(cached, LazyDocPolicy::Unknown) {
                     return cached;
                 }
-                let policy = observe(vars.value_by_name("load-force-doc-strings"), || {
-                    vars.value_by_name("load-file-name")
-                });
+                let policy = observe(
+                    vars.value_by_name_without_buffer(
+                        neovm_value::symbol::BufferlessAccess::NoBufferInScope,
+                        "load-force-doc-strings",
+                    ),
+                    || {
+                        vars.value_by_name_without_buffer(
+                            neovm_value::symbol::BufferlessAccess::NoBufferInScope,
+                            "load-file-name",
+                        )
+                    },
+                );
                 self.lazy_doc_policy.set(policy);
                 policy
             }

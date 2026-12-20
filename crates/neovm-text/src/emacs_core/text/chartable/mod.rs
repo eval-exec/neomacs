@@ -138,7 +138,7 @@ fn invalid_range_error_with_vars<'a, V: EditVariableRead<'a>>(
     mode: SymbolMode,
 ) -> Flow {
     let style = obarray.map_or(TextQuotingStyle::Curve, |vars| {
-        effective_text_quoting_style(vars, mode)
+        effective_text_quoting_style(vars, None, mode)
     });
     invalid_range_error(name, style)
 }

@@ -96,7 +96,9 @@ fn mode_line_dynamic_name_lookup_keeps_its_named_intern_path() {
         mode_line_symbol_value_in_state(ctx.variables(), &[], &ctx.edit.buffers, name),
         Some(Value::fixnum(17))
     );
-    assert_eq!(intern_call_names(), vec![name.to_owned(), name.to_owned()]);
+    // Consolidating onto `VariableView::value_in_buffer` interns `name` once
+    // instead of separately for the buffer-local probe and the global read.
+    assert_eq!(intern_call_names(), vec![name.to_owned()]);
 }
 
 #[test]
@@ -161,11 +163,17 @@ fn mode_line_fixed_safe_eval_keeps_bindings_and_live_function_cell() {
     );
     assert_eq!(ctx.specpdl().len(), depth);
     assert!(
-        ctx.variable_value_or_nil(ModeLineSymbol::InhibitRedisplay.id())
-            .is_nil()
+        ctx.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            ModeLineSymbol::InhibitRedisplay.id(),
+        )
+        .is_nil()
     );
     assert!(
-        ctx.variable_value_or_nil(ModeLineSymbol::InhibitQuit.id())
-            .is_nil()
+        ctx.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            ModeLineSymbol::InhibitQuit.id(),
+        )
+        .is_nil()
     );
 }

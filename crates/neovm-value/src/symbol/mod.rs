@@ -28,6 +28,7 @@
 #[cfg(test)]
 #[path = "tests/blv_shared_refresh.rs"]
 mod blv_shared_refresh;
+mod bufferless_access;
 mod canonical_access;
 mod cell;
 mod fn_stamps;
@@ -42,6 +43,7 @@ pub mod plist_core;
 mod projection;
 mod property_revision;
 mod roots;
+pub use bufferless_access::BufferlessAccess;
 pub use canonical_access::CanonicalAccess;
 #[doc(hidden)]
 pub use property_revision::{

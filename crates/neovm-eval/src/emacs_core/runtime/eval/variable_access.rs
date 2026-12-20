@@ -27,7 +27,9 @@ use super::owner_bindings::{
 use super::{Context, SymId, Value};
 use neovm_value::forward::{CanonicalArm, ThreadProjectionDescriptor};
 use neovm_value::intern::intern;
-use neovm_value::symbol::{BufferlessValue, CanonicalAccess, CanonicalWrite, Obarray};
+use neovm_value::symbol::{
+    BufferlessAccess, BufferlessValue, CanonicalAccess, CanonicalWrite, Obarray,
+};
 
 /// The variables one owner sees: canonical storage under its bindings.
 ///
@@ -60,23 +62,23 @@ impl<'a> neovm_edit::emacs_core::edit_host::EditVariableRead<'a> for VariableVie
     }
 
     #[inline(always)]
-    fn value(self, id: SymId) -> Option<Value> {
-        VariableView::value(self, id)
-    }
-
-    #[inline(always)]
-    fn value_by_name(self, name: &str) -> Option<Value> {
-        VariableView::value_by_name(self, name)
-    }
-
-    #[inline(always)]
     fn value_in_buffer(self, buf: Option<&neovm_edit::buffer::Buffer>, id: SymId) -> Option<Value> {
         VariableView::value_in_buffer(self, buf, id)
     }
 
     #[inline(always)]
-    fn value_or_nil(self, id: SymId) -> Value {
-        VariableView::value_or_nil(self, id)
+    fn value_without_buffer(self, access: BufferlessAccess, id: SymId) -> Option<Value> {
+        VariableView::value_without_buffer(self, access, id)
+    }
+
+    #[inline(always)]
+    fn value_by_name_without_buffer(self, access: BufferlessAccess, name: &str) -> Option<Value> {
+        VariableView::value_by_name_without_buffer(self, access, name)
+    }
+
+    #[inline(always)]
+    fn value_or_nil_without_buffer(self, access: BufferlessAccess, id: SymId) -> Value {
+        VariableView::value_or_nil_without_buffer(self, access, id)
     }
 }
 
@@ -155,11 +157,16 @@ impl<'a> VariableView<'a> {
         self.obarray
     }
 
-    /// GNU `Vfoo`: the variable's value without a buffer -- the default of a
-    /// buffer-local variable, `None` for a per-buffer slot and when void. The
-    /// owner-aware form of `Obarray::canonical_value`.
+    /// The variable's value WITHOUT consulting any buffer: the default/owner
+    /// binding of a buffer-local variable, `None` for a per-buffer slot and
+    /// when void. The owner-aware form of `Obarray::canonical_value`.
+    ///
+    /// **This is not GNU's `Vfoo`** (in GNU C, `set-buffer` swaps buffer-local
+    /// bindings into `Vfoo`). Prefer [`Self::value_in_buffer`] for every
+    /// variable that can be buffer-local; pass [`BufferlessAccess`] only when
+    /// omitting a buffer is explicitly valid.
     #[inline(always)]
-    pub fn value(self, id: SymId) -> Option<Value> {
+    pub fn value_without_buffer(self, _access: BufferlessAccess, id: SymId) -> Option<Value> {
         // The owner is asked only from the arms a thread projection takes
         // (a void forwarded projection, a void alias chain): a dormant read,
         // void or not, executes the canonical read alone.
@@ -199,10 +206,14 @@ impl<'a> VariableView<'a> {
         owner_value(self.obarray, slab, id)
     }
 
-    /// [`Self::value`] by name: the canonical read by name, then the
-    /// owner's only when it answers void.
+    /// [`Self::value_without_buffer`] by name: the canonical read by name,
+    /// then the owner's only when it answers void.
     #[inline(always)]
-    pub fn value_by_name(self, name: &str) -> Option<Value> {
+    pub fn value_by_name_without_buffer(
+        self,
+        _access: BufferlessAccess,
+        name: &str,
+    ) -> Option<Value> {
         match self
             .obarray
             .canonical_value_by_name(CanonicalAccess::ROUTED, name)
@@ -224,13 +235,14 @@ impl<'a> VariableView<'a> {
         owner_value(self.obarray, slab, id)
     }
 
-    /// [`Self::value`], nil when void. The former `symbol_value_id_or_nil`
-    /// shape -- the canonical read, then one inline owner-word test on a
-    /// void answer -- keeps the register use of its hot callers (`get`'s
-    /// `overriding-plist-environment` read) where [`Self::value`]'s routed
-    /// walk measured +6 Ir per command-execute.
+    /// [`Self::value_without_buffer`], nil when void. The former
+    /// `symbol_value_id_or_nil` shape -- the canonical read, then one inline
+    /// owner-word test on a void answer -- keeps the register use of its hot
+    /// callers (`get`'s `overriding-plist-environment` read) where
+    /// [`Self::value_without_buffer`]'s routed walk measured +6 Ir per
+    /// command-execute.
     #[inline(always)]
-    pub fn value_or_nil(self, id: SymId) -> Value {
+    pub fn value_or_nil_without_buffer(self, _access: BufferlessAccess, id: SymId) -> Value {
         match self.obarray.canonical_value(CanonicalAccess::ROUTED, id) {
             Some(value) => value,
             None => match self.owner.slab() {
@@ -434,7 +446,7 @@ impl<'a> VariableView<'a> {
 
     /// The buffer-less read with GNU's disagreement named
     /// (`Obarray::canonical_value_without_buffer_id`), owner-aware.
-    pub fn value_without_buffer(self, id: SymId) -> BufferlessValue {
+    pub fn classify_without_buffer(self, id: SymId) -> BufferlessValue {
         let canonical = self
             .obarray
             .canonical_value_without_buffer_id(CanonicalAccess::ROUTED, id);
@@ -453,10 +465,10 @@ impl<'a> VariableView<'a> {
         }
     }
 
-    /// [`Self::value_without_buffer`] by name.
+    /// [`Self::classify_without_buffer`] by name.
     #[inline]
-    pub fn value_without_buffer_by_name(self, name: &str) -> BufferlessValue {
-        self.value_without_buffer(intern(name))
+    pub fn classify_without_buffer_by_name(self, name: &str) -> BufferlessValue {
+        self.classify_without_buffer(intern(name))
     }
 }
 
@@ -796,20 +808,26 @@ impl Context {
     /// (or [`Self::special_variable_value_by_id`]) instead.
     #[inline(always)]
     pub fn default_value_only(&self, id: SymId) -> Option<Value> {
-        self.variables().value(id)
+        self.variables()
+            .value_without_buffer(BufferlessAccess::ExplicitDefault, id)
     }
 
     /// [`Self::default_value_only`] starting from the variable's name. The
     /// name is interned per call; hot paths pre-intern and use the id form.
     #[inline(always)]
     pub fn default_value_only_by_name(&self, name: &str) -> Option<Value> {
-        self.variables().value_by_name(name)
+        self.variables()
+            .value_by_name_without_buffer(BufferlessAccess::ExplicitDefault, name)
     }
 
-    /// [`VariableView::value_or_nil`] of this owner's view.
+    /// [`VariableView::value_or_nil_without_buffer`] of this owner's view.
     #[inline(always)]
-    pub fn variable_value_or_nil(&self, id: SymId) -> Value {
-        self.variables().value_or_nil(id)
+    pub fn variable_value_or_nil_without_buffer(
+        &self,
+        access: BufferlessAccess,
+        id: SymId,
+    ) -> Value {
+        self.variables().value_or_nil_without_buffer(access, id)
     }
 
     /// [`VariableView::value_in_buffer`] of this owner's view, called with

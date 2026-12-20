@@ -63,12 +63,21 @@ fn reads_answer_the_owner_binding() {
     ev.try_specbind(intern("tva-v"), Value::fixnum(7))
         .expect("bind");
     assert_eq!(show(ev.default_value_only_by_name("tva-v")), "7");
-    assert_eq!(print_value(&ev.variable_value_or_nil(intern("tva-v"))), "7");
+    assert_eq!(
+        print_value(&ev.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            intern("tva-v"),
+        )),
+        "7"
+    );
     assert_eq!(show(ev.variables().default_value(intern("tva-v"))), "7");
     assert!(ev.variables().boundp(intern("tva-v")));
     let canonical_view = VariableView::canonical(CanonicalAccess::TEST, &ev.obarray);
     assert_eq!(
-        show(canonical_view.value(intern("tva-v"))),
+        show(canonical_view.value_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            intern("tva-v"),
+        )),
         "void",
         "a projected cell's canonical half answers void; the owner answers"
     );
@@ -317,7 +326,13 @@ fn value_in_buffer_and_history_fallback_follow_defvaralias_to_buffer_locals() {
         ),
         r#"("two" "one" "local")"#
     );
-    assert_eq!(show(ev.variables().value(long_chain_sym)), r#"("global")"#);
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, long_chain_sym,)
+        ),
+        r#"("global")"#
+    );
     assert_eq!(
         show(
             ev.obarray()

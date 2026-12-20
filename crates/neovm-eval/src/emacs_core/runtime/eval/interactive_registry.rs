@@ -677,6 +677,7 @@ pub fn builtin_commandp_interactive(eval: &mut Context, args: &[Value]) -> EvalR
             // the straight-quote spelling and bypass that typed policy.
             let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
                 eval.variables(),
+                eval.edit.buffers.current_buffer(),
                 symbol_mode,
             );
             let message = neovm_text::emacs_core::coding::requote_c_error_message(
