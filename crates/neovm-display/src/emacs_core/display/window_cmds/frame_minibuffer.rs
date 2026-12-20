@@ -6,7 +6,7 @@
 
 use crate::window::{DisplayFrameManagerExt, FrameId, FrameManager, FreshWindowDisplay, WindowId};
 use neovm_value::error::{Flow, LispCondition, signal};
-use neovm_value::intern::intern;
+use neovm_value::forward::KeyboardVariable;
 use neovm_value::value::Value;
 
 /// Where a new frame's minibuffer window is.
@@ -117,26 +117,37 @@ fn invalid_minibuffer_window() -> Flow {
     )
 }
 
-/// The live `default-minibuffer-frame` on TERMINAL_ID, if it names one.  GNU
-/// keeps one default per keyboard (`DEFVAR_KBOARD`, `src/frame.c:7556`), so
-/// a frame on another terminal is never this terminal's default.
+/// `KVAR (kb, Vdefault_minibuffer_frame)` for TERMINAL_ID's keyboard
+/// (`DEFVAR_KBOARD`, `src/frame.c:7556`).
+fn default_minibuffer_frame_value(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    terminal_id: u64,
+) -> Value {
+    eval.keyboard_value_for_terminal(KeyboardVariable::DefaultMinibufferFrame, terminal_id)
+        .unwrap_or(Value::NIL)
+}
+
+/// `kset_default_minibuffer_frame (kb, value)` for TERMINAL_ID's keyboard.
+fn set_default_minibuffer_frame(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    terminal_id: u64,
+    value: Value,
+) {
+    eval.set_keyboard_value_for_terminal(
+        KeyboardVariable::DefaultMinibufferFrame,
+        terminal_id,
+        value,
+    );
+}
+
+/// TERMINAL_ID's keyboard's `default-minibuffer-frame`, if it names a live
+/// frame (`FRAMEP (...) && FRAME_LIVE_P (...)`, `src/frame.c:1332-1333`).
 fn live_default_minibuffer_frame_on(
     eval: &neovm_eval::emacs_core::eval::Context,
     terminal_id: u64,
 ) -> Option<FrameId> {
-    live_default_minibuffer_frame(eval).filter(|&frame| {
-        eval.frame_manager()
-            .get(frame)
-            .is_some_and(|frame| frame.terminal_id == terminal_id)
-    })
-}
-
-/// The live `default-minibuffer-frame`, if it names one.
-fn live_default_minibuffer_frame(eval: &neovm_eval::emacs_core::eval::Context) -> Option<FrameId> {
-    eval.visible_runtime_variable_value_by_id(intern("default-minibuffer-frame"))
-        .ok()
-        .flatten()
-        .and_then(|value| value.as_frame_id())
+    default_minibuffer_frame_value(eval, terminal_id)
+        .as_frame_id()
         .map(FrameId)
         .filter(|&frame| eval.frame_manager().get(frame).is_some())
 }
@@ -161,7 +172,7 @@ fn default_minibuffer_frame(
         .map(FrameId)
         .filter(|&frame| eval.frame_manager().get(frame).is_some())
         .ok_or_else(invalid_minibuffer_window)?;
-    eval.set_variable("default-minibuffer-frame", created);
+    set_default_minibuffer_frame(eval, terminal_id, created);
     Ok(frame)
 }
 
@@ -265,7 +276,7 @@ pub(crate) fn register_default_minibuffer_frame(
     if eval.frame_manager().has_own_minibuffer(frame)
         && live_default_minibuffer_frame_on(eval, terminal_id).is_none()
     {
-        eval.set_variable("default-minibuffer-frame", Value::make_frame(frame.0));
+        set_default_minibuffer_frame(eval, terminal_id, Value::make_frame(frame.0));
     }
 }
 
@@ -278,12 +289,8 @@ pub(crate) fn hand_over_default_minibuffer_frame(
     deleted: FrameId,
     terminal_id: u64,
 ) {
-    let was_default = eval
-        .visible_runtime_variable_value_by_id(intern("default-minibuffer-frame"))
-        .ok()
-        .flatten()
-        .and_then(|value| value.as_frame_id())
-        == Some(deleted.0);
+    let was_default =
+        default_minibuffer_frame_value(eval, terminal_id).as_frame_id() == Some(deleted.0);
     if !was_default {
         return;
     }
@@ -310,7 +317,7 @@ pub(crate) fn hand_over_default_minibuffer_frame(
     let value = frame_on_same_terminal
         .and(frame_with_minibuffer)
         .map_or(Value::NIL, |frame| Value::make_frame(frame.0));
-    eval.set_variable("default-minibuffer-frame", value);
+    set_default_minibuffer_frame(eval, terminal_id, value);
 }
 
 /// What `(modify-frame-parameters F '((minibuffer . VALUE)))` does, per GNU

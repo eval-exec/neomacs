@@ -132,7 +132,6 @@ fn root_families(backing: PlainSymbolBacking) {
             // slot is NIL, and the expected ledger below retains bits only.
             let keyboard_id = intern("c6-root-parked-keyboard");
             let keyboard = crate::emacs_core::forward::alloc_kboard_objfwd(TaggedValue::NIL);
-            keyboard.use_selected_keyboard();
             let parked = TaggedValue::string("C6 parked keyboard only");
             keyboard.select_keyboard(1, parked);
             keyboard.select_keyboard(2, TaggedValue::NIL);

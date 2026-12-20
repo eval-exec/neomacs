@@ -850,11 +850,8 @@ pub fn register_bootstrap_vars(obarray: &mut crate::symbol::Obarray) {
     // variant too (`keyboard.c:10370-10372'), so only a fixnum works.
     obarray.define_special_variable("menu-prompt-more-char", Value::fixnum(32));
     // keyboard.c:14147 DEFVAR_KBOARD, `kset_system_key_alist (kb, Qnil)' at
-    // `keyboard.c:13123' for every new kboard.  GNU gives it a separate binding
-    // per terminal device; this port has no per-kboard storage, so it is
-    // modelled as one global special the way `overriding-terminal-local-map'
-    // (the other `DEFVAR_KBOARD' in this file) already is.  The per-terminal
-    // half of the semantics is a known gap, not something a nil default hides.
+    // `keyboard.c:13127' for every new kboard.  `defvar_object` adoption
+    // forwards it to per-keyboard slots (`forward::KeyboardVariable`).
     obarray.define_special_variable("system-key-alist", Value::NIL);
     // GNU `src/keyboard.c` defines these with DEFVAR_LISP.
     obarray.seed_value("help-char", Value::fixnum(8));
@@ -925,8 +922,8 @@ pub fn register_bootstrap_vars(obarray: &mut crate::symbol::Obarray) {
     obarray.define_special_variable("this-original-command", Value::NIL);
     // keyboard.c:13744 DEFVAR_LISP, zero-initialized to nil.
     obarray.define_special_variable("last-nonmenu-event", Value::NIL);
-    // keyboard.c:13803 DEFVAR_KBOARD; kboard slots start nil. NeoVM does not
-    // yet split keyboard state per terminal, so model it as a global special.
+    // keyboard.c:13803 DEFVAR_KBOARD; kboard slots start nil, and
+    // `defvar_object` adoption forwards it to per-keyboard slots.
     obarray.define_special_variable("last-repeatable-command", Value::NIL);
     // macros.c:427 / macros.c:442 DEFVAR_KBOARD; kboard slots start nil.
     obarray.define_special_variable("defining-kbd-macro", Value::NIL);

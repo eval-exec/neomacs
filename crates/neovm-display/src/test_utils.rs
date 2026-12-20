@@ -451,7 +451,16 @@ pub mod window_cmds_host {
         eval: &mut neovm_eval::emacs_core::eval::Context,
         frame: crate::window::FrameId,
     ) {
-        eval.set_variable("default-minibuffer-frame", Value::make_frame(frame.0));
+        let terminal_id = eval
+            .frame_manager()
+            .get(frame)
+            .expect("startup minibuffer frame is live")
+            .terminal_id;
+        eval.set_keyboard_value_for_terminal(
+            neovm_value::forward::KeyboardVariable::DefaultMinibufferFrame,
+            terminal_id,
+            Value::make_frame(frame.0),
+        );
     }
 
     pub fn resolved_frame_font(

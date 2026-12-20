@@ -34,6 +34,28 @@ fn table_matches_gnu_counts() {
     );
 }
 
+/// Every GNU `DEFVAR_KBOARD` row is a typed keyboard variable, and the
+/// typed set has no variable GNU does not declare: a row missing from
+/// `KeyboardVariable` would keep one value for every terminal.
+#[test]
+fn keyboard_rows_are_exactly_the_typed_keyboard_variables() {
+    use neovm_value::forward::KeyboardVariable;
+
+    let mut rows: Vec<&str> = gnu_table::GNU_OBJECT_VARIABLES
+        .iter()
+        .filter(|v| v.kind == GnuObjectForward::Keyboard)
+        .map(|v| v.name)
+        .collect();
+    let mut typed: Vec<&str> = KeyboardVariable::VARIANTS
+        .iter()
+        .map(|variable| variable.name())
+        .collect();
+    rows.sort_unstable();
+    typed.sort_unstable();
+    assert_eq!(rows, typed);
+    assert_eq!(KeyboardVariable::COUNT, rows.len());
+}
+
 #[test]
 fn table_has_no_duplicate_rows() {
     let mut names: Vec<&str> = gnu_table::GNU_OBJECT_VARIABLES

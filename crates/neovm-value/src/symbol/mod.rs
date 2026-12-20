@@ -4040,11 +4040,12 @@ impl Obarray {
         id: SymId,
         fwd: &'static crate::forward::LispKboardObjFwd,
     ) {
-        if id == intern("window-system") {
-            fwd.use_selected_keyboard();
-        } else if id == intern("input-decode-map") || id == intern("local-function-key-map") {
-            fwd.use_selected_keyboard();
-            fwd.claim_initial_keyboard(0);
+        // The installed value is the initial keyboard's (GNU's
+        // `initial_kboard`), except for slots derived from the terminal.
+        if crate::forward::KeyboardVariable::of_symbol(id)
+            .is_none_or(|variable| variable.init().claims_installed_value())
+        {
+            fwd.claim_initial_keyboard(crate::forward::INITIAL_KEYBOARD_TERMINAL);
         }
         if !self.forward_cell(id, fwd.header()) {
             return;

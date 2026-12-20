@@ -2058,9 +2058,8 @@ impl Context {
         // that depends on this one fix:
 
         // `frame.c:7555' DEFVAR_KBOARD, and the kboard slot starts nil
-        // (`keyboard.c:13129', `kset_default_minibuffer_frame (kb, Qnil)').
-        // This port models kboard variables as globals, as it does for
-        // `last-kbd-macro' and `defining-kbd-macro' in `keyboard::pure'.
+        // (`keyboard.c:13133', `kset_default_minibuffer_frame (kb, Qnil)').
+        // `defvar_object` adoption forwards it to per-keyboard slots.
         //
         // It was assigned only by `post_image_init' and by the frame setup in
         // `neomacs-bin', both of which run AFTER `loadup', so the name was

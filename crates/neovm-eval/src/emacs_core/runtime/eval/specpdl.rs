@@ -981,10 +981,7 @@ impl Context {
             None => (SymbolRedirect::Plainval, None),
         };
 
-        if let Some(keyboard) = forwarded
-            .and_then(|fwd| fwd.as_kboard_obj_fwd())
-            .filter(|keyboard| keyboard.is_selected_keyboard())
-        {
+        if let Some(keyboard) = forwarded.and_then(|fwd| fwd.as_kboard_obj_fwd()) {
             self.sync_keyboard_terminal_owner();
             let owner = keyboard.binding_owner().expect("selected frame keyboard");
             let binding = KeyboardBinding {
