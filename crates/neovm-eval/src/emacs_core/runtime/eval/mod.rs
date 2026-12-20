@@ -1725,6 +1725,12 @@ pub enum NativeUnwindAction {
     /// bytes restored, `pos` left alone), on normal finish and on every
     /// non-local exit alike (design rev 2 A2).
     PrintBufferUnwind,
+    /// GNU `record_unwind_protect_int (restore_kboard_configuration,
+    /// was_locked)` (`src/keyboard.c:942-958`): end one single-keyboard
+    /// scope, returning to WAS and to the keyboard current when it began.
+    RestoreKboardConfiguration {
+        was: crate::emacs_core::eval::data::command_loop::KboardInputLock,
+    },
 }
 
 impl NativeUnwindAction {
@@ -1740,6 +1746,7 @@ impl NativeUnwindAction {
             Self::BacktraceEvalRewind { .. } => {}
             Self::OwnerBinding(_) => {}
             Self::PrintBufferUnwind => {}
+            Self::RestoreKboardConfiguration { .. } => {}
             Self::KeyboardBinding(binding) => visit(binding.old_value),
         }
     }
@@ -1779,6 +1786,10 @@ impl NativeUnwindAction {
                 // are already inserted by print_finish; this is the partial
                 // restore of the accumulator only.
                 context.world_print().unwind_recorded();
+                Ok(Value::NIL)
+            }
+            Self::RestoreKboardConfiguration { was } => {
+                context.restore_kboard_configuration(was);
                 Ok(Value::NIL)
             }
         };
@@ -9116,7 +9127,7 @@ pub use green::{
     host_service_turn_active_here,
 };
 mod keyboard_forwarding;
-pub use keyboard_forwarding::Kboard;
+pub use keyboard_forwarding::{Kboard, SingleKboardScope};
 mod owner_bindings;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use owner_bindings::{Channel, UndoTarget};

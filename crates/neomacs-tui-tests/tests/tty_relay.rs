@@ -447,3 +447,122 @@ fn auxiliary_frame_draws_past_its_opening_width_after_resize() {
     }
     finish(editor);
 }
+
+const AUX_COMMAND_RAN: &[u8] = b"\x1b]777;tty-relay-aux-command-ran\x07";
+const MINIBUFFER_DONE: &[u8] = b"\x1b]777;tty-relay-minibuffer-done=xy\x07";
+/// Part of GNU's "Frame is locked; see `multiple-terminals-merge-keyboards'
+/// variable" notice.  A terminal update may draw the line's first character
+/// last, with an insert-character sequence, so the check skips it.
+const LOCKED_NOTICE: &str = "is locked; see";
+
+/// What the auxiliary terminal's command did while the primary terminal was
+/// reading the minibuffer.
+#[derive(Debug, PartialEq, Eq)]
+struct LockedOutCommand {
+    /// The auxiliary frame showed GNU's "Frame is locked" notice.
+    notice_on_auxiliary: bool,
+    /// The command ran before the minibuffer read returned.
+    ran_while_locked: bool,
+    /// How often it ran in all.
+    runs: usize,
+}
+
+fn auxiliary_command_while_primary_reads_minibuffer(spawn: fn() -> TuiSession) -> LockedOutCommand {
+    let mut auxiliary = AuxiliaryTty::new();
+    let mut editor = spawn();
+    let ready = |grid: &[String]| grid.iter().any(|row| row.contains("*scratch*"));
+    editor.read_until(DEADLOCK_CAP, ready);
+    assert!(ready(&editor.text_grid()), "TTY startup did not complete");
+    evaluate(
+        &mut editor,
+        &format!(
+            r#"(progn {BUSY_SETUP}
+          (setq tty-relay-aux-frame
+                (make-terminal-frame (list (cons 'tty {:?}) '(tty-type . "screen-256color"))))
+          (defun tty-relay-aux-command ()
+            (interactive)
+            (send-string-to-terminal "\e]777;tty-relay-aux-command-ran\a"
+                                     tty-relay-primary-terminal))
+          (defun tty-relay-minibuffer-command ()
+            (interactive)
+            (send-string-to-terminal
+             (format "\e]777;tty-relay-minibuffer-done=%s\a" (read-string "P: "))
+             tty-relay-primary-terminal))
+          (global-set-key (kbd "C-c a") #'tty-relay-aux-command)
+          (global-set-key (kbd "C-c m") #'tty-relay-minibuffer-command)
+          (send-string-to-terminal "\e]777;tty-relay-aux-ready\a" (frame-terminal tty-relay-aux-frame))
+          (select-frame tty-relay-primary-frame)
+          (send-string-to-terminal "\e]777;tty-relay-setup\a" tty-relay-primary-terminal))"#,
+            auxiliary.name
+        ),
+    );
+    wait_primary_marker(&mut editor, SETUP_READY, Some(&mut auxiliary));
+    let deadline = neomacs_tui_tests::HangCap::new(DEADLOCK_CAP);
+    while occurrences(&auxiliary.output, AUX_READY) == 0 {
+        auxiliary.drain_output();
+        let Some(slice) = deadline.poll_slice(READ_SLICE) else {
+            panic!("auxiliary terminal did not become ready");
+        };
+        editor.read(slice);
+    }
+    editor.clear_recent_output();
+    auxiliary.clear_output();
+    editor.send(b"\x03m");
+    let prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("P: "));
+    editor.read_until(DEADLOCK_CAP, prompt);
+    assert!(
+        prompt(&editor.text_grid()),
+        "primary minibuffer did not open"
+    );
+
+    // The primary terminal's command holds the input lock now.  The
+    // auxiliary command either runs at once or is refused with the notice;
+    // either receipt ends the wait.
+    auxiliary.send(b"\x03a");
+    let deadline = neomacs_tui_tests::HangCap::new(DEADLOCK_CAP);
+    loop {
+        auxiliary.drain_output();
+        if occurrences(editor.recent_output(), AUX_COMMAND_RAN) != 0
+            || String::from_utf8_lossy(&auxiliary.output).contains(LOCKED_NOTICE)
+        {
+            break;
+        }
+        let Some(slice) = deadline.poll_slice(READ_SLICE) else {
+            panic!("auxiliary command neither ran nor was refused");
+        };
+        editor.read(slice);
+    }
+    let ran_while_locked = occurrences(editor.recent_output(), AUX_COMMAND_RAN) != 0;
+    let notice_on_auxiliary = String::from_utf8_lossy(&auxiliary.output).contains(LOCKED_NOTICE);
+
+    editor.send(b"xy\r");
+    wait_primary_marker(&mut editor, MINIBUFFER_DONE, Some(&mut auxiliary));
+    wait_primary_marker(&mut editor, AUX_COMMAND_RAN, Some(&mut auxiliary));
+    let runs = occurrences(editor.recent_output(), AUX_COMMAND_RAN);
+    finish(editor);
+    LockedOutCommand {
+        notice_on_auxiliary,
+        ran_while_locked,
+        runs,
+    }
+}
+
+/// GNU `temporarily_switch_to_single_kboard` (src/keyboard.c:918-943): a
+/// command and its minibuffer read take input only from the keyboard that
+/// started them.  A command typed on another terminal meanwhile is refused
+/// with a notice (src/keyboard.c:2365-2385) and runs once the read returns.
+#[test]
+fn auxiliary_command_waits_for_primary_minibuffer_like_gnu() {
+    let gnu = auxiliary_command_while_primary_reads_minibuffer(|| TuiSession::gnu_emacs(""));
+    assert_eq!(
+        gnu,
+        LockedOutCommand {
+            notice_on_auxiliary: true,
+            ran_while_locked: false,
+            runs: 1,
+        },
+        "GNU oracle observation changed"
+    );
+    let neomacs = auxiliary_command_while_primary_reads_minibuffer(|| TuiSession::neomacs(""));
+    assert_eq!(neomacs, gnu);
+}

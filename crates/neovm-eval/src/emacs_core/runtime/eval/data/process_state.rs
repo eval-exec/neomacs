@@ -1695,7 +1695,9 @@ const _: () = {
 // the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, the -16
 // shift from deleting the dead `hash_table_test_registry` slot, and the -32
 // shift from moving `require_stack`/`loads_in_progress` to World
-// `GlobalState` slots in r7 B9).
+// `GlobalState` slots in r7 B9, and the +64 shift from GNU's single-kboard
+// state inside the inline `command_loop` slot: `KeyboardRuntime`'s input lock
+// and kboard stack, +32, and each `KBoard`'s locked-out input queue, +32).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1703,8 +1705,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4760);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6456);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4824);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6520);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.

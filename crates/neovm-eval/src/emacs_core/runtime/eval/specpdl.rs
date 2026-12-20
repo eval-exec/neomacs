@@ -501,6 +501,11 @@ impl Context {
                     // `NativeUnwindAction::run`; the PureStorage replay (Rust
                     // panic containment) must not skip the restore.
                     NativeUnwindAction::PrintBufferUnwind => self.world_print().unwind_recorded(),
+                    // A contained panic must not leave input locked to one
+                    // keyboard: the other terminals would stop reading.
+                    NativeUnwindAction::RestoreKboardConfiguration { was } => {
+                        self.restore_kboard_configuration(was)
+                    }
                 },
                 SpecBinding::GcRoot { .. }
                 | SpecBinding::Backtrace1 { .. }

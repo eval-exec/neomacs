@@ -166,3 +166,70 @@ fn kboard_c_code_uses_the_current_keyboard_not_the_selected_frames() {
     );
     terminal.finish();
 }
+
+/// GNU `temporarily_switch_to_single_kboard` (`src/keyboard.c:918-943`):
+/// a command (`funcall-interactively`) locks input to the current keyboard,
+/// so a minibuffer read or recursive edit on another terminal's frame is
+/// refused, while one on the current keyboard's frame reads normally.
+/// `multiple-terminals-merge-keyboards` lifts the lock.  After
+/// `make-terminal-frame` the new tty's keyboard is current (`init_tty`) and
+/// the initial frame, terminal 0, stays selected.
+///
+/// No row reads `minibuffer-depth` after the refused minibuffer read: GNU
+/// raises `minibuf_level` before taking the lock (`src/minibuf.c:664`) and
+/// records the unwind that lowers it only after (`src/minibuf.c:741`), so a
+/// refusal leaves the level at 1 with no minibuffer.  Neomacs's depth is its
+/// session stack, and a refused read leaves it unchanged.
+#[test]
+fn kboard_input_lock_refuses_another_terminals_frame() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let terminal = TestTerminal::new();
+    let form = format!(
+        r#"(let* ((f {SECOND_TERMINAL_FRAME}))
+  (defvar neo-kl-result nil)
+  (defalias 'neo-kl-read
+    (lambda () (interactive)
+      (setq neo-kl-result (condition-case err (read-string "x: ") (error err)))))
+  (defalias 'neo-kl-read-inner
+    (lambda () (interactive)
+      (setq neo-kl-result
+            (condition-case err (with-selected-frame f (read-string "x: ")) (error err)))))
+  (global-set-key (kbd "C-c l") 'neo-kl-read)
+  (global-set-key (kbd "C-c i") 'neo-kl-read-inner)
+  (list
+   :inner-minibuffer (progn (setq neo-kl-result 'unset)
+                            (execute-kbd-macro (kbd "C-c i a b RET"))
+                            neo-kl-result)
+   :merged (let ((multiple-terminals-merge-keyboards t))
+             (setq neo-kl-result 'unset)
+             (execute-kbd-macro (kbd "C-c l c d RET"))
+             neo-kl-result)
+   :outer-recursive-edit (condition-case err
+                             (funcall-interactively (lambda () (recursive-edit)))
+                           (error err))
+   :inner-recursive-edit (condition-case err
+                             (funcall-interactively
+                              (lambda ()
+                                (with-selected-frame f
+                                  (let ((unread-command-events (list ?\C-\])))
+                                    (recursive-edit)))))
+                           (quit 'aborted)
+                           (error err))
+   :outer-minibuffer (progn (setq neo-kl-result 'unset)
+                            (execute-kbd-macro (kbd "C-c l"))
+                            neo-kl-result)
+   :unlocked (condition-case err
+                 (let ((unread-command-events (list ?\C-\])))
+                   (recursive-edit))
+               (quit 'aborted)
+               (error err))))"#
+    );
+    common::assert_oracle_parity_with_env_expect(
+        &form,
+        &[("KBOARD_TEST_TTY", &terminal.name)],
+        expect_test::expect![[
+            r#""OK (:inner-minibuffer \"ab\" :merged \"cd\" :outer-recursive-edit (error \"Terminal 0 is locked, cannot read from it\") :inner-recursive-edit aborted :outer-minibuffer (error \"Terminal 0 is locked, cannot read from it\") :unlocked aborted)""#
+        ]],
+    );
+    terminal.finish();
+}

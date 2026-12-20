@@ -2026,6 +2026,61 @@ impl Context {
         }
     }
 
+    /// The frame and keyboard typed input from SOURCE belongs to, resolved
+    /// as routing resolves them: the input frame after focus redirection, or
+    /// for a tty with no frame, only its terminal's keyboard.
+    pub(super) fn input_source_owner(
+        &self,
+        source: crate::emacs_core::eval::keyboard::KeyboardInputSource,
+    ) -> Option<(Option<neovm_value::display_vocab::FrameId>, super::Kboard)> {
+        use crate::emacs_core::eval::keyboard::{KeyboardInputSource, TtyInputTarget};
+
+        let frame = match source {
+            KeyboardInputSource::Tty(target) => self.tty_keyboard_input_frame(target),
+            KeyboardInputSource::Frame(emacs_frame_id) => self.keyboard_input_frame(emacs_frame_id),
+        };
+        match (frame, source) {
+            (Some(frame), _) => {
+                let frame = self.resolve_redirected_input_frame(frame);
+                Some((Some(frame), self.frame_kboard(frame)?))
+            }
+            (None, KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal))) => {
+                Some((None, self.terminal_kboard(terminal)))
+            }
+            (None, _) => None,
+        }
+    }
+
+    /// GNU `message3_frame` (`src/xdisp.c:12581-12687`): log MESSAGE and
+    /// show it in FRAME's echo area at once.  GNU selects FRAME for the
+    /// display only, without `select-frame`; the message stays global, so
+    /// the selected frame shows it too when it is next redisplayed.
+    pub(crate) fn message_on_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+        message: Value,
+    ) -> Result<(), Flow> {
+        use crate::emacs_core::eval::data::window_state::FrameFocusTracking;
+
+        let selected = self.frames.selected_frame().map(|frame| frame.id);
+        let message_symbol = Value::symbol("message");
+        if selected == Some(frame) || self.frames.get(frame).is_none() {
+            return self
+                .funcall_general(message_symbol, vec![message])
+                .map(drop);
+        }
+        self.frames
+            .select_frame_with_focus_tracking(frame, FrameFocusTracking::Preserve);
+        let result = self
+            .funcall_general(message_symbol, vec![message])
+            .and_then(|_| self.redisplay());
+        if let Some(selected) = selected {
+            self.frames
+                .select_frame_with_focus_tracking(selected, FrameFocusTracking::Preserve);
+        }
+        result
+    }
+
     /// Follow GNU `FRAME_FOCUS_FRAME` (`redirect-frame-focus`,
     /// `src/keyboard.c:4358-4363`) one hop when the target frame is live.
     fn resolve_redirected_input_frame(

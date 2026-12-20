@@ -151,27 +151,25 @@ impl CommandLoopHost for Context {
             self.request_mode_line_update(ModeLineUpdateTarget::AllBuffers);
         }
 
-        // GNU `temporarily_switch_to_single_kboard` (keyboard.c:918-943): a
-        // nested recursive edit (`Frecursive_edit`, keyboard.c:829-830) and a
-        // minibuffer read (`read_minibuf`, minibuf.c:715-716) make the
-        // selected frame's keyboard current.  The outermost command loop
-        // keeps the keyboard input last came from.
-        if (!increment_depth || self.recursive_command_loop_depth() > 0)
-            && let Some(kb) = self
-                .frame_manager()
-                .selected_frame()
-                .map(|frame| frame.id)
-                .and_then(|frame| self.frame_kboard(frame))
-        {
-            self.set_current_kboard(kb);
-        }
-
         // GNU `recursive_edit_1` owns these bindings around the entire
         // `command_loop`, outside `command_loop_2`'s error/restart boundary.
         // Keeping them here also leaves execute-kbd-macro free to borrow its
         // caller's dynamic environment, as GNU macros.c does.
         let specpdl_count = self.specpdl().len();
         let result = (|| -> EvalResult {
+            // GNU `Frecursive_edit` (keyboard.c:829-830): a recursive edit
+            // inside another command loop reads only from the selected
+            // frame's keyboard until it returns.  The outermost loop reads
+            // from every keyboard, and a minibuffer locks in `read_minibuf`.
+            if increment_depth
+                && self.recursive_command_loop_depth() > 0
+                && let Some(frame) = self.frame_manager().selected_frame().map(|frame| frame.id)
+            {
+                self.lock_input_to_single_kboard(
+                    crate::emacs_core::eval::SingleKboardScope::RecursiveEdit(frame),
+                )?;
+            }
+
             // E7-P D1 / HIGH #5: atomically bind GNU's two outer
             // `recursive_edit_1` baseline symbols (`inhibit-redisplay`,
             // `undo-auto--undoably-changed-buffers`) and, when entering the

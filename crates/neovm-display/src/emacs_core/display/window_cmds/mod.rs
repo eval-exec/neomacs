@@ -10861,6 +10861,15 @@ pub(crate) fn delete_frame_owned(
                 selected: SelectedFrameAfterDeletion::Cleared,
             } => {}
         }
+        // GNU `delete_frame` (src/frame.c:3020-3033): a keyboard left with
+        // no frame gives up the input lock.
+        if !eval.frame_manager().frame_list().into_iter().any(|frame| {
+            eval.frame_manager()
+                .get(frame)
+                .is_some_and(|frame| frame.terminal_id == terminal_id)
+        }) {
+            eval.not_single_kboard_state(eval.terminal_kboard(terminal_id));
+        }
         // The frame has left the model: hand its default-minibuffer role over
         // now, before the native releases below can fail.
         hand_over_default_minibuffer_frame(eval, fid, terminal_id);

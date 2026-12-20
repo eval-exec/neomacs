@@ -564,6 +564,11 @@ pub struct KBoard {
     pub last_help_echo_event: Option<Value>,
     /// Unread command events in the Lisp-visible Emacs event form.
     pub unread_events: VecDeque<Value>,
+    /// Input typed on this keyboard while another keyboard held the input
+    /// lock: GNU queues it on the keyboard's `kbd_queue` instead of reading
+    /// it (`read_event_from_main_queue`, `src/keyboard.c:2350-2385`).  It is
+    /// read, in order, once the lock is released.
+    pub(crate) locked_out_input: VecDeque<InputEvent>,
     /// Current raw/translated key sequence being accumulated by the active
     /// `read_key_sequence` invocation. Nested reads suspend this state through
     /// `KeyReaderScopeStack` and restore it when they return.
@@ -722,6 +727,7 @@ impl KBoard {
             presented_mouse_observation: None,
             last_help_echo_event: None,
             unread_events: VecDeque::new(),
+            locked_out_input: VecDeque::new(),
             current_key_sequence: ReadKeySequenceState::new(),
             command_keys: Vec::new(),
             raw_command_keys: Vec::new(),
@@ -871,6 +877,9 @@ impl KBoard {
     /// (`frame.c:2898-2901`). These slots hold the id. The runtime pins the
     /// object before an explicit collection while the id is still here.
     pub(crate) fn collect_retained_frame_ids(&self, out: &mut Vec<u64>) {
+        for event in &self.locked_out_input {
+            event.retained_frame_ids(out);
+        }
         if let Some(frame_id) = self.internal_last_event_frame {
             out.push(frame_id.0);
         }
@@ -1108,6 +1117,38 @@ pub struct KeyboardRuntime {
     parked_kboards: HashMap<u64, KBoard>,
     /// Keyboard-local command-loop state.
     pub kboard: KBoard,
+    /// GNU `single_kboard` (`src/keyboard.c:112`).
+    input_lock: KboardInputLock,
+    /// GNU `kboard_stack` (`src/keyboard.c:862-868`): the keyboards that
+    /// were current when a nested single-keyboard scope began.
+    kboard_stack: Vec<StackedKboard>,
+}
+
+/// One GNU `kboard_stack` entry.  GNU's `pop_kboard` looks the remembered
+/// keyboard up in `terminal_list` (`src/keyboard.c:886-902`); deleting a
+/// keyboard marks its entries here instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackedKboard {
+    /// The keyboard of this live terminal.
+    Live(u64),
+    /// A keyboard whose terminal was deleted while the scope ran.
+    Deleted,
+}
+
+/// Which keyboards input is read from: GNU's `single_kboard` flag
+/// (`src/keyboard.c:111-112`).
+///
+/// A command, a nested recursive edit, a minibuffer read and a tty menu lock
+/// input to the current keyboard (`temporarily_switch_to_single_kboard`,
+/// `src/keyboard.c:918-943`); input typed on another terminal waits until
+/// the lock is released.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KboardInputLock {
+    /// GNU's "any-kboard state": every keyboard's input is read.
+    #[default]
+    AnyKboard,
+    /// GNU's "single-kboard state": only the current keyboard's input is read.
+    SingleKboard,
 }
 
 /// GNU's `num_nonmacro_input_events` slot, reached by its Lisp name because
@@ -1216,7 +1257,75 @@ impl KeyboardRuntime {
             active_terminal_id: crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
             parked_kboards: HashMap::new(),
             kboard: KBoard::new(),
+            input_lock: KboardInputLock::AnyKboard,
+            kboard_stack: Vec::new(),
         }
+    }
+
+    /// GNU `single_kboard`.
+    pub fn input_lock(&self) -> KboardInputLock {
+        self.input_lock
+    }
+
+    pub(crate) fn set_input_lock(&mut self, lock: KboardInputLock) {
+        self.input_lock = lock;
+    }
+
+    /// GNU `push_kboard`'s record of the current keyboard.
+    pub(crate) fn push_kboard_record(&mut self) {
+        self.kboard_stack
+            .push(StackedKboard::Live(self.active_terminal_id));
+    }
+
+    /// GNU `pop_kboard`'s record, `None` when no scope is open.
+    pub(crate) fn pop_kboard_record(&mut self) -> Option<StackedKboard> {
+        self.kboard_stack.pop()
+    }
+
+    /// The keyboards whose queued input `read_char` may read: only the
+    /// current one in the single-kboard state (GNU `readable_events`,
+    /// `src/keyboard.c:3701-3712`, and `read_char`'s `!single_kboard` scan,
+    /// `src/keyboard.c:3042`).
+    fn readable_kboards(&self) -> impl Iterator<Item = &KBoard> {
+        let parked = match self.input_lock {
+            KboardInputLock::AnyKboard => Some(self.parked_kboards.values()),
+            KboardInputLock::SingleKboard => None,
+        };
+        std::iter::once(&self.kboard).chain(parked.into_iter().flatten())
+    }
+
+    /// Queue `event` on `terminal`'s keyboard while another keyboard holds
+    /// the input lock.  A quit character replaces what the keyboard had
+    /// queued (`kbd_buffer_store_buffered_event`, `src/keyboard.c:3794-3812`).
+    pub(crate) fn defer_locked_out_input(
+        &mut self,
+        terminal: u64,
+        event: InputEvent,
+        replaces_queue: bool,
+    ) {
+        let kboard = if terminal == self.active_terminal_id {
+            &mut self.kboard
+        } else {
+            self.parked_kboards.entry(terminal).or_default()
+        };
+        if replaces_queue {
+            kboard.locked_out_input.clear();
+        }
+        kboard.locked_out_input.push_back(event);
+    }
+
+    /// The oldest input a released lock let through: the current keyboard's
+    /// first, then another keyboard's, which becomes current (GNU
+    /// `read_char`, `src/keyboard.c:3020-3050`).  None while the lock holds
+    /// for another keyboard.
+    pub(crate) fn take_released_locked_out_input(&mut self) -> Option<InputEvent> {
+        if let Some(event) = self.kboard.locked_out_input.pop_front() {
+            return Some(event);
+        }
+        if self.input_lock == KboardInputLock::SingleKboard {
+            return None;
+        }
+        self.poll_parked_kboard(|kboard| kboard.locked_out_input.pop_front())
     }
 
     /// Frame objects named by ids this keyboard still holds.
@@ -1290,11 +1399,21 @@ impl KeyboardRuntime {
     /// board becomes current (GNU: the selected frame's), so no board of a
     /// deleted terminal is ever parked.  A successor equal to `terminal_id`
     /// starts that terminal over with a fresh board.
+    ///
+    /// Deleting the current board also leaves the single-kboard state
+    /// (`src/keyboard.c:13180`), and a scope that remembered the board
+    /// finds it gone when it ends (`pop_kboard`, `src/keyboard.c:897-902`).
     pub fn delete_terminal_kboard(&mut self, terminal_id: u64, successor: u64) {
         self.parked_kboards.remove(&terminal_id);
+        for entry in &mut self.kboard_stack {
+            if *entry == StackedKboard::Live(terminal_id) {
+                *entry = StackedKboard::Deleted;
+            }
+        }
         if self.active_terminal_id == terminal_id {
             self.kboard = self.parked_kboards.remove(&successor).unwrap_or_default();
             self.active_terminal_id = successor;
+            self.input_lock = KboardInputLock::AnyKboard;
         }
     }
 
@@ -1356,7 +1475,12 @@ impl KeyboardRuntime {
         self.kboard
             .unread_events
             .pop_front()
-            .or_else(|| self.poll_parked_kboard(|kboard| kboard.unread_events.pop_front()))
+            .or_else(|| match self.input_lock {
+                KboardInputLock::AnyKboard => {
+                    self.poll_parked_kboard(|kboard| kboard.unread_events.pop_front())
+                }
+                KboardInputLock::SingleKboard => None,
+            })
     }
 
     pub(crate) fn next_executing_kbd_macro_event(&mut self) -> Option<Value> {
@@ -1383,21 +1507,20 @@ impl KeyboardRuntime {
     /// excluding deferred `unread_switch_frame` (`unread_selection_event`) and
     /// Lisp `unread-command-events`.
     ///
-    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set;
-    /// Neomacs does not yet track `single_kboard`, so like the other
-    /// `KeyboardRuntime` predicates below this scans `self.kboards()`.
+    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set,
+    /// and so does [`Self::readable_kboards`].
     pub(crate) fn has_pending_kboard_unread_events(&self) -> bool {
-        self.kboards()
-            .any(|kboard| !kboard.unread_events.is_empty())
+        self.readable_kboards()
+            .any(|kboard| !kboard.unread_events.is_empty() || !kboard.locked_out_input.is_empty())
     }
 
     /// Return whether a keyboard read can consume a queued low-level or
     /// deferred-selection event before consulting the frontend transport.
     /// The filtered `input-pending-p` predicate is intentionally separate.
     pub(crate) fn has_pending_low_level_input(&self) -> bool {
-        self.kboards().any(|kboard| {
-            kboard.unread_selection_event.is_some() || !kboard.unread_events.is_empty()
-        })
+        self.kboards()
+            .any(|kboard| kboard.unread_selection_event.is_some())
+            || self.has_pending_kboard_unread_events()
     }
 
     /// Whether GNU's filtered `input-pending-p` query sees a low-level event.
@@ -1407,6 +1530,8 @@ impl KeyboardRuntime {
     /// terminal ring inspected by `readable_events`.  It remains readable but
     /// must not preempt idle work.  Events in `unread_events` mirror that
     /// terminal ring and therefore use GNU's configured event-kind filter.
+    /// Input a released lock lets through is typed key and button input,
+    /// which no filter ignores.
     #[doc(hidden)]
     pub fn has_pending_low_level_input_for_query(
         &self,
@@ -1414,15 +1539,16 @@ impl KeyboardRuntime {
         ignored_while_no_input: impl Fn(&str) -> bool,
         mode: SymbolMode,
     ) -> bool {
-        self.kboards().any(|kboard| {
-            kboard.unread_events.iter().copied().any(|event| {
-                Self::low_level_event_counts_as_pending(
-                    event,
-                    filter,
-                    &ignored_while_no_input,
-                    mode,
-                )
-            })
+        self.readable_kboards().any(|kboard| {
+            !kboard.locked_out_input.is_empty()
+                || kboard.unread_events.iter().copied().any(|event| {
+                    Self::low_level_event_counts_as_pending(
+                        event,
+                        filter,
+                        &ignored_while_no_input,
+                        mode,
+                    )
+                })
         })
     }
 

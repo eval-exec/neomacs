@@ -976,6 +976,23 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .prepare_entry(recursive_policy)
             .map_err(MinibufferEntryRejection::into_flow)?;
 
+    // GNU `read_minibuf' (src/minibuf.c:715-716): the read takes input only
+    // from the minibuffer frame's keyboard until it ends.
+    if let Some(mini_frame) = shared
+        .frame_manager()
+        .selected_frame()
+        .map(|frame| {
+            frame
+                .minibuffer_window
+                .and_then(|window| shared.frame_manager().find_window_frame_id(window))
+                .unwrap_or(frame.id)
+        })
+    {
+        shared.lock_input_to_single_kboard(
+            crate::emacs_core::eval::SingleKboardScope::MinibufferRead(mini_frame),
+        )?;
+    }
+
     // Save state.  GNU read_minibuf saves Vcurrent_prefix_arg in
     // minibuf_save_list and restores it during read_minibuf_unwind;
     // minibuffer commands may clobber it while reading input.
