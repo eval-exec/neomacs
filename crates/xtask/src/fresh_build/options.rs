@@ -525,7 +525,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask image-fixtures
        cargo xtask font-xwayland-parity
        cargo xtask treesit-grammars [LANGUAGE...]
-       cargo xtask render-window-icon --out-dir DIR [--source PATH]
+       cargo xtask render-window-icon --out-dir DIR [--source PATH] [--layout macos-tile|full-bleed]
        cargo xtask perf list
        cargo xtask perf run SCENARIO [--editor PATH] [--iterations N] [--frontend batch|tui|gui]
        cargo xtask perf compare SCENARIO --baseline-editor PATH --candidate-editor PATH [--samples N>=3]

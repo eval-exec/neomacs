@@ -182,6 +182,31 @@ fn the_macos_package_renders_the_canonical_window_icon() {
 
 #[test]
 #[cfg(unix)]
+fn macos_packaging_script_validates_custom_icon_override() {
+    let script = repository_root().join("scripts/package-macos-app.sh");
+    let dir = tempfile::tempdir().expect("tempdir for bogus icon");
+    let bogus = dir.path().join("not-an-icon.icns");
+    fs::write(&bogus, b"\x00\x01\x02\x03not icns").expect("write bogus icon");
+
+    let output = std::process::Command::new("bash")
+        .arg(&script)
+        .arg("--icon")
+        .arg(&bogus)
+        .output()
+        .expect("run package-macos-app.sh --icon");
+    assert!(
+        !output.status.success(),
+        "package-macos-app.sh must reject non-icns --icon input"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not a valid .icns"),
+        "expected invalid .icns diagnostic, got: {stderr}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn linux_ci_setup_profiles_expose_capabilities_and_reject_unknown_profiles() {
     let repo_root = repository_root();
     let script = repo_root.join("scripts/ci/setup-linux.sh");
