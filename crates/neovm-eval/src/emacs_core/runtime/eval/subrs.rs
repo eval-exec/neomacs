@@ -5041,16 +5041,22 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "hash-table-test",
-        |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_test_1(fixed_arg_0),
-        FixedMin1::One,
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "hash-table-size",
-        |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_size_1(fixed_arg_0),
-        FixedMin1::One,
-    )),
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "hash-table-test",
+            |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_test_1(fixed_arg_0),
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::HASH_TABLE_TEST)
+    },
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "hash-table-size",
+            |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_size_1(fixed_arg_0),
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::HASH_TABLE_SIZE)
+    },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "hash-table-rehash-size",
         |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_rehash_size_1(fixed_arg_0),
@@ -5063,47 +5069,65 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "hash-table-weakness",
-        |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_weakness_1(fixed_arg_0),
-        FixedMin1::One,
-    )),
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "hash-table-weakness",
+            |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_hash_table_weakness_1(fixed_arg_0),
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::HASH_TABLE_WEAKNESS)
+    },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "copy-hash-table",
         |_ctx, fixed_arg_0| neovm_value::hashtab::builtin_copy_hash_table_1(fixed_arg_0),
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "sxhash-eq",
-        |ctx, fixed_arg_0| {
-            neovm_value::hashtab::builtin_sxhash_eq_with_mode_1(fixed_arg_0, ctx.symbol_mode())
-        },
-        FixedMin1::One,
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "sxhash-eql",
-        |ctx, fixed_arg_0| {
-            neovm_value::hashtab::builtin_sxhash_eql_with_mode_1(fixed_arg_0, ctx.symbol_mode())
-        },
-        FixedMin1::One,
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "sxhash-equal",
-        |ctx, fixed_arg_0| {
-            neovm_value::hashtab::builtin_sxhash_equal_with_mode_1(fixed_arg_0, ctx.symbol_mode())
-        },
-        FixedMin1::One,
-    )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "sxhash-equal-including-properties",
-        |ctx, fixed_arg_0| {
-            neovm_value::hashtab::builtin_sxhash_equal_including_properties_with_mode_1(
-                fixed_arg_0,
-                ctx.symbol_mode(),
-            )
-        },
-        FixedMin1::One,
-    )),
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "sxhash-eq",
+            |ctx, fixed_arg_0| {
+                neovm_value::hashtab::builtin_sxhash_eq_with_mode_1(fixed_arg_0, ctx.symbol_mode())
+            },
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::SXHASH_EQ)
+    },
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "sxhash-eql",
+            |ctx, fixed_arg_0| {
+                neovm_value::hashtab::builtin_sxhash_eql_with_mode_1(fixed_arg_0, ctx.symbol_mode())
+            },
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::SXHASH_EQL)
+    },
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "sxhash-equal",
+            |ctx, fixed_arg_0| {
+                neovm_value::hashtab::builtin_sxhash_equal_with_mode_1(
+                    fixed_arg_0,
+                    ctx.symbol_mode(),
+                )
+            },
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::SXHASH_EQUAL)
+    },
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "sxhash-equal-including-properties",
+            |ctx, fixed_arg_0| {
+                neovm_value::hashtab::builtin_sxhash_equal_including_properties_with_mode_1(
+                    fixed_arg_0,
+                    ctx.symbol_mode(),
+                )
+            },
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::SXHASH_EQUAL_INCLUDING_PROPERTIES)
+    },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal--hash-table-buckets",
         |_ctx, fixed_arg_0| {
@@ -5260,11 +5284,14 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin2::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
-        "hash-table-p",
-        |_ctx, fixed_arg_0| builtin_hash_table_p_1(fixed_arg_0),
-        FixedMin1::One,
-    )),
+    const {
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+            "hash-table-p",
+            |_ctx, fixed_arg_0| builtin_hash_table_p_1(fixed_arg_0),
+            FixedMin1::One,
+        ))
+        .leaf(&leaves::HASH_TABLE_P)
+    },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "sequencep",
         |_ctx, fixed_arg_0| {

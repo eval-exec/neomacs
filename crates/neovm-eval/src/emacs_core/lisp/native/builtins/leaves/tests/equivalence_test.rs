@@ -107,6 +107,14 @@ fn leaf_opcode(id: LeafId) -> Option<Op> {
         | LeafId::Puthash
         | LeafId::Remhash
         | LeafId::HashTableCount
+        | LeafId::HashTableP
+        | LeafId::HashTableTest
+        | LeafId::HashTableSize
+        | LeafId::HashTableWeakness
+        | LeafId::SxhashEq
+        | LeafId::SxhashEql
+        | LeafId::SxhashEqual
+        | LeafId::SxhashEqualIncludingProperties
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue
@@ -680,6 +688,69 @@ fn puthash_remhash_and_hash_table_count_leaves_match_builtins() {
     for (ti, &table) in tables.iter().enumerate() {
         let what = format!("(hash-table-count table#{ti})");
         check(&mut ctx, &HASH_TABLE_COUNT, &[table], false, &what);
+        check(
+            &mut ctx,
+            &HASH_TABLE_P,
+            &[table],
+            false,
+            &format!("(hash-table-p table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_TEST,
+            &[table],
+            false,
+            &format!("(hash-table-test table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_SIZE,
+            &[table],
+            false,
+            &format!("(hash-table-size table#{ti})"),
+        );
+        check(
+            &mut ctx,
+            &HASH_TABLE_WEAKNESS,
+            &[table],
+            false,
+            &format!("(hash-table-weakness table#{ti})"),
+        );
+    }
+
+    // 1b. sxhash-* pure 1-arg leaves
+    let sxhash_inputs = pool(
+        &mut ctx,
+        &[
+            "nil",
+            "t",
+            "0",
+            "-42",
+            "3.5",
+            "'sym",
+            "\"hello\"",
+            "'(1 \"a\" [x y])",
+            "(make-hash-table :test 'eq :weakness 'key)",
+        ],
+    );
+    for (ii, &item) in sxhash_inputs.iter().enumerate() {
+        for (leaf, name) in [
+            (&SXHASH_EQ, "sxhash-eq"),
+            (&SXHASH_EQL, "sxhash-eql"),
+            (&SXHASH_EQUAL, "sxhash-equal"),
+            (
+                &SXHASH_EQUAL_INCLUDING_PROPERTIES,
+                "sxhash-equal-including-properties",
+            ),
+        ] {
+            check(
+                &mut ctx,
+                leaf,
+                &[item],
+                false,
+                &format!("({name} item#{ii})"),
+            );
+        }
     }
 
     // 2. puthash & remhash (mutating leaves: run each on a fresh twin table)
