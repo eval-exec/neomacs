@@ -5183,6 +5183,143 @@ fn select_frame_moves_the_binding_owner_but_not_the_current_kboard() {
     );
 }
 
+/// A primary frame on terminal 0 and a secondary frame on tty terminal 7.
+fn two_terminal_context() -> (Context, crate::window::FrameId, crate::window::FrameId) {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let primary = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    crate::emacs_core::terminal::pure::ensure_terminal_runtime_owner(
+        7,
+        "tty-7",
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::interactive(
+            Some("xterm-256color".to_string()),
+            neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::full_with_color_cells(256),
+        ),
+    );
+    let secondary = ev
+        .frame_manager_mut()
+        .create_frame_on_terminal("F2", 7, 800, 600, buf);
+    (ev, primary, secondary)
+}
+
+/// GNU `temporarily_switch_to_single_kboard`, `restore_kboard_configuration`
+/// and `pop_kboard` (src/keyboard.c:871-958): a locked scope admits only the
+/// current keyboard, refuses another terminal's frame, and a nested scope
+/// returns to the keyboard it began with, or to the selected frame's when
+/// that keyboard was deleted meanwhile.
+#[test]
+fn single_kboard_scopes_lock_input_to_the_keyboard_they_began_with() {
+    use neovm_eval::emacs_core::eval::SingleKboardScope;
+
+    crate::test_utils::init_test_tracing();
+    let (mut ev, primary, secondary) = two_terminal_context();
+    let (inner, outer) = (ev.terminal_kboard(7), ev.terminal_kboard(0));
+    assert_eq!(ev.current_kboard(), outer);
+    assert!(
+        ev.input_lock_admits(inner),
+        "unlocked input reads every keyboard"
+    );
+
+    let count = ev.specpdl().len();
+    ev.lock_input_to_single_kboard(SingleKboardScope::InteractiveCall)
+        .expect("lock the current keyboard");
+    assert!(ev.input_lock_admits(outer));
+    assert!(!ev.input_lock_admits(inner));
+    let refused = ev
+        .lock_input_to_single_kboard(SingleKboardScope::MinibufferRead(secondary))
+        .expect_err("another terminal's frame is locked out");
+    assert_eq!(
+        neovm_eval::emacs_core::print::format_eval_result_with_eval(
+            &ev,
+            &Err(neovm_eval::emacs_core::print::map_flow(refused))
+        ),
+        r#"ERR (error ("Terminal 7 is locked, cannot read from it"))"#
+    );
+    ev.lock_input_to_single_kboard(SingleKboardScope::RecursiveEdit(primary))
+        .expect("the current keyboard's frame may nest");
+    ev.unbind_to_with_result(count, Ok(Value::NIL))
+        .expect("unwind both scopes");
+    assert_eq!(ev.current_kboard(), outer);
+    assert!(ev.input_lock_admits(inner), "the outermost scope unlocks");
+
+    // Unlocked, a scope makes its frame's keyboard current and leaves it so.
+    ev.lock_input_to_single_kboard(SingleKboardScope::MinibufferRead(secondary))
+        .expect("lock the secondary keyboard");
+    assert_eq!(ev.current_kboard(), inner);
+    assert!(!ev.input_lock_admits(outer));
+    ev.unbind_to_with_result(count, Ok(Value::NIL))
+        .expect("unwind the minibuffer scope");
+    assert_eq!(ev.current_kboard(), inner);
+    assert!(ev.input_lock_admits(outer));
+
+    // The remembered keyboard is deleted inside a nested scope.
+    ev.lock_input_to_single_kboard(SingleKboardScope::InteractiveCall)
+        .expect("lock the secondary keyboard");
+    ev.lock_input_to_single_kboard(SingleKboardScope::RecursiveEdit(secondary))
+        .expect("nest on the secondary keyboard");
+    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(primary.0)])
+        .expect("select the primary frame");
+    ev.delete_kboard(inner);
+    assert_eq!(ev.current_kboard(), outer, "delete_kboard hands over");
+    assert!(
+        ev.input_lock_admits(inner),
+        "deleting the locked keyboard unlocks"
+    );
+    ev.unbind_to_with_result(count, Ok(Value::NIL))
+        .expect("unwind past the deleted keyboard");
+    assert_eq!(ev.current_kboard(), outer);
+    assert!(ev.input_lock_admits(inner));
+}
+
+/// GNU `read_event_from_main_queue` (src/keyboard.c:2350-2385): while input
+/// is locked to one keyboard, input from another terminal waits on that
+/// keyboard and is read once the lock is released.
+#[test]
+fn locked_out_input_waits_until_the_lock_is_released() {
+    use neovm_eval::emacs_core::eval::SingleKboardScope;
+    use neovm_eval::emacs_core::eval::keyboard::{IdleTransitionPolicy, InputEvent};
+
+    crate::test_utils::init_test_tracing();
+    let (mut ev, _primary, secondary) = two_terminal_context();
+    let count = ev.specpdl().len();
+    ev.lock_input_to_single_kboard(SingleKboardScope::InteractiveCall)
+        .expect("lock the current keyboard");
+    ev.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::Pinch {
+            dx: 0.0,
+            dy: 0.0,
+            scale: 2.0,
+            angle: 0.0,
+            x: 0.0,
+            y: 0.0,
+            modifiers: Default::default(),
+            target_frame_id: secondary.0,
+        });
+    assert!(
+        ev.drain_ready_input_event_for_read_char(IdleTransitionPolicy::Preserve)
+            .expect("drain")
+            .is_none(),
+        "the secondary terminal's pinch is not read while the primary holds the lock"
+    );
+    assert_eq!(ev.current_kboard(), ev.terminal_kboard(0));
+
+    ev.unbind_to_with_result(count, Ok(Value::NIL))
+        .expect("release the lock");
+    assert!(matches!(
+        ev.drain_ready_input_event_for_read_char(IdleTransitionPolicy::Preserve)
+            .expect("drain"),
+        Some(InputEvent::Pinch { scale: 2.0, .. })
+    ));
+    assert_eq!(
+        ev.current_kboard(),
+        ev.terminal_kboard(7),
+        "reading the released input makes its keyboard current"
+    );
+}
+
 #[test]
 fn frame_visible_p_requires_one_arg() {
     crate::test_utils::init_test_tracing();

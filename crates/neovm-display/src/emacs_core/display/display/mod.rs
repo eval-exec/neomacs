@@ -2463,6 +2463,18 @@ impl NativePopupSession<'_> {
         // callbacks may update echo-area state, but ordinary redisplay must
         // not paint through the popup before teardown.
         ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
+        // GNU `tty_menu_show` (src/term.c:3964): a tty menu reads only from
+        // its frame's keyboard, so another client's input cannot interleave.
+        if ctx
+            .frame_manager()
+            .get(self.frame_id)
+            .is_some_and(|frame| frame.effective_window_system().is_none())
+            && let Err(flow) = ctx.lock_input_to_single_kboard(
+                neovm_eval::emacs_core::eval::SingleKboardScope::TtyMenu(self.frame_id),
+            )
+        {
+            return ctx.unbind_to_with_result(specpdl_count, Err(flow));
+        }
 
         let mut token = neomacs_display_protocol::menu::MenuToken::fresh();
         let result = x_popup_menu_interactive_loop(

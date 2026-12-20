@@ -2,7 +2,11 @@
 
 use neovm_value::forward::{KeyboardSlotInit, KeyboardVariable};
 
-use super::{Context, Value, list_keymap_set_parent, make_sparse_list_keymap};
+use neovm_value::display_vocab::FrameId;
+use neovm_value::error::{Flow, LispCondition};
+
+use super::data::command_loop::{KboardInputLock, StackedKboard};
+use super::{Context, NativeUnwindAction, Value, list_keymap_set_parent, make_sparse_list_keymap};
 
 /// One terminal's keyboard: GNU `struct kboard *`.
 ///
@@ -22,6 +26,46 @@ impl Kboard {
     /// The terminal whose keyboard this is.
     pub fn terminal(self) -> u64 {
         self.terminal
+    }
+}
+
+/// One GNU caller of `temporarily_switch_to_single_kboard`
+/// (`src/keyboard.c:918-943`), which locks input to one keyboard for its
+/// dynamic extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SingleKboardScope {
+    /// `Frecursive_edit` (`src/keyboard.c:829-830`): a recursive edit inside
+    /// another command loop reads from the selected frame's keyboard.
+    RecursiveEdit(FrameId),
+    /// `read_minibuf` (`src/minibuf.c:715-716`): the minibuffer frame's
+    /// keyboard.
+    MinibufferRead(FrameId),
+    /// `funcall-interactively` (`src/callint.c:247-248`): a command keeps
+    /// reading from the keyboard that is current.
+    InteractiveCall,
+    /// `tty_menu_show` (`src/term.c:3964`): the menu frame's keyboard.
+    TtyMenu(FrameId),
+}
+
+impl SingleKboardScope {
+    /// The frame whose keyboard becomes current, GNU's `F` argument.
+    fn frame(self) -> Option<FrameId> {
+        match self {
+            Self::RecursiveEdit(frame) | Self::MinibufferRead(frame) | Self::TtyMenu(frame) => {
+                Some(frame)
+            }
+            Self::InteractiveCall => None,
+        }
+    }
+
+    /// Whether non-nil `multiple-terminals-merge-keyboards` skips the lock.
+    /// GNU's tty menu locks regardless: it cannot run with another terminal's
+    /// input interleaved.
+    fn yields_to_merged_keyboards(self) -> bool {
+        match self {
+            Self::RecursiveEdit(_) | Self::MinibufferRead(_) | Self::InteractiveCall => true,
+            Self::TtyMenu(_) => false,
+        }
     }
 }
 
@@ -217,6 +261,108 @@ impl Context {
     pub fn set_current_kboard(&mut self, kb: Kboard) {
         self.command_loop.keyboard.select_terminal(kb.terminal);
         self.fill_current_kboard_translation_maps();
+    }
+
+    /// GNU `temporarily_switch_to_single_kboard` (`src/keyboard.c:918-943`):
+    /// lock input to one keyboard until the innermost enclosing specpdl scope
+    /// unwinds.  Unlocked, the scope's frame's keyboard becomes current.
+    /// Locked already, only the current keyboard can be locked again; a frame
+    /// on another terminal signals "Terminal N is locked".
+    pub fn lock_input_to_single_kboard(&mut self, scope: SingleKboardScope) -> Result<(), Flow> {
+        if scope.yields_to_merged_keyboards() && self.multiple_terminals_merge_keyboards() {
+            return Ok(());
+        }
+        let frame_kboard = scope.frame().and_then(|frame| self.frame_kboard(frame));
+        let was = self.command_loop.keyboard.input_lock();
+        match was {
+            KboardInputLock::SingleKboard => {
+                if let Some(kb) = frame_kboard
+                    && kb != self.current_kboard()
+                {
+                    return Err(neovm_value::error::signal(
+                        LispCondition::Error,
+                        vec![Value::string(format!(
+                            "Terminal {} is locked, cannot read from it",
+                            kb.terminal
+                        ))],
+                    ));
+                }
+                self.command_loop.keyboard.push_kboard_record();
+            }
+            KboardInputLock::AnyKboard => {
+                if let Some(kb) = frame_kboard {
+                    self.set_current_kboard(kb);
+                }
+            }
+        }
+        self.command_loop
+            .keyboard
+            .set_input_lock(KboardInputLock::SingleKboard);
+        self.record_native_unwind(NativeUnwindAction::RestoreKboardConfiguration { was });
+        Ok(())
+    }
+
+    /// GNU `restore_kboard_configuration` (`src/keyboard.c:946-958`).
+    pub(crate) fn restore_kboard_configuration(&mut self, was: KboardInputLock) {
+        self.command_loop.keyboard.set_input_lock(was);
+        match was {
+            KboardInputLock::SingleKboard => self.pop_kboard(),
+            KboardInputLock::AnyKboard => {}
+        }
+    }
+
+    /// GNU `pop_kboard` (`src/keyboard.c:883-905`): the remembered keyboard
+    /// becomes current again, or, if its terminal was deleted, the selected
+    /// frame's, unlocked.
+    fn pop_kboard(&mut self) {
+        match self.command_loop.keyboard.pop_kboard_record() {
+            Some(StackedKboard::Live(terminal)) => {
+                self.set_current_kboard(self.terminal_kboard(terminal));
+            }
+            Some(StackedKboard::Deleted) => {
+                if let Some(kb) = self.selected_frame_kboard() {
+                    self.set_current_kboard(kb);
+                }
+                self.command_loop
+                    .keyboard
+                    .set_input_lock(KboardInputLock::AnyKboard);
+            }
+            None => debug_assert!(false, "pop_kboard without a matching push"),
+        }
+    }
+
+    /// GNU `not_single_kboard_state` (`src/keyboard.c:852-856`): unlock
+    /// input when `kb`, the locked keyboard, lost its last frame.
+    pub fn not_single_kboard_state(&mut self, kb: Kboard) {
+        if kb == self.current_kboard() {
+            self.command_loop
+                .keyboard
+                .set_input_lock(KboardInputLock::AnyKboard);
+        }
+    }
+
+    /// Whether input from `kb` may be read now: always in the any-kboard
+    /// state, only the current keyboard's in the single-kboard state.
+    pub fn input_lock_admits(&self, kb: Kboard) -> bool {
+        match self.command_loop.keyboard.input_lock() {
+            KboardInputLock::AnyKboard => true,
+            KboardInputLock::SingleKboard => kb == self.current_kboard(),
+        }
+    }
+
+    /// GNU `multiple_terminals_merge_keyboards` (`src/keyboard.c:14472`).
+    fn multiple_terminals_merge_keyboards(&self) -> bool {
+        static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
+        let symbol = *SYMBOL
+            .get_or_init(|| neovm_value::intern::intern("multiple-terminals-merge-keyboards"));
+        self.builtin_var_value(symbol)
+            .is_some_and(|value| value.is_truthy())
+    }
+
+    fn selected_frame_kboard(&self) -> Option<Kboard> {
+        self.frames.selected_frame().map(|frame| Kboard {
+            terminal: frame.terminal_id,
+        })
     }
 
     /// GNU `delete_kboard` (`src/keyboard.c:13164-13190`): every keyboard

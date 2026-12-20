@@ -474,10 +474,14 @@ pub fn builtin_funcall_interactively_slice(
     let func = args[0];
     let mut call_args = LispArgVec::new();
     call_args.extend_from_slice(&args[1..]);
+    // GNU `Ffuncall_interactively` (src/callint.c:246-254): the command reads
+    // only from the keyboard that is current until it returns.
+    let count = eval.specpdl().len();
+    eval.lock_input_to_single_kboard(super::eval::SingleKboardScope::InteractiveCall)?;
     eval.interactive.push_interactive_call(true);
     let result = eval.apply(func, call_args);
     eval.interactive.pop_interactive_call();
-    result
+    eval.unbind_to_with_result(count, result)
 }
 
 #[doc(hidden)]

@@ -1371,6 +1371,32 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
 // Input event types
 // ---------------------------------------------------------------------------
 
+/// Where a typed key, mouse button or wheel arrived: the frame or terminal
+/// whose keyboard it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyboardInputSource {
+    /// A tty, through its input target.
+    Tty(TtyInputTarget),
+    /// A frontend frame id; zero means the selected frame.
+    Frame(u64),
+}
+
+/// Whether input refused by the keyboard lock shows the "Frame is locked"
+/// message: GNU shows it for characters and `mouse-click` events, which are
+/// mouse buttons and wheels, only (`src/keyboard.c:2365-2381`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LockedOutNotice {
+    Announce,
+    Silent,
+}
+
+/// Typed input the keyboard lock can refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LockableInput {
+    pub(crate) source: KeyboardInputSource,
+    pub(crate) notice: LockedOutNotice,
+}
+
 /// Stable owner used to route bytes from a text terminal.
 ///
 /// The primary frontend historically used frame id zero to mean "whichever
@@ -2360,6 +2386,122 @@ impl InputEvent {
         Self::KeyPress {
             key,
             emacs_frame_id,
+        }
+    }
+
+    /// The typed input this event is, for the keyboard input lock: where it
+    /// was typed and whether a refused copy announces the lock.  Keys, mouse
+    /// buttons and wheels belong to the keyboard of the frame or terminal
+    /// they arrived on (GNU `event_to_kboard`); frame and display
+    /// bookkeeping events belong to none and are never refused.
+    pub(crate) fn lockable_input(&self) -> Option<LockableInput> {
+        let (source, notice) = match self {
+            Self::Tracked { event, .. }
+            | Self::Observed { event, .. }
+            | Self::FrameSwitchDeferred(event) => return event.lockable_input(),
+            Self::RawTtyBytes { target, .. }
+            | Self::TtyByte { target, .. }
+            | Self::TtyCharacter { target, .. } => {
+                (KeyboardInputSource::Tty(*target), LockedOutNotice::Announce)
+            }
+            Self::KeyPress {
+                key,
+                emacs_frame_id,
+            } => (
+                KeyboardInputSource::Frame(*emacs_frame_id),
+                if key.to_emacs_event_value().is_fixnum() {
+                    LockedOutNotice::Announce
+                } else {
+                    LockedOutNotice::Silent
+                },
+            ),
+            // Buttons and wheels are both `mouse-click` events
+            // (`make_lispy_event`, `src/keyboard.c:6736`, 6836).
+            Self::MousePress {
+                target_frame_id, ..
+            }
+            | Self::MouseRelease {
+                target_frame_id, ..
+            }
+            | Self::MouseScroll {
+                target_frame_id, ..
+            }
+            | Self::PixelScroll {
+                target_frame_id, ..
+            } => (
+                KeyboardInputSource::Frame(*target_frame_id),
+                LockedOutNotice::Announce,
+            ),
+            Self::NativeNonKey { emacs_frame_id, .. } => (
+                KeyboardInputSource::Frame(*emacs_frame_id),
+                LockedOutNotice::Silent,
+            ),
+            Self::Pinch {
+                target_frame_id, ..
+            }
+            | Self::TouchEnd {
+                target_frame_id, ..
+            } => (
+                KeyboardInputSource::Frame(*target_frame_id),
+                LockedOutNotice::Silent,
+            ),
+            Self::MouseMove { .. }
+            | Self::PresentedRegion { .. }
+            | Self::LayoutInvalidated
+            | Self::ImageStateChanged { .. }
+            | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
+            | Self::ToolBarClick { .. }
+            | Self::PresentedPointer { .. }
+            | Self::PresentationActivated { .. }
+            | Self::PresentationDiscarded { .. }
+            | Self::PresentationRetired { .. }
+            | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
+            | Self::NativeToolBarSelection { .. }
+            | Self::Resize { .. }
+            | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
+            | Self::Focus { .. }
+            | Self::MonitorsChanged { .. }
+            | Self::SystemFontsChanged { .. }
+            | Self::SystemFontRenderingChanged { .. }
+            | Self::SelectWindow { .. }
+            | Self::WindowClose { .. }
+            | Self::TtyHangup { .. }
+            | Self::ThreadEvent { .. }
+            | Self::DisplayReset
+            | Self::WebView(_)
+            | Self::SurfaceCreateFailed { .. }
+            | Self::FrameShaderFailed { .. }
+            | Self::TerminalCreateFailed { .. }
+            | Self::TerminalExited { .. }
+            | Self::TerminalTitleChanged { .. } => return None,
+        };
+        Some(LockableInput { source, notice })
+    }
+
+    /// Whether this typed input is the quit character, which replaces what a
+    /// locked-out keyboard had queued (`src/keyboard.c:3794-3812`).
+    fn is_quit_input(&self, quit_char: i64) -> bool {
+        match self {
+            Self::Tracked { event, .. }
+            | Self::Observed { event, .. }
+            | Self::FrameSwitchDeferred(event) => event.is_quit_input(quit_char),
+            Self::RawTtyBytes { bytes, .. } => {
+                u8::try_from(quit_char & 0o377).is_ok_and(|quit| bytes.contains(&quit))
+            }
+            Self::TtyByte { byte, .. } => i64::from(*byte) == quit_char,
+            Self::TtyCharacter { character, .. } => i64::from(character.code()) == quit_char,
+            Self::KeyPress { key, .. } => key.is_quit_char(quit_char),
+            _ => false,
         }
     }
 
@@ -6170,12 +6312,19 @@ impl crate::emacs_core::eval::Context {
         loop {
             self.try_service_leading_internal_frontend_events()?;
             self.stage_pending_thread_events()?;
+            if let Some(event) = self.command_loop.keyboard.take_released_locked_out_input() {
+                idle_policy.stop_idle(self);
+                return Ok(Some(event));
+            }
             if let Some(event) = self
                 .command_loop
                 .keyboard
                 .pending_input_events
                 .pop_visible_front()
             {
+                let Some(event) = self.refuse_locked_out_input(event)? else {
+                    continue;
+                };
                 if !motion_coalesced
                     && matches!(event, InputEvent::MouseMove { .. })
                     && self.command_loop.keyboard.pending_input_events.is_empty()
@@ -6211,6 +6360,60 @@ impl crate::emacs_core::eval::Context {
                 }
             }
         }
+    }
+
+    /// GNU `read_event_from_main_queue` (`src/keyboard.c:2350-2385`): typed
+    /// input from another keyboard while input is locked to the current one
+    /// waits on its own keyboard's queue, and a character or mouse click
+    /// says why nothing happens.  Returns the event when it may be read now.
+    fn refuse_locked_out_input(
+        &mut self,
+        event: InputEvent,
+    ) -> Result<Option<InputEvent>, neovm_value::error::Flow> {
+        let Some(input) = event.lockable_input() else {
+            return Ok(Some(event));
+        };
+        let Some((frame, kb)) = self.input_source_owner(input.source) else {
+            return Ok(Some(event));
+        };
+        if self.input_lock_admits(kb) {
+            return Ok(Some(event));
+        }
+        let replaces_queue = event.is_quit_input(self.quit_requested.quit_char());
+        // The event leaves the main queue here, as GNU's leaves `kbd_buffer`:
+        // its delivery receipts are settled now, and replay routes it afresh.
+        let mut event = event;
+        let event = loop {
+            event = match event {
+                InputEvent::Tracked { receipt, event } => {
+                    self.input_progress.consumed(receipt);
+                    *event
+                }
+                InputEvent::Observed { token, event } => {
+                    neomacs_display_protocol::input_latency::consumed(token);
+                    *event
+                }
+                InputEvent::FrameSwitchDeferred(event) => *event,
+                other => break other,
+            };
+        };
+        self.command_loop
+            .keyboard
+            .defer_locked_out_input(kb.terminal(), event, replaces_queue);
+        match (input.notice, frame) {
+            (LockedOutNotice::Announce, Some(frame)) => {
+                self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.message_on_frame(
+                        frame,
+                        Value::string(
+                            "Frame is locked; see `multiple-terminals-merge-keyboards' variable",
+                        ),
+                    )
+                })?;
+            }
+            (LockedOutNotice::Announce, None) | (LockedOutNotice::Silent, _) => {}
+        }
+        Ok(None)
     }
 
     #[doc(hidden)]
