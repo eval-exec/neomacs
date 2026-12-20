@@ -182,6 +182,57 @@ fn the_macos_package_renders_the_canonical_window_icon() {
 
 #[test]
 #[cfg(unix)]
+fn macos_packaging_script_validates_custom_icon_override() {
+    let script = repository_root().join("scripts/package-macos-app.sh");
+    let dir = tempfile::tempdir().expect("tempdir for bogus icon");
+
+    // Non-.icns file is rejected cleanly (including leading-dash filenames,
+    // which must not be misinterpreted as flags by dirname/basename).
+    for filename in ["not-an-icon.icns", "-leading-dash.icns"] {
+        let bogus = dir.path().join(filename);
+        fs::write(&bogus, b"\x00\x01\x02\x03not icns").expect("write bogus icon");
+
+        let output = std::process::Command::new("bash")
+            .current_dir(dir.path())
+            .arg(&script)
+            .arg("--icon")
+            .arg(filename)
+            .output()
+            .expect("run package-macos-app.sh --icon");
+        assert!(
+            !output.status.success(),
+            "package-macos-app.sh must reject non-icns --icon input `{filename}`"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("not a valid .icns"),
+            "expected invalid .icns diagnostic for `{filename}`, got: {stderr}"
+        );
+    }
+
+    // Verify the script stages the custom icon into temporary storage before
+    // wiping the old .app bundle so reusing the bundle's own icon works.
+    let contents = fs::read_to_string(&script).expect("read package-macos-app.sh");
+    let stage_pos = contents
+        .find("custom_icon_stage=")
+        .expect("custom_icon_stage declaration");
+    let mktemp_pos = contents
+        .find("custom_icon_stage=\"$(mktemp")
+        .expect("custom_icon_stage mktemp");
+    let copy_pos = contents
+        .find("cp \"$custom_icon\" \"$custom_icon_stage\"")
+        .expect("custom_icon_stage copy");
+    let wipe_pos = contents
+        .find("rm -rf \"$app_bundle\"")
+        .expect("app bundle wipe");
+    assert!(
+        stage_pos < mktemp_pos && mktemp_pos < copy_pos && copy_pos < wipe_pos,
+        "custom icon must be staged and copied into temp storage before deleting $app_bundle"
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn linux_ci_setup_profiles_expose_capabilities_and_reject_unknown_profiles() {
     let repo_root = repository_root();
     let script = repo_root.join("scripts/ci/setup-linux.sh");
