@@ -30,8 +30,9 @@ use super::Context;
 use super::font_shape::{FontDriver, GstringShapeOutcome};
 use super::redisplay_hooks::RedisplayMiniGeometryRequest;
 use crate::emacs_core::eval::data::window_layout_query::{
-    LayoutQueryInstallError, WindowLayoutQueryAdapter, WindowLayoutQueryCallback,
-    WindowLayoutQueryOutcome, WindowLayoutQueryScope, install_layout_query_adapter,
+    LayoutQueryInstallError, MAX_REENTRANT_LAYOUT_QUERY_DEPTH, ReentrantWindowLayoutQueryCallback,
+    WindowLayoutQueryAdapter, WindowLayoutQueryOutcome, WindowLayoutQueryScope,
+    install_layout_query_adapter,
 };
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::{FrameId, GlyphTextMetrics};
@@ -206,16 +207,43 @@ impl RedisplayCallbackState {
     }
 }
 
+/// Re-entrant World registration for the frontend synchronous layout-query
+/// callback.
+///
+/// Mirrors [`RedisplaySeam`]: holds a shared `Rc<dyn Fn(...)>` so nested
+/// callbacks on the SAME owner (e.g. timers, `fontification-functions`,
+/// mode-line `:eval`, or `display (when ...)` re-entering `window-end`,
+/// `pos-visible-in-window-p`, `window-text-pixel-size`, or `count-screen-lines`)
+/// execute cleanly on disjoint pooled query engines up to
+/// [`MAX_REENTRANT_LAYOUT_QUERY_DEPTH`], while any *other* owner sees
+/// `WindowLayoutQueryOutcome::LayoutBusy`.
+#[derive(Default)]
+enum LayoutQuerySeam {
+    #[default]
+    Absent,
+    Installed {
+        registration_id: u64,
+        callback: ReentrantWindowLayoutQueryCallback,
+        active: Option<ActiveSeamOwner>,
+    },
+}
+
+impl LayoutQuerySeam {
+    fn is_installed(&self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+}
+
 /// The World's frontend seam registry. Held in a cold `RefCell` on the World
 /// and borrowed only inside [`lend`], [`register`], [`installed`],
-/// [`SeamLoan::drop`], [`RedisplayCallGuard::drop`], and [`WorldRedisplayScope`];
-/// a seam is never dropped while the cell is borrowed.
+/// [`SeamLoan::drop`], [`RedisplayCallGuard::drop`], [`LayoutQueryCallGuard::drop`],
+/// and [`WorldRedisplayScope`]; a seam is never dropped while the cell is borrowed.
 #[derive(Default)]
 pub(crate) struct FrontendSeams {
     redisplay: RedisplaySeam,
     prepare: Seam<RedisplayPrepareCallback>,
     font_driver: Seam<Box<dyn FontDriver>>,
-    layout_query: Seam<WindowLayoutQueryCallback>,
+    layout_query: LayoutQuerySeam,
     /// The last loan / registration id minted for this World.
     last_loan: u64,
     /// GNU's global `redisplaying_p` (xdisp.c:1069, set at :17405 and cleared
@@ -304,10 +332,6 @@ fn prepare(seams: &mut FrontendSeams) -> &mut Seam<RedisplayPrepareCallback> {
 
 fn font_driver(seams: &mut FrontendSeams) -> &mut Seam<Box<dyn FontDriver>> {
     &mut seams.font_driver
-}
-
-fn layout_query(seams: &mut FrontendSeams) -> &mut Seam<WindowLayoutQueryCallback> {
-    &mut seams.layout_query
 }
 
 /// A seam lent out of the World for one call. Dropping the loan puts the
@@ -470,13 +494,93 @@ fn prepare_forwarder() -> RedisplayPrepareCallback {
     })
 }
 
-fn layout_query_forwarder() -> WindowLayoutQueryCallback {
-    Box::new(|context: &mut Context, frame_id, window_id, scope| {
-        lend(context, layout_query, |context, callback| {
-            callback(context, frame_id, window_id, scope)
-        })
-        .unwrap_or(WindowLayoutQueryOutcome::LayoutBusy)
-    })
+/// RAII guard for one active invocation of [`LayoutQuerySeam::Installed`].
+/// Decrements `active.depth` (and clears `active` at 0) on normal return or
+/// unwind, ignoring any newer registration that superseded `registration_id`.
+#[must_use]
+struct LayoutQueryCallGuard<'context> {
+    context: &'context mut Context,
+    registration_id: u64,
+    owner: u64,
+}
+
+impl Drop for LayoutQueryCallGuard<'_> {
+    fn drop(&mut self) {
+        let mut seams = self.context.world_lease().frontend_seams().borrow_mut();
+        if let LayoutQuerySeam::Installed {
+            registration_id,
+            active,
+            ..
+        } = &mut seams.layout_query
+            && *registration_id == self.registration_id
+            && let Some(current) = active.as_mut()
+            && current.owner == self.owner
+        {
+            if current.depth <= 1 {
+                *active = None;
+            } else {
+                current.depth -= 1;
+            }
+        }
+    }
+}
+
+fn invoke_world_layout_query(
+    context: &mut Context,
+    frame_id: FrameId,
+    window_id: WindowId,
+    scope: WindowLayoutQueryScope,
+) -> WindowLayoutQueryOutcome {
+    let owner = context.context_instance_id();
+    let (registration_id, callback) = {
+        let mut seams = context.world_lease().frontend_seams().borrow_mut();
+        match &mut seams.layout_query {
+            LayoutQuerySeam::Absent => return WindowLayoutQueryOutcome::LayoutBusy,
+            LayoutQuerySeam::Installed {
+                registration_id,
+                callback,
+                active,
+            } => {
+                match active {
+                    Some(current) if current.owner != owner => {
+                        return WindowLayoutQueryOutcome::LayoutBusy;
+                    }
+                    Some(current) if current.depth >= MAX_REENTRANT_LAYOUT_QUERY_DEPTH => {
+                        return WindowLayoutQueryOutcome::LayoutBusy;
+                    }
+                    Some(current) => current.depth += 1,
+                    None => *active = Some(ActiveSeamOwner { owner, depth: 1 }),
+                }
+                (*registration_id, Rc::clone(callback))
+            }
+        }
+    };
+    let guard = LayoutQueryCallGuard {
+        context,
+        registration_id,
+        owner,
+    };
+    callback(guard.context, frame_id, window_id, scope)
+}
+
+fn register_world_layout_query(
+    context: &Context,
+    callback: ReentrantWindowLayoutQueryCallback,
+) -> LayoutQuerySeam {
+    let mut seams = context.world_lease().frontend_seams().borrow_mut();
+    let registration_id = seams.mint_loan().0;
+    std::mem::replace(
+        &mut seams.layout_query,
+        LayoutQuerySeam::Installed {
+            registration_id,
+            callback,
+            active: None,
+        },
+    )
+}
+
+fn layout_query_forwarder() -> ReentrantWindowLayoutQueryCallback {
+    Rc::new(invoke_world_layout_query)
 }
 
 /// The per-owner font driver: a zero-sized forwarder to the World's driver.
@@ -918,19 +1022,18 @@ impl Context {
         query: F,
     ) -> Result<(), LayoutQueryInstallError>
     where
-        F: FnMut(
-                &mut Context,
-                FrameId,
-                WindowId,
-                WindowLayoutQueryScope,
-            ) -> WindowLayoutQueryOutcome
+        F: Fn(&mut Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome
             + 'static,
     {
         install_layout_query_adapter(
             &mut self.window_layout_query_adapter,
-            WindowLayoutQueryAdapter::Ready(layout_query_forwarder()),
+            WindowLayoutQueryAdapter::Reentrant {
+                callback: layout_query_forwarder(),
+                active_depth: 0,
+            },
         )?;
-        drop(register(self, layout_query, Box::new(query)));
+        let replaced = register_world_layout_query(self, Rc::new(query));
+        drop(replaced);
         Ok(())
     }
 
@@ -963,8 +1066,10 @@ impl Context {
             self.font_driver = Some(Box::new(FontDriverForwarder));
         }
         if installed(self, |seams| seams.layout_query.is_installed()) {
-            self.window_layout_query_adapter =
-                WindowLayoutQueryAdapter::Ready(layout_query_forwarder());
+            self.window_layout_query_adapter = WindowLayoutQueryAdapter::Reentrant {
+                callback: layout_query_forwarder(),
+                active_depth: 0,
+            };
         }
     }
 

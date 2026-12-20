@@ -210,6 +210,13 @@ impl WindowLayoutQuery {
     }
 }
 
+/// Upper bound on nested reentrant synchronous layout queries on one owner.
+///
+/// Matches GNU's stack-local `struct it` nesting for ordinary callbacks
+/// (timers, `fontification-functions`, mode-line `:eval`, `display (when ...)`)
+/// while bounding genuinely infinite Lisp recursion before a stack overflow.
+pub const MAX_REENTRANT_LAYOUT_QUERY_DEPTH: u32 = 16;
+
 /// Frontend-owned synchronous layout-query callback state.
 ///
 /// Keeping the active call as an enum makes reentrant entry explicit and
@@ -219,14 +226,59 @@ impl WindowLayoutQuery {
 #[doc(hidden)]
 pub enum WindowLayoutQueryAdapter {
     Unavailable,
+    /// Exclusive `FnMut` callback (used by unit tests capturing a single
+    /// `LayoutEngine`); non-reentrant by Rust's `&mut` rule.
     Ready(WindowLayoutQueryCallback),
+    /// Shared reentrant `Fn` frontend callback with explicit active nesting
+    /// depth tracking.
+    Reentrant {
+        callback: ReentrantWindowLayoutQueryCallback,
+        active_depth: u32,
+    },
     Running,
 }
 
-/// The frontend's synchronous layout-query callback held by
+impl WindowLayoutQueryAdapter {
+    /// True when any query is currently executing on this owner.
+    pub const fn is_running(&self) -> bool {
+        matches!(
+            self,
+            Self::Running
+                | Self::Reentrant {
+                    active_depth: 1..,
+                    ..
+                }
+        )
+    }
+
+    /// True when a nested query on this owner would be refused as `LayoutBusy`.
+    pub const fn cannot_reenter(&self) -> bool {
+        matches!(
+            self,
+            Self::Running
+                | Self::Reentrant {
+                    active_depth: MAX_REENTRANT_LAYOUT_QUERY_DEPTH..,
+                    ..
+                }
+        )
+    }
+}
+
+/// Exclusive (`FnMut`) layout-query callback held by
 /// [`WindowLayoutQueryAdapter::Ready`].
 pub(crate) type WindowLayoutQueryCallback = Box<
     dyn FnMut(
+        &mut crate::emacs_core::eval::Context,
+        FrameId,
+        WindowId,
+        WindowLayoutQueryScope,
+    ) -> WindowLayoutQueryOutcome,
+>;
+
+/// Shared, reentrant (`Fn`) frontend layout-query callback held by
+/// [`WindowLayoutQueryAdapter::Reentrant`].
+pub type ReentrantWindowLayoutQueryCallback = std::rc::Rc<
+    dyn Fn(
         &mut crate::emacs_core::eval::Context,
         FrameId,
         WindowId,
@@ -239,7 +291,7 @@ pub(crate) type WindowLayoutQueryCallback = Box<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutQueryInstallError {
     /// A synchronous layout query is in flight. Installing now would clobber
-    /// the Running state that makes nested queries report `LayoutBusy`.
+    /// the active query state.
     Running,
 }
 
@@ -252,6 +304,38 @@ impl std::fmt::Display for LayoutQueryInstallError {
 }
 
 impl std::error::Error for LayoutQueryInstallError {}
+
+/// Proof that a reentrant layout query incremented `active_depth` on `owner`.
+#[doc(hidden)]
+#[must_use = "a reentrant layout-query token must be consumed by finish_window_layout_query"]
+pub struct ReentrantLayoutQueryToken {
+    owner: u64,
+}
+
+/// Result of entering the layout-query adapter for one call.
+#[doc(hidden)]
+pub enum LayoutQueryEntry {
+    Unavailable,
+    Busy,
+    Exclusive {
+        callback: WindowLayoutQueryCallback,
+        take: LayoutQueryTake,
+    },
+    Reentrant {
+        callback: ReentrantWindowLayoutQueryCallback,
+        token: ReentrantLayoutQueryToken,
+    },
+}
+
+/// Proof passed back when a synchronous layout query finishes.
+#[doc(hidden)]
+pub enum LayoutQueryExit {
+    Exclusive {
+        callback: WindowLayoutQueryCallback,
+        take: LayoutQueryTake,
+    },
+    Reentrant(ReentrantLayoutQueryToken),
+}
 
 /// Proof that the layout-query adapter was taken into the Running state.
 ///
@@ -299,21 +383,87 @@ impl LayoutQueryTake {
     }
 }
 
-/// Install a non-running adapter. The Running state is entered only through
-/// [`take_layout_query_adapter`].
+/// Install a non-running adapter. Active states are entered only through
+/// [`take_layout_query_adapter`] / [`enter_layout_query_adapter`].
 pub(crate) fn install_layout_query_adapter(
     slot: &mut WindowLayoutQueryAdapter,
     adapter: WindowLayoutQueryAdapter,
 ) -> Result<(), LayoutQueryInstallError> {
     assert!(
-        !matches!(adapter, WindowLayoutQueryAdapter::Running),
-        "the Running layout-query state is entered only by take_layout_query_adapter"
+        !adapter.is_running(),
+        "an active layout-query state is entered only by take/enter_layout_query_adapter"
     );
-    if matches!(slot, WindowLayoutQueryAdapter::Running) {
+    if slot.is_running() {
         return Err(LayoutQueryInstallError::Running);
     }
     *slot = adapter;
     Ok(())
+}
+
+/// Enter the layout-query adapter for one call.
+///
+/// Reentrant adapters increment `active_depth` and remain installed so nested
+/// callbacks on the same owner can run disjoint queries up to
+/// [`MAX_REENTRANT_LAYOUT_QUERY_DEPTH`]. Exclusive `FnMut` adapters transition
+/// to `Running` via [`LayoutQueryTake`].
+pub(crate) fn enter_layout_query_adapter(
+    slot: &mut WindowLayoutQueryAdapter,
+    owner: u64,
+) -> LayoutQueryEntry {
+    match slot {
+        WindowLayoutQueryAdapter::Unavailable => LayoutQueryEntry::Unavailable,
+        WindowLayoutQueryAdapter::Running => LayoutQueryEntry::Busy,
+        WindowLayoutQueryAdapter::Reentrant {
+            callback,
+            active_depth,
+        } => {
+            if *active_depth >= MAX_REENTRANT_LAYOUT_QUERY_DEPTH {
+                return LayoutQueryEntry::Busy;
+            }
+            *active_depth += 1;
+            LayoutQueryEntry::Reentrant {
+                callback: std::rc::Rc::clone(callback),
+                token: ReentrantLayoutQueryToken { owner },
+            }
+        }
+        WindowLayoutQueryAdapter::Ready(_) => {
+            let mut take = take_layout_query_adapter(slot, owner);
+            let WindowLayoutQueryAdapter::Ready(callback) = take.take_previous() else {
+                unreachable!("slot matched Ready above");
+            };
+            LayoutQueryEntry::Exclusive { callback, take }
+        }
+    }
+}
+
+/// Complete a call started by [`enter_layout_query_adapter`].
+pub(crate) fn finish_layout_query_adapter(
+    slot: &mut WindowLayoutQueryAdapter,
+    owner: u64,
+    exit: LayoutQueryExit,
+) {
+    match exit {
+        LayoutQueryExit::Exclusive { callback, mut take } => {
+            take.put_previous(WindowLayoutQueryAdapter::Ready(callback));
+            restore_layout_query_adapter(slot, owner, take);
+        }
+        LayoutQueryExit::Reentrant(token) => {
+            assert_eq!(
+                token.owner, owner,
+                "a reentrant layout-query token must be restored on the Context that minted it"
+            );
+            match slot {
+                WindowLayoutQueryAdapter::Reentrant { active_depth, .. } => {
+                    assert!(
+                        *active_depth > 0,
+                        "reentrant layout-query finish underflowed active_depth"
+                    );
+                    *active_depth -= 1;
+                }
+                _ => panic!("reentrant layout-query finish requires a Reentrant adapter slot"),
+            }
+        }
+    }
 }
 
 /// Enter Running and mint the proof the caller must restore.
@@ -350,6 +500,13 @@ mod tests {
         }))
     }
 
+    fn reentrant() -> WindowLayoutQueryAdapter {
+        WindowLayoutQueryAdapter::Reentrant {
+            callback: std::rc::Rc::new(|_, _, _, _| WindowLayoutQueryOutcome::Unavailable),
+            active_depth: 0,
+        }
+    }
+
     // Mutation proof: an install while Running is refused and preserves the
     // Running state that LayoutBusy depends on.
     #[test]
@@ -360,6 +517,55 @@ mod tests {
             Err(LayoutQueryInstallError::Running)
         );
         assert!(matches!(slot, WindowLayoutQueryAdapter::Running));
+    }
+
+    #[test]
+    fn reentrant_adapter_allows_bounded_nesting_and_refuses_install_while_active() {
+        let mut slot = reentrant();
+        assert!(!slot.is_running());
+        assert!(!slot.cannot_reenter());
+
+        let mut tokens = Vec::new();
+        for depth in 1..=MAX_REENTRANT_LAYOUT_QUERY_DEPTH {
+            match enter_layout_query_adapter(&mut slot, 7) {
+                LayoutQueryEntry::Reentrant { token, .. } => tokens.push(token),
+                _ => panic!("expected reentrant entry at depth {depth}"),
+            }
+            assert!(slot.is_running());
+            assert_eq!(
+                install_layout_query_adapter(&mut slot, ready()),
+                Err(LayoutQueryInstallError::Running),
+                "install must be refused while reentrant active_depth == {depth}"
+            );
+        }
+
+        // At the recursion cap, another entry reports Busy cleanly.
+        assert!(slot.cannot_reenter());
+        assert!(matches!(
+            enter_layout_query_adapter(&mut slot, 7),
+            LayoutQueryEntry::Busy
+        ));
+
+        // Unwinding every token restores idle active_depth == 0.
+        while let Some(token) = tokens.pop() {
+            finish_layout_query_adapter(&mut slot, 7, LayoutQueryExit::Reentrant(token));
+        }
+        assert!(!slot.is_running());
+        assert!(!slot.cannot_reenter());
+        assert_eq!(install_layout_query_adapter(&mut slot, ready()), Ok(()));
+    }
+
+    #[test]
+    #[should_panic(expected = "Context that minted it")]
+    fn reentrant_token_restore_on_foreign_context_panics() {
+        let mut first = reentrant();
+        let LayoutQueryEntry::Reentrant { token, .. } = enter_layout_query_adapter(&mut first, 7)
+        else {
+            panic!("expected reentrant entry");
+        };
+        let mut second = reentrant();
+        let _second = enter_layout_query_adapter(&mut second, 8);
+        finish_layout_query_adapter(&mut second, 8, LayoutQueryExit::Reentrant(token));
     }
 
     // Mutation proof: take/restore round-trips the exact previous adapter.

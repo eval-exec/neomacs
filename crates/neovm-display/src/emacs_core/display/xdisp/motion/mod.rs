@@ -636,11 +636,9 @@ pub(crate) fn screen_line_height_at(
     buffer: BufferId,
     pos: LispCharPos1,
 ) -> Result<Option<i64>, Flow> {
-    // Lisp run by a layout query (a mode-line `:eval`, a fontification
-    // function) cannot start another one.  GNU measures there; falling back
-    // is closer to that than signaling, as nested chrome Position queries
-    // already do in `query_window_layout_scope`.
-    if eval.window_layout_query_running() {
+    // If the installed layout-query adapter cannot reenter (non-reentrant test
+    // adapter or recursion cap reached), fall back instead of signalling.
+    if eval.window_layout_query_cannot_reenter() {
         return Ok(None);
     }
     let Some(source) = eval.edit.buffers.get(buffer) else {

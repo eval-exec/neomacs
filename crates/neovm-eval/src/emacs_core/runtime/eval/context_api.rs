@@ -671,6 +671,43 @@ impl Context {
         )
     }
 
+    /// Install a reentrant (`Fn`) frontend layout-query handler.
+    #[doc(hidden)]
+    #[inline]
+    pub fn install_reentrant_window_layout_query_handler<F>(
+        &mut self,
+        query: F,
+    ) -> Result<(), LayoutQueryInstallError>
+    where
+        F: Fn(&mut Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome
+            + 'static,
+    {
+        install_layout_query_adapter(
+            &mut self.window_layout_query_adapter,
+            WindowLayoutQueryAdapter::Reentrant {
+                callback: std::rc::Rc::new(query),
+                active_depth: 0,
+            },
+        )
+    }
+
+    /// Enter the layout-query adapter for one call (supporting bounded same-owner
+    /// reentrancy for `Reentrant` adapters and `Running` exclusivity for `Ready`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn enter_window_layout_query(&mut self) -> LayoutQueryEntry {
+        let owner = self.context_instance_id();
+        enter_layout_query_adapter(&mut self.window_layout_query_adapter, owner)
+    }
+
+    /// Complete a call started by [`Self::enter_window_layout_query`].
+    #[doc(hidden)]
+    #[inline]
+    pub fn finish_window_layout_query(&mut self, exit: LayoutQueryExit) {
+        let owner = self.context_instance_id();
+        finish_layout_query_adapter(&mut self.window_layout_query_adapter, owner, exit)
+    }
+
     /// Enter the Running state and mint the take proof the caller must
     /// restore with [`Self::restore_window_layout_query`].
     ///

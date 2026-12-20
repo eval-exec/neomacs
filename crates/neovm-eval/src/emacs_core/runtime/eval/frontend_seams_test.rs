@@ -210,25 +210,31 @@ fn prepare_once(context: &mut Context) -> EvalResult {
 }
 
 fn query_once(context: &mut Context) -> WindowLayoutQueryOutcome {
-    let mut take = context.take_window_layout_query();
-    let outcome = match take.take_previous() {
-        WindowLayoutQueryAdapter::Ready(mut callback) => {
+    use crate::emacs_core::eval::data::window_layout_query::{LayoutQueryEntry, LayoutQueryExit};
+    match context.enter_window_layout_query() {
+        LayoutQueryEntry::Unavailable => WindowLayoutQueryOutcome::Unavailable,
+        LayoutQueryEntry::Busy => WindowLayoutQueryOutcome::LayoutBusy,
+        LayoutQueryEntry::Exclusive { mut callback, take } => {
             let outcome = callback(
                 context,
                 FrameId(1),
                 WindowId(1),
                 WindowLayoutQueryScope::Viewport,
             );
-            take.put_previous(WindowLayoutQueryAdapter::Ready(callback));
+            context.finish_window_layout_query(LayoutQueryExit::Exclusive { callback, take });
             outcome
         }
-        other => {
-            take.put_previous(other);
-            WindowLayoutQueryOutcome::Unavailable
+        LayoutQueryEntry::Reentrant { callback, token } => {
+            let outcome = callback(
+                context,
+                FrameId(1),
+                WindowId(1),
+                WindowLayoutQueryScope::Viewport,
+            );
+            context.finish_window_layout_query(LayoutQueryExit::Reentrant(token));
+            outcome
         }
-    };
-    context.restore_window_layout_query(take);
-    outcome
+    }
 }
 
 fn outcome_name(outcome: &WindowLayoutQueryOutcome) -> &'static str {
@@ -249,7 +255,10 @@ fn worker_adopt_and_call(context: &mut Context) -> EvalResult {
     assert!(context.font_driver.is_some());
     assert!(matches!(
         context.window_layout_query_adapter,
-        WindowLayoutQueryAdapter::Ready(_)
+        WindowLayoutQueryAdapter::Reentrant {
+            active_depth: 0,
+            ..
+        }
     ));
 
     let before = REDISPLAYS.load(Ordering::SeqCst);
@@ -350,6 +359,29 @@ fn a_lent_seam_is_busy_to_another_owner_and_runs_once() {
         WindowLayoutQueryOutcome::Unavailable
     ));
     assert_eq!(QUERIES.load(Ordering::SeqCst), 1);
+
+    // Same-owner nested layout queries re-enter cleanly up to the depth bound
+    // (issue #1144), while a second owner still sees LayoutBusy above.
+    let nested_depth = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let nested_depth_cb = nested_depth.clone();
+    main.install_frontend_window_layout_query(move |eval, _, _, _| {
+        let depth = nested_depth_cb.get() + 1;
+        nested_depth_cb.set(depth);
+        if depth < 3 {
+            let inner = query_once(eval);
+            assert!(
+                matches!(inner, WindowLayoutQueryOutcome::Unavailable),
+                "same-owner nested layout query at depth {depth} must not return LayoutBusy"
+            );
+        }
+        WindowLayoutQueryOutcome::Unavailable
+    })
+    .unwrap();
+    assert!(matches!(
+        query_once(&mut main),
+        WindowLayoutQueryOutcome::Unavailable
+    ));
+    assert_eq!(nested_depth.get(), 3);
 
     main.install_frontend_redisplay_prepare(|eval, _| {
         PREPARES.fetch_add(1, Ordering::SeqCst);
