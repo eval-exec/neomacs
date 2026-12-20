@@ -1856,8 +1856,11 @@ fn child_frame_origin_is_relative_to_parent_child_frame_viewport() {
         nested.top_pos = 7;
     }
 
-    assert_eq!(mgr.frame_origin_in_root(child_id), Some((20.0, 131.0)));
-    assert_eq!(mgr.frame_origin_in_root(nested_id), Some((25.0, 149.0)));
+    // GNU Emacs positions child frames relative to the parent's native frame
+    // (`src/xterm.c:27528-27649`, `src/xfns.c:6814-6900`): below external
+    // menu/tool/compact bars (33 + 44 + 12 = 89), excluding the tab bar (22).
+    assert_eq!(mgr.frame_origin_in_root(child_id), Some((20.0, 109.0)));
+    assert_eq!(mgr.frame_origin_in_root(nested_id), Some((25.0, 127.0)));
 }
 
 #[test]

@@ -226,7 +226,9 @@ fn neomacs_gui_frame_geometry(
     } else {
         i64::from(frame.reserved_tool_bar_height())
     };
-    let (left, top) = native_origin.unwrap_or((frame.left_pos, frame.top_pos));
+    let (left, top) = native_origin
+        .or_else(|| ctx.frame_manager().frame_display_origin(frame_id))
+        .unwrap_or((frame.left_pos, frame.top_pos));
     Ok(Some(NeomacsGuiFrameGeometry {
         width: i64::from(frame.width),
         height: i64::from(frame.height),

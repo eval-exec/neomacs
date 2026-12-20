@@ -4291,6 +4291,44 @@ pub enum ToolkitToolBar {
     Allocated,
 }
 
+/// Accumulated offset of a frame relative to its root frame's client surface
+/// and OS-level ancestor decoration insets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChildFrameRootOffset {
+    pub root_id: FrameId,
+    pub surface_offset_x: i64,
+    pub surface_offset_y: i64,
+    pub ancestor_inset_left: i64,
+    pub ancestor_inset_top: i64,
+}
+
+impl ChildFrameRootOffset {
+    /// Surface-content-relative origin when the root surface starts at
+    /// `root_origin`.
+    pub const fn surface_origin(self, root_origin: (i64, i64)) -> (i64, i64) {
+        (
+            root_origin.0.saturating_add(self.surface_offset_x),
+            root_origin.1.saturating_add(self.surface_offset_y),
+        )
+    }
+
+    /// Display-relative origin when the root client surface starts at
+    /// `root_origin` (adding ancestor OS decoration insets such as macOS
+    /// titlebar/toolbar height).
+    pub const fn display_origin(self, root_origin: (i64, i64)) -> (i64, i64) {
+        (
+            root_origin
+                .0
+                .saturating_add(self.surface_offset_x)
+                .saturating_add(self.ancestor_inset_left),
+            root_origin
+                .1
+                .saturating_add(self.surface_offset_y)
+                .saturating_add(self.ancestor_inset_top),
+        )
+    }
+}
+
 /// GNU `f->pointer_invisible` (`src/frame.h:437`, `src/frame.c:6973-7008`):
 /// whether the mouse pointer on a graphical frame is currently hidden while
 /// typing (`make-pointer-invisible`).
@@ -6849,6 +6887,7 @@ impl PresentationGeometry {
         top: i64,
         width: u32,
         height: u32,
+        child_origin_y: u32,
         z_order: i32,
         snapshots: impl IntoIterator<Item = S>,
     ) -> Result<Self, GeometryError> {
@@ -6858,6 +6897,9 @@ impl PresentationGeometry {
         } else {
             (0.0, 0.0)
         };
+        let child_origin =
+            neomacs_display_protocol::ChildFrameOrigin::new(0.0, child_origin_y as f32)
+                .map_err(|_| GeometryError::InvalidExtent)?;
         geometry.frame.placement = neomacs_display_protocol::PresentedFramePlacement::new(
             neomacs_display_protocol::DisplayFrameId::new(frame.0),
             neomacs_display_protocol::PresentationId::new(presentation.get()),
@@ -6865,7 +6907,8 @@ impl PresentationGeometry {
             neomacs_display_protocol::ParentFrameRect::new(left, top, width as f32, height as f32)
                 .map_err(|_| GeometryError::InvalidExtent)?,
             z_order,
-        );
+        )
+        .with_child_origin(child_origin);
         Ok(geometry)
     }
 
@@ -9758,6 +9801,57 @@ impl FrameManager {
             .filter(|parent| self.frames.contains_key(parent))
     }
 
+    /// Resolve a frame's accumulated offset from its root frame in both
+    /// root-surface coordinates (`surface_offset_*`) and display coordinates
+    /// (`ancestor_inset_*` for OS-level titlebar/toolbar insets above the
+    /// client surface).
+    ///
+    /// Returns `None` if `id` is missing or its parent chain contains a cycle.
+    pub fn frame_child_offset_in_root(&self, id: FrameId) -> Option<ChildFrameRootOffset> {
+        if !self.frames.contains_key(&id) {
+            return None;
+        }
+        let mut surface_offset_x = 0_i64;
+        let mut surface_offset_y = 0_i64;
+        let mut ancestor_inset_left = 0_i64;
+        let mut ancestor_inset_top = 0_i64;
+        let mut current = id;
+        let mut seen = HashSet::default();
+        loop {
+            if !seen.insert(current) {
+                return None;
+            }
+            let frame = self.frames.get(&current)?;
+            let Some(parent_id) = self.frame_parent_id(current) else {
+                return Some(ChildFrameRootOffset {
+                    root_id: current,
+                    surface_offset_x,
+                    surface_offset_y,
+                    ancestor_inset_left,
+                    ancestor_inset_top,
+                });
+            };
+            let parent = self.frames.get(&parent_id)?;
+            surface_offset_x = surface_offset_x.saturating_add(frame.left_pos);
+            surface_offset_y = surface_offset_y
+                .saturating_add(frame.top_pos)
+                .saturating_add(i64::from(parent.child_frame_native_origin_px()));
+            ancestor_inset_left =
+                ancestor_inset_left.saturating_add(i64::from(parent.native_frame_insets.left));
+            ancestor_inset_top =
+                ancestor_inset_top.saturating_add(i64::from(parent.native_frame_insets.top));
+            current = parent_id;
+        }
+    }
+
+    /// Display-relative `(left, top)` origin derived solely from stored frame
+    /// positions, ancestor native origins, and ancestor OS frame insets.
+    pub fn frame_display_origin(&self, id: FrameId) -> Option<(i64, i64)> {
+        let offset = self.frame_child_offset_in_root(id)?;
+        let root = self.frames.get(&offset.root_id)?;
+        Some(offset.display_origin((root.left_pos, root.top_pos)))
+    }
+
     pub(crate) fn frame_ancestors_visible_p(&self, id: FrameId) -> bool {
         let mut current = Some(id);
         let mut seen = HashSet::default();
@@ -10301,6 +10395,26 @@ impl Frame {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())
             .saturating_add(self.compact_bar_height)
+    }
+
+    /// Vertical origin of child frames' `(left . top)` coordinate system inside
+    /// this frame's surface, in logical pixels.
+    ///
+    /// GNU Emacs positions child frames relative to their parent's native frame
+    /// (`x_calc_absolute_position`, `src/xterm.c:27528-27649`; `frame_geometry`,
+    /// `src/xfns.c:6814-6900`): below external menu/tool/compact bars, and
+    /// above the tab bar and internal border.
+    pub fn child_frame_native_origin_px(&self) -> u32 {
+        self.external_bar_height().min(self.height)
+    }
+
+    /// Height of this frame's native area in logical pixels (excluding
+    /// client-drawn external menu/tool/compact bars, keeping tab bar and
+    /// internal border), matching GNU `FRAME_PIXEL_HEIGHT` on Gtk+/NS
+    /// (`src/frame.c:4401-4428`).
+    pub fn native_height_px(&self) -> u32 {
+        self.height
+            .saturating_sub(self.child_frame_native_origin_px())
     }
 
     pub(crate) fn default_vertical_scroll_bar_side(&self) -> Option<&'static str> {

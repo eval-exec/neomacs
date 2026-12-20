@@ -661,7 +661,7 @@ impl DisplayFrameExt for Frame {
     }
 
     fn child_frame_viewport_origin(&self) -> (f32, f32) {
-        (0.0, self.chrome_top_height().min(self.height as f32))
+        (0.0, self.child_frame_native_origin_px() as f32)
     }
 
     fn window_text_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
@@ -1061,6 +1061,7 @@ impl DisplayFrameExt for Frame {
             self.top_pos,
             self.width,
             self.height,
+            self.child_frame_native_origin_px(),
             self.z_order,
             snapshots.clone(),
         )
@@ -2570,32 +2571,10 @@ impl DisplayFrameManagerExt for FrameManager {
     }
 
     fn frame_origin_in_root(&self, id: FrameId) -> Option<(f32, f32)> {
-        if !self.frames.contains_key(&id) {
-            return None;
-        }
-
-        let mut x = 0_i64;
-        let mut y = 0_i64;
-        let mut viewport_x = 0.0_f32;
-        let mut viewport_y = 0.0_f32;
-        let mut current = Some(id);
-        let mut seen = HashSet::default();
-        while let Some(frame_id) = current {
-            if !seen.insert(frame_id) {
-                return None;
-            }
-            let frame = self.frames.get(&frame_id)?;
-            x += frame.left_pos;
-            y += frame.top_pos;
-            current = self.frame_parent_id(frame_id);
-            if let Some(parent_id) = current {
-                let parent = self.frames.get(&parent_id)?;
-                let (dx, dy) = parent.child_frame_viewport_origin();
-                viewport_x += dx;
-                viewport_y += dy;
-            }
-        }
-        Some((x as f32 + viewport_x, y as f32 + viewport_y))
+        let offset = self.frame_child_offset_in_root(id)?;
+        let root = self.frames.get(&offset.root_id)?;
+        let (x, y) = offset.surface_origin((root.left_pos, root.top_pos));
+        Some((x as f32, y as f32))
     }
 
     /// Resolve immutable parent-relative child placement through only accepted

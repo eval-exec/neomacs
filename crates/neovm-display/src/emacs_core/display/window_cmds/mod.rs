@@ -2194,6 +2194,72 @@ pub fn builtin_tty_frame_edges_slice(
 /// live frame and answers the edge list.  The native edges exclude the
 /// external menu/tool bar band, which Neomacs draws inside its own window;
 /// the inner edges also exclude the internal border and the tab bar.
+/// Display-relative origins of a live GUI frame: its client/native surface
+/// origin (`native_x`, `native_y`) and its WM outer container origin
+/// (`outer_left`, `outer_top`).
+///
+/// For child frames, both origins equal the root ancestor's live display
+/// origin plus all ancestor native-origin offsets (menu/tool/compact bar band,
+/// excluding tab bar), OS decoration insets (e.g. macOS titlebar/toolbar), and
+/// parent-relative child positions (GNU `src/xfns.c:6814-6900`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct GuiFrameDisplayOrigins {
+    native_x: i64,
+    native_y: i64,
+    outer_left: i64,
+    outer_top: i64,
+}
+
+fn gui_frame_display_origins(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<GuiFrameDisplayOrigins, Flow> {
+    let offset = eval
+        .frame_manager()
+        .frame_child_offset_in_root(fid)
+        .ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string("Frame origin unavailable for frame edges")],
+            )
+        })?;
+    if offset.root_id == fid {
+        let native_origin = super::display::gui_frame_native_root_position(eval, fid)?;
+        let outer_origin = super::display::gui_frame_outer_root_position(eval, fid)?;
+        let frame = eval
+            .frame_manager()
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        let (native_x, native_y) = native_origin
+            .map(|(x, y)| (x.round() as i64, y.round() as i64))
+            .unwrap_or((frame.left_pos, frame.top_pos));
+        let (outer_left, outer_top) = outer_origin
+            .map(|(x, y)| (x.round() as i64, y.round() as i64))
+            .unwrap_or((native_x, native_y));
+        return Ok(GuiFrameDisplayOrigins {
+            native_x,
+            native_y,
+            outer_left,
+            outer_top,
+        });
+    }
+    let root_native = super::display::gui_frame_native_root_position(eval, offset.root_id)?;
+    let root = eval
+        .frame_manager()
+        .get(offset.root_id)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    let root_origin = root_native
+        .map(|(x, y)| (x.round() as i64, y.round() as i64))
+        .unwrap_or((root.left_pos, root.top_pos));
+    let (x, y) = offset.display_origin(root_origin);
+    Ok(GuiFrameDisplayOrigins {
+        native_x: x,
+        native_y: y,
+        outer_left: x,
+        outer_top: y,
+    })
+}
+
 pub(crate) fn gui_frame_edges_value(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: Option<&Value>,
@@ -2215,64 +2281,17 @@ pub(crate) fn gui_frame_edges_value(
         }
     }
 
-    let native_origin = super::display::gui_frame_native_root_position(eval, fid)?;
-    let outer_origin = super::display::gui_frame_outer_root_position(eval, fid)?;
-    let (left, top) = match native_origin {
-        Some(origin) => origin,
-        None => eval
-            .frame_manager()
-            .frame_origin_in_root(fid)
-            .ok_or_else(|| {
-                signal(
-                    "error",
-                    vec![Value::string("Frame origin unavailable for frame edges")],
-                )
-            })?,
-    };
-    let (outer_left_pos, outer_top_pos) = outer_origin.unwrap_or((left, top));
+    let origins = gui_frame_display_origins(eval, fid)?;
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    // `frame_origin_in_root` stays surface-content-relative for rendering
-    // (`render_frame_tree`), where the compositor applies `content_insets`.
-    // Display-relative `frame-edges` for a child frame must also shift by any
-    // ancestor's native decoration insets (e.g. macOS 32 px overlay title bar)
-    // so the child sits relative to the parent's `native-edges` (GNU
-    // `src/xfns.c:6814-6835`).
-    let mut ancestor_left_inset = 0_i64;
-    let mut ancestor_top_inset = 0_i64;
-    let mut ancestor = eval.frame_manager().frame_parent_id(fid);
-    let mut seen = HashSet::new();
-    seen.insert(fid);
-    while let Some(parent_id) = ancestor {
-        if !seen.insert(parent_id) {
-            break;
-        }
-        if let Some(parent) = eval.frame_manager().get(parent_id) {
-            ancestor_left_inset =
-                ancestor_left_inset.saturating_add(i64::from(parent.native_frame_insets.left));
-            ancestor_top_inset =
-                ancestor_top_inset.saturating_add(i64::from(parent.native_frame_insets.top));
-        }
-        ancestor = eval.frame_manager().frame_parent_id(parent_id);
-    }
 
     let insets = frame.native_frame_insets;
-    let native_x = (left.round() as i64).saturating_add(ancestor_left_inset);
-    let native_y = (top.round() as i64).saturating_add(ancestor_top_inset);
-    let outer_left_pos = outer_left_pos.round() as i64;
-    let outer_top_pos = outer_top_pos.round() as i64;
-    let outer_left = if outer_origin.is_some() {
-        outer_left_pos.saturating_add(ancestor_left_inset)
-    } else {
-        native_x
-    };
-    let outer_top = if outer_origin.is_some() {
-        outer_top_pos.saturating_add(ancestor_top_inset)
-    } else {
-        native_y
-    };
+    let native_x = origins.native_x;
+    let native_y = origins.native_y;
+    let outer_left = origins.outer_left;
+    let outer_top = origins.outer_top;
     let outer_right = outer_left
         .saturating_add(i64::from(insets.left))
         .saturating_add(i64::from(frame.width))
@@ -2505,13 +2524,17 @@ pub(crate) fn install_neomacs_mouse_absolute_pixel_position() {
     );
 }
 
-/// Display-owned native root origin for the eval `frame-geometry` builder.
+/// Display-owned outer origin for the eval `frame-geometry` builder.
 fn frame_geometry_native_origin(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
 ) -> Result<Option<(i64, i64)>, Flow> {
-    // GNU's frame-geometry `outer-position` is the WM container origin.
-    super::display::gui_frame_geometry_outer_position(ctx, fid)
+    // Share one display-origin calculation with `frame-edges` so root WM
+    // container offsets and child-frame parent native-origin offsets stay
+    // identical across `frame-geometry` and `frame-edges` (GNU
+    // `src/xfns.c:6814-6900`).
+    let origins = gui_frame_display_origins(ctx, fid)?;
+    Ok(Some((origins.outer_left, origins.outer_top)))
 }
 
 /// Publish the native frame-origin query alongside the absolute-pointer pair.
@@ -10108,7 +10131,7 @@ fn creation_metrics(
                 .and_then(|parent_id| frames.get(parent_id))
                 .map(|parent| GuiFrameMetrics {
                     width_px: parent.width.max(1),
-                    height_px: parent.height.max(1),
+                    height_px: parent.native_height_px().max(1),
                     char_width: parent.char_width.max(1.0),
                     char_height: parent.char_height.max(1.0),
                     font_pixel_size: parent.font_pixel_size.max(1.0),

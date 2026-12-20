@@ -237,6 +237,17 @@ focus_follows_mouse yes
         Duration::from_secs(120),
     );
     sample_count = ready["sample"].as_u64().unwrap();
+    // Child-frame coordinates are relative to the parent's native frame
+    // (below client-drawn menu/tool bars), so shift every parent-native sample
+    // strip into composited root-surface coordinates.
+    let parent_native_top = ready["parent-native-top"].as_u64().unwrap() as u32;
+    let shift_strip =
+        |(x, y, width, height): (u32, u32, u32, u32)| (x, y + parent_native_top, width, height);
+    let strip = shift_strip(STRIP);
+    let resize_strip = shift_strip(RESIZE_STRIP);
+    let departure_strip = shift_strip(DEPARTURE_STRIP);
+    let arrival_strip = shift_strip(ARRIVAL_STRIP);
+    let shrink_strip = shift_strip(SHRINK_STRIP);
     // The compositor must be presenting the editor, not its blank startup
     // backdrop, before the background reference is taken.
     let background_pixels = {
@@ -270,7 +281,7 @@ focus_follows_mouse yes
     for name in ["mid-open-1.png", "mid-open-2.png", "mid-open-3.png"] {
         let pixels = capture(&display_env, &artifacts, name);
         opening.push(name.to_owned());
-        opening_strip.push(region_mean(&pixels, STRIP));
+        opening_strip.push(region_mean(&pixels, strip));
         thread::sleep(Duration::from_millis(500));
     }
 
@@ -290,6 +301,17 @@ focus_follows_mouse yes
     );
     let snapshot: Value =
         serde_json::from_str(&fs::read_to_string(&snapshot_path).unwrap()).unwrap();
+    let parent = snapshot["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|frame| frame["frame_placement"]["parent"].is_null())
+        .expect("the parent must be present in the settled frame snapshot");
+    assert_eq!(
+        parent["frame_placement"]["child_origin_in_frame"]["y"].as_f64(),
+        Some(f64::from(parent_native_top)),
+        "parent child_origin_in_frame must match parent native-edges top"
+    );
     let popup = snapshot["frames"]
         .as_array()
         .unwrap()
@@ -347,21 +369,21 @@ focus_follows_mouse yes
     let mut arriving = Vec::new();
     for name in ["drift-1.png", "drift-2.png", "drift-3.png", "drift-4.png"] {
         let pixels = capture(&display_env, &artifacts, name);
-        departing.push(region_mean(&pixels, DEPARTURE_STRIP));
-        arriving.push(region_mean(&pixels, ARRIVAL_STRIP));
+        departing.push(region_mean(&pixels, departure_strip));
+        arriving.push(region_mean(&pixels, arrival_strip));
     }
 
     // The drift settles in ~6.6s (spring slowed 20x) — on a loaded runner
     // the ingest and presents lag that by seconds, so poll for the settled
     // endpoints instead of sleeping a fixed time: the arrival area covered
     // red and the departure area plain background.
-    let pre_arrival = region_mean(&background_pixels, ARRIVAL_STRIP);
-    let pre_departure = region_mean(&background_pixels, DEPARTURE_STRIP);
+    let pre_arrival = region_mean(&background_pixels, arrival_strip);
+    let pre_departure = region_mean(&background_pixels, departure_strip);
     let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(45));
     loop {
         let pixels = capture(&display_env, &artifacts, "post-drift.png");
-        let arrival_covered = region_mean(&pixels, ARRIVAL_STRIP);
-        let departure_cleared = region_mean(&pixels, DEPARTURE_STRIP);
+        let arrival_covered = region_mean(&pixels, arrival_strip);
+        let departure_cleared = region_mean(&pixels, departure_strip);
         if arrival_covered < pre_arrival - 0.5 && departure_cleared > pre_departure - 0.15 {
             break;
         }
@@ -398,7 +420,7 @@ focus_follows_mouse yes
     ] {
         thread::sleep(Duration::from_millis(delay));
         let pixels = capture(&display_env, &artifacts, name);
-        resized_strip.push(region_mean(&pixels, RESIZE_STRIP));
+        resized_strip.push(region_mean(&pixels, resize_strip));
     }
 
     // Poll for the crossfade's settled end: the spring keeps creeping after
@@ -406,7 +428,7 @@ focus_follows_mouse yes
     // well after the drawn state, so the last fixed capture can still sit
     // inside the ramp. The ramp itself is already pinned by the captures
     // above; this only waits for the endpoint the assertion is about.
-    let resize_background = region_mean(&background_pixels, RESIZE_STRIP);
+    let resize_background = region_mean(&background_pixels, resize_strip);
     let mut settled_resize = *resized_strip.last().unwrap();
     let settled_deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(20));
     while settled_resize >= resize_background - 0.5 {
@@ -416,7 +438,7 @@ focus_follows_mouse yes
         );
         thread::sleep(Duration::from_millis(400));
         let pixels = capture(&display_env, &artifacts, "resize-settled.png");
-        settled_resize = region_mean(&pixels, RESIZE_STRIP);
+        settled_resize = region_mean(&pixels, resize_strip);
     }
 
     let deleted = state_with_phase(
@@ -437,7 +459,7 @@ focus_follows_mouse yes
         // start, sampling alphas ~1.0, ~0.99, ~0.98.
         thread::sleep(Duration::from_millis(800));
         let pixels = capture(&display_env, &artifacts, name);
-        fading_strip.push(region_mean(&pixels, ARRIVAL_STRIP));
+        fading_strip.push(region_mean(&pixels, arrival_strip));
     }
 
     state_with_phase(&state_path, sample_count, "pruned", Duration::from_secs(60));
@@ -447,6 +469,12 @@ focus_follows_mouse yes
     // --- Locate the popup from the polled settled capture...
     let rect =
         locate_popup(&settled_image).expect("the settled capture must contain the red popup");
+    assert!(
+        rect.1 >= 180 + parent_native_top && rect.1 <= 180 + parent_native_top + 16,
+        "composited popup top y={} must land below parent native top {} + child top 180",
+        rect.1,
+        parent_native_top
+    );
 
     // ...and read every capture over that same rectangle. The render
     // thread's own log is read here too: its alpha series is the exact
@@ -458,13 +486,13 @@ focus_follows_mouse yes
         .map(|name| region_mean(&image::open(artifacts.join(name)).unwrap(), rect))
         .collect();
     let full = region_mean(&settled_image, rect);
-    let full_strip = region_mean(&settled_image, STRIP);
+    let full_strip = region_mean(&settled_image, strip);
     let fading: Vec<f64> = ["fade-1.png", "fade-2.png", "fade-3.png"]
         .iter()
-        .map(|name| region_mean(&image::open(artifacts.join(name)).unwrap(), SHRINK_STRIP))
+        .map(|name| region_mean(&image::open(artifacts.join(name)).unwrap(), shrink_strip))
         .collect();
     let pruned = region_mean(&image::open(artifacts.join("pruned.png")).unwrap(), rect);
-    let pruned_strip = region_mean(&image::open(artifacts.join("pruned.png")).unwrap(), STRIP);
+    let pruned_strip = region_mean(&image::open(artifacts.join("pruned.png")).unwrap(), strip);
 
     // --- Open fade: pixel evidence that the popup is present by the end
     // of the captures. The exact ramp shape is asserted from the render

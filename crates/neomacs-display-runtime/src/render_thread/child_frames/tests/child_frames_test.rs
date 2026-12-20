@@ -1321,3 +1321,50 @@ fn finished_drifts_clear_so_the_retained_path_returns() {
     assert!(!mgr.has_animation_activity());
     assert!(mgr.frames.get(&1).unwrap().drift.is_none());
 }
+
+#[test]
+fn root_child_origin_offsets_child_placement_clip_and_hit_test() {
+    let mut mgr = ChildFrameManager::new();
+    let mut root = FrameGlyphBuffer::with_size(672.0, 646.0);
+    root.set_frame_identity(
+        neomacs_display_protocol::DisplayFrameId::new(TEST_ROOT_FRAME_ID),
+        neomacs_display_protocol::DisplayFrameId::new(0),
+        0.0,
+        0.0,
+        i32::MIN,
+        false,
+        0.0,
+        neomacs_display_protocol::Color::BLACK,
+        false,
+        1.0,
+    );
+    root.set_child_origin_in_frame(
+        neomacs_display_protocol::ChildFrameOrigin::new(0.0, 34.0).unwrap(),
+    );
+    mgr.set_root_frame(Some(&root));
+
+    // Child at parent-native (236, 478) must land at root surface (236, 512).
+    mgr.update_frame(make_child_buf(1, 236.0, 478.0, 200.0, 100.0, 1));
+    let entry = mgr.frames.get(&1).expect("child entry");
+    assert_eq!((entry.abs_x, entry.abs_y), (236.0, 512.0));
+    assert_eq!(
+        entry.clip_in_root,
+        neomacs_display_protocol::PresentedClip::Rect(
+            neomacs_display_protocol::RootSurfaceRect::new(236.0, 512.0, 200.0, 100.0).unwrap()
+        )
+    );
+
+    // Hit-testing uses root surface coordinates: y=480 (old buggy top) misses,
+    // y=520 hits inside the child at local y=8.
+    assert!(mgr.hit_test(250.0, 480.0).is_none());
+    let (frame_id, local_x, local_y) = mgr.hit_test(250.0, 520.0).expect("hit inside child");
+    assert_eq!(frame_id, 1);
+    assert_eq!((local_x, local_y), (14.0, 8.0));
+
+    // Toggling the root frame's external bar height to 0 immediately recomputes
+    // child placement without requiring a child frame resend.
+    root.set_child_origin_in_frame(neomacs_display_protocol::ChildFrameOrigin::zero());
+    mgr.set_root_frame(Some(&root));
+    let updated = mgr.frames.get(&1).expect("updated child entry");
+    assert_eq!((updated.abs_x, updated.abs_y), (236.0, 478.0));
+}

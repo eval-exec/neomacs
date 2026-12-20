@@ -77,6 +77,10 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
         .unwrap();
     let parent_width = parent["frame_pixel_width"].as_f64().unwrap();
     let parent_height = parent["frame_pixel_height"].as_f64().unwrap();
+    let parent_child_origin_y = parent["frame_placement"]["child_origin_in_frame"]["y"]
+        .as_f64()
+        .unwrap();
+    let parent_native_height = parent_height - parent_child_origin_y;
     for name in [
         "created-absolute",
         "created-far",
@@ -100,7 +104,7 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
             .expect("scenario child in redisplay output");
         let bounds = &child["frame_placement"]["outer_in_parent"];
         let remaining_x = parent_width - bounds["width"].as_f64().unwrap();
-        let remaining_y = parent_height - bounds["height"].as_f64().unwrap();
+        let remaining_y = parent_native_height - bounds["height"].as_f64().unwrap();
         let expected = match name {
             "created-absolute" => (-12.0, 37.0),
             "created-far" => (remaining_x - 10.0, remaining_y - 20.0),
