@@ -1853,6 +1853,13 @@ pub fn builtin_try_completion(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_try_completion_slice(eval, &args)
+}
+
+pub fn builtin_try_completion_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
     let ignore_case = completion_ignore_case(eval.variables(), &eval.edit.buffers);
     let regexps = completion_regexp_lisp_list(eval.variables(), &eval.edit.buffers);
@@ -1865,7 +1872,7 @@ pub fn builtin_try_completion(
     }
     let result = builtin_try_completion_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,
@@ -1879,6 +1886,13 @@ pub fn builtin_all_completions(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_all_completions_slice(eval, &args)
+}
+
+pub fn builtin_all_completions_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
     let ignore_case = completion_ignore_case(eval.variables(), &eval.edit.buffers);
     let regexps = completion_regexp_lisp_list(eval.variables(), &eval.edit.buffers);
@@ -1891,7 +1905,7 @@ pub fn builtin_all_completions(
     }
     let result = builtin_all_completions_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,
@@ -1904,6 +1918,13 @@ pub fn builtin_all_completions(
 pub fn builtin_test_completion(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_test_completion_slice(eval, &args)
+}
+
+pub fn builtin_test_completion_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     // GNU answers a hash-table collection with one `hash_find' and only walks
     // the table when that misses. Taking the same shortcut keeps this off the
@@ -1931,7 +1952,7 @@ pub fn builtin_test_completion(
                     );
                 return builtin_test_completion_with_candidates(
                     eval,
-                    &args,
+                    args,
                     Some(vec![candidate]),
                     ignore_case,
                     &regexps,
@@ -1956,7 +1977,7 @@ pub fn builtin_test_completion(
     }
     let result = builtin_test_completion_with_candidates(
         eval,
-        &args,
+        args,
         candidates,
         ignore_case,
         &regexps,

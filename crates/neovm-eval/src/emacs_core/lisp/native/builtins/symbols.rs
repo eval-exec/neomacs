@@ -692,12 +692,17 @@ pub(crate) fn symbol_function_by_id(obarray: &Obarray, symbol: SymId) -> EvalRes
 
 #[doc(hidden)]
 pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    expect_args("func-arity", &args, 1)?;
+    builtin_func_arity_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let obarray = eval.obarray();
-    expect_args("func-arity", &args, 1)?;
 
     // Unwrap symbol-with-pos transparently for symbol name extraction.
-    let arg0 = eval.unwrap_symbol(args[0]);
+    let arg0 = eval.unwrap_symbol(arg0_raw);
     if let Some(name) = arg0.as_symbol_name(symbol_mode) {
         if let Some(function) =
             resolve_indirect_symbol_by_id_in_obarray(obarray, intern(name)).map(|(_, value)| value)
@@ -729,7 +734,7 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         ));
     }
 
-    super::subr_info::builtin_func_arity_ctx(eval, vec![args[0]])
+    super::subr_info::builtin_func_arity_ctx(eval, vec![arg0_raw])
 }
 
 fn dispatch_symbol_func_arity_override_in_obarray(
@@ -896,13 +901,18 @@ pub(crate) fn would_create_function_alias_cycle_in_obarray(
 #[doc(hidden)]
 pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("makunbound", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
+    builtin_makunbound_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_makunbound_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
     // GNU `Fmakunbound` (`src/data.c:776-789`). An alias inherits its
     // target's `trapped_write` (`Fdefvaralias`), so an alias of a constant
     // is a constant too.
     let resolved = resolve_variable_alias_id(eval, symbol)?;
     if eval.obarray().is_constant_id(resolved) {
-        return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
+        return Err(signal(LispCondition::SettingConstant, vec![sym_arg]));
     }
     eval.note_macro_expansion_mutation();
     if eval.obarray().is_alias_id(symbol) {
@@ -912,7 +922,7 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         eval.obarray_mut().delete_variable_alias_id(symbol);
         eval.makunbound_runtime_binding_by_id(symbol);
         eval.invalidate_display_var_fingerprint_memo();
-        return Ok(args[0]);
+        return Ok(sym_arg);
     }
     // `Fset (symbol, Qunbound)`: the watchers first, then `set_internal`'s
     // store on the arm they left, which refuses to void a built-in.
@@ -922,7 +932,7 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         Value::UNBOUND,
         neovm_value::symbol::SetInternalBind::Set,
     )?;
-    Ok(args[0])
+    Ok(sym_arg)
 }
 
 #[doc(hidden)]
@@ -968,9 +978,14 @@ pub fn builtin_defconst_1(eval: &mut super::eval::Context, args: Vec<Value>) -> 
 #[doc(hidden)]
 pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("fmakunbound", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
-    if args[0].is_nil() || symbol == intern("t") {
-        return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
+    builtin_fmakunbound_1(eval, args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_fmakunbound_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
+    if sym_arg.is_nil() || symbol == intern("t") {
+        return Err(signal(LispCondition::SettingConstant, vec![sym_arg]));
     }
     eval.note_macro_expansion_mutation();
     let prev_fn = eval.obarray().symbol_function_id(symbol);
@@ -984,7 +999,7 @@ pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) ->
         None,
         eval.symbol_mode(),
     );
-    Ok(args[0])
+    Ok(sym_arg)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1112,10 +1127,16 @@ pub(crate) fn put_in_obarray_values(
 }
 
 #[doc(hidden)]
+#[inline]
+#[doc(hidden)]
+pub fn builtin_symbol_plist_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
+    Ok(eval.obarray().symbol_plist_id(symbol))
+}
+
 pub fn builtin_symbol_plist_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("symbol-plist", &args, 1)?;
-    let symbol = SymId::from_value(eval, args[0])?;
-    Ok(eval.obarray().symbol_plist_id(symbol))
+    builtin_symbol_plist_1(eval, args[0])
 }
 
 #[doc(hidden)]
@@ -1282,12 +1303,21 @@ pub fn builtin_register_ccl_program(
 }
 
 #[doc(hidden)]
-pub fn builtin_setplist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_args("setplist", &args, 2)?;
-    let symbol = SymId::from_value(eval, args[0])?;
-    let plist = args[1];
+#[inline]
+#[doc(hidden)]
+pub fn builtin_setplist_2(
+    eval: &mut super::eval::Context,
+    sym_arg: Value,
+    plist: Value,
+) -> EvalResult {
+    let symbol = SymId::from_value(eval, sym_arg)?;
     eval.obarray_mut().set_symbol_plist_id(symbol, plist);
     Ok(plist)
+}
+
+pub fn builtin_setplist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    expect_args("setplist", &args, 2)?;
+    builtin_setplist_2(eval, args[0], args[1])
 }
 
 fn macroexpand_environment_binding_by_id(
@@ -1890,8 +1920,13 @@ fn effective_obarray_arg(eval: &super::eval::Context, args: &[Value]) -> Value {
 
 #[doc(hidden)]
 pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_min_args("intern", &args, 1)?;
-    expect_max_args("intern", &args, 2)?;
+    builtin_intern_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_intern_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    expect_min_args("intern", args, 1)?;
+    expect_max_args("intern", args, 2)?;
     // Debug: validate string arg before access
     if args[0].is_string() {
         let ptr = args[0].as_string_ptr().unwrap();
@@ -2569,13 +2604,18 @@ pub(crate) fn note_obarray_symbol_removed(value: Value) {
 }
 
 #[doc(hidden)]
-pub fn builtin_obarray_clear(args: Vec<Value>) -> EvalResult {
-    expect_args("obarray-clear", &args, 1)?;
-    let obarray_val = expect_obarray_vector_id(&args[0])?;
+#[doc(hidden)]
+pub fn builtin_obarray_clear_1(obarray_arg: Value) -> EvalResult {
+    let obarray_val = expect_obarray_vector_id(&obarray_arg)?;
     let vec_len = obarray_len(obarray_val).unwrap_or(0);
     let _ = replace_obarray_buckets(obarray_val, vec![Value::NIL; vec_len]);
     let _ = obarray_val.with_obarray_mut(|obj| obj.count = 0);
     Ok(Value::NIL)
+}
+
+pub fn builtin_obarray_clear(args: Vec<Value>) -> EvalResult {
+    expect_args("obarray-clear", &args, 1)?;
+    builtin_obarray_clear_1(args[0])
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -2859,14 +2899,19 @@ pub(crate) fn builtin_mapbacktrace(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[doc(hidden)]
+pub fn builtin_make_record_3(type_arg: Value, length_arg: Value, init: Value) -> EvalResult {
+    use neovm_value::alloc::{AllocLen, RecordLen, reserved_values};
+    let length = RecordLen::try_from(length_arg)?;
+    let mut items = reserved_values(length)?;
+    items.resize(length.capacity(), init);
+    items[0] = type_arg;
+    Ok(Value::make_record(items))
+}
+
 pub fn builtin_make_record(args: Vec<Value>) -> EvalResult {
     expect_args("make-record", &args, 3)?;
-    use neovm_value::alloc::{AllocLen, RecordLen, reserved_values};
-    let length = RecordLen::try_from(args[1])?;
-    let mut items = reserved_values(length)?;
-    items.resize(length.capacity(), args[2]);
-    items[0] = args[0];
-    Ok(Value::make_record(items))
+    builtin_make_record_3(args[0], args[1], args[2])
 }
 
 #[doc(hidden)]

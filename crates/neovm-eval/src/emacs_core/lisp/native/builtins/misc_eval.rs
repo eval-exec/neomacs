@@ -1,6 +1,6 @@
 use super::*;
 use crate::emacs_core::eval::GnuTimerTimestamp;
-use crate::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, NativeFn, SubrArity, SubrSpec};
 use crate::emacs_core::threads::make_sleep_blocker;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode;
@@ -25,8 +25,8 @@ use std::time::Duration;
 pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "make-indirect-buffer",
-        NativeFn::ContextVec(|ctx, args| {
-            neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer(ctx, args)
+        NativeFn::ContextSlice(|ctx, args| {
+            neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer_slice(ctx, args)
         }),
         SubrArity::new(2, Some(4)),
     ))
@@ -41,7 +41,9 @@ pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
 #[doc(hidden)]
 pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
     "try-completion",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion),
+    NativeFn::ContextSlice(
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice
+    ),
     SubrArity::new(2, Some(3)),
 ));
 
@@ -49,7 +51,9 @@ pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(
 #[doc(hidden)]
 pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
     "all-completions",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions),
+    NativeFn::ContextSlice(
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice
+    ),
     SubrArity::new(2, Some(3)),
 ));
 
@@ -57,7 +61,9 @@ pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!
 #[doc(hidden)]
 pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
     "test-completion",
-    NativeFn::ContextVec(crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion),
+    NativeFn::ContextSlice(
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice
+    ),
     SubrArity::new(2, Some(3)),
 ));
 
@@ -73,10 +79,10 @@ pub static COMMANDP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSp
 
 /// The production `command-modes` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "command-modes",
-    NativeFn::ContextVec(crate::emacs_core::eval::interactive_registry::builtin_command_modes),
-    SubrArity::new(1, Some(1)),
+    crate::emacs_core::eval::interactive_registry::builtin_command_modes_1,
+    FixedMin1::One,
 ));
 
 /// GNU `process.c:Fwaiting_for_user_input_p`: read the command input wait state.
@@ -172,12 +178,13 @@ mod current_time_tests {
 }
 
 /// The shared production/unit descriptor for the existing text-owned constructor.
-/// Keep the existing ContextVec ABI and GNU chartab.c's optional initializer.
 #[doc(hidden)]
-pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "make-char-table",
-    NativeFn::ContextVec(neovm_text::emacs_core::chartable::builtin_make_char_table),
-    SubrArity::new(1, Some(2)),
+    |ctx, purpose, init| {
+        neovm_text::emacs_core::chartable::builtin_make_char_table_slice(ctx, &[purpose, init])
+    },
+    FixedMin2::One,
 ));
 
 /// The shared production/unit descriptor for the existing edit-owned marker copy.
@@ -192,15 +199,17 @@ pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(Sub
 ));
 
 /// The original host-generic range setter shared by production and unit registration.
-/// Retain its ContextVec ABI, variable-aware errors, and lower mutation hooks.
 #[doc(hidden)]
 pub static SET_CHAR_TABLE_RANGE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-char-table-range",
-        NativeFn::ContextVec(
-            neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state
-        ),
-        SubrArity::new(3, Some(3)),
+        |ctx, table, range, value| {
+            neovm_text::emacs_core::chartable::builtin_set_char_table_range_in_state_slice(
+                ctx,
+                &[table, range, value],
+            )
+        },
+        FixedMin3::Three,
     ));
 
 /// Share the original fixed-A1 syntax-table installation descriptor.
@@ -214,19 +223,24 @@ pub static SET_SYNTAX_TABLE_SUBR: SubrSpec =
 
 /// Share the original host-generic syntax-table copy descriptor.
 #[doc(hidden)]
-pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "copy-syntax-table",
-    NativeFn::ContextVec(neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state),
-    SubrArity::new(0, Some(1))
-));
+pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "copy-syntax-table",
+        |ctx, table| {
+            neovm_text::emacs_core::syntax::builtin_copy_syntax_table_in_state_slice(
+                ctx,
+                std::slice::from_ref(&table),
+            )
+        },
+        FixedMin1::Zero,
+    ));
 
 /// The shared production/unit descriptor for the evaluator-owned sleep builtin.
-/// Keep GNU dispnew.c's one-or-two-argument shape and the existing ContextVec ABI.
 #[doc(hidden)]
-pub static SLEEP_FOR_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SLEEP_FOR_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "sleep-for",
-    NativeFn::ContextVec(builtin_sleep_for),
-    SubrArity::new(1, Some(2)),
+    |ctx, seconds, milliseconds| builtin_sleep_for_slice(ctx, &[seconds, milliseconds]),
+    FixedMin2::One,
 ));
 
 fn expect_sleep_number(value: &Value) -> Result<f64, Flow> {
@@ -270,7 +284,14 @@ pub fn builtin_sleep_for(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_min_args("sleep-for", &args, 1)?;
+    builtin_sleep_for_slice(eval, &args)
+}
+
+pub(crate) fn builtin_sleep_for_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_min_args("sleep-for", args, 1)?;
     if args.len() > 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

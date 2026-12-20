@@ -255,18 +255,22 @@ fn decoded_bytes_to_lisp_string(
 
 /// (base64-encode-string STRING &optional NO-LINE-BREAK)
 #[doc(hidden)]
-pub fn builtin_base64_encode_string(args: Vec<Value>) -> EvalResult {
-    expect_args_range("base64-encode-string", &args, 1, 2)?;
-    let ls = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_base64_encode_string_2(string: Value, no_line_break: Value) -> EvalResult {
+    let ls = string.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), string],
         )
     })?;
-    let no_line_break = args.get(1).is_some_and(|v| v.is_truthy());
     let source = base64_encode_string_bytes(ls)?;
-    let encoded = base64_encode(&source, B64_STD, true, !no_line_break);
+    let encoded = base64_encode(&source, B64_STD, true, !no_line_break.is_truthy());
     Ok(Value::string(encoded))
+}
+
+#[doc(hidden)]
+pub fn builtin_base64_encode_string(args: Vec<Value>) -> EvalResult {
+    expect_args_range("base64-encode-string", &args, 1, 2)?;
+    builtin_base64_encode_string_2(args[0], args.get(1).copied().unwrap_or(Value::NIL))
 }
 
 /// (base64-decode-string STRING &optional BASE64URL IGNORE-INVALID)

@@ -99,17 +99,16 @@ pub fn expect_character_code(val: &Value) -> Result<i64, Flow> {
 /// `(copy-alist ALIST)` -- shallow copy an association list.
 /// Each top-level cons is copied; the car/cdr of each entry are shared.
 #[doc(hidden)]
-pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
-    expect_args("copy-alist", &args, 1)?;
-    let alist = &args[0];
+#[doc(hidden)]
+pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
     if !alist.is_nil() && !alist.is_cons() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("listp"), *alist],
+            vec![Value::symbol("listp"), alist],
         ));
     }
 
-    let copy = super::builtins::builtin_copy_sequence(vec![*alist])?;
+    let copy = super::builtins::builtin_copy_sequence(vec![alist])?;
     let mut cursor = copy;
     while cursor.is_cons() {
         let element = cursor.cons_car();
@@ -119,6 +118,11 @@ pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
         cursor = cursor.cons_cdr();
     }
     Ok(copy)
+}
+
+pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
+    expect_args("copy-alist", &args, 1)?;
+    builtin_copy_alist_1(args[0])
 }
 
 /// `(rassoc KEY ALIST)` -- find the first entry in ALIST whose cdr equals KEY
@@ -400,7 +404,12 @@ pub(crate) fn builtin_string_repeat(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_safe_length(args: Vec<Value>) -> EvalResult {
     expect_args("safe-length", &args, 1)?;
-    let mut tail = args[0];
+    builtin_safe_length_1(args[0])
+}
+
+#[doc(hidden)]
+pub fn builtin_safe_length_1(list: Value) -> EvalResult {
+    let mut tail = list;
     let mut length: i64 = 0;
     let mut tortoise = tail;
     let mut max: i64 = 2;

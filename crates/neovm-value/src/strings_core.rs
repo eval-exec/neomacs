@@ -641,23 +641,30 @@ fn reinterpret_unibyte_as_multibyte_bytes(src: &[u8]) -> Vec<u8> {
     emacs_char::str_as_multibyte(src)
 }
 
-/// `(string-to-multibyte STRING)` -- convert unibyte storage bytes to multibyte chars.
+/// `(string-to-multibyte STRING)` -- zero-allocation 1-arg entry point.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_string_to_multibyte(args: Vec<Value>) -> EvalResult {
-    expect_args("string-to-multibyte", &args, 1)?;
-    let ls = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_string_to_multibyte_1(value: Value) -> EvalResult {
+    let ls = value.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), value],
         )
     })?;
     if ls.is_multibyte() {
-        return Ok(args[0]);
+        return Ok(value);
     }
     let out = convert_unibyte_to_multibyte_bytes(ls.as_bytes());
     Ok(Value::heap_string(
         crate::heap_types::LispString::from_emacs_bytes(out),
     ))
+}
+
+/// `(string-to-multibyte STRING)` -- convert unibyte storage bytes to multibyte chars.
+#[doc(hidden)]
+pub fn builtin_string_to_multibyte(args: Vec<Value>) -> EvalResult {
+    expect_args("string-to-multibyte", &args, 1)?;
+    builtin_string_to_multibyte_1(args[0])
 }
 
 /// `(string-as-unibyte STRING)` -- reinterpret as unibyte byte sequence.

@@ -856,3 +856,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/stub_display_name_guard.rs"]
 mod stub_display_name_guard;
+
+#[cfg(test)]
+#[path = "tests/zero_alloc_subr_ratchet_test.rs"]
+mod zero_alloc_subr_ratchet_tests;

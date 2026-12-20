@@ -203,19 +203,23 @@ pub(crate) fn remove_list_equal(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_take(args: Vec<Value>) -> EvalResult {
     expect_args("take", &args, 2)?;
-    let TakeCount::Positive(n) = TakeCount::try_from(args[0])? else {
+    builtin_take_2(args[0], args[1])
+}
+
+#[doc(hidden)]
+pub fn builtin_take_2(count: Value, list: Value) -> EvalResult {
+    let TakeCount::Positive(n) = TakeCount::try_from(count)? else {
         return Ok(Value::NIL);
     };
-    let list = &args[1];
     if !list.is_nil() && !list.is_cons() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("listp"), *list],
+            vec![Value::symbol("listp"), list],
         ));
     }
 
     let mut result = Vec::new();
-    let mut cursor = *list;
+    let mut cursor = list;
     for _ in 0..n.get() {
         match cursor.kind() {
             ValueKind::Nil => break,
@@ -246,8 +250,13 @@ pub fn builtin_take(args: Vec<Value>) -> EvalResult {
 /// is also a character position, matching GNU Emacs semantics.
 #[doc(hidden)]
 pub fn builtin_string_search(args: Vec<Value>) -> EvalResult {
-    expect_min_args("string-search", &args, 2)?;
-    expect_max_args("string-search", &args, 3)?;
+    builtin_string_search_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_search_slice(args: &[Value]) -> EvalResult {
+    expect_min_args("string-search", args, 2)?;
+    expect_max_args("string-search", args, 3)?;
     let needle_ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -358,13 +367,20 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 // ---------------------------------------------------------------------------
 
 /// `(proper-list-p OBJ)` -> length if OBJ is a proper list, nil otherwise.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_proper_list_p(args: Vec<Value>) -> EvalResult {
-    expect_args("proper-list-p", &args, 1)?;
-    match neovm_value::value::list_length(&args[0]) {
+pub fn builtin_proper_list_p_1(obj: Value) -> EvalResult {
+    match neovm_value::value::list_length(&obj) {
         Some(len) => Ok(Value::fixnum(len as i64)),
         None => Ok(Value::NIL),
     }
+}
+
+/// `(proper-list-p OBJ)` -> length if OBJ is a proper list, nil otherwise.
+#[doc(hidden)]
+pub fn builtin_proper_list_p(args: Vec<Value>) -> EvalResult {
+    expect_args("proper-list-p", &args, 1)?;
+    builtin_proper_list_p_1(args[0])
 }
 
 /// `(subrp OBJ)` -> t if OBJ is a built-in function.
@@ -406,22 +422,36 @@ fn bare_symbol_value(arg: Value) -> EvalResult {
 }
 
 /// `(bare-symbol-p OBJECT)` -> t if symbol (including keyword/nil/t).
+#[inline]
+#[doc(hidden)]
+pub fn builtin_bare_symbol_p_1(obj: Value) -> EvalResult {
+    Ok(Value::bool_val(symbol_like_name(&obj).is_some()))
+}
+
+/// `(bare-symbol-p OBJECT)` -> t if symbol (including keyword/nil/t).
 #[doc(hidden)]
 pub fn builtin_bare_symbol_p(args: Vec<Value>) -> EvalResult {
     expect_args("bare-symbol-p", &args, 1)?;
-    Ok(Value::bool_val(symbol_like_name(&args[0]).is_some()))
+    builtin_bare_symbol_p_1(args[0])
 }
 
 /// `(byteorder)` -> `?l` on little-endian, `?B` on big-endian.
+#[inline]
 #[doc(hidden)]
-pub fn builtin_byteorder(args: Vec<Value>) -> EvalResult {
-    expect_args("byteorder", &args, 0)?;
+pub fn builtin_byteorder_0() -> EvalResult {
     let marker = if cfg!(target_endian = "little") {
         'l'
     } else {
         'B'
     };
     Ok(Value::fixnum(marker as i64))
+}
+
+/// `(byteorder)` -> `?l` on little-endian, `?B` on big-endian.
+#[doc(hidden)]
+pub fn builtin_byteorder(args: Vec<Value>) -> EvalResult {
+    expect_args("byteorder", &args, 0)?;
+    builtin_byteorder_0()
 }
 
 /// `(assoc-string KEY ALIST &optional CASE-FOLD)` -> first matching cell.
@@ -519,20 +549,33 @@ fn assoc_string_with_current_case_table(
 
 /// `(car-less-than-car A B)` -> t if `(car A) < (car B)`.
 #[doc(hidden)]
-pub fn builtin_car_less_than_car(args: Vec<Value>) -> EvalResult {
-    expect_args("car-less-than-car", &args, 2)?;
-    let left = list_car_or_signal(&args[0])?;
-    let right = list_car_or_signal(&args[1])?;
+pub fn builtin_car_less_than_car_2(a: Value, b: Value) -> EvalResult {
+    let left = list_car_or_signal(&a)?;
+    let right = list_car_or_signal(&b)?;
     Ok(Value::bool_val(
         expect_number_or_marker_f64(&left)? < expect_number_or_marker_f64(&right)?,
     ))
+}
+
+/// `(car-less-than-car A B)` -> t if `(car A) < (car B)`.
+#[doc(hidden)]
+pub fn builtin_car_less_than_car(args: Vec<Value>) -> EvalResult {
+    expect_args("car-less-than-car", &args, 2)?;
+    builtin_car_less_than_car_2(args[0], args[1])
+}
+
+/// `(byte-code-function-p OBJ)` -> t if compiled.
+#[inline]
+#[doc(hidden)]
+pub fn builtin_byte_code_function_p_1(obj: Value) -> EvalResult {
+    Ok(Value::bool_val(obj.is_bytecode()))
 }
 
 /// `(byte-code-function-p OBJ)` -> t if compiled.
 #[doc(hidden)]
 pub fn builtin_byte_code_function_p(args: Vec<Value>) -> EvalResult {
     expect_args("byte-code-function-p", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_bytecode()))
+    builtin_byte_code_function_p_1(args[0])
 }
 
 /// `(compiled-function-p OBJ)` -> t if compiled function.
@@ -551,17 +594,24 @@ pub fn builtin_closurep_1(_eval: &mut super::eval::Context, arg: Value) -> EvalR
 }
 
 /// `(natnump OBJ)` -> t if natural number (>= 0).
+#[inline]
 #[doc(hidden)]
-pub fn builtin_natnump(args: Vec<Value>) -> EvalResult {
-    expect_args("natnump", &args, 1)?;
-    let is_nat = match args[0].kind() {
+pub fn builtin_natnump_1(obj: Value) -> EvalResult {
+    let is_nat = match obj.kind() {
         ValueKind::Fixnum(n) => n >= 0,
-        _ if args[0].is_bignum() => args[0]
+        _ if obj.is_bignum() => obj
             .as_bignum()
             .is_some_and(|value| value.significant_bits() == 0 || value > &Integer::from(0)),
         _ => false,
     };
     Ok(Value::bool_val(is_nat))
+}
+
+/// `(natnump OBJ)` -> t if natural number (>= 0).
+#[doc(hidden)]
+pub fn builtin_natnump(args: Vec<Value>) -> EvalResult {
+    expect_args("natnump", &args, 1)?;
+    builtin_natnump_1(args[0])
 }
 
 /// `(zerop OBJ)` -> t if zero.
