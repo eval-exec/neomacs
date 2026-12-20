@@ -721,6 +721,7 @@ fn production_split_delete_placements_keep_background_opacity() {
                 source: neomacs_renderer_wgpu::PaneSource::Destination,
                 opacity: 0.0,
                 mat: None,
+                closing: false,
             }],
             expected.background,
             expected.background_alpha,

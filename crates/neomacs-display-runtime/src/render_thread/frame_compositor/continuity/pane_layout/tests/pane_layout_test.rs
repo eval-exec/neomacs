@@ -2326,6 +2326,38 @@ fn an_entering_pane_fades_in_and_the_morph_ends_with_the_boxes() {
 }
 
 #[test]
+fn a_close_at_full_size_is_marked_apart_from_the_survivors_old_picture() {
+    // The first frame draws the deleted window at the rect it occupied, so
+    // its sample matches that rect. The survivor's old wrapping matches its
+    // rect too. Only the close is marked, which is what keeps it under the
+    // survivor once their boxes cross.
+    let origin = origin();
+    let before = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let blits = morph.sample(frame_at(origin, 0), grid()).pane_blits();
+    let previous: Vec<_> = blits
+        .iter()
+        .filter(|blit| blit.source == neomacs_renderer_wgpu::PaneSource::Previous)
+        .collect();
+    assert!(
+        previous
+            .iter()
+            .any(|blit| blit.closing && (blit.bounds.x - 400.0).abs() < 1.0),
+        "the deleted window is a close even at full size: {previous:?}"
+    );
+    assert!(
+        previous
+            .iter()
+            .any(|blit| !blit.closing && blit.bounds.x < 1.0),
+        "the survivor's old picture is not a close: {previous:?}"
+    );
+}
+
+#[test]
 fn a_departing_pane_scales_down_and_fades() {
     // A deleted window shrinks toward the center of the rect it occupied
     // and fades out. The survivor's box grows underneath it.

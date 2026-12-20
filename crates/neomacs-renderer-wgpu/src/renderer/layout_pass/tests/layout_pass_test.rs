@@ -43,6 +43,7 @@ fn a_settled_pane_samples_exactly_the_region_it_covers() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(corners[0], ([400.0, 0.0], [0.5, 0.0]));
@@ -61,6 +62,7 @@ fn a_pane_drawn_away_from_its_content_still_samples_its_content() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(corners[0].0, [200.0, 0.0], "drawn where the motion puts it");
@@ -83,6 +85,7 @@ fn an_oversized_pane_shows_more_of_the_row_rather_than_a_stretched_copy() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(
@@ -104,6 +107,7 @@ fn an_opening_window_scales_on_both_axes_into_the_gap() {
         source: PaneSource::Destination,
         opacity: 0.2,
         mat: Some(Rect::new(0.0, 300.0, 800.0, 300.0)),
+        closing: false,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert_eq!(corners[0].0, [160.0, 360.0]);
@@ -217,6 +221,7 @@ fn every_pane_maps_its_own_region_independently() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let right = PaneBlit {
         bounds: Rect::new(400.0, 0.0, 400.0, 600.0),
@@ -225,6 +230,7 @@ fn every_pane_maps_its_own_region_independently() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let l = quad(left, (800.0, 600.0));
     let r = quad(right, (800.0, 600.0));
@@ -266,6 +272,7 @@ fn nothing_is_submitted_for_a_frame_with_no_size() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: None,
+        closing: false,
     };
     let corners = quad(pane, (800.0, 600.0));
     assert!(
@@ -340,6 +347,10 @@ fn a_departing_pane_reads_from_the_previous_composition() {
         "a pixel-snapped close whose size matches its slot must stay a pop-in while its mat is set"
     );
     assert!(
+        source.contains("pane.closing"),
+        "a closing picture whose sample matches its rect must stay under the resizing windows"
+    );
+    assert!(
         source.contains("pane.source == PaneSource::Previous && previous.is_none()"),
         "closing decorations must not draw when the previous picture was discarded"
     );
@@ -369,6 +380,7 @@ fn a_decoration_envelope_is_not_a_textured_quad() {
         source: PaneSource::Previous,
         opacity: 0.5,
         mat: Some(Rect::new(0.0, 0.0, 1200.0, 450.0)),
+        closing: false,
     };
     assert!(!draws_picture(&envelope));
     let patch = PaneBlit {
@@ -378,6 +390,7 @@ fn a_decoration_envelope_is_not_a_textured_quad() {
         source: PaneSource::Previous,
         opacity: 0.5,
         mat: None,
+        closing: false,
     };
     assert!(draws_picture(&patch));
     let opening = PaneBlit {
@@ -397,6 +410,7 @@ fn a_decoration_envelope_is_not_a_textured_quad() {
         source: PaneSource::Destination,
         opacity: 1.0,
         mat: Some(Rect::new(600.0, 0.0, 200.0, 600.0)),
+        closing: false,
     };
     assert!(!draws_picture(&cover), "the slot cover is not a quad");
     assert_eq!(slot_cover(&cover), Some(cover.bounds));
@@ -434,6 +448,42 @@ fn a_translucent_frame_replaces_the_slot_with_premultiplied_paper() {
     assert!(
         source.contains("self.pipelines.background_rect"),
         "a translucent cover must replace the slot, not blend over the window"
+    );
+}
+
+#[test]
+fn a_full_size_close_stays_under_the_windows_that_are_resizing() {
+    // At the start of a close the sample matches the drawn rect, and a thin
+    // patch stays that close for longer. Size would put either picture in the
+    // body, on top of the window that is covering it. The old wrapping of a
+    // window that stays is the same shape and is not a close.
+    let close = PaneBlit {
+        bounds: Rect::new(0.0, 0.0, 400.0, 600.0),
+        content_origin: (0.0, 0.0),
+        content_size: (400.0, 600.0),
+        source: PaneSource::Previous,
+        opacity: 1.0,
+        mat: None,
+        closing: true,
+    };
+    assert!(popin_picture(&close));
+    let ghost = PaneBlit {
+        closing: false,
+        ..close
+    };
+    assert!(
+        !popin_picture(&ghost),
+        "the old wrapping of a window that stays is the body"
+    );
+    let thin = PaneBlit {
+        bounds: Rect::new(0.0, 580.0, 400.0, 19.6),
+        content_size: (400.0, 20.0),
+        opacity: 0.96,
+        ..close
+    };
+    assert!(
+        popin_picture(&thin),
+        "a mode line still within half a pixel of its sample is part of the close"
     );
 }
 

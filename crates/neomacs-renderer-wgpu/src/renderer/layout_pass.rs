@@ -91,6 +91,15 @@ pub struct PaneBlit {
     /// full size. While it is set, the pass draws a border and a shadow
     /// around `bounds`, clipped to this rect.
     pub mat: Option<Rect>,
+    /// This picture is a window that is closing.
+    ///
+    /// The pass draws it before the windows that are resizing, so their boxes
+    /// cover it. A fitted patch can sample a region within half a pixel of
+    /// the rect it draws: at the start of the close, and for a thin patch
+    /// until the scale has moved further. The old wrapping of a window that
+    /// stays is the same previous picture at natural scale, and it is not
+    /// this.
+    pub closing: bool,
 }
 
 /// One solid rect of the opening window's cradle.
@@ -198,6 +207,21 @@ fn opening_marks(window: Rect, slot: Rect, paper: Color, opacity: f32) -> Vec<In
 /// destination blit with an empty sample is paper over the slot, not a quad.
 fn draws_picture(pane: &PaneBlit) -> bool {
     pane.mat.is_none() || pane.content_size.0 > 0.0 || pane.content_size.1 > 0.0
+}
+
+/// Whether this picture is a card drawn apart from the windows that are resizing.
+///
+/// A closing card is marked, because its sample matches the drawn rect at the
+/// start of the close and for a thin patch afterwards. `mat` covers the frame
+/// where the device grid snaps an opening card onto its slot. Size still
+/// catches an opening card whose slot was not recorded. The old wrapping of a
+/// window that stays matches its rect and is not a card, so it keeps drawing
+/// over its destination underlayer.
+fn popin_picture(pane: &PaneBlit) -> bool {
+    pane.closing
+        || pane.mat.is_some()
+        || (pane.content_size.0 - pane.bounds.width).abs() > 0.5
+        || (pane.content_size.1 - pane.bounds.height).abs() > 0.5
 }
 
 /// Paper covering an opening slot, when this blit is that cover.
@@ -352,16 +376,11 @@ impl WgpuRenderer {
                 corner(x1, y1, u1, v1, pane.opacity),
                 corner(x0, y1, u0, v1, pane.opacity),
             ];
-            // A pop-in samples a different size than the rect it draws. A
-            // window whose box is only moving samples its rect at 1:1.
-            // `mat` stays set while the card is short of its slot, including
-            // the frame where the device grid snaps the card's edges back
-            // onto that slot. Size alone misses that frame, and a close
-            // would then join the body and draw on top of the window that
-            // is covering it.
-            let popin = pane.mat.is_some()
-                || (pane.content_size.0 - pane.bounds.width).abs() > 0.5
-                || (pane.content_size.1 - pane.bounds.height).abs() > 0.5;
+            // A closing card stays under the windows that are resizing even
+            // when its sample matches the rect it draws. An opening card is
+            // the other pop-in. A window whose box is only moving samples
+            // its rect at 1:1 and stays in the body.
+            let popin = popin_picture(pane);
             let bucket = match (pane.source, popin) {
                 (PaneSource::Destination, false) => &mut body_dest,
                 (PaneSource::Destination, true) => &mut popin_dest,

@@ -872,6 +872,12 @@ pub(in crate::render_thread) struct PanePlacement {
     pub(in crate::render_thread) opacity: f32,
     /// Which picture holds this pane's pixels.
     pub(in crate::render_thread) source: neomacs_renderer_wgpu::PaneSource,
+    /// This textured picture is a window that is closing.
+    ///
+    /// The border envelope is not: it carries the slot, and it samples
+    /// nothing. The patches are, including the first frame, when the scale
+    /// is still 1 and the sample matches the rect they draw.
+    pub(in crate::render_thread) closing: bool,
 }
 
 /// Linear interpolation at `t`, which may exceed `[0, 1]` for a spring.
@@ -909,6 +915,7 @@ impl PanePlacement {
                         mat: None,
                         opacity: 1.0,
                         source: neomacs_renderer_wgpu::PaneSource::Destination,
+                        closing: false,
                     });
                 }
                 // A *growing* pane cannot carry its content. Carrying means
@@ -939,6 +946,7 @@ impl PanePlacement {
                     mat: None,
                     opacity: 1.0,
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
+                    closing: false,
                 }
             }
             // The gap, not the scaled card. `place` draws the opening window.
@@ -956,6 +964,7 @@ impl PanePlacement {
                     mat: None,
                     opacity: 1.0,
                     source: neomacs_renderer_wgpu::PaneSource::Destination,
+                    closing: false,
                 }
             }
             // The source rect a close scales around. [`place`] draws the
@@ -975,6 +984,7 @@ impl PanePlacement {
                 mat: None,
                 opacity: 1.0,
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
+                closing: false,
             },
         })
     }
@@ -1073,6 +1083,7 @@ fn push_slot_covers(
             mat: Some(slot),
             opacity: 1.0,
             source: neomacs_renderer_wgpu::PaneSource::Destination,
+            closing: false,
         });
     }
 }
@@ -1191,6 +1202,7 @@ fn place(
             mat: (scale < 1.0).then_some(gap),
             opacity: t,
             source: neomacs_renderer_wgpu::PaneSource::Destination,
+            closing: false,
         });
         return;
     }
@@ -1240,6 +1252,7 @@ fn place(
                 mat: None,
                 opacity: 1.0 - t,
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
+                closing: true,
             });
         }
         if drew_picture && scale < 1.0 {
@@ -1256,6 +1269,7 @@ fn place(
                     mat: Some(from),
                     opacity: 1.0 - t,
                     source: neomacs_renderer_wgpu::PaneSource::Previous,
+                    closing: false,
                 });
             }
         }
@@ -1512,6 +1526,7 @@ fn push_fitted(
                 mat: None,
                 opacity: 1.0,
                 source,
+                closing: false,
             });
         }
     }
@@ -1785,6 +1800,7 @@ impl LayoutSample {
                 source: placement.source,
                 opacity: placement.opacity,
                 mat: placement.mat,
+                closing: placement.closing,
             })
             .collect()
     }
