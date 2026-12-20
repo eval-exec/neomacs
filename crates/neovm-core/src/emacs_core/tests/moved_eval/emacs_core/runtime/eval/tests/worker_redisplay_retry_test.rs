@@ -152,7 +152,7 @@ static GARBAGE_FRAME: AtomicU64 = AtomicU64::new(0);
 
 fn garbage_selected_frame(
     eval: &mut Context,
-    _args: Vec<Value>,
+    _args: &[Value],
 ) -> crate::emacs_core::error::EvalResult {
     eval.set_frame_garbaged(crate::window::FrameId(GARBAGE_FRAME.load(Ordering::SeqCst)));
     Ok(Value::T)
@@ -167,7 +167,7 @@ fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
     let mut eval = fixture(|eval| {
         eval.register_subr(SubrSpec::new(
             "r4-garbage-frame",
-            NativeFn::ContextVec(garbage_selected_frame),
+            NativeFn::ContextSlice(garbage_selected_frame),
             SubrArity::new(0, Some(0)),
         ));
     });

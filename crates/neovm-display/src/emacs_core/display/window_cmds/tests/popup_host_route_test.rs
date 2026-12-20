@@ -122,7 +122,7 @@ fn sample_resolved_font() -> ResolvedFrameFont {
     )
 }
 
-fn test_show_help_echo(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn test_show_help_echo(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let help = args.first().copied().unwrap_or(Value::NIL);
     ctx.show_help_echo(help, Value::NIL, Value::NIL, Value::fixnum(0))?;
     Ok(Value::NIL)
@@ -131,7 +131,7 @@ fn test_show_help_echo(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
 /// Mirrors `TtyMenuHelpUpdate::publish`, which passes a freshly allocated
 /// `Value::string(...)` directly into `Context::show_help_echo` (not rooted in
 /// any caller Lisp arg slot).
-fn test_show_help_echo_fresh(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn test_show_help_echo_fresh(ctx: &mut Context, _args: &[Value]) -> EvalResult {
     let help = Value::string("Fresh Help!");
     ctx.show_help_echo(help, Value::NIL, Value::NIL, Value::fixnum(0))?;
     Ok(Value::NIL)
@@ -142,22 +142,22 @@ fn register_test_subrs(ev: &mut Context) {
     use neovm_eval::emacs_core::subr::{NativeFn, SubrSpec};
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-show-tip",
-        NativeFn::ContextVec(crate::emacs_core::display::builtin_x_show_tip_eval),
+        NativeFn::ContextSlice(crate::emacs_core::display::builtin_x_show_tip_eval_slice),
         SubrArity::new(1, Some(6)),
     )));
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-hide-tip",
-        NativeFn::ContextVec(crate::emacs_core::display::builtin_x_hide_tip_eval),
+        NativeFn::ContextSlice(crate::emacs_core::display::builtin_x_hide_tip_eval_slice),
         SubrArity::new(0, Some(0)),
     )));
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "neomacs-test-show-help-echo",
-        NativeFn::ContextVec(test_show_help_echo),
+        NativeFn::ContextSlice(test_show_help_echo),
         SubrArity::new(1, Some(1)),
     )));
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "neomacs-test-show-help-echo-fresh",
-        NativeFn::ContextVec(test_show_help_echo_fresh),
+        NativeFn::ContextSlice(test_show_help_echo_fresh),
         SubrArity::new(0, Some(0)),
     )));
 }

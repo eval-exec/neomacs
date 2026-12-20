@@ -11,7 +11,7 @@ use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
 use neovm_value::value::{Value, list_to_vec};
 
-fn panicking_actual_destination_postread(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn panicking_actual_destination_postread(eval: &mut Context, args: &[Value]) -> EvalResult {
     assert_eq!(args, vec![Value::fixnum(2)]);
     let destination = eval.edit.buffers.current_buffer_id().expect("destination");
     assert!(
@@ -72,7 +72,7 @@ fn actual_destination_postread_panic_cleanup(case: DestinationCase) {
         .expect("other undo");
     eval.register_subr(SubrSpec::new(
         "postread-native-panic-fixture",
-        NativeFn::ContextVec(panicking_actual_destination_postread),
+        NativeFn::ContextSlice(panicking_actual_destination_postread),
         SubrArity::new(1, Some(1)),
     ));
     eval.eval_str(

@@ -13,7 +13,10 @@ fn subr_storage_layout_matches_the_original_abi() {
     assert_eq!(SubrObj::METADATA_OFFSET, 0);
 }
 
-fn empty_result(_: Vec<TaggedValue>) -> neovm_value::error::EvalResult {
+fn empty_result(
+    _: &mut crate::emacs_core::eval::Context,
+    _: &[TaggedValue],
+) -> neovm_value::error::EvalResult {
     Ok(TaggedValue::NIL)
 }
 struct SharedSubr(*mut SubrObj);
@@ -107,7 +110,7 @@ fn canonical_subr_refresh_while_reading_keeps_the_selected_lock() {
             super::super::register_global_subr_entry(
                 sym,
                 super::super::SubrEntry {
-                    function: Some(SubrFn::ManyNoContext(empty_result)),
+                    function: Some(SubrFn::ManySlice(empty_result)),
                     min_args: 2,
                     max_args: Some(3),
                     dispatch_kind: SubrDispatchKind::Builtin,
@@ -141,10 +144,7 @@ fn canonical_subr_refresh_while_reading_keeps_the_selected_lock() {
     selected_read(|| {
         // SAFETY: selected lock held, writer joined.
         let subr = unsafe { shared.read() };
-        assert!(matches!(
-            *subr.function_ref(),
-            Some(SubrFn::ManyNoContext(_))
-        ));
+        assert!(matches!(*subr.function_ref(), Some(SubrFn::ManySlice(_))));
         assert_eq!(subr.metadata().min_args(), 2);
         assert_eq!(subr.metadata().max_args(), Some(3));
         assert_eq!(subr.metadata().symbol_id(), sym);

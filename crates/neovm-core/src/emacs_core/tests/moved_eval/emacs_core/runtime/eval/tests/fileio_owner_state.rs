@@ -10,7 +10,7 @@ use neovm_value::error::EvalResult;
 use neovm_value::value::{Value, list_to_vec};
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
 
-fn snapshot(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn snapshot(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert!(arguments.is_empty());
     let (kind, mode) = match context.auto_save_native_write_policy() {
         AutoSaveNativeWritePolicy::Ordinary { preserved_mode } => ("ordinary", preserved_mode),
@@ -23,7 +23,7 @@ fn snapshot(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
     ]))
 }
 
-fn activate_worker(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn activate_worker(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert!(arguments.is_empty());
     assert_eq!(
         context.replace_auto_save_native_write_policy(AutoSaveNativeWritePolicy::Active {
@@ -46,13 +46,13 @@ fn auto_save_native_policy_survives_same_world_green_owner_switch() {
     for (name, function) in [
         (
             "fileio-owner-snapshot",
-            snapshot as fn(&mut Context, Vec<Value>) -> EvalResult,
+            snapshot as fn(&mut Context, &[Value]) -> EvalResult,
         ),
         ("fileio-owner-activate-worker", activate_worker),
     ] {
         context.register_subr(SubrSpec::new(
             name,
-            NativeFn::ContextVec(function),
+            NativeFn::ContextSlice(function),
             SubrArity::new(0, Some(0)),
         ));
     }
@@ -178,7 +178,7 @@ fn auto_save_native_policy_is_reconstructed_as_ordinary_after_dump() {
 #[derive(Debug, PartialEq, Eq)]
 struct NativeWritePanic(u32);
 
-fn panic_from_write_handler(context: &mut Context, arguments: Vec<Value>) -> EvalResult {
+fn panic_from_write_handler(context: &mut Context, arguments: &[Value]) -> EvalResult {
     assert_eq!(
         arguments.len(),
         8,
@@ -203,7 +203,7 @@ fn auto_save_native_policy_panic_exit_clears_active_and_preserves_current_mode()
     let mut context = crate::test_utils::new_context();
     context.register_subr(SubrSpec::new(
         "fileio-owner-panic-handler",
-        NativeFn::ContextVec(panic_from_write_handler),
+        NativeFn::ContextSlice(panic_from_write_handler),
         SubrArity::new(1, None),
     ));
     let directory = tempfile::tempdir().expect("handler directory");

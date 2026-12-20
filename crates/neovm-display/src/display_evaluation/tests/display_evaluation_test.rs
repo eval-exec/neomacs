@@ -164,7 +164,7 @@ fn frame_display_context_keeps_window_recovery_armed_during_cleanup_panic() {
     use neovm_value::intern::intern;
     use neovm_value::value::Value;
 
-    fn watcher(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watcher(eval: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             let frame = eval
                 .obarray()
@@ -207,7 +207,7 @@ fn frame_display_context_keeps_window_recovery_armed_during_cleanup_panic() {
     );
     eval.register_subr(SubrSpec::new(
         "display-finish-panic-watcher",
-        NativeFn::ContextVec(watcher),
+        NativeFn::ContextSlice(watcher),
         SubrArity::new(4, Some(4)),
     ));
     let depth = eval.specpdl().len();

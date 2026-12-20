@@ -787,7 +787,7 @@ fn format_and_format_message_root_args_across_watcher_gc() {
     use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
     use neovm_value::intern::intern;
 
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -804,7 +804,7 @@ fn format_and_format_message_root_args_across_watcher_gc() {
     ctx.obarray.set_symbol_value_id(escape, Value::NIL);
     ctx.register_subr(SubrSpec::new(
         "format-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
+        NativeFn::ContextSlice(gc_watcher),
         SubrArity::new(4, Some(4)),
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(

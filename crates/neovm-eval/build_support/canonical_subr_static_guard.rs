@@ -973,7 +973,7 @@ mod tests {
     use super::*;
     const MODULE: &str = r#"
         pub static SAMPLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(
-            SubrSpec::new("sample-op", NativeFn::ContextVec(entry), SubrArity::new(1, Some(1))));
+            SubrSpec::new("sample-op", NativeFn::ContextSlice(entry), SubrArity::new(1, Some(1))));
     "#;
     const CORE_SOURCE: &str = r#"
         fn register_subrs(ctx: &mut Context) {
@@ -1162,7 +1162,7 @@ mod tests {
         let module = r#"
             pub static SAMPLE_SUBR: SubrSpec = make_spec();
             const fn make_spec() -> SubrSpec { crate::emacs_core::subr::world_subr!(
-                SubrSpec::new("sample-op", NativeFn::ContextVec(entry),SubrArity::new(1,Some(1)))) }
+                SubrSpec::new("sample-op", NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1)))) }
         "#;
         let dir = fixture(module, CORE_SOURCE, UNIT_SOURCE);
         assert!(validate_static_subr_sources(dir.path(), &[home(Some("make_spec"))]).is_ok());
@@ -1170,7 +1170,7 @@ mod tests {
     #[test]
     fn static_guard_rejects_core_literal_and_factory_zero_home_bypasses() {
         for core in [CORE_SOURCE.replace("neovm_eval::emacs_core::builtins::misc_pure::SAMPLE_SUBR",
-            "crate::emacs_core::subr::world_subr!(SubrSpec::new(\"sample-op\",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1))))"),
+            "crate::emacs_core::subr::world_subr!(SubrSpec::new(\"sample-op\",NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1))))"),
             CORE_SOURCE.replace("neovm_eval::emacs_core::builtins::misc_pure::SAMPLE_SUBR",
                 "neovm_eval::emacs_core::builtins::misc_pure::public_factory()")]
         {
@@ -1182,10 +1182,10 @@ mod tests {
     fn static_guard_rejects_duplicate_literal_home_and_core_reference() {
         for module in [
             format!(
-                "{MODULE}\n pub static OTHER: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(\"sample-op\", NativeFn::ContextVec(entry), SubrArity::new(1,Some(1))));"
+                "{MODULE}\n pub static OTHER: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(\"sample-op\", NativeFn::ContextSlice(entry), SubrArity::new(1,Some(1))));"
             ),
             format!(
-                "{MODULE}\n fn duplicate() -> SubrSpec {{ SubrSpec::new(\"sample-op\",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1))) }}"
+                "{MODULE}\n fn duplicate() -> SubrSpec {{ SubrSpec::new(\"sample-op\",NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1))) }}"
             ),
             format!("{MODULE}\n pub static OTHER: SubrSpec = SAMPLE_SUBR;"),
         ] {
@@ -1198,7 +1198,7 @@ mod tests {
     #[test]
     fn static_guard_rejects_unit_copies_factory_calls_and_wrong_static() {
         for arm in [
-            "SubrSpec::new(\"sample-op\",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1)))",
+            "SubrSpec::new(\"sample-op\",NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1)))",
             "crate::emacs_core::builtins::misc_pure::public_factory()",
             "crate::emacs_core::builtins::misc_pure::WRONG_SUBR",
             "{ let copy=crate::emacs_core::builtins::misc_pure::SAMPLE_SUBR; copy }",
@@ -1213,7 +1213,7 @@ mod tests {
     fn static_guard_rejects_public_or_reused_initializer_factory() {
         let private = r#"pub static SAMPLE_SUBR: SubrSpec=make_spec();
             const fn make_spec()->SubrSpec { crate::emacs_core::subr::world_subr!(
-                SubrSpec::new("sample-op",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1)))) }"#;
+                SubrSpec::new("sample-op",NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1)))) }"#;
         for module in [
             private.replace("const fn", "pub const fn"),
             format!("{private}\n fn misuse() {{ let _ = make_spec(); }}"),
@@ -1285,7 +1285,7 @@ mod tests {
             );
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             let prior = std::fs::read_to_string(&target).unwrap_or_default();
-            std::fs::write(target,format!("{prior} fn duplicate()->SubrSpec {{SubrSpec::new(\"sample-op\",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1)))}}")).unwrap();
+            std::fs::write(target,format!("{prior} fn duplicate()->SubrSpec {{SubrSpec::new(\"sample-op\",NativeFn::ContextSlice(entry),SubrArity::new(1,Some(1)))}}")).unwrap();
             assert!(validate_static_subr_sources(dir.path(), &[home(None)]).is_err());
         }
     }

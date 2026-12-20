@@ -169,13 +169,13 @@ fn install_display_liveness_standins(ctx: &mut Context) {
     use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
     use neovm_value::value::{ValueKind, VecLikeType};
 
-    fn selected_frame(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn selected_frame(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(match ctx.frame_manager().selected_frame() {
             Some(frame) => Value::make_frame(frame.id.0),
             None => Value::NIL,
         })
     }
-    fn frame_live_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn frame_live_p(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let live = args
             .first()
             .and_then(|value| value.as_frame_id())
@@ -186,13 +186,13 @@ fn install_display_liveness_standins(ctx: &mut Context) {
             .is_some();
         Ok(Value::bool_val(live))
     }
-    fn frame_terminal(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn frame_terminal(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(match ctx.frame_manager().selected_frame() {
             Some(frame) => Value::make_terminal(frame.terminal_id),
             None => Value::NIL,
         })
     }
-    fn terminal_live_p(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn terminal_live_p(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let terminal = matches!(
             args.first().copied().map(Value::kind),
             Some(ValueKind::Veclike(VecLikeType::Terminal))
@@ -206,22 +206,22 @@ fn install_display_liveness_standins(ctx: &mut Context) {
     }
     ctx.register_subr(SubrSpec::new(
         "selected-frame",
-        NativeFn::ContextVec(selected_frame),
+        NativeFn::ContextSlice(selected_frame),
         SubrArity::new(0, Some(0)),
     ));
     ctx.register_subr(SubrSpec::new(
         "frame-live-p",
-        NativeFn::ContextVec(frame_live_p),
+        NativeFn::ContextSlice(frame_live_p),
         SubrArity::new(1, Some(1)),
     ));
     ctx.register_subr(SubrSpec::new(
         "frame-terminal",
-        NativeFn::ContextVec(frame_terminal),
+        NativeFn::ContextSlice(frame_terminal),
         SubrArity::new(0, Some(1)),
     ));
     ctx.register_subr(SubrSpec::new(
         "terminal-live-p",
-        NativeFn::ContextVec(terminal_live_p),
+        NativeFn::ContextSlice(terminal_live_p),
         SubrArity::new(1, Some(1)),
     ));
 }

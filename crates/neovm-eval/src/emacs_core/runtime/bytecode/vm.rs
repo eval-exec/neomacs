@@ -12076,20 +12076,6 @@ impl<'a> Vm<'a> {
                 let arg7 = stack_arg!(7);
                 func(ctx, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
             }
-            SubrFn::Many(func) => {
-                let args = crate::emacs_core::eval::subr_abi::padded_fixed_subr_args(
-                    &args[args_start..args_start + nargs],
-                    max_args,
-                );
-                func(ctx, args)
-            }
-            SubrFn::ManyNoContext(func) => {
-                let args = crate::emacs_core::eval::subr_abi::padded_fixed_subr_args(
-                    &args[args_start..args_start + nargs],
-                    max_args,
-                );
-                func(args)
-            }
             SubrFn::ManySlice(func) => {
                 if let Some(width) = crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args)
                     && nargs < width

@@ -127,7 +127,7 @@ fn void_default_signals_after_callback_and_records_on_unwind() {
 fn change_pass_panic_does_not_run_watcher_in_drop() {
     use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 
-    fn panic_hook(_eval: &mut crate::emacs_core::eval::Context, _args: Vec<Value>) -> EvalResult {
+    fn panic_hook(_eval: &mut crate::emacs_core::eval::Context, _args: &[Value]) -> EvalResult {
         panic!("simulated window-change hook panic");
     }
 
@@ -140,7 +140,7 @@ fn change_pass_panic_does_not_run_watcher_in_drop() {
     assert!(eval.frame_manager_mut().select_frame(frame));
     eval.register_subr(SubrSpec::new(
         "cp-panic-hook",
-        NativeFn::ContextVec(panic_hook),
+        NativeFn::ContextSlice(panic_hook),
         SubrArity::new(0, Some(1)),
     ));
     eval.eval_str(
@@ -311,10 +311,7 @@ fn change_pass_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_prece
 
     // Panicking watcher during finish must NOT double-run finish_record
     // (`change_stamp` advances strictly once).
-    fn panic_on_unlet(
-        _eval: &mut crate::emacs_core::eval::Context,
-        args: Vec<Value>,
-    ) -> EvalResult {
+    fn panic_on_unlet(_eval: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("cp-finish-watcher-panic");
         }
@@ -322,7 +319,7 @@ fn change_pass_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_prece
     }
     eval.register_subr(SubrSpec::new(
         "cp-finish-panic-watcher",
-        NativeFn::ContextVec(panic_on_unlet),
+        NativeFn::ContextSlice(panic_on_unlet),
         SubrArity::new(4, Some(4)),
     ));
     eval.eval_str(

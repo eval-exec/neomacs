@@ -5573,13 +5573,6 @@ impl Context {
     ) -> EvalResult {
         match function {
             SubrFn::ManySlice(func) => self.call_many_slice_from_bc_stack(func, args_start, nargs),
-            SubrFn::Many(func) => {
-                let args = self.bc_buf[args_start..args_start + nargs].to_vec();
-                func(self, args)
-            }
-            SubrFn::ManyNoContext(func) => {
-                func(self.bc_buf[args_start..args_start + nargs].to_vec())
-            }
             fixed => self
                 .dispatch_fixed_subr_fn_from_bc_stack(fixed, args_start, nargs)
                 .expect("a fixed-arity subr function"),
@@ -5717,7 +5710,7 @@ impl Context {
                 );
                 Some(func(self, a0, a1, a2, a3, a4, a5, a6, a7))
             }
-            SubrFn::Many(_) | SubrFn::ManyNoContext(_) | SubrFn::ManySlice(_) => None,
+            SubrFn::ManySlice(_) => None,
         }
     }
 
@@ -5730,8 +5723,6 @@ impl Context {
         args: &[Value],
     ) -> EvalResult {
         match func {
-            SubrFn::Many(func) => func(self, subr_abi::padded_fixed_subr_args(args, max_args)),
-            SubrFn::ManyNoContext(func) => func(subr_abi::padded_fixed_subr_args(args, max_args)),
             SubrFn::ManySlice(func) => {
                 if let Some(width) = subr_abi::fixed_subr_width(max_args)
                     && args.len() < width

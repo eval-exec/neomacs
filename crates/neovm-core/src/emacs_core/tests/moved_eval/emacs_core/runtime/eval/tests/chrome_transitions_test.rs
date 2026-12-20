@@ -52,7 +52,7 @@ fn starting_and_ending_keyboard_macro_refreshes_all_mode_lines() {
     }
 }
 
-fn observe_recursive_entry(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn observe_recursive_entry(eval: &mut Context, args: &[Value]) -> EvalResult {
     assert!(args.is_empty());
     assert_eq!(eval.recursive_command_loop_depth(), 1);
     for frame in eval.frame_manager().frame_list() {
@@ -74,7 +74,7 @@ fn recursive_edit_entry_and_unwind_refresh_all_mode_lines() {
             let (mut eval, windows) = clean_context();
             eval.register_subr(SubrSpec::new(
                 "neo-observe-recursive-entry",
-                NativeFn::ContextVec(observe_recursive_entry),
+                NativeFn::ContextSlice(observe_recursive_entry),
                 SubrArity::new(0, Some(0)),
             ));
             let map = crate::emacs_core::keymap::make_sparse_list_keymap();

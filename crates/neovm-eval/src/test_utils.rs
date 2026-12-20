@@ -508,7 +508,7 @@ mod unit_runtime {
         let names = super::canonical_plan_names();
         let mut upper: std::collections::BTreeMap<
             &'static str,
-            (u16, Option<u16>, fn(&mut Context, Vec<Value>) -> EvalResult),
+            (u16, Option<u16>, fn(&mut Context, &[Value]) -> EvalResult),
         > = UPPER_SUBRS
             .iter()
             .map(|&(name, min, max, function)| (name, (min, max, function)))
@@ -603,7 +603,7 @@ mod unit_runtime {
                         }
                         ctx.register_subr(crate::emacs_core::subr::SubrSpec::new(
                             row.name,
-                            crate::emacs_core::subr::NativeFn::ContextVec(function),
+                            crate::emacs_core::subr::NativeFn::ContextSlice(function),
                             crate::emacs_core::subr::SubrArity::new(upper_min, upper_max),
                         ));
                     }
@@ -1178,19 +1178,19 @@ mod unit_runtime {
     /// `propertize`, whose body lives in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn propertize_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::builtin_propertize;
+        use crate::emacs_core::builtins::builtin_propertize_slice;
         use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_propertize(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_propertize(args)
+        fn bind_propertize(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_propertize_slice(args)
         }
 
         Some(match name {
             "propertize" => SubrSpec::new(
                 "propertize",
-                NativeFn::ContextVec(bind_propertize),
+                NativeFn::ContextSlice(bind_propertize),
                 SubrArity::new(1, None),
             ),
             _ => return None,
@@ -1203,13 +1203,13 @@ mod unit_runtime {
         use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
         use crate::emacs_core::subr::{FixedMin2, NativeFn, SubrArity, SubrSpec};
         use neovm_edit::emacs_core::editfns::{
-            builtin_delete_region_2, builtin_erase_buffer, builtin_following_char_0,
+            builtin_delete_region_2, builtin_erase_buffer_slice, builtin_following_char_0,
         };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_erase_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_erase_buffer(ctx, args)
+        fn bind_erase_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_erase_buffer_slice(ctx, args)
         }
         fn bind_delete_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_delete_region_2(ctx, start, end)
@@ -1222,7 +1222,7 @@ mod unit_runtime {
             "bobp" => crate::emacs_core::builtins::buffer_subrs::BOBP_SUBR,
             "erase-buffer" => SubrSpec::new(
                 "erase-buffer",
-                NativeFn::ContextVec(bind_erase_buffer),
+                NativeFn::ContextSlice(bind_erase_buffer),
                 SubrArity::new(0, Some(0)),
             )
             .disabled_command()
@@ -1296,7 +1296,7 @@ mod unit_runtime {
     /// timeout path with an empty process table (asserted). Any premise in
     /// which a process could produce output is an explicit ABSENT-LAYER
     /// refusal, never a silent no-op.
-    fn unit_accept_process_output(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn unit_accept_process_output(ctx: &mut Context, args: &[Value]) -> EvalResult {
         use neovm_value::error::{LispCondition, expect_max_args, signal};
         use neovm_value::value::{ValueKind, VecLikeType};
 
@@ -1365,20 +1365,20 @@ mod unit_runtime {
     /// The unit runtime uses the same production descriptor or entry shape.
     fn misc_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_current_time_in_context, builtin_this_single_command_keys,
-            builtin_waiting_for_user_input_p_ctx,
+            builtin_current_time_in_context_slice, builtin_this_single_command_keys_slice,
+            builtin_waiting_for_user_input_p_ctx_slice,
         };
-        use crate::emacs_core::misc::{builtin_make_list, builtin_string_to_unibyte};
-        use crate::emacs_core::print::builtin_print_preprocess;
+        use crate::emacs_core::misc::{builtin_make_list_slice, builtin_string_to_unibyte_slice};
+        use crate::emacs_core::print::builtin_print_preprocess_slice;
         use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_make_list(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_make_list(args)
+        fn bind_make_list(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_make_list_slice(args)
         }
-        fn bind_string_to_unibyte(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_string_to_unibyte(args)
+        fn bind_string_to_unibyte(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_string_to_unibyte_slice(args)
         }
 
         Some(match name {
@@ -1393,22 +1393,22 @@ mod unit_runtime {
             "commandp" => crate::emacs_core::builtins::misc_eval::COMMANDP_SUBR,
             "current-time" => SubrSpec::new(
                 "current-time",
-                NativeFn::ContextVec(builtin_current_time_in_context),
+                NativeFn::ContextSlice(builtin_current_time_in_context_slice),
                 SubrArity::new(0, Some(0)),
             ),
             "print--preprocess" => SubrSpec::new(
                 "print--preprocess",
-                NativeFn::ContextVec(builtin_print_preprocess),
+                NativeFn::ContextSlice(builtin_print_preprocess_slice),
                 SubrArity::new(1, Some(1)),
             ),
             "this-single-command-keys" => SubrSpec::new(
                 "this-single-command-keys",
-                NativeFn::ContextVec(builtin_this_single_command_keys),
+                NativeFn::ContextSlice(builtin_this_single_command_keys_slice),
                 SubrArity::new(0, Some(0)),
             ),
             "waiting-for-user-input-p" => SubrSpec::new(
                 "waiting-for-user-input-p",
-                NativeFn::ContextVec(builtin_waiting_for_user_input_p_ctx),
+                NativeFn::ContextSlice(builtin_waiting_for_user_input_p_ctx_slice),
                 SubrArity::new(0, Some(0)),
             ),
             "make-char-table" => crate::emacs_core::builtins::misc_eval::MAKE_CHAR_TABLE_SUBR,
@@ -1421,7 +1421,7 @@ mod unit_runtime {
             // runtime binds its own exact timeout-only entry (see above).
             "accept-process-output" => SubrSpec::new(
                 "accept-process-output",
-                NativeFn::ContextVec(unit_accept_process_output),
+                NativeFn::ContextSlice(unit_accept_process_output),
                 SubrArity::new(0, Some(4)),
             ),
             "char-table-subtype" => crate::emacs_core::builtins::misc_pure::CHAR_TABLE_SUBTYPE_SUBR,
@@ -1432,12 +1432,12 @@ mod unit_runtime {
             "copy-syntax-table" => crate::emacs_core::builtins::misc_eval::COPY_SYNTAX_TABLE_SUBR,
             "make-list" => SubrSpec::new(
                 "make-list",
-                NativeFn::ContextVec(bind_make_list),
+                NativeFn::ContextSlice(bind_make_list),
                 SubrArity::new(2, Some(2)),
             ),
             "string-to-unibyte" => SubrSpec::new(
                 "string-to-unibyte",
-                NativeFn::ContextVec(bind_string_to_unibyte),
+                NativeFn::ContextSlice(bind_string_to_unibyte),
                 SubrArity::new(1, Some(1)),
             ),
             _ => return None,
@@ -2592,10 +2592,6 @@ mod unit_runtime {
         ($expected:expr, $actual:expr) => {{
             use crate::emacs_core::eval::subr_abi::SubrFn;
             match ($expected.function(), $actual.function()) {
-                (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-                (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                    a as usize == b as usize
-                }
                 (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => {
                     a as usize == b as usize
                 }
@@ -2617,10 +2613,6 @@ mod unit_runtime {
         ($expected:expr, $actual:expr) => {{
             use crate::emacs_core::eval::subr_abi::SubrFn;
             match ($expected.function(), $actual.function) {
-                (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-                (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                    a as usize == b as usize
-                }
                 (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => {
                     a as usize == b as usize
                 }
@@ -2921,7 +2913,7 @@ mod unit_runtime {
     /// String subrs whose bodies live in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn strings_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::{builtin_concat_slice, builtin_unibyte_string};
+        use crate::emacs_core::builtins::{builtin_concat_slice, builtin_unibyte_string_slice};
         use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
@@ -2929,8 +2921,8 @@ mod unit_runtime {
         fn bind_concat(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_concat_slice(args)
         }
-        fn bind_unibyte_string(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_unibyte_string(args)
+        fn bind_unibyte_string(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_unibyte_string_slice(args)
         }
 
         Some(match name {
@@ -2947,7 +2939,7 @@ mod unit_runtime {
             ),
             "unibyte-string" => SubrSpec::new(
                 "unibyte-string",
-                NativeFn::ContextVec(bind_unibyte_string),
+                NativeFn::ContextSlice(bind_unibyte_string),
                 SubrArity::new(0, None),
             ),
             _ => return None,
@@ -3307,29 +3299,30 @@ mod unit_runtime {
     /// runtime binds the same entry shape production registers in `subrs.rs`.
     fn symbols_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_make_byte_code, builtin_make_closure, builtin_obarray_make, builtin_record,
+            builtin_make_byte_code_slice, builtin_make_closure, builtin_obarray_make_slice,
+            builtin_record_slice,
         };
         use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_make_byte_code(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_make_byte_code(args)
+        fn bind_make_byte_code(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_make_byte_code_slice(args)
         }
         fn bind_make_closure(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_closure(args)
         }
-        fn bind_record(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_record(args)
+        fn bind_record(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_record_slice(args)
         }
-        fn bind_obarray_make(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_obarray_make(args)
+        fn bind_obarray_make(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_obarray_make_slice(args)
         }
 
         Some(match name {
             "make-byte-code" => SubrSpec::new(
                 "make-byte-code",
-                NativeFn::ContextVec(bind_make_byte_code),
+                NativeFn::ContextSlice(bind_make_byte_code),
                 SubrArity::new(4, None),
             ),
             "make-closure" => SubrSpec::new(
@@ -3339,12 +3332,12 @@ mod unit_runtime {
             ),
             "record" => SubrSpec::new(
                 "record",
-                NativeFn::ContextVec(bind_record),
+                NativeFn::ContextSlice(bind_record),
                 SubrArity::new(1, None),
             ),
             "obarray-make" => SubrSpec::new(
                 "obarray-make",
-                NativeFn::ContextVec(bind_obarray_make),
+                NativeFn::ContextSlice(bind_obarray_make),
                 SubrArity::new(0, Some(1)),
             ),
             _ => return None,
@@ -3355,8 +3348,8 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn arithmetic_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_ash_slice, builtin_div, builtin_expt, builtin_float, builtin_logand_slice,
-            builtin_mul,
+            builtin_ash_slice, builtin_div, builtin_expt_slice, builtin_float,
+            builtin_logand_slice, builtin_mul,
         };
         use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
         use neovm_value::error::EvalResult;
@@ -3368,8 +3361,8 @@ mod unit_runtime {
         fn bind_div(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_div(args)
         }
-        fn bind_expt(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_expt(args)
+        fn bind_expt(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_expt_slice(args)
         }
         fn bind_logand(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_logand_slice(args)
@@ -3394,7 +3387,7 @@ mod unit_runtime {
             ),
             "expt" => SubrSpec::new(
                 "expt",
-                NativeFn::ContextVec(bind_expt),
+                NativeFn::ContextSlice(bind_expt),
                 SubrArity::new(2, Some(2)),
             ),
             "logand" => SubrSpec::new(
@@ -3491,24 +3484,25 @@ mod unit_runtime {
         };
         use crate::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
         use neovm_edit::emacs_core::buffer::{
-            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer,
-            builtin_get_buffer_create, builtin_get_file_buffer, builtin_goto_char_1,
-            builtin_insert, builtin_insert_byte, builtin_kill_all_local_variables,
-            builtin_narrow_to_region_2, builtin_ntake, builtin_point_0, builtin_point_max_0,
-            builtin_point_min_0, builtin_set_buffer_1, builtin_widen_0,
+            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer_create_slice,
+            builtin_get_buffer_slice, builtin_get_file_buffer_slice, builtin_goto_char_1,
+            builtin_insert_byte_slice, builtin_insert_slice,
+            builtin_kill_all_local_variables_slice, builtin_narrow_to_region_2,
+            builtin_ntake_slice, builtin_point_0, builtin_point_max_0, builtin_point_min_0,
+            builtin_set_buffer_1, builtin_widen_0,
         };
         use neovm_edit::emacs_core::navigation::{builtin_bolp_0, builtin_forward_char_1};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_get_buffer_create(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_get_buffer_create(ctx, args)
+        fn bind_get_buffer_create(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_get_buffer_create_slice(ctx, args)
         }
-        fn bind_get_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_get_buffer(&mut ctx.edit.buffers, args)
+        fn bind_get_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
         }
-        fn bind_get_file_buffer(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_get_file_buffer(ctx, args)
+        fn bind_get_file_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_get_file_buffer_slice(ctx, args)
         }
         fn bind_current_buffer(ctx: &mut Context) -> EvalResult {
             builtin_current_buffer_0(&mut ctx.edit.buffers)
@@ -3534,20 +3528,20 @@ mod unit_runtime {
         fn bind_goto_char(ctx: &mut Context, arg: Value) -> EvalResult {
             builtin_goto_char_1(ctx, arg)
         }
-        fn bind_insert(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_insert(ctx, args)
+        fn bind_insert(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_insert_slice(ctx, args)
         }
-        fn bind_insert_byte(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_insert_byte(ctx, args)
+        fn bind_insert_byte(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_insert_byte_slice(ctx, args)
         }
-        fn bind_kill_all_local_variables(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_kill_all_local_variables(ctx, args)
+        fn bind_kill_all_local_variables(ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_kill_all_local_variables_slice(ctx, args)
         }
         fn bind_narrow_to_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_narrow_to_region_2(ctx, start, end)
         }
-        fn bind_ntake(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-            builtin_ntake(args)
+        fn bind_ntake(_ctx: &mut Context, args: &[Value]) -> EvalResult {
+            builtin_ntake_slice(args)
         }
 
         Some(match name {
@@ -3560,17 +3554,17 @@ mod unit_runtime {
             }
             "get-buffer-create" => SubrSpec::new(
                 "get-buffer-create",
-                NativeFn::ContextVec(bind_get_buffer_create),
+                NativeFn::ContextSlice(bind_get_buffer_create),
                 SubrArity::new(1, Some(2)),
             ),
             "get-buffer" => SubrSpec::new(
                 "get-buffer",
-                NativeFn::ContextVec(bind_get_buffer),
+                NativeFn::ContextSlice(bind_get_buffer),
                 SubrArity::new(1, Some(1)),
             ),
             "get-file-buffer" => SubrSpec::new(
                 "get-file-buffer",
-                NativeFn::ContextVec(bind_get_file_buffer),
+                NativeFn::ContextSlice(bind_get_file_buffer),
                 SubrArity::new(1, Some(1)),
             ),
             "current-buffer" => SubrSpec::fixed0("current-buffer", bind_current_buffer),
@@ -3591,17 +3585,17 @@ mod unit_runtime {
                 .interactive(BuiltinInteractiveSpec::Form(goto_char_interactive_spec)),
             "insert" => SubrSpec::new(
                 "insert",
-                NativeFn::ContextVec(bind_insert),
+                NativeFn::ContextSlice(bind_insert),
                 SubrArity::new(0, None),
             ),
             "insert-byte" => SubrSpec::new(
                 "insert-byte",
-                NativeFn::ContextVec(bind_insert_byte),
+                NativeFn::ContextSlice(bind_insert_byte),
                 SubrArity::new(2, Some(3)),
             ),
             "kill-all-local-variables" => SubrSpec::new(
                 "kill-all-local-variables",
-                NativeFn::ContextVec(bind_kill_all_local_variables),
+                NativeFn::ContextSlice(bind_kill_all_local_variables),
                 SubrArity::new(0, Some(1)),
             )
             .requires_eval_state(),
@@ -3611,7 +3605,7 @@ mod unit_runtime {
             }
             "ntake" => SubrSpec::new(
                 "ntake",
-                NativeFn::ContextVec(bind_ntake),
+                NativeFn::ContextSlice(bind_ntake),
                 SubrArity::new(2, Some(2)),
             ),
             _ => return None,

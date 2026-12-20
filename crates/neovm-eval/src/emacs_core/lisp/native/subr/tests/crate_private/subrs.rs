@@ -7,7 +7,7 @@ crate::emacs_core::subr::define_subrs! {
     crate_private,
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "wreg-crate-private-probe",
-        NativeFn::ContextVec(super::vector),
+        NativeFn::ContextSlice(super::slice),
         SubrArity::new(0, Some(0)),
     )),
 }

@@ -1231,7 +1231,7 @@ mod unit_runtime {
                         consumed[index] = true;
                         ctx.register_subr(SubrSpec::new(
                             row.name,
-                            NativeFn::ContextVec(function),
+                            NativeFn::ContextSlice(function),
                             SubrArity::new(row.min, row.max),
                         ));
                     }

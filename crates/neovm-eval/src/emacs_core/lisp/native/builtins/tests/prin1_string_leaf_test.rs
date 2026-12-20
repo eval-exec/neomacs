@@ -200,7 +200,7 @@ fn prin1_string_circle_fallback_saves_before_cached_let() {
 
 #[test]
 fn prin1_string_watched_bind_refusal_keeps_unlet_in_watchers_buffer() {
-    fn watch_escape(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watch_escape(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             let origin = ctx.edit.buffers.current_buffer_id().unwrap();
             ctx.obarray
@@ -233,7 +233,7 @@ fn prin1_string_watched_bind_refusal_keeps_unlet_in_watchers_buffer() {
     );
     ctx.register_subr(SubrSpec::new(
         "leaf-escape-watcher",
-        NativeFn::ContextVec(watch_escape),
+        NativeFn::ContextSlice(watch_escape),
         SubrArity::new(4, Some(4)),
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
@@ -300,7 +300,7 @@ fn prin1_string_leaf_panic_keeps_native_restore_without_saved_buffer() {
 
 #[test]
 fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -315,7 +315,7 @@ fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
     let escape = intern("print-escape-nonascii");
     ctx.register_subr(SubrSpec::new(
         "leaf-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
+        NativeFn::ContextSlice(gc_watcher),
         SubrArity::new(4, Some(4)),
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(

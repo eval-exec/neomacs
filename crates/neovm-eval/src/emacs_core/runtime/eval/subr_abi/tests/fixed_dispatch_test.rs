@@ -5,26 +5,14 @@ use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 
-fn operands(_: &mut Context, args: Vec<Value>) -> EvalResult {
-    Ok(Value::list(args))
-}
-
 fn slice_operands(_: &mut Context, args: &[Value]) -> EvalResult {
     Ok(Value::list(args.to_vec()))
 }
 
-fn plain_operands(args: Vec<Value>) -> EvalResult {
-    Ok(Value::list(args))
-}
-
 #[test]
-fn fixed_dispatch_legacy_source_funcall_apply_and_callback_slots() {
+fn fixed_dispatch_source_funcall_apply_and_callback_slots() {
     use crate::emacs_core::eval::CheckedNativeCallback;
-    for function in [
-        NativeFn::ContextVec(operands),
-        NativeFn::ContextSlice(slice_operands),
-        NativeFn::NoContextVec(plain_operands),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_operands)] {
         let mut ctx = Context::new(crate::test_utils::unit_runtime());
         ctx.register_subr(SubrSpec::new(
             "fixed-dispatch-legacy-operands",
@@ -63,7 +51,7 @@ fn replace_width(ctx: &mut Context) -> EvalResult {
     // the outer call; a late name lookup would wrongly pass only one slot.
     ctx.register_subr(SubrSpec::new(
         "fixed-dispatch-frozen-width",
-        NativeFn::ContextVec(operands),
+        NativeFn::ContextSlice(slice_operands),
         SubrArity::new(1, None),
     ));
     Ok(Value::fixnum(42))
@@ -75,7 +63,7 @@ fn fixed_dispatch_freezes_width_before_argument_registration() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::new(
         "fixed-dispatch-frozen-width",
-        NativeFn::ContextVec(operands),
+        NativeFn::ContextSlice(slice_operands),
         SubrArity::new(1, Some(3)),
     ));
     ctx.register_subr(SubrSpec::fixed0(
@@ -92,7 +80,7 @@ fn fixed_dispatch_freezes_width_before_argument_registration() {
     assert_eq!(print_value(&next), "(7)");
 }
 
-fn collect_live_suffix_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_live_suffix_after_gc(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let payload = args[1];
     // Detach the newly supplied source form before exact collection. Its
     // evaluated value remains in the full physical operand span even though
@@ -106,7 +94,7 @@ fn collect_live_suffix_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResu
     drop(old_stack);
     ctx.gc_collect_exact();
     assert!(ctx.tagged_heap.owns_heap_value_for_test(payload));
-    Ok(Value::list(args))
+    Ok(Value::list(args.to_vec()))
 }
 
 #[test]
@@ -114,7 +102,7 @@ fn fixed_dispatch_live_suffix_survives_exact_gc_beyond_visible_frame() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::new(
         "fixed-dispatch-growing",
-        NativeFn::ContextVec(collect_live_suffix_after_gc),
+        NativeFn::ContextSlice(collect_live_suffix_after_gc),
         SubrArity::new(1, Some(3)),
     ));
     let before = ctx.gc_count;

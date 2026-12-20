@@ -2290,7 +2290,7 @@ mod provider_tests {
         #[doc(hidden)]
         pub const fn identity_subr_spec() -> SubrSpec {
             crate::emacs_core::subr::world_subr!(SubrSpec::new(
-                "identity", NativeFn::ContextVec(identity_entry), SubrArity::new(1, Some(1)),
+                "identity", NativeFn::ContextSlice(identity_entry), SubrArity::new(1, Some(1)),
             ))
         }
     "#;
@@ -2300,13 +2300,13 @@ mod provider_tests {
     const STATIC_DEFINITION: &str = r#"
         #[doc(hidden)]
         pub static IDENTITY_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "identity", NativeFn::ContextVec(identity_entry), SubrArity::new(1, Some(1)),
+            "identity", NativeFn::ContextSlice(identity_entry), SubrArity::new(1, Some(1)),
         ));
     "#;
     const PRIVATE_FACTORY: &str = r#"
         const fn identity_spec() -> SubrSpec {
             crate::emacs_core::subr::world_subr!(SubrSpec::new(
-                "identity", NativeFn::ContextVec(identity_entry), SubrArity::new(1, Some(1)),
+                "identity", NativeFn::ContextSlice(identity_entry), SubrArity::new(1, Some(1)),
             ))
         }
         #[doc(hidden)]

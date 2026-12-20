@@ -3634,7 +3634,7 @@ fn registered_builtin_interactive_spec_is_the_command_identity_source() {
     ev.register_subr(
         SubrSpec::new(
             "neovm--typed-interactive-registration-test",
-            NativeFn::ContextVec(|_ctx, _args| Ok(Value::NIL)),
+            NativeFn::ContextSlice(|_ctx, _args| Ok(Value::NIL)),
             SubrArity::new(0, Some(0)),
         )
         .interactive(BuiltinInteractiveSpec::String("")),
@@ -3663,7 +3663,7 @@ fn registered_builtin_alias_resolves_command_identity_without_registry_copy() {
     ev.register_subr(
         SubrSpec::new(
             "neovm--typed-interactive-target",
-            NativeFn::ContextVec(|_ctx, _args| Ok(Value::NIL)),
+            NativeFn::ContextSlice(|_ctx, _args| Ok(Value::NIL)),
             SubrArity::new(0, Some(0)),
         )
         .interactive(BuiltinInteractiveSpec::String("P")),

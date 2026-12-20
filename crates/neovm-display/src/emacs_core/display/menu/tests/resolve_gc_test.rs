@@ -5,7 +5,7 @@ use neovm_value::intern::intern;
 
 #[test]
 fn menu_property_roots_form_across_inhibit_redisplay_watcher_gc() {
-    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn gc_watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.gc_collect_exact();
             for i in 0..128 {
@@ -22,7 +22,7 @@ fn menu_property_roots_form_across_inhibit_redisplay_watcher_gc() {
     let inhibit = intern("inhibit-redisplay");
     ctx.register_subr(SubrSpec::new(
         "menu-gc-watcher",
-        NativeFn::ContextVec(gc_watcher),
+        NativeFn::ContextSlice(gc_watcher),
         SubrArity::new(4, Some(4)),
     ));
     neovm_eval::emacs_core::advice::builtin_add_variable_watcher(
