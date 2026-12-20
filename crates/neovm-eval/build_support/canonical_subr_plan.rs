@@ -687,7 +687,7 @@ fn item_cfg(chunk: &str, base_cfg: &str) -> String {
     base_cfg.to_owned()
 }
 
-/// Parse the `SubrSpec::new(...)`/`SubrSpec::fixedN(...)` starting at `at`.
+/// Parse the `SubrSpec::variadic(...)`/`SubrSpec::fixedN(...)` starting at `at`.
 /// Returns the spec and the byte just past the parsed constructor text, so
 /// the next spec's cfg chunk starts after this item rather than inside it.
 fn parse_subr_spec_at(
@@ -707,8 +707,9 @@ fn parse_subr_spec_at(
         .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         .count();
     let kind = &after[..kind_len];
-    let after_kind = after[kind_len..]
-        .trim_start()
+    let after_kind_ws = after[kind_len..].trim_start();
+    let open_paren = text.len() - after_kind_ws.len();
+    let after_kind = after_kind_ws
         .strip_prefix('(')
         .ok_or_else(|| format!("malformed SubrSpec::{kind} constructor"))?
         .trim_start();
@@ -753,6 +754,25 @@ fn parse_subr_spec_at(
             parsed_end = text.len() - after_marker[variant_len..].len();
             (min, Some(arity))
         }
+    } else if kind == "variadic" {
+        // `variadic(name, function, min_args)`: the third top-level argument is
+        // the `u16` minimum arity literal; maximum arity is always `None`.
+        let close_paren = find_matching_paren(text, open_paren)
+            .ok_or_else(|| format!("{name}: unterminated SubrSpec::variadic"))?;
+        let args_slice = &text[open_paren + 1..close_paren];
+        let min_token = last_top_level_arg(args_slice)
+            .ok_or_else(|| format!("{name}: missing min_args in SubrSpec::variadic"))?
+            .trim();
+        let (min, trailing) = parse_u16_prefix(min_token).ok_or_else(|| {
+            format!("{name}: malformed SubrSpec::variadic min_args `{min_token}`")
+        })?;
+        if !trailing.trim().is_empty() {
+            return Err(format!(
+                "{name}: malformed SubrSpec::variadic min_args `{min_token}`"
+            ));
+        }
+        parsed_end = close_paren + 1;
+        (min, None)
     } else if kind == "new" {
         let search = &after_quote[name_len..];
         let arity_at = search
@@ -817,6 +837,104 @@ fn parse_u16_prefix(text: &str) -> Option<(u16, &str)> {
     }
     let value = text[..len].parse().ok()?;
     Some((value, &text[len..]))
+}
+
+fn find_matching_paren(text: &str, open_at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(open_at) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = open_at;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+        } else if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn last_top_level_arg(args: &str) -> Option<&str> {
+    let bytes = args.as_bytes();
+    let mut depth_p = 0usize;
+    let mut depth_b = 0usize;
+    let mut depth_k = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    let mut last: Option<&str> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'(' => depth_p += 1,
+            b')' => depth_p = depth_p.saturating_sub(1),
+            b'{' => depth_b += 1,
+            b'}' => depth_b = depth_b.saturating_sub(1),
+            b'[' => depth_k += 1,
+            b']' => depth_k = depth_k.saturating_sub(1),
+            b',' if depth_p == 0 && depth_b == 0 && depth_k == 0 => {
+                let piece = args[start..i].trim();
+                if !piece.is_empty() {
+                    last = Some(piece);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = args[start..].trim();
+    if !tail.is_empty() {
+        last = Some(tail);
+    }
+    last
 }
 
 /// One registration piece inside a display-step registrar: a call to an
@@ -1407,7 +1525,12 @@ fn literal_spec(expression: &syn::Expr, call: &str) -> Result<ParsedSpec, String
         _ => None,
     };
     let arity = || -> Option<(u16, Option<u16>)> {
-        if kind == "new" {
+        if kind == "variadic" {
+            if constructor.args.len() != 3 {
+                return None;
+            }
+            Some((number(arity_expression?)?, None))
+        } else if kind == "new" {
             let syn::Expr::Call(arity) = arity_expression? else {
                 return None;
             };

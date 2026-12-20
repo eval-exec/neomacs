@@ -37,18 +37,12 @@ fn collect_prod_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn native_fn_and_subr_fn_have_no_legacy_vec_variants() {
+fn subr_fn_has_no_legacy_vec_variants_and_variadic_is_unbounded() {
     use crate::emacs_core::eval::subr_abi::SubrFn;
-    use crate::emacs_core::subr::NativeFn;
+    use crate::emacs_core::subr::SubrSpec;
 
     // Exhaustive match without a wildcard: re-introducing any `Vec<Value>`
-    // variant (`ContextVec`, `NoContextVec`, `SubrFn::Many`, `SubrFn::ManyNoContext`)
-    // fails to compile here.
-    fn assert_native_fn_zero_alloc(f: NativeFn) {
-        match f {
-            NativeFn::ContextSlice(_) => {}
-        }
-    }
+    // variant (`SubrFn::Many`, `SubrFn::ManyNoContext`) fails to compile here.
     fn assert_subr_fn_zero_alloc(f: SubrFn) {
         match f {
             SubrFn::ManySlice(_)
@@ -70,9 +64,9 @@ fn native_fn_and_subr_fn_have_no_legacy_vec_variants() {
     ) -> neovm_value::error::EvalResult {
         Ok(neovm_value::value::Value::NIL)
     }
-    let nf = NativeFn::ContextSlice(probe);
-    assert_native_fn_zero_alloc(nf);
-    assert_subr_fn_zero_alloc(nf.into_subr_fn());
+    let spec = SubrSpec::variadic("probe", probe, 0);
+    assert_eq!(spec.arity().max(), None);
+    assert_subr_fn_zero_alloc(spec.function().expect("variadic subr has a function"));
 }
 
 #[test]

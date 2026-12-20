@@ -159,7 +159,7 @@ fn frame_display_context_restores_frame_and_buffer_on_rust_panic() {
 /// still restores the caller's frame and buffer (P4.11).
 #[test]
 fn frame_display_context_keeps_window_recovery_armed_during_cleanup_panic() {
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::error::EvalResult;
     use neovm_value::intern::intern;
     use neovm_value::value::Value;
@@ -205,10 +205,10 @@ fn frame_display_context_keeps_window_recovery_armed_during_cleanup_panic() {
         intern("display-finish-panic-frame"),
         Value::make_frame(panic_frame.0),
     );
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::fixed4(
         "display-finish-panic-watcher",
-        NativeFn::ContextSlice(watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     let depth = eval.specpdl().len();
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

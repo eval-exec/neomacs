@@ -5,3205 +5,3205 @@
 // Do not edit by hand.
 
 // (included inside the cfg(test) unit_runtime module)
-fn upper_subr_0000(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::getenv-internal");
+fn upper_subr_0000() -> SubrSpec {
+    SubrSpec::fixed2("getenv-internal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::getenv-internal"), FixedMin2::One)
 }
 
-fn upper_subr_0001(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::run-window-configuration-change-hook");
+fn upper_subr_0001() -> SubrSpec {
+    SubrSpec::fixed1("run-window-configuration-change-hook", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::run-window-configuration-change-hook"), FixedMin1::Zero)
 }
 
-fn upper_subr_0002(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::run-window-scroll-functions");
+fn upper_subr_0002() -> SubrSpec {
+    SubrSpec::fixed1("run-window-scroll-functions", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::run-window-scroll-functions"), FixedMin1::Zero)
 }
 
-fn upper_subr_0003(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::get-buffer-create");
+fn upper_subr_0003() -> SubrSpec {
+    SubrSpec::fixed2("get-buffer-create", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::get-buffer-create"), FixedMin2::One)
 }
 
-fn upper_subr_0004(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::get-buffer");
+fn upper_subr_0004() -> SubrSpec {
+    SubrSpec::fixed1("get-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::get-buffer"), FixedMin1::One)
 }
 
-fn upper_subr_0005(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-indirect-buffer");
+fn upper_subr_0005() -> SubrSpec {
+    SubrSpec::fixed4("make-indirect-buffer", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::make-indirect-buffer"), FixedMin4::Two)
 }
 
-fn upper_subr_0006(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::get-file-buffer");
+fn upper_subr_0006() -> SubrSpec {
+    SubrSpec::fixed1("get-file-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::get-file-buffer"), FixedMin1::One)
 }
 
-fn upper_subr_0007(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::kill-buffer");
+fn upper_subr_0007() -> SubrSpec {
+    SubrSpec::fixed1("kill-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::kill-buffer"), FixedMin1::Zero)
 }
 
-fn upper_subr_0008(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-buffer");
+fn upper_subr_0008() -> SubrSpec {
+    SubrSpec::fixed1("set-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-buffer"), FixedMin1::One)
 }
 
-fn upper_subr_0009(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::current-buffer");
+fn upper_subr_0009() -> SubrSpec {
+    SubrSpec::fixed0("current-buffer", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::current-buffer"))
 }
 
-fn upper_subr_0010(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::buffer-line-statistics");
+fn upper_subr_0010() -> SubrSpec {
+    SubrSpec::fixed1("buffer-line-statistics", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::buffer-line-statistics"), FixedMin1::Zero)
 }
 
-fn upper_subr_0011(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::buffer-text-pixel-size");
+fn upper_subr_0011() -> SubrSpec {
+    SubrSpec::fixed4("buffer-text-pixel-size", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::buffer-text-pixel-size"), FixedMin4::Zero)
 }
 
-fn upper_subr_0012(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::point");
+fn upper_subr_0012() -> SubrSpec {
+    SubrSpec::fixed0("point", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::point"))
 }
 
-fn upper_subr_0013(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::point-min");
+fn upper_subr_0013() -> SubrSpec {
+    SubrSpec::fixed0("point-min", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::point-min"))
 }
 
-fn upper_subr_0014(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::point-max");
+fn upper_subr_0014() -> SubrSpec {
+    SubrSpec::fixed0("point-max", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::point-max"))
 }
 
-fn upper_subr_0015(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::goto-char");
+fn upper_subr_0015() -> SubrSpec {
+    SubrSpec::fixed1("goto-char", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::goto-char"), FixedMin1::One)
 }
 
-fn upper_subr_0016(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::insert");
+fn upper_subr_0016() -> SubrSpec {
+    SubrSpec::variadic("insert", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::insert"), 0)
 }
 
-fn upper_subr_0017(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::insert-byte");
+fn upper_subr_0017() -> SubrSpec {
+    SubrSpec::fixed3("insert-byte", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::insert-byte"), FixedMin3::Two)
 }
 
-fn upper_subr_0018(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::replace-region-contents");
+fn upper_subr_0018() -> SubrSpec {
+    SubrSpec::fixed6("replace-region-contents", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::replace-region-contents"), FixedMin6::Three)
 }
 
-fn upper_subr_0019(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-buffer-multibyte");
+fn upper_subr_0019() -> SubrSpec {
+    SubrSpec::fixed1("set-buffer-multibyte", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-buffer-multibyte"), FixedMin1::One)
 }
 
-fn upper_subr_0020(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::kill-all-local-variables");
+fn upper_subr_0020() -> SubrSpec {
+    SubrSpec::fixed1("kill-all-local-variables", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::kill-all-local-variables"), FixedMin1::Zero)
 }
 
-fn upper_subr_0021(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER edit::delete-region");
+fn upper_subr_0021() -> SubrSpec {
+    SubrSpec::fixed2("delete-region", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER edit::delete-region"), FixedMin2::Two)
 }
 
-fn upper_subr_0022(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER edit::erase-buffer");
+fn upper_subr_0022() -> SubrSpec {
+    SubrSpec::fixed0("erase-buffer", |_ctx| s::absent_layer_panic("ABSENT-LAYER edit::erase-buffer"))
 }
 
-fn upper_subr_0023(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::narrow-to-region");
+fn upper_subr_0023() -> SubrSpec {
+    SubrSpec::fixed2("narrow-to-region", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::narrow-to-region"), FixedMin2::Two)
 }
 
-fn upper_subr_0024(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::widen");
+fn upper_subr_0024() -> SubrSpec {
+    SubrSpec::fixed0("widen", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::widen"))
 }
 
-fn upper_subr_0025(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::buffer-list");
+fn upper_subr_0025() -> SubrSpec {
+    SubrSpec::fixed1("buffer-list", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::buffer-list"), FixedMin1::Zero)
 }
 
-fn upper_subr_0026(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::other-buffer");
+fn upper_subr_0026() -> SubrSpec {
+    SubrSpec::fixed3("other-buffer", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::other-buffer"), FixedMin3::Zero)
 }
 
-fn upper_subr_0027(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::char-after");
+fn upper_subr_0027() -> SubrSpec {
+    SubrSpec::fixed1("char-after", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::char-after"), FixedMin1::Zero)
 }
 
-fn upper_subr_0028(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::command-modes");
+fn upper_subr_0028() -> SubrSpec {
+    SubrSpec::fixed1("command-modes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::command-modes"), FixedMin1::One)
 }
 
-fn upper_subr_0029(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::format-mode-line");
+fn upper_subr_0029() -> SubrSpec {
+    SubrSpec::fixed4("format-mode-line", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::format-mode-line"), FixedMin4::One)
 }
 
-fn upper_subr_0030(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-line-height");
+fn upper_subr_0030() -> SubrSpec {
+    SubrSpec::fixed2("window-line-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-line-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0031(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::posn-at-point");
+fn upper_subr_0031() -> SubrSpec {
+    SubrSpec::fixed2("posn-at-point", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::posn-at-point"), FixedMin2::Zero)
 }
 
-fn upper_subr_0032(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::posn-at-x-y");
+fn upper_subr_0032() -> SubrSpec {
+    SubrSpec::fixed4("posn-at-x-y", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::posn-at-x-y"), FixedMin4::Two)
 }
 
-fn upper_subr_0033(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::coordinates-in-window-p");
+fn upper_subr_0033() -> SubrSpec {
+    SubrSpec::fixed2("coordinates-in-window-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::coordinates-in-window-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0034(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tool-bar-height");
+fn upper_subr_0034() -> SubrSpec {
+    SubrSpec::fixed2("tool-bar-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tool-bar-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0035(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tab-bar-height");
+fn upper_subr_0035() -> SubrSpec {
+    SubrSpec::fixed2("tab-bar-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tab-bar-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0036(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::new-fontset");
+fn upper_subr_0036() -> SubrSpec {
+    SubrSpec::fixed2("new-fontset", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::new-fontset"), FixedMin2::Two)
 }
 
-fn upper_subr_0037(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-fontset-font");
+fn upper_subr_0037() -> SubrSpec {
+    SubrSpec::fixed5("set-fontset-font", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::set-fontset-font"), FixedMin5::Three)
 }
 
-fn upper_subr_0038(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::insert-file-contents");
+fn upper_subr_0038() -> SubrSpec {
+    SubrSpec::fixed5("insert-file-contents", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER system::insert-file-contents"), FixedMin5::One)
 }
 
-fn upper_subr_0039(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::write-region");
+fn upper_subr_0039() -> SubrSpec {
+    SubrSpec::fixed7("write-region", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER system::write-region"), FixedMin7::Three)
 }
 
-fn upper_subr_0040(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-name-completion");
+fn upper_subr_0040() -> SubrSpec {
+    SubrSpec::fixed3("file-name-completion", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::file-name-completion"), FixedMin3::Two)
 }
 
-fn upper_subr_0041(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-visited-file-modtime");
+fn upper_subr_0041() -> SubrSpec {
+    SubrSpec::fixed1("set-visited-file-modtime", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::set-visited-file-modtime"), FixedMin1::Zero)
 }
 
-fn upper_subr_0042(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::print--preprocess");
+fn upper_subr_0042() -> SubrSpec {
+    SubrSpec::fixed1("print--preprocess", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::print--preprocess"), FixedMin1::One)
 }
 
-fn upper_subr_0043(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::format-network-address");
+fn upper_subr_0043() -> SubrSpec {
+    SubrSpec::fixed2("format-network-address", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::format-network-address"), FixedMin2::One)
 }
 
-fn upper_subr_0044(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::network-interface-list");
+fn upper_subr_0044() -> SubrSpec {
+    SubrSpec::fixed2("network-interface-list", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::network-interface-list"), FixedMin2::Zero)
 }
 
-fn upper_subr_0045(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::network-interface-info");
+fn upper_subr_0045() -> SubrSpec {
+    SubrSpec::fixed1("network-interface-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::network-interface-info"), FixedMin1::One)
 }
 
-fn upper_subr_0046(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::signal-names");
+fn upper_subr_0046() -> SubrSpec {
+    SubrSpec::fixed0("signal-names", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::signal-names"))
 }
 
-fn upper_subr_0047(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::accept-process-output");
+fn upper_subr_0047() -> SubrSpec {
+    SubrSpec::fixed4("accept-process-output", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::accept-process-output"), FixedMin4::Zero)
 }
 
-fn upper_subr_0048(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::list-system-processes");
+fn upper_subr_0048() -> SubrSpec {
+    SubrSpec::fixed0("list-system-processes", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::list-system-processes"))
 }
 
-fn upper_subr_0049(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::num-processors");
+fn upper_subr_0049() -> SubrSpec {
+    SubrSpec::fixed1("num-processors", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::num-processors"), FixedMin1::Zero)
 }
 
-fn upper_subr_0050(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-process");
+fn upper_subr_0050() -> SubrSpec {
+    SubrSpec::variadic("make-process", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::make-process"), 0)
 }
 
-fn upper_subr_0051(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-network-process");
+fn upper_subr_0051() -> SubrSpec {
+    SubrSpec::variadic("make-network-process", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::make-network-process"), 0)
 }
 
-fn upper_subr_0052(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::neomacs-open-tls-stream");
+fn upper_subr_0052() -> SubrSpec {
+    SubrSpec::fixed4("neomacs-open-tls-stream", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::neomacs-open-tls-stream"), FixedMin4::Four)
 }
 
-fn upper_subr_0053(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::neomacs-tls-available-p");
+fn upper_subr_0053() -> SubrSpec {
+    SubrSpec::fixed0("neomacs-tls-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::neomacs-tls-available-p"))
 }
 
-fn upper_subr_0054(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-pipe-process");
+fn upper_subr_0054() -> SubrSpec {
+    SubrSpec::variadic("make-pipe-process", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::make-pipe-process"), 0)
 }
 
-fn upper_subr_0055(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-boot");
+fn upper_subr_0055() -> SubrSpec {
+    SubrSpec::fixed3("gnutls-boot", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::gnutls-boot"), FixedMin3::Three)
 }
 
-fn upper_subr_0056(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-serial-process");
+fn upper_subr_0056() -> SubrSpec {
+    SubrSpec::variadic("make-serial-process", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::make-serial-process"), 0)
 }
 
-fn upper_subr_0057(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::serial-process-configure");
+fn upper_subr_0057() -> SubrSpec {
+    SubrSpec::variadic("serial-process-configure", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::serial-process-configure"), 0)
 }
 
-fn upper_subr_0058(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::call-process");
+fn upper_subr_0058() -> SubrSpec {
+    SubrSpec::variadic("call-process", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::call-process"), 1)
 }
 
-fn upper_subr_0059(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::call-process-region");
+fn upper_subr_0059() -> SubrSpec {
+    SubrSpec::variadic("call-process-region", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::call-process-region"), 3)
 }
 
-fn upper_subr_0060(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::continue-process");
+fn upper_subr_0060() -> SubrSpec {
+    SubrSpec::fixed2("continue-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::continue-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0061(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::delete-process");
+fn upper_subr_0061() -> SubrSpec {
+    SubrSpec::fixed1("delete-process", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::delete-process"), FixedMin1::Zero)
 }
 
-fn upper_subr_0062(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::interrupt-process");
+fn upper_subr_0062() -> SubrSpec {
+    SubrSpec::fixed2("interrupt-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::interrupt-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0063(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::kill-process");
+fn upper_subr_0063() -> SubrSpec {
+    SubrSpec::fixed2("kill-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::kill-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0064(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::quit-process");
+fn upper_subr_0064() -> SubrSpec {
+    SubrSpec::fixed2("quit-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::quit-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0065(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::signal-process");
+fn upper_subr_0065() -> SubrSpec {
+    SubrSpec::fixed3("signal-process", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::signal-process"), FixedMin3::Two)
 }
 
-fn upper_subr_0066(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::stop-process");
+fn upper_subr_0066() -> SubrSpec {
+    SubrSpec::fixed2("stop-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::stop-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0067(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::get-process");
+fn upper_subr_0067() -> SubrSpec {
+    SubrSpec::fixed1("get-process", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::get-process"), FixedMin1::One)
 }
 
-fn upper_subr_0068(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::get-buffer-process");
+fn upper_subr_0068() -> SubrSpec {
+    SubrSpec::fixed1("get-buffer-process", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::get-buffer-process"), FixedMin1::One)
 }
 
-fn upper_subr_0069(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-attributes");
+fn upper_subr_0069() -> SubrSpec {
+    SubrSpec::fixed1("process-attributes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-attributes"), FixedMin1::One)
 }
 
-fn upper_subr_0070(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::processp");
+fn upper_subr_0070() -> SubrSpec {
+    SubrSpec::fixed1("processp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::processp"), FixedMin1::One)
 }
 
-fn upper_subr_0071(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-id");
+fn upper_subr_0071() -> SubrSpec {
+    SubrSpec::fixed1("process-id", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-id"), FixedMin1::One)
 }
 
-fn upper_subr_0072(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-command");
+fn upper_subr_0072() -> SubrSpec {
+    SubrSpec::fixed1("process-command", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-command"), FixedMin1::One)
 }
 
-fn upper_subr_0073(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-contact");
+fn upper_subr_0073() -> SubrSpec {
+    SubrSpec::fixed3("process-contact", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::process-contact"), FixedMin3::One)
 }
 
-fn upper_subr_0074(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-filter");
+fn upper_subr_0074() -> SubrSpec {
+    SubrSpec::fixed1("process-filter", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-filter"), FixedMin1::One)
 }
 
-fn upper_subr_0075(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-filter");
+fn upper_subr_0075() -> SubrSpec {
+    SubrSpec::fixed2("set-process-filter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-filter"), FixedMin2::Two)
 }
 
-fn upper_subr_0076(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-sentinel");
+fn upper_subr_0076() -> SubrSpec {
+    SubrSpec::fixed1("process-sentinel", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-sentinel"), FixedMin1::One)
 }
 
-fn upper_subr_0077(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-sentinel");
+fn upper_subr_0077() -> SubrSpec {
+    SubrSpec::fixed2("set-process-sentinel", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-sentinel"), FixedMin2::Two)
 }
 
-fn upper_subr_0078(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-coding-system");
+fn upper_subr_0078() -> SubrSpec {
+    SubrSpec::fixed1("process-coding-system", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-coding-system"), FixedMin1::One)
 }
 
-fn upper_subr_0079(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-datagram-address");
+fn upper_subr_0079() -> SubrSpec {
+    SubrSpec::fixed1("process-datagram-address", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-datagram-address"), FixedMin1::One)
 }
 
-fn upper_subr_0080(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-buffer");
+fn upper_subr_0080() -> SubrSpec {
+    SubrSpec::fixed2("set-process-buffer", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-buffer"), FixedMin2::Two)
 }
 
-fn upper_subr_0081(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-thread");
+fn upper_subr_0081() -> SubrSpec {
+    SubrSpec::fixed2("set-process-thread", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-thread"), FixedMin2::Two)
 }
 
-fn upper_subr_0082(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-window-size");
+fn upper_subr_0082() -> SubrSpec {
+    SubrSpec::fixed3("set-process-window-size", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::set-process-window-size"), FixedMin3::Three)
 }
 
-fn upper_subr_0083(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-tty-name");
+fn upper_subr_0083() -> SubrSpec {
+    SubrSpec::fixed2("process-tty-name", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::process-tty-name"), FixedMin2::One)
 }
 
-fn upper_subr_0084(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-plist");
+fn upper_subr_0084() -> SubrSpec {
+    SubrSpec::fixed1("process-plist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-plist"), FixedMin1::One)
 }
 
-fn upper_subr_0085(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-plist");
+fn upper_subr_0085() -> SubrSpec {
+    SubrSpec::fixed2("set-process-plist", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-plist"), FixedMin2::Two)
 }
 
-fn upper_subr_0086(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-mark");
+fn upper_subr_0086() -> SubrSpec {
+    SubrSpec::fixed1("process-mark", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-mark"), FixedMin1::One)
 }
 
-fn upper_subr_0087(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-type");
+fn upper_subr_0087() -> SubrSpec {
+    SubrSpec::fixed1("process-type", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-type"), FixedMin1::One)
 }
 
-fn upper_subr_0088(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-thread");
+fn upper_subr_0088() -> SubrSpec {
+    SubrSpec::fixed1("process-thread", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-thread"), FixedMin1::One)
 }
 
-fn upper_subr_0089(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-running-child-p");
+fn upper_subr_0089() -> SubrSpec {
+    SubrSpec::fixed1("process-running-child-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-running-child-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0090(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-send-region");
+fn upper_subr_0090() -> SubrSpec {
+    SubrSpec::fixed3("process-send-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::process-send-region"), FixedMin3::Three)
 }
 
-fn upper_subr_0091(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-send-eof");
+fn upper_subr_0091() -> SubrSpec {
+    SubrSpec::fixed1("process-send-eof", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-send-eof"), FixedMin1::Zero)
 }
 
-fn upper_subr_0092(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-send-string");
+fn upper_subr_0092() -> SubrSpec {
+    SubrSpec::fixed2("process-send-string", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::process-send-string"), FixedMin2::Two)
 }
 
-fn upper_subr_0093(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-status");
+fn upper_subr_0093() -> SubrSpec {
+    SubrSpec::fixed1("process-status", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-status"), FixedMin1::One)
 }
 
-fn upper_subr_0094(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-exit-status");
+fn upper_subr_0094() -> SubrSpec {
+    SubrSpec::fixed1("process-exit-status", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-exit-status"), FixedMin1::One)
 }
 
-fn upper_subr_0095(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-list");
+fn upper_subr_0095() -> SubrSpec {
+    SubrSpec::fixed0("process-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::process-list"))
 }
 
-fn upper_subr_0096(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-name");
+fn upper_subr_0096() -> SubrSpec {
+    SubrSpec::fixed1("process-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-name"), FixedMin1::One)
 }
 
-fn upper_subr_0097(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-buffer");
+fn upper_subr_0097() -> SubrSpec {
+    SubrSpec::fixed1("process-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-buffer"), FixedMin1::One)
 }
 
-fn upper_subr_0098(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sleep-for");
+fn upper_subr_0098() -> SubrSpec {
+    SubrSpec::fixed2("sleep-for", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sleep-for"), FixedMin2::One)
 }
 
-fn upper_subr_0099(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER text::set-syntax-table");
+fn upper_subr_0099() -> SubrSpec {
+    SubrSpec::fixed1("set-syntax-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER text::set-syntax-table"), FixedMin1::One)
 }
 
-fn upper_subr_0100(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::forward-comment");
+fn upper_subr_0100() -> SubrSpec {
+    SubrSpec::fixed1("forward-comment", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::forward-comment"), FixedMin1::One)
 }
 
-fn upper_subr_0101(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::backward-prefix-chars");
+fn upper_subr_0101() -> SubrSpec {
+    SubrSpec::fixed0("backward-prefix-chars", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::backward-prefix-chars"))
 }
 
-fn upper_subr_0102(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::forward-word");
+fn upper_subr_0102() -> SubrSpec {
+    SubrSpec::fixed1("forward-word", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::forward-word"), FixedMin1::Zero)
 }
 
-fn upper_subr_0103(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::start-kbd-macro");
+fn upper_subr_0103() -> SubrSpec {
+    SubrSpec::fixed2("start-kbd-macro", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::start-kbd-macro"), FixedMin2::One)
 }
 
-fn upper_subr_0104(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::end-kbd-macro");
+fn upper_subr_0104() -> SubrSpec {
+    SubrSpec::fixed2("end-kbd-macro", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::end-kbd-macro"), FixedMin2::Zero)
 }
 
-fn upper_subr_0105(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::call-last-kbd-macro");
+fn upper_subr_0105() -> SubrSpec {
+    SubrSpec::fixed2("call-last-kbd-macro", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::call-last-kbd-macro"), FixedMin2::Zero)
 }
 
-fn upper_subr_0106(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::execute-kbd-macro");
+fn upper_subr_0106() -> SubrSpec {
+    SubrSpec::fixed3("execute-kbd-macro", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::execute-kbd-macro"), FixedMin3::One)
 }
 
-fn upper_subr_0107(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::store-kbd-macro-event");
+fn upper_subr_0107() -> SubrSpec {
+    SubrSpec::fixed1("store-kbd-macro-event", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::store-kbd-macro-event"), FixedMin1::One)
 }
 
-fn upper_subr_0108(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::bobp");
+fn upper_subr_0108() -> SubrSpec {
+    SubrSpec::fixed0("bobp", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::bobp"))
 }
 
-fn upper_subr_0109(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::bolp");
+fn upper_subr_0109() -> SubrSpec {
+    SubrSpec::fixed0("bolp", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::bolp"))
 }
 
-fn upper_subr_0110(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER edit::forward-char");
+fn upper_subr_0110() -> SubrSpec {
+    SubrSpec::fixed1("forward-char", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER edit::forward-char"), FixedMin1::Zero)
 }
 
-fn upper_subr_0111(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::downcase-region");
+fn upper_subr_0111() -> SubrSpec {
+    SubrSpec::fixed3("downcase-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::downcase-region"), FixedMin3::Two)
 }
 
-fn upper_subr_0112(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::upcase-region");
+fn upper_subr_0112() -> SubrSpec {
+    SubrSpec::fixed3("upcase-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::upcase-region"), FixedMin3::Two)
 }
 
-fn upper_subr_0113(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::capitalize-region");
+fn upper_subr_0113() -> SubrSpec {
+    SubrSpec::fixed3("capitalize-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::capitalize-region"), FixedMin3::Two)
 }
 
-fn upper_subr_0114(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::downcase-word");
+fn upper_subr_0114() -> SubrSpec {
+    SubrSpec::fixed1("downcase-word", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::downcase-word"), FixedMin1::One)
 }
 
-fn upper_subr_0115(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::upcase-word");
+fn upper_subr_0115() -> SubrSpec {
+    SubrSpec::fixed1("upcase-word", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::upcase-word"), FixedMin1::One)
 }
 
-fn upper_subr_0116(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::capitalize-word");
+fn upper_subr_0116() -> SubrSpec {
+    SubrSpec::fixed1("capitalize-word", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::capitalize-word"), FixedMin1::One)
 }
 
-fn upper_subr_0117(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::selected-window");
+fn upper_subr_0117() -> SubrSpec {
+    SubrSpec::fixed0("selected-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::selected-window"))
 }
 
-fn upper_subr_0118(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::old-selected-window");
+fn upper_subr_0118() -> SubrSpec {
+    SubrSpec::fixed0("old-selected-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::old-selected-window"))
 }
 
-fn upper_subr_0119(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::minibuffer-window");
+fn upper_subr_0119() -> SubrSpec {
+    SubrSpec::fixed1("minibuffer-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::minibuffer-window"), FixedMin1::Zero)
 }
 
-fn upper_subr_0120(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-parameter");
+fn upper_subr_0120() -> SubrSpec {
+    SubrSpec::fixed2("window-parameter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-parameter"), FixedMin2::Two)
 }
 
-fn upper_subr_0121(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-parameter");
+fn upper_subr_0121() -> SubrSpec {
+    SubrSpec::fixed3("set-window-parameter", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-parameter"), FixedMin3::Three)
 }
 
-fn upper_subr_0122(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-parameters");
+fn upper_subr_0122() -> SubrSpec {
+    SubrSpec::fixed1("window-parameters", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-parameters"), FixedMin1::Zero)
 }
 
-fn upper_subr_0123(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-parent");
+fn upper_subr_0123() -> SubrSpec {
+    SubrSpec::fixed1("window-parent", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-parent"), FixedMin1::Zero)
 }
 
-fn upper_subr_0124(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-top-child");
+fn upper_subr_0124() -> SubrSpec {
+    SubrSpec::fixed1("window-top-child", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-top-child"), FixedMin1::Zero)
 }
 
-fn upper_subr_0125(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-left-child");
+fn upper_subr_0125() -> SubrSpec {
+    SubrSpec::fixed1("window-left-child", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-left-child"), FixedMin1::Zero)
 }
 
-fn upper_subr_0126(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-next-sibling");
+fn upper_subr_0126() -> SubrSpec {
+    SubrSpec::fixed1("window-next-sibling", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-next-sibling"), FixedMin1::Zero)
 }
 
-fn upper_subr_0127(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-prev-sibling");
+fn upper_subr_0127() -> SubrSpec {
+    SubrSpec::fixed1("window-prev-sibling", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-prev-sibling"), FixedMin1::Zero)
 }
 
-fn upper_subr_0128(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-normal-size");
+fn upper_subr_0128() -> SubrSpec {
+    SubrSpec::fixed2("window-normal-size", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-normal-size"), FixedMin2::Zero)
 }
 
-fn upper_subr_0129(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-display-table");
+fn upper_subr_0129() -> SubrSpec {
+    SubrSpec::fixed1("window-display-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-display-table"), FixedMin1::Zero)
 }
 
-fn upper_subr_0130(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-cursor-type");
+fn upper_subr_0130() -> SubrSpec {
+    SubrSpec::fixed1("window-cursor-type", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-cursor-type"), FixedMin1::Zero)
 }
 
-fn upper_subr_0131(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-buffer");
+fn upper_subr_0131() -> SubrSpec {
+    SubrSpec::fixed1("window-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-buffer"), FixedMin1::Zero)
 }
 
-fn upper_subr_0132(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-start");
+fn upper_subr_0132() -> SubrSpec {
+    SubrSpec::fixed1("window-start", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-start"), FixedMin1::Zero)
 }
 
-fn upper_subr_0133(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-end");
+fn upper_subr_0133() -> SubrSpec {
+    SubrSpec::fixed2("window-end", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-end"), FixedMin2::Zero)
 }
 
-fn upper_subr_0134(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-point");
+fn upper_subr_0134() -> SubrSpec {
+    SubrSpec::fixed1("window-point", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-point"), FixedMin1::Zero)
 }
 
-fn upper_subr_0135(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-use-time");
+fn upper_subr_0135() -> SubrSpec {
+    SubrSpec::fixed1("window-use-time", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-use-time"), FixedMin1::Zero)
 }
 
-fn upper_subr_0136(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-bump-use-time");
+fn upper_subr_0136() -> SubrSpec {
+    SubrSpec::fixed1("window-bump-use-time", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-bump-use-time"), FixedMin1::Zero)
 }
 
-fn upper_subr_0137(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-point");
+fn upper_subr_0137() -> SubrSpec {
+    SubrSpec::fixed1("window-old-point", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-point"), FixedMin1::Zero)
 }
 
-fn upper_subr_0138(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-buffer");
+fn upper_subr_0138() -> SubrSpec {
+    SubrSpec::fixed1("window-old-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-buffer"), FixedMin1::Zero)
 }
 
-fn upper_subr_0139(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-prev-buffers");
+fn upper_subr_0139() -> SubrSpec {
+    SubrSpec::fixed1("window-prev-buffers", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-prev-buffers"), FixedMin1::Zero)
 }
 
-fn upper_subr_0140(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-next-buffers");
+fn upper_subr_0140() -> SubrSpec {
+    SubrSpec::fixed1("window-next-buffers", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-next-buffers"), FixedMin1::Zero)
 }
 
-fn upper_subr_0141(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-left-column");
+fn upper_subr_0141() -> SubrSpec {
+    SubrSpec::fixed1("window-left-column", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-left-column"), FixedMin1::Zero)
 }
 
-fn upper_subr_0142(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-top-line");
+fn upper_subr_0142() -> SubrSpec {
+    SubrSpec::fixed1("window-top-line", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-top-line"), FixedMin1::Zero)
 }
 
-fn upper_subr_0143(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-pixel-left");
+fn upper_subr_0143() -> SubrSpec {
+    SubrSpec::fixed1("window-pixel-left", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-pixel-left"), FixedMin1::Zero)
 }
 
-fn upper_subr_0144(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-pixel-top");
+fn upper_subr_0144() -> SubrSpec {
+    SubrSpec::fixed1("window-pixel-top", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-pixel-top"), FixedMin1::Zero)
 }
 
-fn upper_subr_0145(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-hscroll");
+fn upper_subr_0145() -> SubrSpec {
+    SubrSpec::fixed1("window-hscroll", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-hscroll"), FixedMin1::Zero)
 }
 
-fn upper_subr_0146(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-vscroll");
+fn upper_subr_0146() -> SubrSpec {
+    SubrSpec::fixed2("window-vscroll", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-vscroll"), FixedMin2::Zero)
 }
 
-fn upper_subr_0147(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-margins");
+fn upper_subr_0147() -> SubrSpec {
+    SubrSpec::fixed1("window-margins", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-margins"), FixedMin1::Zero)
 }
 
-fn upper_subr_0148(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-fringes");
+fn upper_subr_0148() -> SubrSpec {
+    SubrSpec::fixed1("window-fringes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-fringes"), FixedMin1::Zero)
 }
 
-fn upper_subr_0149(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bars");
+fn upper_subr_0149() -> SubrSpec {
+    SubrSpec::fixed1("window-scroll-bars", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bars"), FixedMin1::Zero)
 }
 
-fn upper_subr_0150(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-pixel-height");
+fn upper_subr_0150() -> SubrSpec {
+    SubrSpec::fixed1("window-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0151(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-pixel-width");
+fn upper_subr_0151() -> SubrSpec {
+    SubrSpec::fixed1("window-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0152(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-body-height");
+fn upper_subr_0152() -> SubrSpec {
+    SubrSpec::fixed2("window-body-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-body-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0153(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-body-width");
+fn upper_subr_0153() -> SubrSpec {
+    SubrSpec::fixed2("window-body-width", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-body-width"), FixedMin2::Zero)
 }
 
-fn upper_subr_0154(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-text-height");
+fn upper_subr_0154() -> SubrSpec {
+    SubrSpec::fixed2("window-text-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-text-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0155(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-text-width");
+fn upper_subr_0155() -> SubrSpec {
+    SubrSpec::fixed2("window-text-width", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-text-width"), FixedMin2::Zero)
 }
 
-fn upper_subr_0156(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-total-height");
+fn upper_subr_0156() -> SubrSpec {
+    SubrSpec::fixed2("window-total-height", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-total-height"), FixedMin2::Zero)
 }
 
-fn upper_subr_0157(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-total-width");
+fn upper_subr_0157() -> SubrSpec {
+    SubrSpec::fixed2("window-total-width", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-total-width"), FixedMin2::Zero)
 }
 
-fn upper_subr_0158(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-list");
+fn upper_subr_0158() -> SubrSpec {
+    SubrSpec::fixed3("window-list", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::window-list"), FixedMin3::Zero)
 }
 
-fn upper_subr_0159(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-list-1");
+fn upper_subr_0159() -> SubrSpec {
+    SubrSpec::fixed3("window-list-1", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::window-list-1"), FixedMin3::Zero)
 }
 
-fn upper_subr_0160(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::get-buffer-window");
+fn upper_subr_0160() -> SubrSpec {
+    SubrSpec::fixed2("get-buffer-window", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::get-buffer-window"), FixedMin2::Zero)
 }
 
-fn upper_subr_0161(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-dedicated-p");
+fn upper_subr_0161() -> SubrSpec {
+    SubrSpec::fixed1("window-dedicated-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-dedicated-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0162(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-minibuffer-p");
+fn upper_subr_0162() -> SubrSpec {
+    SubrSpec::fixed1("window-minibuffer-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-minibuffer-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0163(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-at");
+fn upper_subr_0163() -> SubrSpec {
+    SubrSpec::fixed3("window-at", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::window-at"), FixedMin3::Two)
 }
 
-fn upper_subr_0164(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-live-p");
+fn upper_subr_0164() -> SubrSpec {
+    SubrSpec::fixed1("window-live-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-live-p"), FixedMin1::One)
 }
 
-fn upper_subr_0165(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-start");
+fn upper_subr_0165() -> SubrSpec {
+    SubrSpec::fixed3("set-window-start", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-start"), FixedMin3::Two)
 }
 
-fn upper_subr_0166(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-hscroll");
+fn upper_subr_0166() -> SubrSpec {
+    SubrSpec::fixed2("set-window-hscroll", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-hscroll"), FixedMin2::Two)
 }
 
-fn upper_subr_0167(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-margins");
+fn upper_subr_0167() -> SubrSpec {
+    SubrSpec::fixed3("set-window-margins", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-margins"), FixedMin3::Two)
 }
 
-fn upper_subr_0168(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-fringes");
+fn upper_subr_0168() -> SubrSpec {
+    SubrSpec::fixed5("set-window-fringes", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::set-window-fringes"), FixedMin5::Two)
 }
 
-fn upper_subr_0169(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-vscroll");
+fn upper_subr_0169() -> SubrSpec {
+    SubrSpec::fixed4("set-window-vscroll", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::set-window-vscroll"), FixedMin4::Two)
 }
 
-fn upper_subr_0170(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-point");
+fn upper_subr_0170() -> SubrSpec {
+    SubrSpec::fixed2("set-window-point", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-point"), FixedMin2::Two)
 }
 
-fn upper_subr_0171(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::split-window-internal");
+fn upper_subr_0171() -> SubrSpec {
+    SubrSpec::fixed5("split-window-internal", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::split-window-internal"), FixedMin5::Four)
 }
 
-fn upper_subr_0172(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::select-window");
+fn upper_subr_0172() -> SubrSpec {
+    SubrSpec::fixed2("select-window", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::select-window"), FixedMin2::One)
 }
 
-fn upper_subr_0173(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::scroll-up");
+fn upper_subr_0173() -> SubrSpec {
+    SubrSpec::fixed1("scroll-up", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::scroll-up"), FixedMin1::Zero)
 }
 
-fn upper_subr_0174(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::scroll-down");
+fn upper_subr_0174() -> SubrSpec {
+    SubrSpec::fixed1("scroll-down", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::scroll-down"), FixedMin1::Zero)
 }
 
-fn upper_subr_0175(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::scroll-left");
+fn upper_subr_0175() -> SubrSpec {
+    SubrSpec::fixed2("scroll-left", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::scroll-left"), FixedMin2::Zero)
 }
 
-fn upper_subr_0176(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::scroll-right");
+fn upper_subr_0176() -> SubrSpec {
+    SubrSpec::fixed2("scroll-right", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::scroll-right"), FixedMin2::Zero)
 }
 
-fn upper_subr_0177(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-resize-apply");
+fn upper_subr_0177() -> SubrSpec {
+    SubrSpec::fixed2("window-resize-apply", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-resize-apply"), FixedMin2::Zero)
 }
 
-fn upper_subr_0178(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::recenter");
+fn upper_subr_0178() -> SubrSpec {
+    SubrSpec::fixed2("recenter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::recenter"), FixedMin2::Zero)
 }
 
-fn upper_subr_0179(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::next-window");
+fn upper_subr_0179() -> SubrSpec {
+    SubrSpec::fixed3("next-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::next-window"), FixedMin3::Zero)
 }
 
-fn upper_subr_0180(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::previous-window");
+fn upper_subr_0180() -> SubrSpec {
+    SubrSpec::fixed3("previous-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::previous-window"), FixedMin3::Zero)
 }
 
-fn upper_subr_0181(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-buffer");
+fn upper_subr_0181() -> SubrSpec {
+    SubrSpec::fixed3("set-window-buffer", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-buffer"), FixedMin3::Two)
 }
 
-fn upper_subr_0182(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--record-window-navigation-intent");
+fn upper_subr_0182() -> SubrSpec {
+    SubrSpec::fixed2("neomacs--record-window-navigation-intent", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs--record-window-navigation-intent"), FixedMin2::One)
 }
 
-fn upper_subr_0183(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--record-frame-navigation-intent");
+fn upper_subr_0183() -> SubrSpec {
+    SubrSpec::fixed2("neomacs--record-frame-navigation-intent", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs--record-frame-navigation-intent"), FixedMin2::One)
 }
 
-fn upper_subr_0184(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::current-window-configuration");
+fn upper_subr_0184() -> SubrSpec {
+    SubrSpec::fixed1("current-window-configuration", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::current-window-configuration"), FixedMin1::Zero)
 }
 
-fn upper_subr_0185(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-window-configuration");
+fn upper_subr_0185() -> SubrSpec {
+    SubrSpec::fixed3("set-window-configuration", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::set-window-configuration"), FixedMin3::One)
 }
 
-fn upper_subr_0186(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::old-selected-frame");
+fn upper_subr_0186() -> SubrSpec {
+    SubrSpec::fixed0("old-selected-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::old-selected-frame"))
 }
 
-fn upper_subr_0187(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::selected-frame");
+fn upper_subr_0187() -> SubrSpec {
+    SubrSpec::fixed0("selected-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::selected-frame"))
 }
 
-fn upper_subr_0188(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::mouse-pixel-position");
+fn upper_subr_0188() -> SubrSpec {
+    SubrSpec::fixed0("mouse-pixel-position", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::mouse-pixel-position"))
 }
 
-fn upper_subr_0189(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::mouse-position");
+fn upper_subr_0189() -> SubrSpec {
+    SubrSpec::fixed0("mouse-position", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::mouse-position"))
 }
 
-fn upper_subr_0190(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::next-frame");
+fn upper_subr_0190() -> SubrSpec {
+    SubrSpec::fixed2("next-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::next-frame"), FixedMin2::Zero)
 }
 
-fn upper_subr_0191(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::previous-frame");
+fn upper_subr_0191() -> SubrSpec {
+    SubrSpec::fixed2("previous-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::previous-frame"), FixedMin2::Zero)
 }
 
-fn upper_subr_0192(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::select-frame");
+fn upper_subr_0192() -> SubrSpec {
+    SubrSpec::fixed2("select-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::select-frame"), FixedMin2::One)
 }
 
-fn upper_subr_0193(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::last-nonminibuffer-frame");
+fn upper_subr_0193() -> SubrSpec {
+    SubrSpec::fixed0("last-nonminibuffer-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::last-nonminibuffer-frame"))
 }
 
-fn upper_subr_0194(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::visible-frame-list");
+fn upper_subr_0194() -> SubrSpec {
+    SubrSpec::fixed0("visible-frame-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::visible-frame-list"))
 }
 
-fn upper_subr_0195(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-list");
+fn upper_subr_0195() -> SubrSpec {
+    SubrSpec::fixed0("frame-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::frame-list"))
 }
 
-fn upper_subr_0196(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-create-frame");
+fn upper_subr_0196() -> SubrSpec {
+    SubrSpec::fixed1("x-create-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-create-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0197(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::make-frame-visible");
+fn upper_subr_0197() -> SubrSpec {
+    SubrSpec::fixed1("make-frame-visible", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::make-frame-visible"), FixedMin1::Zero)
 }
 
-fn upper_subr_0198(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::iconify-frame");
+fn upper_subr_0198() -> SubrSpec {
+    SubrSpec::fixed1("iconify-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::iconify-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0199(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::delete-frame");
+fn upper_subr_0199() -> SubrSpec {
+    SubrSpec::fixed2("delete-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::delete-frame"), FixedMin2::Zero)
 }
 
-fn upper_subr_0200(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-char-height");
+fn upper_subr_0200() -> SubrSpec {
+    SubrSpec::fixed1("frame-char-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-char-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0201(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-char-width");
+fn upper_subr_0201() -> SubrSpec {
+    SubrSpec::fixed1("frame-char-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-char-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0202(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-native-height");
+fn upper_subr_0202() -> SubrSpec {
+    SubrSpec::fixed1("frame-native-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-native-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0203(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-native-width");
+fn upper_subr_0203() -> SubrSpec {
+    SubrSpec::fixed1("frame-native-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-native-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0204(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-text-cols");
+fn upper_subr_0204() -> SubrSpec {
+    SubrSpec::fixed1("frame-text-cols", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-text-cols"), FixedMin1::Zero)
 }
 
-fn upper_subr_0205(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-text-height");
+fn upper_subr_0205() -> SubrSpec {
+    SubrSpec::fixed1("frame-text-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-text-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0206(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-text-lines");
+fn upper_subr_0206() -> SubrSpec {
+    SubrSpec::fixed1("frame-text-lines", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-text-lines"), FixedMin1::Zero)
 }
 
-fn upper_subr_0207(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-text-width");
+fn upper_subr_0207() -> SubrSpec {
+    SubrSpec::fixed1("frame-text-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-text-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0208(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-total-cols");
+fn upper_subr_0208() -> SubrSpec {
+    SubrSpec::fixed1("frame-total-cols", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-total-cols"), FixedMin1::Zero)
 }
 
-fn upper_subr_0209(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-total-lines");
+fn upper_subr_0209() -> SubrSpec {
+    SubrSpec::fixed1("frame-total-lines", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-total-lines"), FixedMin1::Zero)
 }
 
-fn upper_subr_0210(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-position");
+fn upper_subr_0210() -> SubrSpec {
+    SubrSpec::fixed1("frame-position", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-position"), FixedMin1::Zero)
 }
 
-fn upper_subr_0211(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-parameters");
+fn upper_subr_0211() -> SubrSpec {
+    SubrSpec::fixed1("frame-parameters", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-parameters"), FixedMin1::Zero)
 }
 
-fn upper_subr_0212(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-height");
+fn upper_subr_0212() -> SubrSpec {
+    SubrSpec::fixed4("set-frame-height", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::set-frame-height"), FixedMin4::Two)
 }
 
-fn upper_subr_0213(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-width");
+fn upper_subr_0213() -> SubrSpec {
+    SubrSpec::fixed4("set-frame-width", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::set-frame-width"), FixedMin4::Two)
 }
 
-fn upper_subr_0214(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-size");
+fn upper_subr_0214() -> SubrSpec {
+    SubrSpec::fixed4("set-frame-size", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::set-frame-size"), FixedMin4::Three)
 }
 
-fn upper_subr_0215(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-position");
+fn upper_subr_0215() -> SubrSpec {
+    SubrSpec::fixed3("set-frame-position", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-frame-position"), FixedMin3::Three)
 }
 
-fn upper_subr_0216(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-visible-p");
+fn upper_subr_0216() -> SubrSpec {
+    SubrSpec::fixed1("frame-visible-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-visible-p"), FixedMin1::One)
 }
 
-fn upper_subr_0217(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-live-p");
+fn upper_subr_0217() -> SubrSpec {
+    SubrSpec::fixed1("frame-live-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-live-p"), FixedMin1::One)
 }
 
-fn upper_subr_0218(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-initial-p");
+fn upper_subr_0218() -> SubrSpec {
+    SubrSpec::fixed1("frame-initial-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-initial-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0219(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-first-window");
+fn upper_subr_0219() -> SubrSpec {
+    SubrSpec::fixed1("frame-first-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-first-window"), FixedMin1::Zero)
 }
 
-fn upper_subr_0220(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-root-window");
+fn upper_subr_0220() -> SubrSpec {
+    SubrSpec::fixed1("frame-root-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-root-window"), FixedMin1::Zero)
 }
 
-fn upper_subr_0221(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::windowp");
+fn upper_subr_0221() -> SubrSpec {
+    SubrSpec::fixed1("windowp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::windowp"), FixedMin1::One)
 }
 
-fn upper_subr_0222(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-valid-p");
+fn upper_subr_0222() -> SubrSpec {
+    SubrSpec::fixed1("window-valid-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-valid-p"), FixedMin1::One)
 }
 
-fn upper_subr_0223(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::framep");
+fn upper_subr_0223() -> SubrSpec {
+    SubrSpec::fixed1("framep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::framep"), FixedMin1::One)
 }
 
-fn upper_subr_0224(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-frame");
+fn upper_subr_0224() -> SubrSpec {
+    SubrSpec::fixed1("window-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0225(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-id");
+fn upper_subr_0225() -> SubrSpec {
+    SubrSpec::fixed1("frame-id", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-id"), FixedMin1::Zero)
 }
 
-fn upper_subr_0226(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-root-frame");
+fn upper_subr_0226() -> SubrSpec {
+    SubrSpec::fixed1("frame-root-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-root-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0227(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-open-connection");
+fn upper_subr_0227() -> SubrSpec {
+    SubrSpec::fixed3("x-open-connection", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::x-open-connection"), FixedMin3::One)
 }
 
-fn upper_subr_0228(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-get-resource");
+fn upper_subr_0228() -> SubrSpec {
+    SubrSpec::fixed4("x-get-resource", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::x-get-resource"), FixedMin4::Two)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0229(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-get-resource");
+fn upper_subr_0229() -> SubrSpec {
+    SubrSpec::fixed2("ns-get-resource", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::ns-get-resource"), FixedMin2::Two)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0230(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-set-resource");
+fn upper_subr_0230() -> SubrSpec {
+    SubrSpec::fixed3("ns-set-resource", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::ns-set-resource"), FixedMin3::Three)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0231(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-hide-others");
+fn upper_subr_0231() -> SubrSpec {
+    SubrSpec::fixed0("ns-hide-others", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::ns-hide-others"))
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0232(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-hide-emacs");
+fn upper_subr_0232() -> SubrSpec {
+    SubrSpec::fixed1("ns-hide-emacs", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::ns-hide-emacs"), FixedMin1::One)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0233(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-read-file-name");
+fn upper_subr_0233() -> SubrSpec {
+    SubrSpec::fixed5("ns-read-file-name", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::ns-read-file-name"), FixedMin5::One)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0234(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-popup-color-panel");
+fn upper_subr_0234() -> SubrSpec {
+    SubrSpec::fixed1("ns-popup-color-panel", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::ns-popup-color-panel"), FixedMin1::Zero)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0235(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::ns-show-character-palette");
+fn upper_subr_0235() -> SubrSpec {
+    SubrSpec::fixed0("ns-show-character-palette", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::ns-show-character-palette"))
 }
 
-fn upper_subr_0236(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-list-fonts");
+fn upper_subr_0236() -> SubrSpec {
+    SubrSpec::fixed5("x-list-fonts", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::x-list-fonts"), FixedMin5::One)
 }
 
-fn upper_subr_0237(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-system");
+fn upper_subr_0237() -> SubrSpec {
+    SubrSpec::fixed1("window-system", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-system"), FixedMin1::Zero)
 }
 
-fn upper_subr_0238(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-server-version");
+fn upper_subr_0238() -> SubrSpec {
+    SubrSpec::fixed1("x-server-version", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-server-version"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0239(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-server-input-extension-version");
+fn upper_subr_0239() -> SubrSpec {
+    SubrSpec::fixed1("x-server-input-extension-version", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-server-input-extension-version"), FixedMin1::Zero)
 }
 
-fn upper_subr_0240(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-server-vendor");
+fn upper_subr_0240() -> SubrSpec {
+    SubrSpec::fixed1("x-server-vendor", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-server-vendor"), FixedMin1::Zero)
 }
 
-fn upper_subr_0241(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-mm-height");
+fn upper_subr_0241() -> SubrSpec {
+    SubrSpec::fixed1("x-display-mm-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-mm-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0242(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-mm-width");
+fn upper_subr_0242() -> SubrSpec {
+    SubrSpec::fixed1("x-display-mm-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-mm-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0243(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-planes");
+fn upper_subr_0243() -> SubrSpec {
+    SubrSpec::fixed1("x-display-planes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-planes"), FixedMin1::Zero)
 }
 
-fn upper_subr_0244(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-screens");
+fn upper_subr_0244() -> SubrSpec {
+    SubrSpec::fixed1("x-display-screens", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-screens"), FixedMin1::Zero)
 }
 
-fn upper_subr_0245(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-close-connection");
+fn upper_subr_0245() -> SubrSpec {
+    SubrSpec::fixed1("x-close-connection", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-close-connection"), FixedMin1::One)
 }
 
-fn upper_subr_0246(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::call-interactively");
+fn upper_subr_0246() -> SubrSpec {
+    SubrSpec::fixed3("call-interactively", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::call-interactively"), FixedMin3::One)
 }
 
-fn upper_subr_0247(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::commandp");
+fn upper_subr_0247() -> SubrSpec {
+    SubrSpec::fixed2("commandp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::commandp"), FixedMin2::One)
 }
 
-fn upper_subr_0248(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::command-remapping");
+fn upper_subr_0248() -> SubrSpec {
+    SubrSpec::fixed3("command-remapping", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::command-remapping"), FixedMin3::One)
 }
 
-fn upper_subr_0249(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::self-insert-command");
+fn upper_subr_0249() -> SubrSpec {
+    SubrSpec::fixed2("self-insert-command", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::self-insert-command"), FixedMin2::One)
 }
 
-fn upper_subr_0250(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::key-binding");
+fn upper_subr_0250() -> SubrSpec {
+    SubrSpec::fixed4("key-binding", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::key-binding"), FixedMin4::One)
 }
 
-fn upper_subr_0251(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::where-is-internal");
+fn upper_subr_0251() -> SubrSpec {
+    SubrSpec::fixed5("where-is-internal", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::where-is-internal"), FixedMin5::One)
 }
 
-fn upper_subr_0252(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::this-command-keys");
+fn upper_subr_0252() -> SubrSpec {
+    SubrSpec::fixed0("this-command-keys", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-command-keys"))
 }
 
-fn upper_subr_0253(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read");
+fn upper_subr_0253() -> SubrSpec {
+    SubrSpec::fixed1("read", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::read"), FixedMin1::Zero)
 }
 
-fn upper_subr_0254(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-from-minibuffer");
+fn upper_subr_0254() -> SubrSpec {
+    SubrSpec::fixed7("read-from-minibuffer", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER core::read-from-minibuffer"), FixedMin7::One)
 }
 
-fn upper_subr_0255(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-string");
+fn upper_subr_0255() -> SubrSpec {
+    SubrSpec::fixed5("read-string", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::read-string"), FixedMin5::One)
 }
 
-fn upper_subr_0256(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::completing-read");
+fn upper_subr_0256() -> SubrSpec {
+    SubrSpec::fixed8("completing-read", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6, _a7| s::absent_layer_panic("ABSENT-LAYER core::completing-read"), FixedMin8::Two)
 }
 
-fn upper_subr_0257(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-buffer");
+fn upper_subr_0257() -> SubrSpec {
+    SubrSpec::fixed4("read-buffer", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::read-buffer"), FixedMin4::One)
 }
 
-fn upper_subr_0258(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-command");
+fn upper_subr_0258() -> SubrSpec {
+    SubrSpec::fixed2("read-command", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::read-command"), FixedMin2::One)
 }
 
-fn upper_subr_0259(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-variable");
+fn upper_subr_0259() -> SubrSpec {
+    SubrSpec::fixed2("read-variable", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::read-variable"), FixedMin2::One)
 }
 
-fn upper_subr_0260(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::try-completion");
+fn upper_subr_0260() -> SubrSpec {
+    SubrSpec::fixed3("try-completion", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::try-completion"), FixedMin3::Two)
 }
 
-fn upper_subr_0261(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::all-completions");
+fn upper_subr_0261() -> SubrSpec {
+    SubrSpec::fixed3("all-completions", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::all-completions"), FixedMin3::Two)
 }
 
-fn upper_subr_0262(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::test-completion");
+fn upper_subr_0262() -> SubrSpec {
+    SubrSpec::fixed3("test-completion", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::test-completion"), FixedMin3::Two)
 }
 
-fn upper_subr_0263(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::completion--flex-cost-gotoh");
+fn upper_subr_0263() -> SubrSpec {
+    SubrSpec::fixed2("completion--flex-cost-gotoh", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::completion--flex-cost-gotoh"), FixedMin2::Two)
 }
 
-fn upper_subr_0264(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::input-pending-p");
+fn upper_subr_0264() -> SubrSpec {
+    SubrSpec::fixed1("input-pending-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::input-pending-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0265(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::discard-input");
+fn upper_subr_0265() -> SubrSpec {
+    SubrSpec::fixed0("discard-input", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::discard-input"))
 }
 
-fn upper_subr_0266(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::current-input-mode");
+fn upper_subr_0266() -> SubrSpec {
+    SubrSpec::fixed0("current-input-mode", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::current-input-mode"))
 }
 
-fn upper_subr_0267(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-input-mode");
+fn upper_subr_0267() -> SubrSpec {
+    SubrSpec::fixed4("set-input-mode", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::set-input-mode"), FixedMin4::Three)
 }
 
-fn upper_subr_0268(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-input-interrupt-mode");
+fn upper_subr_0268() -> SubrSpec {
+    SubrSpec::fixed1("set-input-interrupt-mode", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-input-interrupt-mode"), FixedMin1::One)
 }
 
-fn upper_subr_0269(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::insert-special-event");
+fn upper_subr_0269() -> SubrSpec {
+    SubrSpec::fixed1("insert-special-event", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::insert-special-event"), FixedMin1::One)
 }
 
-fn upper_subr_0270(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-key-sequence");
+fn upper_subr_0270() -> SubrSpec {
+    SubrSpec::fixed6("read-key-sequence", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::read-key-sequence"), FixedMin6::One)
 }
 
-fn upper_subr_0271(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-key-sequence-vector");
+fn upper_subr_0271() -> SubrSpec {
+    SubrSpec::fixed6("read-key-sequence-vector", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::read-key-sequence-vector"), FixedMin6::One)
 }
 
-fn upper_subr_0272(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibufferp");
+fn upper_subr_0272() -> SubrSpec {
+    SubrSpec::fixed2("minibufferp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::minibufferp"), FixedMin2::Zero)
 }
 
-fn upper_subr_0273(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-contents");
+fn upper_subr_0273() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-contents", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-contents"))
 }
 
-fn upper_subr_0274(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-contents-no-properties");
+fn upper_subr_0274() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-contents-no-properties", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-contents-no-properties"))
 }
 
-fn upper_subr_0275(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-depth");
+fn upper_subr_0275() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-depth", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-depth"))
 }
 
-fn upper_subr_0276(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::exit-recursive-edit");
+fn upper_subr_0276() -> SubrSpec {
+    SubrSpec::fixed0("exit-recursive-edit", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::exit-recursive-edit"))
 }
 
-fn upper_subr_0277(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::abort-recursive-edit");
+fn upper_subr_0277() -> SubrSpec {
+    SubrSpec::fixed0("abort-recursive-edit", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::abort-recursive-edit"))
 }
 
-fn upper_subr_0278(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::copy-marker");
+fn upper_subr_0278() -> SubrSpec {
+    SubrSpec::fixed2("copy-marker", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::copy-marker"), FixedMin2::Zero)
 }
 
-fn upper_subr_0279(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-char-exclusive");
+fn upper_subr_0279() -> SubrSpec {
+    SubrSpec::fixed3("read-char-exclusive", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-char-exclusive"), FixedMin3::Zero)
 }
 
-fn upper_subr_0280(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER edit::following-char");
+fn upper_subr_0280() -> SubrSpec {
+    SubrSpec::fixed0("following-char", |_ctx| s::absent_layer_panic("ABSENT-LAYER edit::following-char"))
 }
 
-fn upper_subr_0281(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::face-font");
+fn upper_subr_0281() -> SubrSpec {
+    SubrSpec::fixed3("face-font", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::face-font"), FixedMin3::One)
 }
 
-fn upper_subr_0282(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::access-file");
+fn upper_subr_0282() -> SubrSpec {
+    SubrSpec::fixed2("access-file", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::access-file"), FixedMin2::Two)
 }
 
-fn upper_subr_0283(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::expand-file-name");
+fn upper_subr_0283() -> SubrSpec {
+    SubrSpec::fixed2("expand-file-name", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::expand-file-name"), FixedMin2::One)
 }
 
-fn upper_subr_0284(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::delete-file-internal");
+fn upper_subr_0284() -> SubrSpec {
+    SubrSpec::fixed1("delete-file-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::delete-file-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0285(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::rename-file");
+fn upper_subr_0285() -> SubrSpec {
+    SubrSpec::fixed3("rename-file", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::rename-file"), FixedMin3::Two)
 }
 
-fn upper_subr_0286(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::copy-file");
+fn upper_subr_0286() -> SubrSpec {
+    SubrSpec::fixed6("copy-file", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER system::copy-file"), FixedMin6::Two)
 }
 
-fn upper_subr_0287(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::add-name-to-file");
+fn upper_subr_0287() -> SubrSpec {
+    SubrSpec::fixed3("add-name-to-file", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::add-name-to-file"), FixedMin3::Two)
 }
 
-fn upper_subr_0288(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-symbolic-link");
+fn upper_subr_0288() -> SubrSpec {
+    SubrSpec::fixed3("make-symbolic-link", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::make-symbolic-link"), FixedMin3::Two)
 }
 
-fn upper_subr_0289(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::directory-files");
+fn upper_subr_0289() -> SubrSpec {
+    SubrSpec::fixed5("directory-files", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER system::directory-files"), FixedMin5::One)
 }
 
-fn upper_subr_0290(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-attributes");
+fn upper_subr_0290() -> SubrSpec {
+    SubrSpec::fixed2("file-attributes", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::file-attributes"), FixedMin2::One)
 }
 
-fn upper_subr_0291(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-exists-p");
+fn upper_subr_0291() -> SubrSpec {
+    SubrSpec::fixed1("file-exists-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-exists-p"), FixedMin1::One)
 }
 
-fn upper_subr_0292(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-readable-p");
+fn upper_subr_0292() -> SubrSpec {
+    SubrSpec::fixed1("file-readable-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-readable-p"), FixedMin1::One)
 }
 
-fn upper_subr_0293(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-writable-p");
+fn upper_subr_0293() -> SubrSpec {
+    SubrSpec::fixed1("file-writable-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-writable-p"), FixedMin1::One)
 }
 
-fn upper_subr_0294(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-acl");
+fn upper_subr_0294() -> SubrSpec {
+    SubrSpec::fixed1("file-acl", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-acl"), FixedMin1::One)
 }
 
-fn upper_subr_0295(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-executable-p");
+fn upper_subr_0295() -> SubrSpec {
+    SubrSpec::fixed1("file-executable-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-executable-p"), FixedMin1::One)
 }
 
-fn upper_subr_0296(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-locked-p");
+fn upper_subr_0296() -> SubrSpec {
+    SubrSpec::fixed1("file-locked-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-locked-p"), FixedMin1::One)
 }
 
-fn upper_subr_0297(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-selinux-context");
+fn upper_subr_0297() -> SubrSpec {
+    SubrSpec::fixed1("file-selinux-context", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-selinux-context"), FixedMin1::One)
 }
 
-fn upper_subr_0298(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-system-info");
+fn upper_subr_0298() -> SubrSpec {
+    SubrSpec::fixed1("file-system-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-system-info"), FixedMin1::One)
 }
 
-fn upper_subr_0299(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-directory-p");
+fn upper_subr_0299() -> SubrSpec {
+    SubrSpec::fixed1("file-directory-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-directory-p"), FixedMin1::One)
 }
 
-fn upper_subr_0300(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-regular-p");
+fn upper_subr_0300() -> SubrSpec {
+    SubrSpec::fixed1("file-regular-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-regular-p"), FixedMin1::One)
 }
 
-fn upper_subr_0301(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-symlink-p");
+fn upper_subr_0301() -> SubrSpec {
+    SubrSpec::fixed1("file-symlink-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-symlink-p"), FixedMin1::One)
 }
 
-fn upper_subr_0302(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-modes");
+fn upper_subr_0302() -> SubrSpec {
+    SubrSpec::fixed2("file-modes", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::file-modes"), FixedMin2::One)
 }
 
-fn upper_subr_0303(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-file-modes");
+fn upper_subr_0303() -> SubrSpec {
+    SubrSpec::fixed3("set-file-modes", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::set-file-modes"), FixedMin3::Two)
 }
 
-fn upper_subr_0304(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-file-times");
+fn upper_subr_0304() -> SubrSpec {
+    SubrSpec::fixed3("set-file-times", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::set-file-times"), FixedMin3::One)
 }
 
-fn upper_subr_0305(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-inherit-coding-system-flag");
+fn upper_subr_0305() -> SubrSpec {
+    SubrSpec::fixed2("set-process-inherit-coding-system-flag", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-inherit-coding-system-flag"), FixedMin2::Two)
 }
 
-fn upper_subr_0306(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-parameter");
+fn upper_subr_0306() -> SubrSpec {
+    SubrSpec::fixed2("frame-parameter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::frame-parameter"), FixedMin2::Two)
 }
 
-fn upper_subr_0307(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::send-string-to-terminal");
+fn upper_subr_0307() -> SubrSpec {
+    SubrSpec::fixed2("send-string-to-terminal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::send-string-to-terminal"), FixedMin2::One)
 }
 
-fn upper_subr_0308(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-show-cursor");
+fn upper_subr_0308() -> SubrSpec {
+    SubrSpec::fixed2("internal-show-cursor", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-show-cursor"), FixedMin2::Two)
 }
 
-fn upper_subr_0309(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-show-cursor-p");
+fn upper_subr_0309() -> SubrSpec {
+    SubrSpec::fixed1("internal-show-cursor-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::internal-show-cursor-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0310(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::redraw-frame");
+fn upper_subr_0310() -> SubrSpec {
+    SubrSpec::fixed1("redraw-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::redraw-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0311(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::display-supports-face-attributes-p");
+fn upper_subr_0311() -> SubrSpec {
+    SubrSpec::fixed2("display-supports-face-attributes-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::display-supports-face-attributes-p"), FixedMin2::One)
 }
 
-fn upper_subr_0312(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::terminal-name");
+fn upper_subr_0312() -> SubrSpec {
+    SubrSpec::fixed1("terminal-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::terminal-name"), FixedMin1::Zero)
 }
 
-fn upper_subr_0313(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::terminal-live-p");
+fn upper_subr_0313() -> SubrSpec {
+    SubrSpec::fixed1("terminal-live-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::terminal-live-p"), FixedMin1::One)
 }
 
-fn upper_subr_0314(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::terminal-parameter");
+fn upper_subr_0314() -> SubrSpec {
+    SubrSpec::fixed2("terminal-parameter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::terminal-parameter"), FixedMin2::Two)
 }
 
-fn upper_subr_0315(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::terminal-parameters");
+fn upper_subr_0315() -> SubrSpec {
+    SubrSpec::fixed1("terminal-parameters", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::terminal-parameters"), FixedMin1::Zero)
 }
 
-fn upper_subr_0316(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-terminal-parameter");
+fn upper_subr_0316() -> SubrSpec {
+    SubrSpec::fixed3("set-terminal-parameter", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-terminal-parameter"), FixedMin3::Three)
 }
 
-fn upper_subr_0317(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-type");
+fn upper_subr_0317() -> SubrSpec {
+    SubrSpec::fixed1("tty-type", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-type"), FixedMin1::Zero)
 }
 
-fn upper_subr_0318(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-top-frame");
+fn upper_subr_0318() -> SubrSpec {
+    SubrSpec::fixed1("tty-top-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-top-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0319(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-display-color-p");
+fn upper_subr_0319() -> SubrSpec {
+    SubrSpec::fixed1("tty-display-color-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-display-color-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0320(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-display-color-cells");
+fn upper_subr_0320() -> SubrSpec {
+    SubrSpec::fixed1("tty-display-color-cells", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-display-color-cells"), FixedMin1::Zero)
 }
 
-fn upper_subr_0321(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-no-underline");
+fn upper_subr_0321() -> SubrSpec {
+    SubrSpec::fixed1("tty-no-underline", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-no-underline"), FixedMin1::Zero)
 }
 
-fn upper_subr_0322(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::controlling-tty-p");
+fn upper_subr_0322() -> SubrSpec {
+    SubrSpec::fixed1("controlling-tty-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::controlling-tty-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0323(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::suspend-tty");
+fn upper_subr_0323() -> SubrSpec {
+    SubrSpec::fixed1("suspend-tty", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::suspend-tty"), FixedMin1::Zero)
 }
 
-fn upper_subr_0324(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::resume-tty");
+fn upper_subr_0324() -> SubrSpec {
+    SubrSpec::fixed1("resume-tty", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::resume-tty"), FixedMin1::Zero)
 }
 
-fn upper_subr_0325(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-terminal");
+fn upper_subr_0325() -> SubrSpec {
+    SubrSpec::fixed1("frame-terminal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-terminal"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0326(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-monitor-attributes-list");
+fn upper_subr_0326() -> SubrSpec {
+    SubrSpec::fixed1("x-display-monitor-attributes-list", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-monitor-attributes-list"), FixedMin1::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0327(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::w32-use-virtual-terminal-p");
+fn upper_subr_0327() -> SubrSpec {
+    SubrSpec::fixed0("w32-use-virtual-terminal-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::w32-use-virtual-terminal-p"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0328(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::get-screen-color");
+fn upper_subr_0328() -> SubrSpec {
+    SubrSpec::fixed1("get-screen-color", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::get-screen-color"), FixedMin1::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0329(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-screen-color");
+fn upper_subr_0329() -> SubrSpec {
+    SubrSpec::fixed3("set-screen-color", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-screen-color"), FixedMin3::Two)
 }
 
-fn upper_subr_0330(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-char");
+fn upper_subr_0330() -> SubrSpec {
+    SubrSpec::fixed3("read-char", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-char"), FixedMin3::Zero)
 }
 
-fn upper_subr_0331(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-innermost-command-loop-p");
+fn upper_subr_0331() -> SubrSpec {
+    SubrSpec::fixed1("minibuffer-innermost-command-loop-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-innermost-command-loop-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0332(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::recursive-edit");
+fn upper_subr_0332() -> SubrSpec {
+    SubrSpec::fixed0("recursive-edit", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::recursive-edit"))
 }
 
-fn upper_subr_0333(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-event");
+fn upper_subr_0333() -> SubrSpec {
+    SubrSpec::fixed3("read-event", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-event"), FixedMin3::Zero)
 }
 
-fn upper_subr_0334(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::expt");
+fn upper_subr_0334() -> SubrSpec {
+    SubrSpec::fixed2("expt", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::expt"), FixedMin2::Two)
 }
 
-fn upper_subr_0335(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::identity");
+fn upper_subr_0335() -> SubrSpec {
+    SubrSpec::fixed1("identity", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::identity"), FixedMin1::One)
 }
 
-fn upper_subr_0336(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::propertize");
+fn upper_subr_0336() -> SubrSpec {
+    SubrSpec::variadic("propertize", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::propertize"), 1)
 }
 
-fn upper_subr_0337(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::capitalize");
+fn upper_subr_0337() -> SubrSpec {
+    SubrSpec::fixed1("capitalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::capitalize"), FixedMin1::One)
 }
 
-fn upper_subr_0338(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-p");
+fn upper_subr_0338() -> SubrSpec {
+    SubrSpec::fixed2("internal-lisp-face-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-p"), FixedMin2::One)
 }
 
-fn upper_subr_0339(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-make-lisp-face");
+fn upper_subr_0339() -> SubrSpec {
+    SubrSpec::fixed2("internal-make-lisp-face", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-make-lisp-face"), FixedMin2::One)
 }
 
-fn upper_subr_0340(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-set-lisp-face-attribute");
+fn upper_subr_0340() -> SubrSpec {
+    SubrSpec::fixed4("internal-set-lisp-face-attribute", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::internal-set-lisp-face-attribute"), FixedMin4::Three)
 }
 
-fn upper_subr_0341(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER text::copy-syntax-table");
+fn upper_subr_0341() -> SubrSpec {
+    SubrSpec::fixed1("copy-syntax-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER text::copy-syntax-table"), FixedMin1::Zero)
 }
 
-fn upper_subr_0342(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::standard-syntax-table");
+fn upper_subr_0342() -> SubrSpec {
+    SubrSpec::fixed0("standard-syntax-table", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::standard-syntax-table"))
 }
 
-fn upper_subr_0343(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::current-time");
+fn upper_subr_0343() -> SubrSpec {
+    SubrSpec::fixed0("current-time", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::current-time"))
 }
 
-fn upper_subr_0344(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::float-time");
+fn upper_subr_0344() -> SubrSpec {
+    SubrSpec::fixed1("float-time", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::float-time"), FixedMin1::Zero)
 }
 
-fn upper_subr_0345(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-name-directory");
+fn upper_subr_0345() -> SubrSpec {
+    SubrSpec::fixed1("file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-directory"), FixedMin1::One)
 }
 
-fn upper_subr_0346(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-name-nondirectory");
+fn upper_subr_0346() -> SubrSpec {
+    SubrSpec::fixed1("file-name-nondirectory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-nondirectory"), FixedMin1::One)
 }
 
-fn upper_subr_0347(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-name-as-directory");
+fn upper_subr_0347() -> SubrSpec {
+    SubrSpec::fixed1("file-name-as-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-as-directory"), FixedMin1::One)
 }
 
-fn upper_subr_0348(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::directory-file-name");
+fn upper_subr_0348() -> SubrSpec {
+    SubrSpec::fixed1("directory-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::directory-file-name"), FixedMin1::One)
 }
 
-fn upper_subr_0349(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-name-concat");
+fn upper_subr_0349() -> SubrSpec {
+    SubrSpec::variadic("file-name-concat", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::file-name-concat"), 1)
 }
 
-fn upper_subr_0350(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-name-absolute-p");
+fn upper_subr_0350() -> SubrSpec {
+    SubrSpec::fixed1("file-name-absolute-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::file-name-absolute-p"), FixedMin1::One)
 }
 
-fn upper_subr_0351(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::directory-name-p");
+fn upper_subr_0351() -> SubrSpec {
+    SubrSpec::fixed1("directory-name-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::directory-name-p"), FixedMin1::One)
 }
 
-fn upper_subr_0352(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::substitute-in-file-name");
+fn upper_subr_0352() -> SubrSpec {
+    SubrSpec::fixed1("substitute-in-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::substitute-in-file-name"), FixedMin1::One)
 }
 
-fn upper_subr_0353(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-file-acl");
+fn upper_subr_0353() -> SubrSpec {
+    SubrSpec::fixed2("set-file-acl", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-acl"), FixedMin2::Two)
 }
 
-fn upper_subr_0354(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-file-selinux-context");
+fn upper_subr_0354() -> SubrSpec {
+    SubrSpec::fixed2("set-file-selinux-context", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-selinux-context"), FixedMin2::Two)
 }
 
-fn upper_subr_0355(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::visited-file-modtime");
+fn upper_subr_0355() -> SubrSpec {
+    SubrSpec::fixed0("visited-file-modtime", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::visited-file-modtime"))
 }
 
-fn upper_subr_0356(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-temp-name");
+fn upper_subr_0356() -> SubrSpec {
+    SubrSpec::fixed1("make-temp-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::make-temp-name"), FixedMin1::One)
 }
 
-fn upper_subr_0357(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::next-read-file-uses-dialog-p");
+fn upper_subr_0357() -> SubrSpec {
+    SubrSpec::fixed0("next-read-file-uses-dialog-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::next-read-file-uses-dialog-p"))
 }
 
-fn upper_subr_0358(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::unhandled-file-name-directory");
+fn upper_subr_0358() -> SubrSpec {
+    SubrSpec::fixed1("unhandled-file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::unhandled-file-name-directory"), FixedMin1::One)
 }
 
-fn upper_subr_0359(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-binary-mode");
+fn upper_subr_0359() -> SubrSpec {
+    SubrSpec::fixed2("set-binary-mode", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-binary-mode"), FixedMin2::Two)
 }
 
-fn upper_subr_0360(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::group-gid");
+fn upper_subr_0360() -> SubrSpec {
+    SubrSpec::fixed0("group-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-gid"))
 }
 
-fn upper_subr_0361(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::group-real-gid");
+fn upper_subr_0361() -> SubrSpec {
+    SubrSpec::fixed0("group-real-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-real-gid"))
 }
 
-fn upper_subr_0362(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-size-and-position-pixelwise");
+fn upper_subr_0362() -> SubrSpec {
+    SubrSpec::fixed6("set-frame-size-and-position-pixelwise", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::set-frame-size-and-position-pixelwise"), FixedMin6::Five)
 }
 
-fn upper_subr_0363(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::mouse-position-in-root-frame");
+fn upper_subr_0363() -> SubrSpec {
+    SubrSpec::fixed0("mouse-position-in-root-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::mouse-position-in-root-frame"))
 }
 
-fn upper_subr_0364(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-load-color-file");
+fn upper_subr_0364() -> SubrSpec {
+    SubrSpec::fixed1("x-load-color-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-load-color-file"), FixedMin1::One)
 }
 
-fn upper_subr_0365(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::display--update-for-mouse-movement");
+fn upper_subr_0365() -> SubrSpec {
+    SubrSpec::fixed3("display--update-for-mouse-movement", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::display--update-for-mouse-movement"), FixedMin3::Three)
 }
 
-fn upper_subr_0366(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::do-auto-save");
+fn upper_subr_0366() -> SubrSpec {
+    SubrSpec::fixed2("do-auto-save", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::do-auto-save"), FixedMin2::Zero)
 }
 
-fn upper_subr_0367(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::describe-buffer-bindings");
+fn upper_subr_0367() -> SubrSpec {
+    SubrSpec::fixed3("describe-buffer-bindings", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::describe-buffer-bindings"), FixedMin3::One)
 }
 
-fn upper_subr_0368(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::face-attributes-as-vector");
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0369(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-get-system-font");
+fn upper_subr_0368() -> SubrSpec {
+    SubrSpec::fixed1("face-attributes-as-vector", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::face-attributes-as-vector"), FixedMin1::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0370(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-get-system-normal-font");
-}
-
-fn upper_subr_0371(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::fontset-font");
-}
-
-fn upper_subr_0372(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame--set-was-invisible");
-}
-
-fn upper_subr_0373(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-after-make-frame");
-}
-
-fn upper_subr_0374(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-ancestor-p");
-}
-
-fn upper_subr_0375(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-bottom-divider-width");
-}
-
-fn upper_subr_0376(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-child-frame-border-width");
-}
-
-fn upper_subr_0377(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-focus");
-}
-
-fn upper_subr_0378(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-font-cache");
-}
-
-fn upper_subr_0379(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-internal-border-width");
-}
-
-fn upper_subr_0380(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-or-buffer-changed-p");
-}
-
-fn upper_subr_0381(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-parent");
-}
-
-fn upper_subr_0382(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-right-divider-width");
-}
-
-fn upper_subr_0383(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-scale-factor");
-}
-
-fn upper_subr_0384(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-height");
-}
-
-fn upper_subr_0385(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-width");
-}
-
-fn upper_subr_0386(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-window-state-change");
-}
-
-fn upper_subr_0387(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::fringe-bitmaps-at-pos");
-}
-
-fn upper_subr_0388(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-available-p");
-}
-
-fn upper_subr_0389(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-asynchronous-parameters");
-}
-
-fn upper_subr_0390(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-bye");
-}
-
-fn upper_subr_0391(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-ciphers");
-}
-
-fn upper_subr_0392(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-deinit");
-}
-
-fn upper_subr_0393(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-digests");
-}
-
-fn upper_subr_0394(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-fatalp");
-}
-
-fn upper_subr_0395(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-string");
-}
-
-fn upper_subr_0396(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-errorp");
-}
-
-fn upper_subr_0397(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-format-certificate");
-}
-
-fn upper_subr_0398(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-get-initstage");
-}
-
-fn upper_subr_0399(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-digest");
-}
-
-fn upper_subr_0400(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-mac");
-}
-
-fn upper_subr_0401(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-macs");
-}
-
-fn upper_subr_0402(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::gnutls-peer-status");
-}
-
-fn upper_subr_0403(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-peer-status-warning-describe");
-}
-
-fn upper_subr_0404(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-decrypt");
-}
-
-fn upper_subr_0405(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-encrypt");
-}
-
-fn upper_subr_0406(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::handle-switch-frame");
-}
-
-fn upper_subr_0407(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::help--describe-vector");
-}
-
-fn upper_subr_0408(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::init-image-library");
-}
-
-fn upper_subr_0409(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-set-lisp-face-attribute-from-resource");
-}
-
-fn upper_subr_0410(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::dump-emacs-portable");
-}
-
-fn upper_subr_0411(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::keymap--get-keyelt");
-}
-
-fn upper_subr_0412(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::lower-frame");
-}
-
-fn upper_subr_0413(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-byte-code");
-}
-
-fn upper_subr_0414(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-closure");
-}
-
-fn upper_subr_0415(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-temp-file-internal");
-}
-
-fn upper_subr_0416(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::make-frame-invisible");
-}
-
-fn upper_subr_0417(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::menu-bar-menu-at-x-y");
-}
-
-fn upper_subr_0418(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::module-load");
-}
-
-fn upper_subr_0419(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::obarray-make");
-}
-
-fn upper_subr_0420(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::open-dribble-file");
-}
-
-fn upper_subr_0421(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::play-sound-internal");
-}
-
-fn upper_subr_0422(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::query-fontset");
-}
-
-fn upper_subr_0423(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-positioning-symbols");
-}
-
-fn upper_subr_0424(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--frame-snapshot");
-}
-
-fn upper_subr_0425(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--write-frame-snapshot");
-}
-
-fn upper_subr_0426(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--debug-lose-device");
-}
-
-fn upper_subr_0427(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::record");
-}
-
-fn upper_subr_0428(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::reconsider-frame-fonts");
-}
-
-fn upper_subr_0429(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::redirect-debugging-output");
-}
-
-fn upper_subr_0430(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::redirect-frame-focus");
-}
-
-fn upper_subr_0431(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::resize-mini-window-internal");
-}
-
-fn upper_subr_0432(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-window-state-change");
-}
-
-fn upper_subr_0433(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-mouse-pixel-position");
-}
-
-fn upper_subr_0434(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-mouse-position");
-}
-
-fn upper_subr_0435(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-new-normal");
-}
-
-fn upper_subr_0436(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-new-pixel");
-}
-
-fn upper_subr_0437(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-new-total");
-}
-
-fn upper_subr_0438(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::tool-bar-pixel-width");
-}
-
-fn upper_subr_0439(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-height");
-}
-
-fn upper_subr_0440(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-width");
-}
-
-fn upper_subr_0441(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-frame-at");
-}
-
-fn upper_subr_0442(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-frame-edges");
-}
-
-fn upper_subr_0443(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-frame-geometry");
-}
-
-fn upper_subr_0444(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::tty-frame-list-z-order");
-}
-
-fn upper_subr_0445(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::unicode-property-table-internal");
-}
-
-fn upper_subr_0446(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::xw-color-defined-p");
-}
-
-fn upper_subr_0447(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::xw-color-values");
-}
-
-fn upper_subr_0448(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::xw-display-color-p");
-}
-
-fn upper_subr_0449(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::lock-buffer");
-}
-
-fn upper_subr_0450(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::lock-file");
-}
-
-fn upper_subr_0451(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::unlock-buffer");
-}
-
-fn upper_subr_0452(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::unlock-file");
-}
-
-fn upper_subr_0453(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-bottom-divider-width");
-}
-
-fn upper_subr_0454(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-lines-pixel-dimensions");
-}
-
-fn upper_subr_0455(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-new-normal");
-}
-
-fn upper_subr_0456(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-new-pixel");
-}
-
-fn upper_subr_0457(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-new-total");
-}
-
-fn upper_subr_0458(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-height");
-}
-
-fn upper_subr_0459(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-width");
-}
-
-fn upper_subr_0460(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-height");
-}
-
-fn upper_subr_0461(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-width");
-}
-
-fn upper_subr_0462(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-right-divider-width");
-}
-
-fn upper_subr_0463(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-height");
-}
-
-fn upper_subr_0464(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-width");
-}
-
-fn upper_subr_0465(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-edges");
-}
-
-fn upper_subr_0466(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::neomacs-display-monitor-attributes-list");
-}
-
-fn upper_subr_0467(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-discard-buffer-from-window");
-}
-
-fn upper_subr_0468(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-cursor-info");
-}
-
-fn upper_subr_0469(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::combine-windows");
-}
-
-fn upper_subr_0470(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::uncombine-window");
-}
-
-fn upper_subr_0471(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::remember-mouse-glyph");
-}
-
-fn upper_subr_0472(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::ntake");
-}
-
-fn upper_subr_0473(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::default-file-modes");
-}
-
-fn upper_subr_0474(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-default-file-modes");
-}
-
-fn upper_subr_0475(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::window-configuration-p");
-}
-
-fn upper_subr_0476(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::window-configuration-frame");
-}
-
-fn upper_subr_0477(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::window-configuration-equal-p");
-}
-
-fn upper_subr_0478(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-input-meta-mode");
-}
-
-fn upper_subr_0479(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-output-flow-control");
-}
-
-fn upper_subr_0480(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-quit-char");
-}
-
-fn upper_subr_0481(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::top-level");
-}
-
-fn upper_subr_0482(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-text-pixel-size");
-}
-
-fn upper_subr_0483(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::pos-visible-in-window-p");
-}
-
-fn upper_subr_0484(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame--face-hash-table");
-}
-
-fn upper_subr_0485(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::delete-directory-internal");
-}
-
-fn upper_subr_0486(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::make-directory-internal");
-}
-
-fn upper_subr_0487(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::directory-files-and-attributes");
-}
-
-fn upper_subr_0488(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::find-file-name-handler");
-}
-
-fn upper_subr_0489(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-name-all-completions");
-}
-
-fn upper_subr_0490(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-accessible-directory-p");
-}
-
-fn upper_subr_0491(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-name-case-insensitive-p");
-}
-
-fn upper_subr_0492(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::file-newer-than-file-p");
-}
-
-fn upper_subr_0493(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::verify-visited-file-modtime");
-}
-
-fn upper_subr_0494(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::internal-default-interrupt-process");
-}
-
-fn upper_subr_0495(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-filter");
-}
-
-fn upper_subr_0496(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-sentinel");
-}
-
-fn upper_subr_0497(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::internal-default-signal-process");
-}
-
-fn upper_subr_0498(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::network-lookup-address-info");
-}
-
-fn upper_subr_0499(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-network-process-option");
-}
-
-fn upper_subr_0500(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-query-on-exit-flag");
-}
-
-fn upper_subr_0501(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-query-on-exit-flag");
-}
-
-fn upper_subr_0502(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::process-inherit-coding-system-flag");
-}
-
-fn upper_subr_0503(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-coding-system");
-}
-
-fn upper_subr_0504(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::set-process-datagram-address");
-}
-
-fn upper_subr_0505(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::active-minibuffer-window");
-}
-
-fn upper_subr_0506(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::minibuffer-selected-window");
-}
-
-fn upper_subr_0507(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-mode-line-height");
-}
-
-fn upper_subr_0508(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-header-line-height");
-}
-
-fn upper_subr_0509(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-tab-line-height");
-}
-
-fn upper_subr_0510(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-display-table");
-}
-
-fn upper_subr_0511(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-cursor-type");
-}
-
-fn upper_subr_0512(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-scroll-bars");
-}
-
-fn upper_subr_0513(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-next-buffers");
-}
-
-fn upper_subr_0514(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-prev-buffers");
-}
-
-fn upper_subr_0515(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-dedicated-p");
-}
-
-fn upper_subr_0516(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::delete-window-internal");
-}
-
-fn upper_subr_0517(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::delete-other-windows-internal");
-}
-
-fn upper_subr_0518(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-combination-limit");
-}
-
-fn upper_subr_0519(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-window-combination-limit");
-}
-
-fn upper_subr_0520(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::window-resize-apply-total");
-}
-
-fn upper_subr_0521(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::other-window-for-scrolling");
-}
-
-fn upper_subr_0522(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::modify-frame-parameters");
-}
-
-fn upper_subr_0523(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-selected-window");
-}
-
-fn upper_subr_0524(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::frame-old-selected-window");
-}
-
-fn upper_subr_0525(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-frame-selected-window");
-}
-
-fn upper_subr_0526(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-width");
-}
-
-fn upper_subr_0527(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-height");
-}
-
-fn upper_subr_0528(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-server-max-request-size");
-}
-
-fn upper_subr_0529(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-grayscale-p");
-}
-
-fn upper_subr_0530(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-backing-store");
-}
-
-fn upper_subr_0531(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-color-cells");
-}
-
-fn upper_subr_0532(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-save-under");
+fn upper_subr_0369() -> SubrSpec {
+    SubrSpec::fixed0("font-get-system-font", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::font-get-system-font"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0533(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-set-last-user-time");
+fn upper_subr_0370() -> SubrSpec {
+    SubrSpec::fixed0("font-get-system-normal-font", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::font-get-system-normal-font"))
 }
 
-fn upper_subr_0534(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-display-visual-class");
+fn upper_subr_0371() -> SubrSpec {
+    SubrSpec::fixed3("fontset-font", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::fontset-font"), FixedMin3::Two)
 }
 
-fn upper_subr_0535(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minor-mode-key-binding");
+fn upper_subr_0372() -> SubrSpec {
+    SubrSpec::fixed2("frame--set-was-invisible", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame--set-was-invisible"), FixedMin2::Two)
 }
 
-fn upper_subr_0536(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::this-command-keys-vector");
+fn upper_subr_0373() -> SubrSpec {
+    SubrSpec::fixed2("frame-after-make-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame-after-make-frame"), FixedMin2::Two)
 }
 
-fn upper_subr_0537(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::this-single-command-keys");
+fn upper_subr_0374() -> SubrSpec {
+    SubrSpec::fixed2("frame-ancestor-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::frame-ancestor-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0538(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::this-single-command-raw-keys");
+fn upper_subr_0375() -> SubrSpec {
+    SubrSpec::fixed1("frame-bottom-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-bottom-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0539(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::clear-this-command-keys");
+fn upper_subr_0376() -> SubrSpec {
+    SubrSpec::fixed1("frame-child-frame-border-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-child-frame-border-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0540(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::waiting-for-user-input-p");
+fn upper_subr_0377() -> SubrSpec {
+    SubrSpec::fixed1("frame-focus", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-focus"), FixedMin1::Zero)
 }
 
-fn upper_subr_0541(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt");
+fn upper_subr_0378() -> SubrSpec {
+    SubrSpec::fixed1("frame-font-cache", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-font-cache"), FixedMin1::Zero)
 }
 
-fn upper_subr_0542(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt-end");
+fn upper_subr_0379() -> SubrSpec {
+    SubrSpec::fixed1("frame-internal-border-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-internal-border-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0543(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::innermost-minibuffer-p");
+fn upper_subr_0380() -> SubrSpec {
+    SubrSpec::fixed1("frame-or-buffer-changed-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-or-buffer-changed-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0544(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::abort-minibuffers");
+fn upper_subr_0381() -> SubrSpec {
+    SubrSpec::fixed1("frame-parent", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-parent"), FixedMin1::Zero)
 }
 
-fn upper_subr_0545(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::upcase-initials-region");
+fn upper_subr_0382() -> SubrSpec {
+    SubrSpec::fixed1("frame-right-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-right-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0546(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::subrp");
+fn upper_subr_0383() -> SubrSpec {
+    SubrSpec::fixed1("frame-scale-factor", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-scale-factor"), FixedMin1::Zero)
 }
 
-fn upper_subr_0547(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::*");
+fn upper_subr_0384() -> SubrSpec {
+    SubrSpec::fixed1("frame-scroll-bar-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0548(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::/");
+fn upper_subr_0385() -> SubrSpec {
+    SubrSpec::fixed1("frame-scroll-bar-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0549(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::logand");
+fn upper_subr_0386() -> SubrSpec {
+    SubrSpec::fixed1("frame-window-state-change", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-window-state-change"), FixedMin1::Zero)
 }
 
-fn upper_subr_0550(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::ash");
+fn upper_subr_0387() -> SubrSpec {
+    SubrSpec::fixed2("fringe-bitmaps-at-pos", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::fringe-bitmaps-at-pos"), FixedMin2::Zero)
 }
 
-fn upper_subr_0551(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::bufferp");
+fn upper_subr_0388() -> SubrSpec {
+    SubrSpec::fixed0("gnutls-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-available-p"))
 }
 
-fn upper_subr_0552(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::reverse");
+fn upper_subr_0389() -> SubrSpec {
+    SubrSpec::fixed2("gnutls-asynchronous-parameters", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::gnutls-asynchronous-parameters"), FixedMin2::Two)
 }
 
-fn upper_subr_0553(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::make-list");
+fn upper_subr_0390() -> SubrSpec {
+    SubrSpec::fixed2("gnutls-bye", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::gnutls-bye"), FixedMin2::Two)
 }
 
-fn upper_subr_0554(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::substring");
+fn upper_subr_0391() -> SubrSpec {
+    SubrSpec::fixed0("gnutls-ciphers", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-ciphers"))
 }
 
-fn upper_subr_0555(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::concat");
+fn upper_subr_0392() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-deinit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-deinit"), FixedMin1::One)
 }
 
-fn upper_subr_0556(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::unibyte-string");
+fn upper_subr_0393() -> SubrSpec {
+    SubrSpec::fixed0("gnutls-digests", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-digests"))
 }
 
-fn upper_subr_0557(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::number-to-string");
+fn upper_subr_0394() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-error-fatalp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-fatalp"), FixedMin1::One)
 }
 
-fn upper_subr_0558(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::string-to-multibyte");
+fn upper_subr_0395() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-error-string", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-string"), FixedMin1::One)
 }
 
-fn upper_subr_0559(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::string-to-unibyte");
+fn upper_subr_0396() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-errorp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-errorp"), FixedMin1::One)
 }
 
-fn upper_subr_0560(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::hash-table-count");
+fn upper_subr_0397() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-format-certificate", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-format-certificate"), FixedMin1::One)
 }
 
-fn upper_subr_0561(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::float");
+fn upper_subr_0398() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-get-initstage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-get-initstage"), FixedMin1::One)
 }
 
-fn upper_subr_0562(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::file-attributes-lessp");
+fn upper_subr_0399() -> SubrSpec {
+    SubrSpec::fixed2("gnutls-hash-digest", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-digest"), FixedMin2::Two)
 }
 
-fn upper_subr_0563(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::system-users");
+fn upper_subr_0400() -> SubrSpec {
+    SubrSpec::fixed3("gnutls-hash-mac", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-mac"), FixedMin3::Three)
 }
 
-fn upper_subr_0564(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::system-groups");
+fn upper_subr_0401() -> SubrSpec {
+    SubrSpec::fixed0("gnutls-macs", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-macs"))
 }
 
-fn upper_subr_0565(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::user-uid");
+fn upper_subr_0402() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-peer-status", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-peer-status"), FixedMin1::One)
 }
 
-fn upper_subr_0566(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::user-real-uid");
+fn upper_subr_0403() -> SubrSpec {
+    SubrSpec::fixed1("gnutls-peer-status-warning-describe", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-peer-status-warning-describe"), FixedMin1::One)
 }
 
-fn upper_subr_0567(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::time-add");
+fn upper_subr_0404() -> SubrSpec {
+    SubrSpec::fixed5("gnutls-symmetric-decrypt", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-decrypt"), FixedMin5::Four)
 }
 
-fn upper_subr_0568(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::time-subtract");
+fn upper_subr_0405() -> SubrSpec {
+    SubrSpec::fixed5("gnutls-symmetric-encrypt", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-encrypt"), FixedMin5::Four)
 }
 
-fn upper_subr_0569(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::time-less-p");
+fn upper_subr_0406() -> SubrSpec {
+    SubrSpec::fixed1("handle-switch-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::handle-switch-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0570(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::time-equal-p");
+fn upper_subr_0407() -> SubrSpec {
+    SubrSpec::fixed7("help--describe-vector", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER core::help--describe-vector"), FixedMin7::Seven)
 }
 
-fn upper_subr_0571(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::current-time-string");
+fn upper_subr_0408() -> SubrSpec {
+    SubrSpec::fixed1("init-image-library", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::init-image-library"), FixedMin1::One)
 }
 
-fn upper_subr_0572(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::current-time-zone");
+fn upper_subr_0409() -> SubrSpec {
+    SubrSpec::fixed4("internal-set-lisp-face-attribute-from-resource", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::internal-set-lisp-face-attribute-from-resource"), FixedMin4::Three)
 }
 
-fn upper_subr_0573(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::encode-time");
+fn upper_subr_0410() -> SubrSpec {
+    SubrSpec::fixed2("dump-emacs-portable", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::dump-emacs-portable"), FixedMin2::One)
 }
 
-fn upper_subr_0574(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::decode-time");
+fn upper_subr_0411() -> SubrSpec {
+    SubrSpec::fixed2("keymap--get-keyelt", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::keymap--get-keyelt"), FixedMin2::Two)
 }
 
-fn upper_subr_0575(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::time-convert");
+fn upper_subr_0412() -> SubrSpec {
+    SubrSpec::fixed1("lower-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::lower-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0576(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::set-time-zone-rule");
+fn upper_subr_0413() -> SubrSpec {
+    SubrSpec::variadic("make-byte-code", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::make-byte-code"), 4)
 }
 
-fn upper_subr_0577(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::format-time-string");
+fn upper_subr_0414() -> SubrSpec {
+    SubrSpec::variadic("make-closure", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::make-closure"), 1)
 }
 
-fn upper_subr_0578(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::upcase-initials");
+fn upper_subr_0415() -> SubrSpec {
+    SubrSpec::fixed4("make-temp-file-internal", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::make-temp-file-internal"), FixedMin4::Four)
 }
 
-fn upper_subr_0579(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-lisp-face-attribute-values");
+fn upper_subr_0416() -> SubrSpec {
+    SubrSpec::fixed2("make-frame-invisible", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::make-frame-invisible"), FixedMin2::Zero)
 }
 
-fn upper_subr_0580(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-equal-p");
+fn upper_subr_0417() -> SubrSpec {
+    SubrSpec::fixed3("menu-bar-menu-at-x-y", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::menu-bar-menu-at-x-y"), FixedMin3::Two)
 }
 
-fn upper_subr_0581(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-empty-p");
+fn upper_subr_0418() -> SubrSpec {
+    SubrSpec::fixed1("module-load", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::module-load"), FixedMin1::One)
 }
 
-fn upper_subr_0582(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::face-attribute-relative-p");
+fn upper_subr_0419() -> SubrSpec {
+    SubrSpec::fixed1("obarray-make", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::obarray-make"), FixedMin1::Zero)
 }
 
-fn upper_subr_0583(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::merge-face-attribute");
+fn upper_subr_0420() -> SubrSpec {
+    SubrSpec::fixed1("open-dribble-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::open-dribble-file"), FixedMin1::One)
 }
 
-fn upper_subr_0584(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::color-gray-p");
+fn upper_subr_0421() -> SubrSpec {
+    SubrSpec::fixed1("play-sound-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::play-sound-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0585(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::color-supported-p");
+fn upper_subr_0422() -> SubrSpec {
+    SubrSpec::fixed2("query-fontset", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::query-fontset"), FixedMin2::One)
 }
 
-fn upper_subr_0586(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::color-distance");
+fn upper_subr_0423() -> SubrSpec {
+    SubrSpec::fixed1("read-positioning-symbols", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::read-positioning-symbols"), FixedMin1::Zero)
 }
 
-fn upper_subr_0587(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::color-values-from-color-spec");
+fn upper_subr_0424() -> SubrSpec {
+    SubrSpec::fixed2("neomacs--frame-snapshot", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs--frame-snapshot"), FixedMin2::Zero)
 }
 
-fn upper_subr_0588(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-face-x-get-resource");
+fn upper_subr_0425() -> SubrSpec {
+    SubrSpec::fixed3("neomacs--write-frame-snapshot", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs--write-frame-snapshot"), FixedMin3::One)
 }
 
-fn upper_subr_0589(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-set-font-selection-order");
+fn upper_subr_0426() -> SubrSpec {
+    SubrSpec::fixed0("neomacs--debug-lose-device", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs--debug-lose-device"))
 }
 
-fn upper_subr_0590(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-family-alist");
+fn upper_subr_0427() -> SubrSpec {
+    SubrSpec::variadic("record", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::record"), 1)
 }
 
-fn upper_subr_0591(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-registry-alist");
+fn upper_subr_0428() -> SubrSpec {
+    SubrSpec::fixed1("reconsider-frame-fonts", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::reconsider-frame-fonts"), FixedMin1::One)
 }
 
-fn upper_subr_0592(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-copy-lisp-face");
+fn upper_subr_0429() -> SubrSpec {
+    SubrSpec::fixed2("redirect-debugging-output", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::redirect-debugging-output"), FixedMin2::One)
 }
 
-fn upper_subr_0593(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-get-lisp-face-attribute");
+fn upper_subr_0430() -> SubrSpec {
+    SubrSpec::fixed2("redirect-frame-focus", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::redirect-frame-focus"), FixedMin2::One)
 }
 
-fn upper_subr_0594(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-merge-in-global-face");
+fn upper_subr_0431() -> SubrSpec {
+    SubrSpec::fixed1("resize-mini-window-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::resize-mini-window-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0595(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER text::set-char-table-range");
+fn upper_subr_0432() -> SubrSpec {
+    SubrSpec::fixed2("set-frame-window-state-change", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-frame-window-state-change"), FixedMin2::Zero)
 }
 
-fn upper_subr_0596(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::char-table-subtype");
+fn upper_subr_0433() -> SubrSpec {
+    SubrSpec::fixed3("set-mouse-pixel-position", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::set-mouse-pixel-position"), FixedMin3::Three)
 }
 
-fn upper_subr_0597(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER text::make-char-table");
+fn upper_subr_0434() -> SubrSpec {
+    SubrSpec::fixed3("set-mouse-position", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::set-mouse-position"), FixedMin3::Three)
 }
 
-fn upper_subr_0598(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::yes-or-no-p");
+fn upper_subr_0435() -> SubrSpec {
+    SubrSpec::fixed2("set-window-new-normal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-normal"), FixedMin2::One)
 }
 
-fn upper_subr_0599(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::redraw-display");
+fn upper_subr_0436() -> SubrSpec {
+    SubrSpec::fixed3("set-window-new-pixel", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-pixel"), FixedMin3::Two)
 }
 
-fn upper_subr_0600(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::open-termscript");
+fn upper_subr_0437() -> SubrSpec {
+    SubrSpec::fixed3("set-window-new-total", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-total"), FixedMin3::Two)
 }
 
-fn upper_subr_0601(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::ding");
+fn upper_subr_0438() -> SubrSpec {
+    SubrSpec::fixed1("tool-bar-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tool-bar-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0602(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::frame--z-order-lessp");
+fn upper_subr_0439() -> SubrSpec {
+    SubrSpec::fixed1("tty-display-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0603(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::force-window-update");
+fn upper_subr_0440() -> SubrSpec {
+    SubrSpec::fixed1("tty-display-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0441() -> SubrSpec {
+    SubrSpec::fixed2("tty-frame-at", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-at"), FixedMin2::Two)
+}
+
+fn upper_subr_0442() -> SubrSpec {
+    SubrSpec::fixed2("tty-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-edges"), FixedMin2::Zero)
+}
+
+fn upper_subr_0443() -> SubrSpec {
+    SubrSpec::fixed1("tty-frame-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-geometry"), FixedMin1::Zero)
+}
+
+fn upper_subr_0444() -> SubrSpec {
+    SubrSpec::fixed1("tty-frame-list-z-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-list-z-order"), FixedMin1::Zero)
+}
+
+fn upper_subr_0445() -> SubrSpec {
+    SubrSpec::fixed1("unicode-property-table-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::unicode-property-table-internal"), FixedMin1::One)
+}
+
+fn upper_subr_0446() -> SubrSpec {
+    SubrSpec::fixed2("xw-color-defined-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::xw-color-defined-p"), FixedMin2::One)
+}
+
+fn upper_subr_0447() -> SubrSpec {
+    SubrSpec::fixed2("xw-color-values", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::xw-color-values"), FixedMin2::One)
+}
+
+fn upper_subr_0448() -> SubrSpec {
+    SubrSpec::fixed1("xw-display-color-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::xw-display-color-p"), FixedMin1::Zero)
+}
+
+fn upper_subr_0449() -> SubrSpec {
+    SubrSpec::fixed1("lock-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::lock-buffer"), FixedMin1::Zero)
+}
+
+fn upper_subr_0450() -> SubrSpec {
+    SubrSpec::fixed1("lock-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::lock-file"), FixedMin1::One)
+}
+
+fn upper_subr_0451() -> SubrSpec {
+    SubrSpec::fixed0("unlock-buffer", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::unlock-buffer"))
+}
+
+fn upper_subr_0452() -> SubrSpec {
+    SubrSpec::fixed1("unlock-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::unlock-file"), FixedMin1::One)
+}
+
+fn upper_subr_0453() -> SubrSpec {
+    SubrSpec::fixed1("window-bottom-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-bottom-divider-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0454() -> SubrSpec {
+    SubrSpec::fixed6("window-lines-pixel-dimensions", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::window-lines-pixel-dimensions"), FixedMin6::Zero)
+}
+
+fn upper_subr_0455() -> SubrSpec {
+    SubrSpec::fixed1("window-new-normal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-normal"), FixedMin1::Zero)
+}
+
+fn upper_subr_0456() -> SubrSpec {
+    SubrSpec::fixed1("window-new-pixel", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-pixel"), FixedMin1::Zero)
+}
+
+fn upper_subr_0457() -> SubrSpec {
+    SubrSpec::fixed1("window-new-total", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-total"), FixedMin1::Zero)
+}
+
+fn upper_subr_0458() -> SubrSpec {
+    SubrSpec::fixed1("window-old-body-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0459() -> SubrSpec {
+    SubrSpec::fixed1("window-old-body-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0460() -> SubrSpec {
+    SubrSpec::fixed1("window-old-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0461() -> SubrSpec {
+    SubrSpec::fixed1("window-old-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0462() -> SubrSpec {
+    SubrSpec::fixed1("window-right-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-right-divider-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0463() -> SubrSpec {
+    SubrSpec::fixed1("window-scroll-bar-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0464() -> SubrSpec {
+    SubrSpec::fixed1("window-scroll-bar-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0465() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-edges"), FixedMin2::Zero)
+}
+
+fn upper_subr_0466() -> SubrSpec {
+    SubrSpec::variadic("neomacs-display-monitor-attributes-list", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::neomacs-display-monitor-attributes-list"), 0)
+}
+
+fn upper_subr_0467() -> SubrSpec {
+    SubrSpec::fixed3("window-discard-buffer-from-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::window-discard-buffer-from-window"), FixedMin3::Two)
+}
+
+fn upper_subr_0468() -> SubrSpec {
+    SubrSpec::fixed1("window-cursor-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-cursor-info"), FixedMin1::Zero)
+}
+
+fn upper_subr_0469() -> SubrSpec {
+    SubrSpec::fixed2("combine-windows", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::combine-windows"), FixedMin2::Two)
+}
+
+fn upper_subr_0470() -> SubrSpec {
+    SubrSpec::fixed1("uncombine-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::uncombine-window"), FixedMin1::One)
+}
+
+fn upper_subr_0471() -> SubrSpec {
+    SubrSpec::fixed3("remember-mouse-glyph", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::remember-mouse-glyph"), FixedMin3::Three)
+}
+
+fn upper_subr_0472() -> SubrSpec {
+    SubrSpec::fixed2("ntake", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::ntake"), FixedMin2::Two)
+}
+
+fn upper_subr_0473() -> SubrSpec {
+    SubrSpec::fixed0("default-file-modes", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::default-file-modes"))
+}
+
+fn upper_subr_0474() -> SubrSpec {
+    SubrSpec::fixed1("set-default-file-modes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-default-file-modes"), FixedMin1::One)
+}
+
+fn upper_subr_0475() -> SubrSpec {
+    SubrSpec::fixed1("window-configuration-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-p"), FixedMin1::One)
+}
+
+fn upper_subr_0476() -> SubrSpec {
+    SubrSpec::fixed1("window-configuration-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-frame"), FixedMin1::One)
+}
+
+fn upper_subr_0477() -> SubrSpec {
+    SubrSpec::fixed2("window-configuration-equal-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-equal-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0478() -> SubrSpec {
+    SubrSpec::fixed2("set-input-meta-mode", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-input-meta-mode"), FixedMin2::One)
+}
+
+fn upper_subr_0479() -> SubrSpec {
+    SubrSpec::fixed2("set-output-flow-control", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-output-flow-control"), FixedMin2::One)
+}
+
+fn upper_subr_0480() -> SubrSpec {
+    SubrSpec::fixed1("set-quit-char", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-quit-char"), FixedMin1::One)
+}
+
+fn upper_subr_0481() -> SubrSpec {
+    SubrSpec::fixed0("top-level", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::top-level"))
+}
+
+fn upper_subr_0482() -> SubrSpec {
+    SubrSpec::fixed7("window-text-pixel-size", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER display::window-text-pixel-size"), FixedMin7::Zero)
+}
+
+fn upper_subr_0483() -> SubrSpec {
+    SubrSpec::fixed3("pos-visible-in-window-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::pos-visible-in-window-p"), FixedMin3::Zero)
+}
+
+fn upper_subr_0484() -> SubrSpec {
+    SubrSpec::fixed1("frame--face-hash-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame--face-hash-table"), FixedMin1::Zero)
+}
+
+fn upper_subr_0485() -> SubrSpec {
+    SubrSpec::fixed1("delete-directory-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::delete-directory-internal"), FixedMin1::One)
+}
+
+fn upper_subr_0486() -> SubrSpec {
+    SubrSpec::fixed1("make-directory-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::make-directory-internal"), FixedMin1::One)
+}
+
+fn upper_subr_0487() -> SubrSpec {
+    SubrSpec::fixed6("directory-files-and-attributes", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::directory-files-and-attributes"), FixedMin6::One)
+}
+
+fn upper_subr_0488() -> SubrSpec {
+    SubrSpec::fixed2("find-file-name-handler", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::find-file-name-handler"), FixedMin2::Two)
+}
+
+fn upper_subr_0489() -> SubrSpec {
+    SubrSpec::fixed2("file-name-all-completions", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::file-name-all-completions"), FixedMin2::Two)
+}
+
+fn upper_subr_0490() -> SubrSpec {
+    SubrSpec::fixed1("file-accessible-directory-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-accessible-directory-p"), FixedMin1::One)
+}
+
+fn upper_subr_0491() -> SubrSpec {
+    SubrSpec::fixed1("file-name-case-insensitive-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-case-insensitive-p"), FixedMin1::One)
+}
+
+fn upper_subr_0492() -> SubrSpec {
+    SubrSpec::fixed2("file-newer-than-file-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::file-newer-than-file-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0493() -> SubrSpec {
+    SubrSpec::fixed1("verify-visited-file-modtime", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::verify-visited-file-modtime"), FixedMin1::Zero)
+}
+
+fn upper_subr_0494() -> SubrSpec {
+    SubrSpec::fixed2("internal-default-interrupt-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-interrupt-process"), FixedMin2::Zero)
+}
+
+fn upper_subr_0495() -> SubrSpec {
+    SubrSpec::fixed2("internal-default-process-filter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-filter"), FixedMin2::Two)
+}
+
+fn upper_subr_0496() -> SubrSpec {
+    SubrSpec::fixed2("internal-default-process-sentinel", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-sentinel"), FixedMin2::Two)
+}
+
+fn upper_subr_0497() -> SubrSpec {
+    SubrSpec::fixed3("internal-default-signal-process", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::internal-default-signal-process"), FixedMin3::Two)
+}
+
+fn upper_subr_0498() -> SubrSpec {
+    SubrSpec::fixed3("network-lookup-address-info", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::network-lookup-address-info"), FixedMin3::One)
+}
+
+fn upper_subr_0499() -> SubrSpec {
+    SubrSpec::fixed4("set-network-process-option", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::set-network-process-option"), FixedMin4::Three)
+}
+
+fn upper_subr_0500() -> SubrSpec {
+    SubrSpec::fixed1("process-query-on-exit-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-query-on-exit-flag"), FixedMin1::One)
+}
+
+fn upper_subr_0501() -> SubrSpec {
+    SubrSpec::fixed2("set-process-query-on-exit-flag", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-query-on-exit-flag"), FixedMin2::Two)
+}
+
+fn upper_subr_0502() -> SubrSpec {
+    SubrSpec::fixed1("process-inherit-coding-system-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-inherit-coding-system-flag"), FixedMin1::One)
+}
+
+fn upper_subr_0503() -> SubrSpec {
+    SubrSpec::fixed3("set-process-coding-system", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::set-process-coding-system"), FixedMin3::One)
+}
+
+fn upper_subr_0504() -> SubrSpec {
+    SubrSpec::fixed2("set-process-datagram-address", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-datagram-address"), FixedMin2::Two)
+}
+
+fn upper_subr_0505() -> SubrSpec {
+    SubrSpec::fixed0("active-minibuffer-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::active-minibuffer-window"))
+}
+
+fn upper_subr_0506() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-selected-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::minibuffer-selected-window"))
+}
+
+fn upper_subr_0507() -> SubrSpec {
+    SubrSpec::fixed1("window-mode-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-mode-line-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0508() -> SubrSpec {
+    SubrSpec::fixed1("window-header-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-header-line-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0509() -> SubrSpec {
+    SubrSpec::fixed1("window-tab-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-tab-line-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0510() -> SubrSpec {
+    SubrSpec::fixed2("set-window-display-table", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-display-table"), FixedMin2::Two)
+}
+
+fn upper_subr_0511() -> SubrSpec {
+    SubrSpec::fixed2("set-window-cursor-type", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-cursor-type"), FixedMin2::Two)
+}
+
+fn upper_subr_0512() -> SubrSpec {
+    SubrSpec::fixed6("set-window-scroll-bars", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::set-window-scroll-bars"), FixedMin6::One)
+}
+
+fn upper_subr_0513() -> SubrSpec {
+    SubrSpec::fixed2("set-window-next-buffers", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-next-buffers"), FixedMin2::Two)
+}
+
+fn upper_subr_0514() -> SubrSpec {
+    SubrSpec::fixed2("set-window-prev-buffers", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-prev-buffers"), FixedMin2::Two)
+}
+
+fn upper_subr_0515() -> SubrSpec {
+    SubrSpec::fixed2("set-window-dedicated-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-dedicated-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0516() -> SubrSpec {
+    SubrSpec::fixed1("delete-window-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::delete-window-internal"), FixedMin1::One)
+}
+
+fn upper_subr_0517() -> SubrSpec {
+    SubrSpec::fixed2("delete-other-windows-internal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::delete-other-windows-internal"), FixedMin2::Zero)
+}
+
+fn upper_subr_0518() -> SubrSpec {
+    SubrSpec::fixed1("window-combination-limit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-combination-limit"), FixedMin1::One)
+}
+
+fn upper_subr_0519() -> SubrSpec {
+    SubrSpec::fixed2("set-window-combination-limit", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-combination-limit"), FixedMin2::Two)
+}
+
+fn upper_subr_0520() -> SubrSpec {
+    SubrSpec::fixed2("window-resize-apply-total", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-resize-apply-total"), FixedMin2::Zero)
+}
+
+fn upper_subr_0521() -> SubrSpec {
+    SubrSpec::fixed0("other-window-for-scrolling", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::other-window-for-scrolling"))
+}
+
+fn upper_subr_0522() -> SubrSpec {
+    SubrSpec::fixed2("modify-frame-parameters", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::modify-frame-parameters"), FixedMin2::Two)
+}
+
+fn upper_subr_0523() -> SubrSpec {
+    SubrSpec::fixed1("frame-selected-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-selected-window"), FixedMin1::Zero)
+}
+
+fn upper_subr_0524() -> SubrSpec {
+    SubrSpec::fixed1("frame-old-selected-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-old-selected-window"), FixedMin1::Zero)
+}
+
+fn upper_subr_0525() -> SubrSpec {
+    SubrSpec::fixed3("set-frame-selected-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-frame-selected-window"), FixedMin3::Two)
+}
+
+fn upper_subr_0526() -> SubrSpec {
+    SubrSpec::fixed1("x-display-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-width"), FixedMin1::Zero)
+}
+
+fn upper_subr_0527() -> SubrSpec {
+    SubrSpec::fixed1("x-display-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-height"), FixedMin1::Zero)
+}
+
+fn upper_subr_0528() -> SubrSpec {
+    SubrSpec::fixed1("x-server-max-request-size", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-server-max-request-size"), FixedMin1::Zero)
+}
+
+fn upper_subr_0529() -> SubrSpec {
+    SubrSpec::fixed1("x-display-grayscale-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-grayscale-p"), FixedMin1::Zero)
+}
+
+fn upper_subr_0530() -> SubrSpec {
+    SubrSpec::fixed1("x-display-backing-store", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-backing-store"), FixedMin1::Zero)
+}
+
+fn upper_subr_0531() -> SubrSpec {
+    SubrSpec::fixed1("x-display-color-cells", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-color-cells"), FixedMin1::Zero)
+}
+
+fn upper_subr_0532() -> SubrSpec {
+    SubrSpec::fixed1("x-display-save-under", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-save-under"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0604(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-export-frames");
+fn upper_subr_0533() -> SubrSpec {
+    SubrSpec::fixed2("x-display-set-last-user-time", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-display-set-last-user-time"), FixedMin2::One)
+}
+
+fn upper_subr_0534() -> SubrSpec {
+    SubrSpec::fixed1("x-display-visual-class", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-visual-class"), FixedMin1::Zero)
+}
+
+fn upper_subr_0535() -> SubrSpec {
+    SubrSpec::fixed2("minor-mode-key-binding", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::minor-mode-key-binding"), FixedMin2::One)
+}
+
+fn upper_subr_0536() -> SubrSpec {
+    SubrSpec::fixed0("this-command-keys-vector", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-command-keys-vector"))
+}
+
+fn upper_subr_0537() -> SubrSpec {
+    SubrSpec::fixed0("this-single-command-keys", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-single-command-keys"))
+}
+
+fn upper_subr_0538() -> SubrSpec {
+    SubrSpec::fixed0("this-single-command-raw-keys", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-single-command-raw-keys"))
+}
+
+fn upper_subr_0539() -> SubrSpec {
+    SubrSpec::fixed1("clear-this-command-keys", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::clear-this-command-keys"), FixedMin1::Zero)
+}
+
+fn upper_subr_0540() -> SubrSpec {
+    SubrSpec::fixed0("waiting-for-user-input-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::waiting-for-user-input-p"))
+}
+
+fn upper_subr_0541() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-prompt", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt"))
+}
+
+fn upper_subr_0542() -> SubrSpec {
+    SubrSpec::fixed0("minibuffer-prompt-end", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt-end"))
+}
+
+fn upper_subr_0543() -> SubrSpec {
+    SubrSpec::fixed1("innermost-minibuffer-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::innermost-minibuffer-p"), FixedMin1::Zero)
+}
+
+fn upper_subr_0544() -> SubrSpec {
+    SubrSpec::fixed0("abort-minibuffers", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::abort-minibuffers"))
+}
+
+fn upper_subr_0545() -> SubrSpec {
+    SubrSpec::fixed3("upcase-initials-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::upcase-initials-region"), FixedMin3::Two)
+}
+
+fn upper_subr_0546() -> SubrSpec {
+    SubrSpec::fixed1("subrp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::subrp"), FixedMin1::One)
+}
+
+fn upper_subr_0547() -> SubrSpec {
+    SubrSpec::variadic("*", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::*"), 0)
+}
+
+fn upper_subr_0548() -> SubrSpec {
+    SubrSpec::variadic("/", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::/"), 1)
+}
+
+fn upper_subr_0549() -> SubrSpec {
+    SubrSpec::variadic("logand", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::logand"), 0)
+}
+
+fn upper_subr_0550() -> SubrSpec {
+    SubrSpec::fixed2("ash", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::ash"), FixedMin2::Two)
+}
+
+fn upper_subr_0551() -> SubrSpec {
+    SubrSpec::fixed1("bufferp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::bufferp"), FixedMin1::One)
+}
+
+fn upper_subr_0552() -> SubrSpec {
+    SubrSpec::fixed1("reverse", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::reverse"), FixedMin1::One)
+}
+
+fn upper_subr_0553() -> SubrSpec {
+    SubrSpec::fixed2("make-list", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::make-list"), FixedMin2::Two)
+}
+
+fn upper_subr_0554() -> SubrSpec {
+    SubrSpec::fixed3("substring", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::substring"), FixedMin3::One)
+}
+
+fn upper_subr_0555() -> SubrSpec {
+    SubrSpec::variadic("concat", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::concat"), 0)
+}
+
+fn upper_subr_0556() -> SubrSpec {
+    SubrSpec::variadic("unibyte-string", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::unibyte-string"), 0)
+}
+
+fn upper_subr_0557() -> SubrSpec {
+    SubrSpec::fixed1("number-to-string", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::number-to-string"), FixedMin1::One)
+}
+
+fn upper_subr_0558() -> SubrSpec {
+    SubrSpec::fixed1("string-to-multibyte", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::string-to-multibyte"), FixedMin1::One)
+}
+
+fn upper_subr_0559() -> SubrSpec {
+    SubrSpec::fixed1("string-to-unibyte", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::string-to-unibyte"), FixedMin1::One)
+}
+
+fn upper_subr_0560() -> SubrSpec {
+    SubrSpec::fixed1("hash-table-count", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::hash-table-count"), FixedMin1::One)
+}
+
+fn upper_subr_0561() -> SubrSpec {
+    SubrSpec::fixed1("float", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::float"), FixedMin1::One)
+}
+
+fn upper_subr_0562() -> SubrSpec {
+    SubrSpec::fixed2("file-attributes-lessp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::file-attributes-lessp"), FixedMin2::Two)
+}
+
+fn upper_subr_0563() -> SubrSpec {
+    SubrSpec::fixed0("system-users", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::system-users"))
+}
+
+fn upper_subr_0564() -> SubrSpec {
+    SubrSpec::fixed0("system-groups", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::system-groups"))
+}
+
+fn upper_subr_0565() -> SubrSpec {
+    SubrSpec::fixed0("user-uid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::user-uid"))
+}
+
+fn upper_subr_0566() -> SubrSpec {
+    SubrSpec::fixed0("user-real-uid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::user-real-uid"))
+}
+
+fn upper_subr_0567() -> SubrSpec {
+    SubrSpec::fixed2("time-add", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-add"), FixedMin2::Two)
+}
+
+fn upper_subr_0568() -> SubrSpec {
+    SubrSpec::fixed2("time-subtract", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-subtract"), FixedMin2::Two)
+}
+
+fn upper_subr_0569() -> SubrSpec {
+    SubrSpec::fixed2("time-less-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-less-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0570() -> SubrSpec {
+    SubrSpec::fixed2("time-equal-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-equal-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0571() -> SubrSpec {
+    SubrSpec::fixed2("current-time-string", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::current-time-string"), FixedMin2::Zero)
+}
+
+fn upper_subr_0572() -> SubrSpec {
+    SubrSpec::fixed2("current-time-zone", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::current-time-zone"), FixedMin2::Zero)
+}
+
+fn upper_subr_0573() -> SubrSpec {
+    SubrSpec::variadic("encode-time", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::encode-time"), 1)
+}
+
+fn upper_subr_0574() -> SubrSpec {
+    SubrSpec::fixed3("decode-time", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::decode-time"), FixedMin3::Zero)
+}
+
+fn upper_subr_0575() -> SubrSpec {
+    SubrSpec::fixed2("time-convert", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::time-convert"), FixedMin2::One)
+}
+
+fn upper_subr_0576() -> SubrSpec {
+    SubrSpec::fixed1("set-time-zone-rule", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-time-zone-rule"), FixedMin1::One)
+}
+
+fn upper_subr_0577() -> SubrSpec {
+    SubrSpec::fixed3("format-time-string", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::format-time-string"), FixedMin3::One)
+}
+
+fn upper_subr_0578() -> SubrSpec {
+    SubrSpec::fixed1("upcase-initials", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::upcase-initials"), FixedMin1::One)
+}
+
+fn upper_subr_0579() -> SubrSpec {
+    SubrSpec::fixed1("internal-lisp-face-attribute-values", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-lisp-face-attribute-values"), FixedMin1::One)
+}
+
+fn upper_subr_0580() -> SubrSpec {
+    SubrSpec::fixed3("internal-lisp-face-equal-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-equal-p"), FixedMin3::Two)
+}
+
+fn upper_subr_0581() -> SubrSpec {
+    SubrSpec::fixed2("internal-lisp-face-empty-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-empty-p"), FixedMin2::One)
+}
+
+fn upper_subr_0582() -> SubrSpec {
+    SubrSpec::fixed2("face-attribute-relative-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::face-attribute-relative-p"), FixedMin2::Two)
+}
+
+fn upper_subr_0583() -> SubrSpec {
+    SubrSpec::fixed3("merge-face-attribute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::merge-face-attribute"), FixedMin3::Three)
+}
+
+fn upper_subr_0584() -> SubrSpec {
+    SubrSpec::fixed2("color-gray-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::color-gray-p"), FixedMin2::One)
+}
+
+fn upper_subr_0585() -> SubrSpec {
+    SubrSpec::fixed3("color-supported-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::color-supported-p"), FixedMin3::One)
+}
+
+fn upper_subr_0586() -> SubrSpec {
+    SubrSpec::fixed4("color-distance", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::color-distance"), FixedMin4::Two)
+}
+
+fn upper_subr_0587() -> SubrSpec {
+    SubrSpec::fixed1("color-values-from-color-spec", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::color-values-from-color-spec"), FixedMin1::One)
+}
+
+fn upper_subr_0588() -> SubrSpec {
+    SubrSpec::fixed3("internal-face-x-get-resource", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::internal-face-x-get-resource"), FixedMin3::Two)
+}
+
+fn upper_subr_0589() -> SubrSpec {
+    SubrSpec::fixed1("internal-set-font-selection-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-font-selection-order"), FixedMin1::One)
+}
+
+fn upper_subr_0590() -> SubrSpec {
+    SubrSpec::fixed1("internal-set-alternative-font-family-alist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-family-alist"), FixedMin1::One)
+}
+
+fn upper_subr_0591() -> SubrSpec {
+    SubrSpec::fixed1("internal-set-alternative-font-registry-alist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-registry-alist"), FixedMin1::One)
+}
+
+fn upper_subr_0592() -> SubrSpec {
+    SubrSpec::fixed4("internal-copy-lisp-face", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::internal-copy-lisp-face"), FixedMin4::Four)
+}
+
+fn upper_subr_0593() -> SubrSpec {
+    SubrSpec::fixed3("internal-get-lisp-face-attribute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::internal-get-lisp-face-attribute"), FixedMin3::Two)
+}
+
+fn upper_subr_0594() -> SubrSpec {
+    SubrSpec::fixed2("internal-merge-in-global-face", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-merge-in-global-face"), FixedMin2::Two)
+}
+
+fn upper_subr_0595() -> SubrSpec {
+    SubrSpec::fixed3("set-char-table-range", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER text::set-char-table-range"), FixedMin3::Three)
+}
+
+fn upper_subr_0596() -> SubrSpec {
+    SubrSpec::fixed1("char-table-subtype", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::char-table-subtype"), FixedMin1::One)
+}
+
+fn upper_subr_0597() -> SubrSpec {
+    SubrSpec::fixed2("make-char-table", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER text::make-char-table"), FixedMin2::One)
+}
+
+fn upper_subr_0598() -> SubrSpec {
+    SubrSpec::fixed1("yes-or-no-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::yes-or-no-p"), FixedMin1::One)
+}
+
+fn upper_subr_0599() -> SubrSpec {
+    SubrSpec::fixed0("redraw-display", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::redraw-display"))
+}
+
+fn upper_subr_0600() -> SubrSpec {
+    SubrSpec::fixed1("open-termscript", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::open-termscript"), FixedMin1::One)
+}
+
+fn upper_subr_0601() -> SubrSpec {
+    SubrSpec::fixed1("ding", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::ding"), FixedMin1::Zero)
+}
+
+fn upper_subr_0602() -> SubrSpec {
+    SubrSpec::fixed2("frame--z-order-lessp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame--z-order-lessp"), FixedMin2::Two)
+}
+
+fn upper_subr_0603() -> SubrSpec {
+    SubrSpec::fixed1("force-window-update", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::force-window-update"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0605(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-backspace-delete-keys-p");
+fn upper_subr_0604() -> SubrSpec {
+    SubrSpec::fixed2("x-export-frames", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-export-frames"), FixedMin2::Zero)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn upper_subr_0605() -> SubrSpec {
+    SubrSpec::fixed1("x-backspace-delete-keys-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-backspace-delete-keys-p"), FixedMin1::Zero)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0606(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-change-window-property");
+fn upper_subr_0606() -> SubrSpec {
+    SubrSpec::fixed7("x-change-window-property", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER core::x-change-window-property"), FixedMin7::Two)
 }
 
-fn upper_subr_0607(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-focus-frame");
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0608(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-get-local-selection");
+fn upper_subr_0607() -> SubrSpec {
+    SubrSpec::fixed2("x-focus-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-focus-frame"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0609(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-get-modifier-masks");
+fn upper_subr_0608() -> SubrSpec {
+    SubrSpec::fixed2("x-get-local-selection", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-get-local-selection"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0610(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-get-selection-internal");
-}
-
-fn upper_subr_0611(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-display-list");
+fn upper_subr_0609() -> SubrSpec {
+    SubrSpec::fixed1("x-get-modifier-masks", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-get-modifier-masks"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0612(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-disown-selection-internal");
+fn upper_subr_0610() -> SubrSpec {
+    SubrSpec::fixed4("x-get-selection-internal", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::x-get-selection-internal"), FixedMin4::Two)
+}
+
+fn upper_subr_0611() -> SubrSpec {
+    SubrSpec::fixed0("x-display-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-display-list"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn upper_subr_0612() -> SubrSpec {
+    SubrSpec::fixed3("x-disown-selection-internal", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-disown-selection-internal"), FixedMin3::One)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0613(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-delete-window-property");
+fn upper_subr_0613() -> SubrSpec {
+    SubrSpec::fixed3("x-delete-window-property", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-delete-window-property"), FixedMin3::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0614(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-frame-edges");
+fn upper_subr_0614() -> SubrSpec {
+    SubrSpec::fixed2("x-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-frame-edges"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0615(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-frame-geometry");
+fn upper_subr_0615() -> SubrSpec {
+    SubrSpec::fixed1("x-frame-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-frame-geometry"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0616(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-frame-list-z-order");
+fn upper_subr_0616() -> SubrSpec {
+    SubrSpec::fixed1("x-frame-list-z-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-frame-list-z-order"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0617(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-frame-restack");
+fn upper_subr_0617() -> SubrSpec {
+    SubrSpec::fixed3("x-frame-restack", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-frame-restack"), FixedMin3::Two)
 }
 
-fn upper_subr_0618(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-family-fonts");
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0619(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-get-atom-name");
+fn upper_subr_0618() -> SubrSpec {
+    SubrSpec::fixed2("x-family-fonts", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-family-fonts"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0620(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-mouse-absolute-pixel-position");
+fn upper_subr_0619() -> SubrSpec {
+    SubrSpec::fixed2("x-get-atom-name", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-get-atom-name"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0621(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-own-selection-internal");
-}
-
-fn upper_subr_0622(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-parse-geometry");
-}
-
-fn upper_subr_0623(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-popup-dialog");
-}
-
-fn upper_subr_0624(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::x-popup-menu");
+fn upper_subr_0620() -> SubrSpec {
+    SubrSpec::fixed0("x-mouse-absolute-pixel-position", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-mouse-absolute-pixel-position"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0625(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-register-dnd-atom");
+fn upper_subr_0621() -> SubrSpec {
+    SubrSpec::fixed3("x-own-selection-internal", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-own-selection-internal"), FixedMin3::Two)
+}
+
+fn upper_subr_0622() -> SubrSpec {
+    SubrSpec::fixed1("x-parse-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-parse-geometry"), FixedMin1::One)
+}
+
+fn upper_subr_0623() -> SubrSpec {
+    SubrSpec::fixed3("x-popup-dialog", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::x-popup-dialog"), FixedMin3::Two)
+}
+
+fn upper_subr_0624() -> SubrSpec {
+    SubrSpec::fixed2("x-popup-menu", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-popup-menu"), FixedMin2::Two)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0626(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-selection-exists-p");
+fn upper_subr_0625() -> SubrSpec {
+    SubrSpec::fixed2("x-register-dnd-atom", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-register-dnd-atom"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0627(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-selection-owner-p");
-}
-
-fn upper_subr_0628(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-hide-tip");
+fn upper_subr_0626() -> SubrSpec {
+    SubrSpec::fixed2("x-selection-exists-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-selection-exists-p"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0629(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-internal-focus-input-context");
+fn upper_subr_0627() -> SubrSpec {
+    SubrSpec::fixed2("x-selection-owner-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-selection-owner-p"), FixedMin2::Zero)
+}
+
+fn upper_subr_0628() -> SubrSpec {
+    SubrSpec::fixed0("x-hide-tip", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-hide-tip"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0630(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-send-client-message");
-}
-
-fn upper_subr_0631(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-show-tip");
+fn upper_subr_0629() -> SubrSpec {
+    SubrSpec::fixed1("x-internal-focus-input-context", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-internal-focus-input-context"), FixedMin1::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0632(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-set-mouse-absolute-pixel-position");
+fn upper_subr_0630() -> SubrSpec {
+    SubrSpec::fixed6("x-send-client-message", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-send-client-message"), FixedMin6::Six)
+}
+
+fn upper_subr_0631() -> SubrSpec {
+    SubrSpec::fixed6("x-show-tip", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-show-tip"), FixedMin6::One)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn upper_subr_0632() -> SubrSpec {
+    SubrSpec::fixed2("x-set-mouse-absolute-pixel-position", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-set-mouse-absolute-pixel-position"), FixedMin2::Two)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0633(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-synchronize");
+fn upper_subr_0633() -> SubrSpec {
+    SubrSpec::fixed2("x-synchronize", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-synchronize"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0634(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-translate-coordinates");
+fn upper_subr_0634() -> SubrSpec {
+    SubrSpec::fixed6("x-translate-coordinates", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-translate-coordinates"), FixedMin6::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0635(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-uses-old-gtk-dialog");
+fn upper_subr_0635() -> SubrSpec {
+    SubrSpec::fixed0("x-uses-old-gtk-dialog", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-uses-old-gtk-dialog"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0636(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-window-property");
+fn upper_subr_0636() -> SubrSpec {
+    SubrSpec::fixed6("x-window-property", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-window-property"), FixedMin6::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0637(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-window-property-attributes");
+fn upper_subr_0637() -> SubrSpec {
+    SubrSpec::fixed3("x-window-property-attributes", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-window-property-attributes"), FixedMin3::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0638(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::x-wm-set-size-hint");
+fn upper_subr_0638() -> SubrSpec {
+    SubrSpec::fixed1("x-wm-set-size-hint", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-wm-set-size-hint"), FixedMin1::Zero)
 }
 
-fn upper_subr_0639(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::terminal-list");
+fn upper_subr_0639() -> SubrSpec {
+    SubrSpec::fixed0("terminal-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::terminal-list"))
 }
 
-fn upper_subr_0640(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::delete-terminal");
+fn upper_subr_0640() -> SubrSpec {
+    SubrSpec::fixed2("delete-terminal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::delete-terminal"), FixedMin2::Zero)
 }
 
-fn upper_subr_0641(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::make-terminal-frame");
+fn upper_subr_0641() -> SubrSpec {
+    SubrSpec::fixed1("make-terminal-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::make-terminal-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0642(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-size");
+fn upper_subr_0642() -> SubrSpec {
+    SubrSpec::fixed3("image-size", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::image-size"), FixedMin3::One)
 }
 
-fn upper_subr_0643(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-mask-p");
+fn upper_subr_0643() -> SubrSpec {
+    SubrSpec::fixed2("image-mask-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-mask-p"), FixedMin2::One)
 }
 
-fn upper_subr_0644(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-flush");
+fn upper_subr_0644() -> SubrSpec {
+    SubrSpec::fixed2("image-flush", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-flush"), FixedMin2::One)
 }
 
-fn upper_subr_0645(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::clear-image-cache");
+fn upper_subr_0645() -> SubrSpec {
+    SubrSpec::fixed2("clear-image-cache", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::clear-image-cache"), FixedMin2::Zero)
 }
 
-fn upper_subr_0646(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-cache-size");
+fn upper_subr_0646() -> SubrSpec {
+    SubrSpec::fixed0("image-cache-size", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::image-cache-size"))
 }
 
-fn upper_subr_0647(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-metadata");
+fn upper_subr_0647() -> SubrSpec {
+    SubrSpec::fixed2("image-metadata", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-metadata"), FixedMin2::One)
 }
 
-fn upper_subr_0648(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-image-extent");
+fn upper_subr_0648() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-image-extent", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-image-extent"), FixedMin2::One)
 }
 
-fn upper_subr_0649(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::imagep");
+fn upper_subr_0649() -> SubrSpec {
+    SubrSpec::fixed1("imagep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::imagep"), FixedMin1::One)
 }
 
-fn upper_subr_0650(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::image-transforms-p");
+fn upper_subr_0650() -> SubrSpec {
+    SubrSpec::fixed1("image-transforms-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::image-transforms-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0651(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::invisible-p");
+fn upper_subr_0651() -> SubrSpec {
+    SubrSpec::fixed1("invisible-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::invisible-p"), FixedMin1::One)
 }
 
-fn upper_subr_0652(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::line-pixel-height");
+fn upper_subr_0652() -> SubrSpec {
+    SubrSpec::fixed0("line-pixel-height", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::line-pixel-height"))
 }
 
-fn upper_subr_0653(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::move-point-visually");
+fn upper_subr_0653() -> SubrSpec {
+    SubrSpec::fixed1("move-point-visually", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::move-point-visually"), FixedMin1::One)
 }
 
-fn upper_subr_0654(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::lookup-image-map");
+fn upper_subr_0654() -> SubrSpec {
+    SubrSpec::fixed3("lookup-image-map", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::lookup-image-map"), FixedMin3::Three)
 }
 
-fn upper_subr_0655(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::current-bidi-paragraph-direction");
+fn upper_subr_0655() -> SubrSpec {
+    SubrSpec::fixed1("current-bidi-paragraph-direction", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::current-bidi-paragraph-direction"), FixedMin1::Zero)
 }
 
-fn upper_subr_0656(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::bidi-resolved-levels");
+fn upper_subr_0656() -> SubrSpec {
+    SubrSpec::fixed1("bidi-resolved-levels", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::bidi-resolved-levels"), FixedMin1::Zero)
 }
 
-fn upper_subr_0657(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::bidi-find-overridden-directionality");
+fn upper_subr_0657() -> SubrSpec {
+    SubrSpec::fixed4("bidi-find-overridden-directionality", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::bidi-find-overridden-directionality"), FixedMin4::Three)
 }
 
-fn upper_subr_0658(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::move-to-window-line");
+fn upper_subr_0658() -> SubrSpec {
+    SubrSpec::fixed1("move-to-window-line", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::move-to-window-line"), FixedMin1::One)
 }
 
-fn upper_subr_0659(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::long-line-optimizations-p");
+fn upper_subr_0659() -> SubrSpec {
+    SubrSpec::fixed0("long-line-optimizations-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::long-line-optimizations-p"))
 }
 
-fn upper_subr_0660(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-coding-system");
+fn upper_subr_0660() -> SubrSpec {
+    SubrSpec::fixed2("read-coding-system", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::read-coding-system"), FixedMin2::One)
 }
 
-fn upper_subr_0661(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::read-non-nil-coding-system");
+fn upper_subr_0661() -> SubrSpec {
+    SubrSpec::fixed1("read-non-nil-coding-system", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::read-non-nil-coding-system"), FixedMin1::One)
 }
 
-fn upper_subr_0662(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER core::base64-encode-string");
-}
-
-#[cfg(windows)]
-fn upper_subr_0663(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-short-file-name");
+fn upper_subr_0662() -> SubrSpec {
+    SubrSpec::fixed2("base64-encode-string", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::base64-encode-string"), FixedMin2::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0664(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-long-file-name");
+fn upper_subr_0663() -> SubrSpec {
+    SubrSpec::fixed1("w32-short-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-short-file-name"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0665(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-get-valid-codepages");
+fn upper_subr_0664() -> SubrSpec {
+    SubrSpec::fixed1("w32-long-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-long-file-name"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0666(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-codepage");
+fn upper_subr_0665() -> SubrSpec {
+    SubrSpec::fixed0("w32-get-valid-codepages", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-valid-codepages"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0667(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-codepage");
+fn upper_subr_0666() -> SubrSpec {
+    SubrSpec::fixed0("w32-get-console-codepage", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-codepage"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0668(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-output-codepage");
+fn upper_subr_0667() -> SubrSpec {
+    SubrSpec::fixed1("w32-set-console-codepage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-codepage"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0669(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-output-codepage");
+fn upper_subr_0668() -> SubrSpec {
+    SubrSpec::fixed0("w32-get-console-output-codepage", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-output-codepage"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0670(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-get-codepage-charset");
+fn upper_subr_0669() -> SubrSpec {
+    SubrSpec::fixed1("w32-set-console-output-codepage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-output-codepage"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0671(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-shell-execute");
+fn upper_subr_0670() -> SubrSpec {
+    SubrSpec::fixed1("w32-get-codepage-charset", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-get-codepage-charset"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0672(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-set-clipboard-data");
+fn upper_subr_0671() -> SubrSpec {
+    SubrSpec::fixed4("w32-shell-execute", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::w32-shell-execute"), FixedMin4::Two)
 }
 
 #[cfg(windows)]
-fn upper_subr_0673(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-get-clipboard-data");
+fn upper_subr_0672() -> SubrSpec {
+    SubrSpec::fixed2("w32-set-clipboard-data", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-set-clipboard-data"), FixedMin2::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0674(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-selection-exists-p");
+fn upper_subr_0673() -> SubrSpec {
+    SubrSpec::fixed1("w32-get-clipboard-data", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-get-clipboard-data"), FixedMin1::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0675(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32-selection-targets");
+fn upper_subr_0674() -> SubrSpec {
+    SubrSpec::fixed2("w32-selection-exists-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-selection-exists-p"), FixedMin2::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0676(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::w32--get-clipboard-data-media");
+fn upper_subr_0675() -> SubrSpec {
+    SubrSpec::fixed2("w32-selection-targets", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-selection-targets"), FixedMin2::Zero)
 }
 
-fn upper_subr_0677(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-create");
+#[cfg(windows)]
+fn upper_subr_0676() -> SubrSpec {
+    SubrSpec::fixed3("w32--get-clipboard-data-media", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::w32--get-clipboard-data-media"), FixedMin3::Three)
 }
 
-fn upper_subr_0678(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-write");
+fn upper_subr_0677() -> SubrSpec {
+    SubrSpec::fixed4("neomacs-terminal-create", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-create"), FixedMin4::Three)
 }
 
-fn upper_subr_0679(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-resize");
+fn upper_subr_0678() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-terminal-write", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-write"), FixedMin2::Two)
 }
 
-fn upper_subr_0680(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-destroy");
+fn upper_subr_0679() -> SubrSpec {
+    SubrSpec::fixed3("neomacs-terminal-resize", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-resize"), FixedMin3::Three)
 }
 
-fn upper_subr_0681(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-set-float");
+fn upper_subr_0680() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-terminal-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0682(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-get-text");
+fn upper_subr_0681() -> SubrSpec {
+    SubrSpec::fixed4("neomacs-terminal-set-float", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-set-float"), FixedMin4::Four)
 }
 
-fn upper_subr_0683(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-create");
+fn upper_subr_0682() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-terminal-get-text", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-get-text"), FixedMin1::One)
 }
 
-fn upper_subr_0684(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-set-uniform");
+fn upper_subr_0683() -> SubrSpec {
+    SubrSpec::variadic("neomacs-surface-create", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-create"), 0)
 }
 
-fn upper_subr_0685(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-destroy");
+fn upper_subr_0684() -> SubrSpec {
+    SubrSpec::fixed3("neomacs-surface-set-uniform", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-set-uniform"), FixedMin3::Three)
 }
 
-fn upper_subr_0686(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-available-p");
+fn upper_subr_0685() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-surface-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0687(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader");
+fn upper_subr_0686() -> SubrSpec {
+    SubrSpec::fixed0("neomacs-surface-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-available-p"))
 }
 
-fn upper_subr_0688(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader-set-uniform");
+fn upper_subr_0687() -> SubrSpec {
+    SubrSpec::fixed3("neomacs-frame-shader", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader"), FixedMin3::One)
 }
 
-fn upper_subr_0689(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-p");
+fn upper_subr_0688() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-frame-shader-set-uniform", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader-set-uniform"), FixedMin2::Two)
 }
 
-fn upper_subr_0690(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-load");
+fn upper_subr_0689() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-p"), FixedMin1::One)
 }
 
-fn upper_subr_0691(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-play");
+fn upper_subr_0690() -> SubrSpec {
+    SubrSpec::fixed3("neomacs-video-load", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-load"), FixedMin3::One)
 }
 
-fn upper_subr_0692(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-pause");
+fn upper_subr_0691() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-play", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-play"), FixedMin1::One)
 }
 
-fn upper_subr_0693(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-stop");
+fn upper_subr_0692() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-pause", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-pause"), FixedMin1::One)
 }
 
-fn upper_subr_0694(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-set-loop");
+fn upper_subr_0693() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-stop", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-stop"), FixedMin1::One)
 }
 
-fn upper_subr_0695(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-destroy");
+fn upper_subr_0694() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-video-set-loop", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-set-loop"), FixedMin2::Two)
 }
 
-fn upper_subr_0696(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-diagnostics");
+fn upper_subr_0695() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0697(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-begin-measurement-epoch");
+fn upper_subr_0696() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-video-diagnostics", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-diagnostics"), FixedMin1::Zero)
 }
 
-// host-cfg: xwidgets
-fn upper_subr_0698(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::make-xwidget");
-}
-
-// host-cfg: xwidgets
-fn upper_subr_0699(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidgetp");
+fn upper_subr_0697() -> SubrSpec {
+    SubrSpec::fixed0("neomacs-video-begin-measurement-epoch", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-begin-measurement-epoch"))
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0700(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-p");
+fn upper_subr_0698() -> SubrSpec {
+    SubrSpec::fixed7("make-xwidget", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER display::make-xwidget"), FixedMin7::Four)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0701(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-live-p");
+fn upper_subr_0699() -> SubrSpec {
+    SubrSpec::fixed1("xwidgetp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidgetp"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0702(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-info");
+fn upper_subr_0700() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-view-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-p"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0703(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-info");
+fn upper_subr_0701() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-live-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-live-p"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0704(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-model");
+fn upper_subr_0702() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-info"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0705(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-window");
+fn upper_subr_0703() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-view-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-info"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0706(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-lookup");
+fn upper_subr_0704() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-view-model", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-model"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0707(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::delete-xwidget-view");
+fn upper_subr_0705() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-view-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-window"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0708(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-plist");
+fn upper_subr_0706() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-view-lookup", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-lookup"), FixedMin2::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0709(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-plist");
+fn upper_subr_0707() -> SubrSpec {
+    SubrSpec::fixed1("delete-xwidget-view", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::delete-xwidget-view"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0710(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-buffer");
+fn upper_subr_0708() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-plist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-plist"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0711(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-buffer");
+fn upper_subr_0709() -> SubrSpec {
+    SubrSpec::fixed2("set-xwidget-plist", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-plist"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0712(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-query-on-exit-flag");
+fn upper_subr_0710() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-buffer"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0713(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-query-on-exit-flag");
+fn upper_subr_0711() -> SubrSpec {
+    SubrSpec::fixed2("set-xwidget-buffer", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-buffer"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0714(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::get-buffer-xwidgets");
+fn upper_subr_0712() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-query-on-exit-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-query-on-exit-flag"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0715(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::kill-xwidget");
+fn upper_subr_0713() -> SubrSpec {
+    SubrSpec::fixed2("set-xwidget-query-on-exit-flag", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-query-on-exit-flag"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0716(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-resize");
+fn upper_subr_0714() -> SubrSpec {
+    SubrSpec::fixed1("get-buffer-xwidgets", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::get-buffer-xwidgets"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0717(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-size-request");
+fn upper_subr_0715() -> SubrSpec {
+    SubrSpec::fixed1("kill-xwidget", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::kill-xwidget"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0718(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-uri");
+fn upper_subr_0716() -> SubrSpec {
+    SubrSpec::fixed3("xwidget-resize", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-resize"), FixedMin3::Three)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0719(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-title");
+fn upper_subr_0717() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-size-request", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-size-request"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0720(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-uri");
+fn upper_subr_0718() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-uri", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-uri"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0721(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-execute-script");
+fn upper_subr_0719() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-title", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-title"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0722(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-estimated-load-progress");
+fn upper_subr_0720() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-webkit-goto-uri", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-uri"), FixedMin2::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0721() -> SubrSpec {
+    SubrSpec::fixed3("xwidget-webkit-execute-script", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-execute-script"), FixedMin3::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0722() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-estimated-load-progress", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-estimated-load-progress"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0723(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus--init-bus");
+fn upper_subr_0723() -> SubrSpec {
+    SubrSpec::fixed2("dbus--init-bus", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::dbus--init-bus"), FixedMin2::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0724(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus-get-unique-name");
+fn upper_subr_0724() -> SubrSpec {
+    SubrSpec::fixed1("dbus-get-unique-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus-get-unique-name"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0725(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal");
+fn upper_subr_0725() -> SubrSpec {
+    SubrSpec::variadic("dbus-message-internal", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal"), 3)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0726(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-open");
+fn upper_subr_0726() -> SubrSpec {
+    SubrSpec::fixed1("dbus--fd-open", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-open"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0727(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-close");
+fn upper_subr_0727() -> SubrSpec {
+    SubrSpec::fixed1("dbus--fd-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-close"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0728(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::dbus--registered-fds");
+fn upper_subr_0728() -> SubrSpec {
+    SubrSpec::fixed0("dbus--registered-fds", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::dbus--registered-fds"))
 }
 
 // host-cfg: sqlite
-fn upper_subr_0729(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-open");
+fn upper_subr_0729() -> SubrSpec {
+    SubrSpec::fixed3("sqlite-open", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-open"), FixedMin3::Zero)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0730(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-close");
+fn upper_subr_0730() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-close"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0731(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute");
+fn upper_subr_0731() -> SubrSpec {
+    SubrSpec::fixed3("sqlite-execute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute"), FixedMin3::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0732(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-select");
+fn upper_subr_0732() -> SubrSpec {
+    SubrSpec::fixed4("sqlite-select", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::sqlite-select"), FixedMin4::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0733(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute-batch");
+fn upper_subr_0733() -> SubrSpec {
+    SubrSpec::fixed2("sqlite-execute-batch", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute-batch"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0734(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-transaction");
+fn upper_subr_0734() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-transaction", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-transaction"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0735(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-commit");
+fn upper_subr_0735() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-commit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-commit"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0736(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-rollback");
+fn upper_subr_0736() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-rollback", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-rollback"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0737(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-pragma");
+fn upper_subr_0737() -> SubrSpec {
+    SubrSpec::fixed2("sqlite-pragma", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-pragma"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0738(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-load-extension");
+fn upper_subr_0738() -> SubrSpec {
+    SubrSpec::fixed2("sqlite-load-extension", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-load-extension"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0739(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-next");
+fn upper_subr_0739() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-next", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-next"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0740(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-columns");
+fn upper_subr_0740() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-columns", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-columns"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0741(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-more-p");
+fn upper_subr_0741() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-more-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-more-p"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0742(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-finalize");
+fn upper_subr_0742() -> SubrSpec {
+    SubrSpec::fixed1("sqlite-finalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-finalize"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0743(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-version");
+fn upper_subr_0743() -> SubrSpec {
+    SubrSpec::fixed0("sqlite-version", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-version"))
 }
 
-fn upper_subr_0744(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlitep");
+fn upper_subr_0744() -> SubrSpec {
+    SubrSpec::fixed1("sqlitep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlitep"), FixedMin1::One)
 }
 
-fn upper_subr_0745(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER system::sqlite-available-p");
+fn upper_subr_0745() -> SubrSpec {
+    SubrSpec::fixed0("sqlite-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-available-p"))
 }
 
-fn upper_subr_0746(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::fontp");
+fn upper_subr_0746() -> SubrSpec {
+    SubrSpec::fixed2("fontp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::fontp"), FixedMin2::One)
 }
 
-fn upper_subr_0747(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-spec");
+fn upper_subr_0747() -> SubrSpec {
+    SubrSpec::variadic("font-spec", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::font-spec"), 0)
 }
 
-fn upper_subr_0748(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-get");
+fn upper_subr_0748() -> SubrSpec {
+    SubrSpec::fixed2("font-get", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-get"), FixedMin2::Two)
 }
 
-fn upper_subr_0749(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-face-attributes");
+fn upper_subr_0749() -> SubrSpec {
+    SubrSpec::fixed2("font-face-attributes", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-face-attributes"), FixedMin2::One)
 }
 
-fn upper_subr_0750(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-put");
+fn upper_subr_0750() -> SubrSpec {
+    SubrSpec::fixed3("font-put", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-put"), FixedMin3::Three)
 }
 
-fn upper_subr_0751(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::list-fonts");
+fn upper_subr_0751() -> SubrSpec {
+    SubrSpec::fixed4("list-fonts", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::list-fonts"), FixedMin4::One)
 }
 
-fn upper_subr_0752(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-family-list");
+fn upper_subr_0752() -> SubrSpec {
+    SubrSpec::fixed1("font-family-list", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::font-family-list"), FixedMin1::Zero)
 }
 
-fn upper_subr_0753(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::find-font");
+fn upper_subr_0753() -> SubrSpec {
+    SubrSpec::fixed2("find-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::find-font"), FixedMin2::One)
 }
 
-fn upper_subr_0754(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-xlfd-name");
+fn upper_subr_0754() -> SubrSpec {
+    SubrSpec::fixed3("font-xlfd-name", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-xlfd-name"), FixedMin3::One)
 }
 
-fn upper_subr_0755(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::clear-font-cache");
+fn upper_subr_0755() -> SubrSpec {
+    SubrSpec::fixed0("clear-font-cache", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::clear-font-cache"))
 }
 
-fn upper_subr_0756(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-shape-gstring");
+fn upper_subr_0756() -> SubrSpec {
+    SubrSpec::fixed2("font-shape-gstring", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-shape-gstring"), FixedMin2::Two)
 }
 
-fn upper_subr_0757(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-variation-glyphs");
+fn upper_subr_0757() -> SubrSpec {
+    SubrSpec::fixed2("font-variation-glyphs", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-variation-glyphs"), FixedMin2::Two)
 }
 
-fn upper_subr_0758(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::internal-char-font");
+fn upper_subr_0758() -> SubrSpec {
+    SubrSpec::fixed2("internal-char-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-char-font"), FixedMin2::One)
 }
 
-fn upper_subr_0759(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::close-font");
+fn upper_subr_0759() -> SubrSpec {
+    SubrSpec::fixed2("close-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::close-font"), FixedMin2::One)
 }
 
-fn upper_subr_0760(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::query-font");
+fn upper_subr_0760() -> SubrSpec {
+    SubrSpec::fixed1("query-font", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::query-font"), FixedMin1::One)
 }
 
-fn upper_subr_0761(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-get-glyphs");
+fn upper_subr_0761() -> SubrSpec {
+    SubrSpec::fixed4("font-get-glyphs", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::font-get-glyphs"), FixedMin4::Three)
 }
 
-fn upper_subr_0762(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-has-char-p");
+fn upper_subr_0762() -> SubrSpec {
+    SubrSpec::fixed3("font-has-char-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-has-char-p"), FixedMin3::Two)
 }
 
-fn upper_subr_0763(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-match-p");
+fn upper_subr_0763() -> SubrSpec {
+    SubrSpec::fixed2("font-match-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-match-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0764(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-at");
+fn upper_subr_0764() -> SubrSpec {
+    SubrSpec::fixed3("font-at", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-at"), FixedMin3::One)
 }
 
-fn upper_subr_0765(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::font-info");
+fn upper_subr_0765() -> SubrSpec {
+    SubrSpec::fixed2("font-info", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-info"), FixedMin2::One)
 }
 
-fn upper_subr_0766(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--effect-set");
+fn upper_subr_0766() -> SubrSpec {
+    SubrSpec::variadic("neomacs--effect-set", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effect-set"), 1)
 }
 
-fn upper_subr_0767(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-get");
+fn upper_subr_0767() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-effect-get", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-get"), FixedMin1::One)
 }
 
-fn upper_subr_0768(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs--effects-apply");
+fn upper_subr_0768() -> SubrSpec {
+    SubrSpec::fixed1("neomacs--effects-apply", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effects-apply"), FixedMin1::One)
 }
 
-fn upper_subr_0769(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-schema");
+fn upper_subr_0769() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-effect-schema", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-schema"), FixedMin1::One)
 }
 
-fn upper_subr_0770(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-names");
+fn upper_subr_0770() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-effect-names", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-names"), FixedMin1::Zero)
 }
 
-fn upper_subr_0771(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-modifier-policy");
+fn upper_subr_0771() -> SubrSpec {
+    SubrSpec::fixed0("neomacs-set-modifier-policy", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-modifier-policy"))
 }
 
-fn upper_subr_0772(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-scroll-indicators");
+fn upper_subr_0772() -> SubrSpec {
+    SubrSpec::fixed1("neomacs-set-scroll-indicators", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-scroll-indicators"), FixedMin1::One)
 }
 
-fn upper_subr_0773(_ctx: &mut Context, _args: &[Value]) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-extra-spacing");
+fn upper_subr_0773() -> SubrSpec {
+    SubrSpec::fixed2("neomacs-set-extra-spacing", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-extra-spacing"), FixedMin2::Two)
 }
 
-static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn(&mut Context, &[Value]) -> EvalResult)] = &[
+static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn() -> SubrSpec)] = &[
     ("getenv-internal", 1, Some(2), upper_subr_0000),
     ("run-window-configuration-change-hook", 0, Some(1), upper_subr_0001),
     ("run-window-scroll-functions", 0, Some(1), upper_subr_0002),

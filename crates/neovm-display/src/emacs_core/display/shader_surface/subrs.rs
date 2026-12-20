@@ -1,16 +1,10 @@
 //! Native Lisp declarations for shader surfaces.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{
-    FixedMin1, FixedMin2, FixedMin3, NativeFn, SubrArity, SubrSpec,
-};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-        "neomacs-surface-create",
-        NativeFn::ContextSlice(create),
-        SubrArity::new(0, None),
-    )),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-surface-create", create, 0)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "neomacs-surface-set-uniform",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| set_uniform(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2]),

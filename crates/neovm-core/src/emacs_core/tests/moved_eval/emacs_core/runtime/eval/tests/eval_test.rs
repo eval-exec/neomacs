@@ -187,7 +187,7 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::eval::{ConditionFrame, ResumeTarget, SpecBinding};
 use crate::emacs_core::format_eval_result;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin1, FixedMin4, SubrSpec};
 use crate::test_utils::{
     eval_with_ldefs_boot_autoloads, load_minimal_gnu_backquote_runtime, runtime_startup_context,
     runtime_startup_eval_all,
@@ -3204,11 +3204,9 @@ fn command_loop_runs_initial_post_command_hook_before_first_command() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextSlice(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     let scratch = ev.edit.buffers.create_buffer("*command-loop-prologue*");
     ev.edit.buffers.set_current(scratch);
@@ -16119,10 +16117,9 @@ fn while_no_input_catches_pending_key_queued_during_body() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16169,10 +16166,9 @@ fn while_no_input_catches_pending_key_across_load_boundary() {
         "neo-while-no-input-load-file",
         Value::string(load_path.to_string_lossy().into_owned()),
     );
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16211,10 +16207,9 @@ fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16267,10 +16262,9 @@ fn while_no_input_unwinds_inner_with_selected_window_on_keyboard_input() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
 
     let result = ev.eval_str(
@@ -16368,10 +16362,9 @@ fn safe_run_hook_preserves_selected_window_after_while_no_input_interrupt() {
 
     let mut ev = runtime_startup_context();
     ev.set_variable("noninteractive", Value::NIL);
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| queue_key_for_while_no_input_test(ctx, &[]),
     ));
     ev.eval_str(
         r#"(let ((w1 (selected-window))
@@ -25563,10 +25556,9 @@ fn command_loop_error_test_context() -> (Context, Value) {
     let global_map = crate::emacs_core::keymap::make_sparse_list_keymap();
     install_global_map_for_test(&mut ev, global_map);
 
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-error-test",
-        NativeFn::ContextSlice(stop_command_loop_error_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_error_test(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -25792,11 +25784,9 @@ fn command_loop_emits_structured_timing_for_one_user_command() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-observed-command-loop",
-        NativeFn::ContextSlice(stop_observed_command),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-observed-command-loop", |ctx| {
+        stop_observed_command(ctx, &[])
+    }));
     ev.eval_str(
         r#"(progn
              (fset 'neo-observed-command
@@ -25840,11 +25830,9 @@ fn command_loop_anonymous_closure_capturing_shared_dag_completes_under_debug_tra
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-dag-closure-loop",
-        NativeFn::ContextSlice(stop_dag_closure_loop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-dag-closure-loop", |ctx| {
+        stop_dag_closure_loop(ctx, &[])
+    }));
     ev.eval_str(
         r#"(eval
              '(progn
@@ -25966,10 +25954,9 @@ fn command_loop_input_interval_triggers_auto_save_hook() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-after-auto-save-probe",
-        NativeFn::ContextSlice(stop_command_loop_after_auto_save_probe),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_after_auto_save_probe(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -26035,10 +26022,9 @@ fn command_loop_idle_timeout_triggers_auto_save_hook() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-after-idle-auto-save-probe",
-        NativeFn::ContextSlice(stop_command_loop_after_idle_auto_save_probe),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_after_idle_auto_save_probe(ctx, &[]),
     ));
     ev.eval_str(
         r#"(progn
@@ -26124,11 +26110,9 @@ fn unbound_key_runs_undefined_command_and_per_command_hooks() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextSlice(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     // The command loop runs `post-command-hook` once in its entry
     // prologue before reading any key (GNU keyboard.c does the same).
@@ -26234,10 +26218,9 @@ fn yes_or_no_p_preserves_callers_real_this_command() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-for-yes-or-no-test",
-        NativeFn::ContextSlice(stop_command_loop_for_yes_or_no_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_for_yes_or_no_test(ctx, &[]),
     ));
 
     ev.eval_str(
@@ -26285,10 +26268,9 @@ fn command_loop_dispatches_select_window_before_following_key() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
+    ev.register_subr(SubrSpec::fixed0(
         "neo-stop-command-loop-for-select-window-test",
-        NativeFn::ContextSlice(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
+        |ctx| stop_command_loop_for_test(ctx, &[]),
     ));
 
     // The 80x24-pixel test frame is shorter than two 16-pixel lines, so a
@@ -26374,11 +26356,9 @@ fn deactivate_mark_runs_after_post_command_hook() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-command-loop-for-test",
-        NativeFn::ContextSlice(stop_command_loop_for_test),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-command-loop-for-test", |ctx| {
+        stop_command_loop_for_test(ctx, &[])
+    }));
 
     // Put some text in the buffer and activate the mark, then bind a key
     // to a command that requests deactivation. The post-command-hook
@@ -30514,11 +30494,9 @@ fn native_input_progress_waits_through_command_hooks_and_finalization() {
     }
     let (mut ev, global_map) = command_loop_error_test_context();
     neovm_eval::test_support::authority::set_noninteractive_for_test(&mut ev, false);
-    ev.register_subr(SubrSpec::new(
-        "neo-input-progress-probe",
-        NativeFn::ContextSlice(probe),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-input-progress-probe", |ctx| {
+        probe(ctx, &[])
+    }));
     ev.eval_str("(setq pre-command-hook '(neo-input-progress-probe) post-command-hook '(neo-input-progress-probe))").unwrap();
     crate::emacs_core::keymap::list_keymap_define_seq(
         global_map,
@@ -30613,7 +30591,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
     #[doc(hidden)]
     use crate::emacs_core::eval::CurrentBufferScope;
     #[doc(hidden)]
-    pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::error::EvalResult;
     fn panic_during_unlet(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
@@ -30627,10 +30605,10 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
     let symbol = intern("scope-finish-watcher-value");
     ctx.obarray_mut()
         .set_symbol_value_id(symbol, Value::fixnum(10));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "scope-finish-watcher-panic",
-        NativeFn::ContextSlice(panic_during_unlet),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| panic_during_unlet(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     let depth = ctx.specpdl().len();
     let root_depth = ctx.vm_root_frames_len_for_test();
@@ -30671,7 +30649,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
 #[test]
 fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     #[doc(hidden)]
-    pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
     use neovm_value::error::EvalResult;
     fn watcher(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
@@ -30685,10 +30663,10 @@ fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     ctx.obarray_mut()
         .set_symbol_value_id(symbol, Value::fixnum(10));
     ctx.try_specbind(symbol, Value::fixnum(20)).unwrap();
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed4(
         "unwind-roots-independent-watcher",
-        NativeFn::ContextSlice(watcher),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| watcher(ctx, &[a0, a1, a2, a3]),
+        FixedMin4::Four,
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,

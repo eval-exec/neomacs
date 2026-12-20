@@ -3,7 +3,7 @@
 //! Crate-private batch: the stage table in `super` owns the public
 //! dispatcher and the typed segment id.
 
-use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
@@ -13,13 +13,9 @@ neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-nondirectory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_nondirectory_slice(ctx, &[a0]), FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-as-directory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_as_directory_slice(ctx, &[a0]), FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("directory-file-name", |ctx, a0| crate::emacs_core::fileio::builtin_directory_file_name_slice(ctx, &[a0]), FixedMin1::One)),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "file-name-concat",
-            NativeFn::ContextSlice(|_ctx, args| {
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("file-name-concat", |_ctx, args| {
                 crate::emacs_core::fileio::builtin_file_name_concat_slice(args)
-            }),
-            SubrArity::new(1, None),
-        )),
+            }, 1)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-absolute-p", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::fileio::builtin_file_name_absolute_p_slice(args) }, FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("directory-name-p", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::fileio::builtin_directory_name_p_slice(args) }, FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("substitute-in-file-name", |ctx, a0| crate::emacs_core::fileio::builtin_substitute_in_file_name_slice(ctx, &[a0]), FixedMin1::One)),

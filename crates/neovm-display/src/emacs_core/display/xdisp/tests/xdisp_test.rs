@@ -8480,9 +8480,9 @@ fn declining_fontification_hook_advances_by_gnu_property_stops() {
 fn ensure_fontified_for_redisplay_unwinds_immediately_on_throw_outside_transaction() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    eval.register_subr(neovm_eval::emacs_core::subr::SubrSpec::new(
+    eval.register_subr(neovm_eval::emacs_core::subr::SubrSpec::fixed0(
         "f1-run-ensure-fontified",
-        neovm_eval::emacs_core::subr::NativeFn::ContextSlice(|ctx, _args| {
+        |ctx| {
             let buffer = ctx
                 .edit
                 .buffers
@@ -8490,8 +8490,7 @@ fn ensure_fontified_for_redisplay_unwinds_immediately_on_throw_outside_transacti
                 .expect("current buffer");
             ensure_fontified_for_redisplay(ctx, buffer, 0, 2000)?;
             Ok(Value::symbol("no-throw"))
-        }),
-        neovm_eval::emacs_core::subr::SubrArity::new(0, Some(0)),
+        },
     ));
     let buffer = eval
         .edit

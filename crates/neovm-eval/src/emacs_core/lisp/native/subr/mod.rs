@@ -199,28 +199,6 @@ impl SubrArity {
     }
 }
 
-/// Slice calling convention for a native Lisp subroutine.
-///
-/// Slice entrypoints may implement either a fixed or unbounded Lisp arity, so
-/// their [`SubrArity`] remains an independent declaration. Fixed-slot
-/// entrypoints use [`SubrSpec::fixed0`], [`SubrSpec::fixed1`],
-/// [`SubrSpec::fixed2`] through [`SubrSpec::fixed8`] instead: those constructors
-/// derive the maximum arity from the Rust function-pointer type.
-#[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum NativeFn {
-    ContextSlice(SubrFnManySlice),
-}
-
-impl NativeFn {
-    #[doc(hidden)]
-    pub const fn into_subr_fn(self) -> SubrFn {
-        match self {
-            Self::ContextSlice(function) => SubrFn::ManySlice(function),
-        }
-    }
-}
-
 macro_rules! fixed_minimum {
     ($name:ident { $($variant:ident = $value:literal),+ $(,)? }) => {
         /// Valid required-argument counts for the corresponding fixed-slot
@@ -364,23 +342,44 @@ pub struct SubrSpec {
     leaf: Option<&'static leaf::LeafSpec>,
 }
 
+const fn make_native_subr_spec(name: &'static str, function: SubrFn, arity: SubrArity) -> SubrSpec {
+    assert!(!name.is_empty(), "a subr must have a Lisp name");
+    SubrSpec {
+        name,
+        function: Some(function),
+        arity,
+        dispatch_kind: SubrDispatchKind::Builtin,
+        interactive_spec: None,
+        no_eval_policy: NoEvalPolicy::Native,
+        command_default: CommandDefault::Enabled,
+        leaf: None,
+    }
+}
+
 impl SubrSpec {
-    /// Declare a vector/slice Rust entrypoint and its Lisp arity contract.
+    /// Declare a variadic (`&rest` / GNU `MANY`) Rust entrypoint.
+    ///
+    /// Fixed-arity subrs with `max <= 8` must use [`Self::fixed0`] through
+    /// [`Self::fixed8`], guaranteeing at compile time that `SubrFn::ManySlice`
+    /// never requires fixed-slot NIL padding at dispatch time.
     #[doc(hidden)]
-    pub const fn new(name: &'static str, function: NativeFn, arity: SubrArity) -> Self {
-        assert!(!name.is_empty(), "a subr must have a Lisp name");
-        Self::native(name, function.into_subr_fn(), arity)
+    pub const fn variadic(name: &'static str, function: SubrFnManySlice, min_args: u16) -> Self {
+        make_native_subr_spec(
+            name,
+            SubrFn::ManySlice(function),
+            SubrArity::new(min_args, None),
+        )
     }
 
     /// Declare a zero-slot Rust entrypoint. Its Lisp arity is exactly zero.
     pub const fn fixed0(name: &'static str, function: SubrFn0) -> Self {
-        Self::native(name, SubrFn::A0(function), SubrArity::new(0, Some(0)))
+        make_native_subr_spec(name, SubrFn::A0(function), SubrArity::new(0, Some(0)))
     }
 
     /// Declare a one-slot Rust entrypoint. The maximum arity is derived from
     /// the function-pointer type; `minimum` is closed over the valid range.
     pub const fn fixed1(name: &'static str, function: SubrFn1, minimum: FixedMin1) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A1(function),
             SubrArity::new(minimum.get(), Some(1)),
@@ -389,7 +388,7 @@ impl SubrSpec {
 
     /// Declare a two-slot Rust entrypoint with a type-checked maximum arity.
     pub const fn fixed2(name: &'static str, function: SubrFn2, minimum: FixedMin2) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A2(function),
             SubrArity::new(minimum.get(), Some(2)),
@@ -398,61 +397,46 @@ impl SubrSpec {
 
     /// Declare a three-slot Rust entrypoint with a type-checked maximum arity.
     pub const fn fixed3(name: &'static str, function: SubrFn3, minimum: FixedMin3) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A3(function),
             SubrArity::new(minimum.get(), Some(3)),
         )
     }
     pub const fn fixed4(name: &'static str, function: SubrFn4, minimum: FixedMin4) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A4(function),
             SubrArity::new(minimum.get(), Some(4)),
         )
     }
     pub const fn fixed5(name: &'static str, function: SubrFn5, minimum: FixedMin5) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A5(function),
             SubrArity::new(minimum.get(), Some(5)),
         )
     }
     pub const fn fixed6(name: &'static str, function: SubrFn6, minimum: FixedMin6) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A6(function),
             SubrArity::new(minimum.get(), Some(6)),
         )
     }
     pub const fn fixed7(name: &'static str, function: SubrFn7, minimum: FixedMin7) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A7(function),
             SubrArity::new(minimum.get(), Some(7)),
         )
     }
     pub const fn fixed8(name: &'static str, function: SubrFn8, minimum: FixedMin8) -> Self {
-        Self::native(
+        make_native_subr_spec(
             name,
             SubrFn::A8(function),
             SubrArity::new(minimum.get(), Some(8)),
         )
-    }
-
-    #[doc(hidden)]
-    pub const fn native(name: &'static str, function: SubrFn, arity: SubrArity) -> Self {
-        assert!(!name.is_empty(), "a subr must have a Lisp name");
-        Self {
-            name,
-            function: Some(function),
-            arity,
-            dispatch_kind: SubrDispatchKind::Builtin,
-            interactive_spec: None,
-            no_eval_policy: NoEvalPolicy::Native,
-            command_default: CommandDefault::Enabled,
-            leaf: None,
-        }
     }
 
     #[doc(hidden)]

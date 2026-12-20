@@ -286,10 +286,3 @@ pub(crate) struct SubrEntry {
     pub(crate) interactive_spec:
         Option<crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec>,
 }
-
-/// GNU eval.c `funcall_subr`: finite widths through eight use fixed slots;
-/// MANY and larger n-adic entrypoints retain their supplied slice.
-#[inline]
-pub(crate) fn fixed_subr_width(max_args: Option<u16>) -> Option<usize> {
-    max_args.filter(|&max| max <= 8).map(usize::from)
-}

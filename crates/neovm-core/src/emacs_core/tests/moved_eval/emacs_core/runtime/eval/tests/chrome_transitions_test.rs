@@ -3,7 +3,7 @@
 use crate::emacs_core::eval::*;
 use crate::emacs_core::keyboard::CommandLoopHost;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::SubrSpec;
 use crate::host_input::HostInputPublisher;
 use crate::window::DisplayFrameManagerExt;
 use neovm_edit::emacs_core::display_metrics::WindowId;
@@ -72,11 +72,9 @@ fn recursive_edit_entry_and_unwind_refresh_all_mode_lines() {
     {
         for abort in [false, true] {
             let (mut eval, windows) = clean_context();
-            eval.register_subr(SubrSpec::new(
-                "neo-observe-recursive-entry",
-                NativeFn::ContextSlice(observe_recursive_entry),
-                SubrArity::new(0, Some(0)),
-            ));
+            eval.register_subr(SubrSpec::fixed0("neo-observe-recursive-entry", |ctx| {
+                observe_recursive_entry(ctx, &[])
+            }));
             let map = crate::emacs_core::keymap::make_sparse_list_keymap();
             eval.assign("global-map", map);
             eval.select_global_map(map);

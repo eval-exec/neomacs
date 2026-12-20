@@ -166,7 +166,7 @@ fn hook_callback_kill_emacs_does_not_run_the_remaining_callbacks() {
 /// `frame-live-p`, and `t` for a terminal object while a frame is live
 /// (TTY `terminal-live-p`).
 fn install_display_liveness_standins(ctx: &mut Context) {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin1, SubrSpec};
     use neovm_value::value::{ValueKind, VecLikeType};
 
     fn selected_frame(ctx: &mut Context, _args: &[Value]) -> EvalResult {
@@ -204,25 +204,23 @@ fn install_display_liveness_standins(ctx: &mut Context) {
             .any(|id| ctx.frame_manager().get(id).is_some());
         Ok(Value::bool_val(terminal && frame_live))
     }
-    ctx.register_subr(SubrSpec::new(
-        "selected-frame",
-        NativeFn::ContextSlice(selected_frame),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed0("selected-frame", |ctx| {
+        selected_frame(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed1(
         "frame-live-p",
-        NativeFn::ContextSlice(frame_live_p),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| frame_live_p(ctx, &[a0]),
+        FixedMin1::One,
     ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed1(
         "frame-terminal",
-        NativeFn::ContextSlice(frame_terminal),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| frame_terminal(ctx, &[a0]),
+        FixedMin1::Zero,
     ));
-    ctx.register_subr(SubrSpec::new(
+    ctx.register_subr(SubrSpec::fixed1(
         "terminal-live-p",
-        NativeFn::ContextSlice(terminal_live_p),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| terminal_live_p(ctx, &[a0]),
+        FixedMin1::One,
     ));
 }
 

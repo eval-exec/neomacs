@@ -100,7 +100,7 @@ fn a_raised_quit_request_sends_the_safe_point_to_its_slow_path() {
 /// drained so the following poll does not fire again.
 #[test]
 fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static EXPIRED: AtomicBool = AtomicBool::new(false);
@@ -111,11 +111,9 @@ fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
     crate::test_utils::init_test_tracing();
     EXPIRED.store(false, Ordering::Release);
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
-        "qtest-quit-loop-keep-going",
-        NativeFn::ContextSlice(keep_going),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("qtest-quit-loop-keep-going", |ctx| {
+        keep_going(ctx, &[])
+    }));
     let bridge = ctx.quit_requested.clone();
     let done = std::sync::Arc::new(AtomicBool::new(false));
     let done_bg = std::sync::Arc::clone(&done);
@@ -158,7 +156,7 @@ fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
 /// interruptible.
 #[test]
 fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static LOOP_ENTERED: AtomicBool = AtomicBool::new(false);
@@ -180,11 +178,9 @@ fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
     TIMED_OUT.store(false, Ordering::Release);
     LOOP_ITERS.store(0, Ordering::Release);
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    ctx.register_subr(SubrSpec::new(
-        "qtest-mark-inhibit-loop-entered",
-        NativeFn::ContextSlice(mark_loop_entered),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("qtest-mark-inhibit-loop-entered", |ctx| {
+        mark_loop_entered(ctx, &[])
+    }));
     let bridge = ctx.quit_requested.clone();
     let raiser = std::thread::spawn(move || -> Result<(), String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -975,7 +971,7 @@ fn s1_suspended_context_resumed_on_different_carrier_preserves_epoch() {
 /// `inhibit-quit = t` do NOT trigger the 3-press force-quit rule.
 #[test]
 fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use std::sync::Mutex;
 
     static S2_BRIDGE: Mutex<Option<neovm_value::quit::QuitRequest>> = Mutex::new(None);
@@ -1006,16 +1002,12 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
     let bridge = ctx.quit_requested.clone();
     *S2_BRIDGE.lock().unwrap() = Some(bridge.clone());
     S2_FQC.lock().unwrap().clear();
-    ctx.register_subr(SubrSpec::new(
-        "neomacs--s2-raise-cg",
-        NativeFn::ContextSlice(s2_raise_cg),
-        SubrArity::new(0, Some(0)),
-    ));
-    ctx.register_subr(SubrSpec::new(
-        "neomacs--s2-record-fqc",
-        NativeFn::ContextSlice(s2_record_fqc),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("neomacs--s2-raise-cg", |ctx| {
+        s2_raise_cg(ctx, &[])
+    }));
+    ctx.register_subr(SubrSpec::fixed0("neomacs--s2-record-fqc", |ctx| {
+        s2_record_fqc(ctx, &[])
+    }));
 
     // Case 1: inhibit-quit = nil inside cleanup, 1 new C-g during cleanup ->
     // signals quit with force_quit_count == 1 (NOT 2!). If cleanup catches it

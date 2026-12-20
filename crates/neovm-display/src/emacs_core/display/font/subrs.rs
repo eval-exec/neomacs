@@ -1,9 +1,7 @@
 //! Native Lisp declarations owned by GNU `src/font.c`'s mirror.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{
-    FixedMin1, FixedMin2, FixedMin3, FixedMin4, NativeFn, SubrArity, SubrSpec,
-};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -11,11 +9,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
         |_ctx, fixed_arg_0, fixed_arg_1| fontp_slice(&[fixed_arg_0, fixed_arg_1]),
         FixedMin2::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-        "font-spec",
-        NativeFn::ContextSlice(|_ctx, args| font_spec_slice(args)),
-        SubrArity::new(0, None),
-    )),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("font-spec", |_ctx, args| font_spec_slice(args), 0)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-get",
         |_ctx, fixed_arg_0, fixed_arg_1| font_get_slice(&[fixed_arg_0, fixed_arg_1]),

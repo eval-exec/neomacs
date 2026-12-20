@@ -1546,7 +1546,7 @@ fn e7p2_r2_transient_failures_retry_without_permanent_refusal_and_t2_teardown() 
 /// mutate Main's active fairness counters.
 #[test]
 fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() {
-    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use crate::emacs_core::subr::SubrSpec;
     use neovm_value::error::EvalResult;
 
     fn worker_boundary_probe(ctx: &mut Context, _args: &[Value]) -> EvalResult {
@@ -1565,11 +1565,9 @@ fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() 
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
     // Register test subr BEFORE starting Green threads (hosted/Green startup order).
-    ctx.register_subr(SubrSpec::new(
-        "e7p2-worker-boundary-probe",
-        NativeFn::ContextSlice(worker_boundary_probe),
-        SubrArity::new(0, Some(0)),
-    ));
+    ctx.register_subr(SubrSpec::fixed0("e7p2-worker-boundary-probe", |ctx| {
+        worker_boundary_probe(ctx, &[])
+    }));
     ctx.start_green_threads()
         .expect("start Green threads on Main");
     let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);

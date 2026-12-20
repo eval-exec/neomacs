@@ -5,9 +5,7 @@
 //! xdisp.c:12136, and font.c:3999/4210. The terminal arity is the existing
 //! Neo declaration. Synthetic functions are type witnesses and never run.
 
-use neovm_eval::emacs_core::subr::{
-    FixedMin1, FixedMin2, FixedMin4, NativeFn, SubrArity, SubrBatch, SubrSpec,
-};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin4, SubrBatch, SubrSpec};
 use neovm_value::value::Value;
 use std::mem::discriminant;
 
@@ -97,11 +95,7 @@ fn existing_typed_display_and_many_font_entries_keep_their_abi() {
     );
     assert_entry_abi(
         named_spec(crate::emacs_core::font::SUBRS, "font-spec"),
-        SubrSpec::new(
-            "font-spec",
-            NativeFn::ContextSlice(|_ctx, _arguments| Ok(Value::NIL)),
-            SubrArity::new(0, None),
-        ),
+        SubrSpec::variadic("font-spec", |_ctx, _arguments| Ok(Value::NIL), 0),
     );
 }
 
