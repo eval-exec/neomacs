@@ -202,10 +202,11 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     );
 }
 
-/// Lisp master defaults. Window animations and buffer transitions ship on.
-/// Child-frame animations stay nil. `neomacs-buffer-transition-effect` is
-/// `page-curl`. `neomacs-cursor-size-transition-duration` is 0.1 and that
-/// transition stays disabled until the user enables it.
+/// Lisp master defaults. Window animations and buffer transitions ship off.
+/// `neomacs-buffer-transition-effect` is still `page-curl` for when the user
+/// turns buffer transitions on. Child-frame animations stay nil.
+/// `neomacs-cursor-size-transition-duration` is 0.1 and that transition stays
+/// disabled until the user enables it.
 #[test]
 fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let root = neomacs_infra::crate_root!().join("../..");
@@ -237,7 +238,7 @@ fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout,
-        "(t nil t page-curl 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
+        "(nil nil nil page-curl 0.1 t ((visual-effects :enabled nil) (visual-effects :enabled t)))"
     );
 }
 

@@ -22,6 +22,7 @@
 use super::{FrameDrawInputs, NativeDrawContext};
 use crate::render_thread::frame_windows::GuiFrameRenderState;
 use crate::render_thread::transitions::{detect_frame_transitions, render_frame_transitions};
+use neomacs_display_protocol::types::Color;
 use neomacs_renderer_wgpu::{PaneBlit, SnapshotLease, WgpuRenderer};
 
 /// Compose the frame into `composition`, then place it on `composition_view`:
@@ -143,6 +144,8 @@ pub(super) fn through_composition_ring(
                 native.content_size.1 as f32 / native.scale_factor as f32,
             ),
             pane_blits,
+            frame.background,
+            frame.background_alpha,
         );
     }
     render_frame_transitions(
@@ -213,6 +216,8 @@ pub(super) fn place_pane_composition(
     destination: &wgpu::TextureView,
     logical_size: (f32, f32),
     pane_blits: &[PaneBlit],
+    paper: Color,
+    background_alpha: f32,
 ) {
     let candidate = render
         .compositor
@@ -230,6 +235,8 @@ pub(super) fn place_pane_composition(
         destination,
         logical_size,
         pane_blits,
+        paper,
+        background_alpha,
     );
 }
 

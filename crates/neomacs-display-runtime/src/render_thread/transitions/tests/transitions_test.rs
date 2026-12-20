@@ -8,9 +8,10 @@ use std::time::Duration;
 #[test]
 fn default_transition_state_has_expected_policy_defaults() {
     let ts = TransitionState::default();
-    // Buffer transitions ship on. Scroll stays off until
+    // Buffer transitions ship off until
+    // `(setopt neomacs-buffer-transition-enabled t)'. Scroll stays off until
     // `(setopt neomacs-scroll-transition-enabled t)`.
-    assert!(ts.policy.buffer.enabled);
+    assert!(!ts.policy.buffer.enabled);
     assert!(!ts.policy.scroll.enabled);
     assert_eq!(ts.policy.buffer.duration, Duration::from_millis(200));
     assert_eq!(ts.policy.scroll.duration, Duration::from_millis(150));

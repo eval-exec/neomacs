@@ -1,9 +1,9 @@
 //! How a window layout change animates.
 //!
-//! One spring moves every box. A split, a delete, and a resize are the same
-//! kind of change: rectangles change size on one clock, and the pictures stay
-//! opaque and are clipped by the moving edges. Fade, slide, and scale belong
-//! to child frames and buffer switches, which are different events.
+//! One spring moves every box. A window that stays keeps an opaque picture
+//! clipped by the moving edges. A window that opens fades in, and a window
+//! that closes fades out. Child frames are a different event: each popup
+//! runs its own clock.
 //!
 //! # Why the spring lives on the master
 //!
@@ -51,7 +51,7 @@ pub(crate) const MIN_SLOWDOWN: f32 = 0.05;
 pub(crate) const MAX_SLOWDOWN: f32 = 20.0;
 
 fn default_enabled() -> bool {
-    true
+    false
 }
 
 fn default_slowdown() -> f32 {
@@ -68,10 +68,11 @@ fn default_stiffness() -> u32 {
 
 /// The layout animation: one switch, one spring, and a multiplier for watching it.
 ///
-/// The master ships **enabled**, matching `neomacs-window-animations-enabled`.
+/// The master ships **disabled**, matching `neomacs-window-animations-enabled`.
 /// `damping_ratio` 1.0 and `stiffness` 800 are niri's `window-resize` spring:
-/// critically damped, settling in about a third of a second. Setting `enabled`
-/// to false makes the layout instant and drops the offscreen texture ring.
+/// critically damped, settling in about a third of a second once the master is
+/// turned on. Leaving `enabled` false makes the layout instant and drops the
+/// offscreen texture ring.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct WindowAnimationsConfig {
