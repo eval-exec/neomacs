@@ -765,10 +765,20 @@ impl Context {
             .unwrap_or(GC_DEFAULT_THRESHOLD_BYTES);
         // GNU's consing_threshold only interprets FLOATP values. Preserve
         // the double itself: scaling rounds tiny fractions and drops infinity.
-        self.gc_runtime_settings_cache.gc_cons_percentage =
-            self.variable_value_or_nil(syms.percentage).as_float();
-        self.gc_runtime_settings_cache.memory_full =
-            GcMemoryPressure::from_full(!self.variable_value_or_nil(syms.memory_full).is_nil());
+        self.gc_runtime_settings_cache.gc_cons_percentage = self
+            .variable_value_or_nil_without_buffer(
+                neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                syms.percentage,
+            )
+            .as_float();
+        self.gc_runtime_settings_cache.memory_full = GcMemoryPressure::from_full(
+            !self
+                .variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    syms.memory_full,
+                )
+                .is_nil(),
+        );
     }
 
     #[doc(hidden)]
@@ -783,11 +793,14 @@ impl Context {
             self.gc_cons_percentage_live_bytes(),
             self.tagged_heap.bytes_since_gc(),
         );
-        if self
-            .gc_runtime_settings_cache
-            .syms
-            .is_some_and(|syms| !self.variable_value_or_nil(syms.startup_ceiling).is_nil())
-        {
+        if self.gc_runtime_settings_cache.syms.is_some_and(|syms| {
+            !self
+                .variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    syms.startup_ceiling,
+                )
+                .is_nil()
+        }) {
             threshold = threshold.min(GC_STARTUP_THRESHOLD_CEILING_BYTES);
         }
         gc_threshold_cap_from_env().map_or(threshold, |cap| threshold.min(cap))

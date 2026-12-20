@@ -743,7 +743,10 @@ impl CommandLoopHost for Context {
                 // owned `quit_flag` into an unread `quit-char` (#18052), so an
                 // empty key read never steals a runnable peer's `C-g`.
                 self.claim_pending_quit_for_idle_reader()?;
-                let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+                let throw_on_input = self.variable_value_or_nil_without_buffer(
+                    neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                    self.throw_on_input_symbol,
+                );
                 let quit_flag = self.raw_quit_flag_value();
                 let is_while_no_input =
                     !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
@@ -1352,7 +1355,10 @@ impl CommandLoopHost for Context {
         &mut self,
         event: crate::keyboard::InputEvent,
     ) -> Result<bool, Flow> {
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if throw_on_input.is_nil() {
             return Ok(false);
         }

@@ -466,6 +466,7 @@ pub(crate) fn builtin_fontset_font(
     let ch = expect_characterp_from_int(&args[1])?;
     let quoting = crate::emacs_core::coding::effective_text_quoting_style(
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
         eval.symbol_mode(),
     );
     crate::emacs_core::fontset::fontset_font(
@@ -805,6 +806,7 @@ pub(crate) fn builtin_set_fontset_font(
         crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], args.get(3))?;
     let quoting = crate::emacs_core::coding::effective_text_quoting_style(
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
         eval.symbol_mode(),
     );
     let ascii_change = crate::emacs_core::fontset::set_fontset_font_quoted_with_scripts(

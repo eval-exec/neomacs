@@ -1510,6 +1510,7 @@ fn invalid_interactive_control_letter_error(eval: &Context, letter: char) -> Flo
     let codepoint = letter as u32;
     let style = crate::emacs_core::coding::effective_text_quoting_style(
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
         eval.symbol_mode(),
     );
     let open = crate::emacs_core::coding::requote_c_error_message("`", style);
@@ -2719,7 +2720,11 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: Vec<Value>) -> EvalRe
     // C-side mask exactly once, before keymap discovery or menu-item filters
     // can run Lisp.  Carry the typed snapshot through candidate selection so
     // its identity and timing cannot drift into the inner sequence loop.
-    let preferred_modifier = WhereIsPreferredModifier::snapshot(eval.variables(), symbol_mode);
+    let preferred_modifier = WhereIsPreferredModifier::snapshot(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        symbol_mode,
+    );
     let mut definition = args[0];
     let first_only = args.get(2).is_some_and(|v| !v.is_nil());
     let first_only_non_ascii = args
@@ -3289,11 +3294,15 @@ enum WhereIsPreferredModifier {
 }
 
 impl WhereIsPreferredModifier {
-    fn snapshot(vars: VariableView<'_>, symbol_mode: SymbolMode) -> Self {
+    fn snapshot(
+        vars: VariableView<'_>,
+        buf: Option<&crate::buffer::Buffer>,
+        symbol_mode: SymbolMode,
+    ) -> Self {
         static VARIABLE: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
         let variable = *VARIABLE.get_or_init(|| intern("where-is-preferred-modifier"));
         match vars
-            .value(variable)
+            .value_in_buffer(buf, variable)
             .and_then(|value| value.as_symbol_name(symbol_mode))
         {
             Some("C" | "ctrl" | "control") => Self::Control,

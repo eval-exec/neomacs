@@ -128,7 +128,12 @@ fn format_default_prompt(format: &LispString, default: &LispString) -> LispStrin
     result
 }
 
-fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value) -> Value {
+fn read_buffer_prompt(
+    vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
+    raw_prompt: Value,
+    default: Value,
+) -> Value {
     if default.is_nil() {
         return raw_prompt;
     }
@@ -141,7 +146,7 @@ fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value)
         && !default_text.as_bytes().is_empty()
     {
         let default_prompt_format = vars
-            .value_by_name("minibuffer-default-prompt-format")
+            .value_in_buffer(buf, intern("minibuffer-default-prompt-format"))
             .and_then(|value| value.as_lisp_string().cloned())
             .unwrap_or_else(|| LispString::from_unibyte(b" (default %s)".to_vec()));
         formatted = formatted.concat(&format_default_prompt(&default_prompt_format, default_text));
@@ -416,7 +421,7 @@ pub(crate) fn read_buffer_completing_args(
 ) -> [Value; 7] {
     let default =
         normalize_buffer_reader_default(buffers, args.get(1).copied().unwrap_or(Value::NIL));
-    let prompt = read_buffer_prompt(vars, args[0], default);
+    let prompt = read_buffer_prompt(vars, buffers.current_buffer(), args[0], default);
     let require_match = args.get(2).copied().unwrap_or(Value::NIL);
     let predicate = args.get(3).copied().unwrap_or(Value::NIL);
 

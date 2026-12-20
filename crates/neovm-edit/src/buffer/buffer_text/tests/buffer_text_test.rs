@@ -70,19 +70,31 @@ impl<'a> EditVariableRead<'a> for EmptyVariables<'a> {
         self.0
     }
 
-    fn value(self, _: SymId) -> Option<Value> {
-        None
-    }
-
-    fn value_by_name(self, _: &str) -> Option<Value> {
-        None
-    }
-
     fn value_in_buffer(self, _: Option<&Buffer>, _: SymId) -> Option<Value> {
         None
     }
 
-    fn value_or_nil(self, _: SymId) -> Value {
+    fn value_without_buffer(
+        self,
+        _: crate::emacs_core::edit_host::BufferlessAccess,
+        _: SymId,
+    ) -> Option<Value> {
+        None
+    }
+
+    fn value_by_name_without_buffer(
+        self,
+        _: crate::emacs_core::edit_host::BufferlessAccess,
+        _: &str,
+    ) -> Option<Value> {
+        None
+    }
+
+    fn value_or_nil_without_buffer(
+        self,
+        _: crate::emacs_core::edit_host::BufferlessAccess,
+        _: SymId,
+    ) -> Value {
         Value::NIL
     }
 }

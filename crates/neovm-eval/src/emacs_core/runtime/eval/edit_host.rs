@@ -375,6 +375,7 @@ impl EditHost for Context {
     fn signal_c_error(&self, message: neovm_value::errors::CErrorMessage<'_>) -> Flow {
         let style = neovm_text::emacs_core::coding::effective_text_quoting_style(
             self.variables(),
+            self.edit.buffers.current_buffer(),
             self.symbol_mode(),
         );
         let template =

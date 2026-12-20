@@ -313,7 +313,7 @@ fn textprop_variable_value_for_buffer<'a, Vars: EditVariableRead<'a>>(
         }
         neovm_value::symbol::ValueCell::Alias(_) => {}
     }
-    vars.value(sym_id)
+    vars.value_in_buffer(target_buf, sym_id)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]

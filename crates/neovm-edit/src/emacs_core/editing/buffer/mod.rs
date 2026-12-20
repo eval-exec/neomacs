@@ -1910,7 +1910,7 @@ pub fn builtin_constrain_to_field_5<H: EditHost>(host: &mut H, args: &[Value]) -
         };
         let old_argument = FieldMotionPosition::try_from((&edit.buffers, args[1]))?;
         let inhibit_field_text_motion = vars
-            .value(syms.inhibit_field_text_motion)
+            .value_in_buffer(Some(current), syms.inhibit_field_text_motion)
             .is_some_and(|value| !value.is_nil());
         (
             bounds,

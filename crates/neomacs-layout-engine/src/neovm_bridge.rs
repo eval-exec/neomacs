@@ -1167,20 +1167,26 @@ pub fn frame_params_from_neovm(
 }
 
 fn overline_margin_from_vars(vars: VariableView<'_>) -> crate::types::OverlineMargin {
-    match vars.value(LayoutVar::OverlineMargin.sym_id()) {
+    match vars.value_without_buffer(
+        neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+        LayoutVar::OverlineMargin.sym_id(),
+    ) {
         Some(v) if v.is_fixnum() => crate::types::OverlineMargin::from_gnu(v.as_fixnum().unwrap()),
         _ => crate::types::OverlineMargin::GNU_DEFAULT,
     }
 }
 
 fn face_near_same_color_threshold_from_vars(vars: VariableView<'_>) -> i64 {
-    vars.value_by_name("face-near-same-color-threshold")
-        .and_then(|value| {
-            value
-                .as_fixnum()
-                .or_else(|| value.as_bignum().and_then(|big| i64::try_from(big).ok()))
-        })
-        .unwrap_or(FACE_NEAR_SAME_COLOR_THRESHOLD)
+    vars.value_by_name_without_buffer(
+        neovm_core::emacs_core::eval::BufferlessAccess::ProcessOrFrameGlobal,
+        "face-near-same-color-threshold",
+    )
+    .and_then(|value| {
+        value
+            .as_fixnum()
+            .or_else(|| value.as_bignum().and_then(|big| i64::try_from(big).ok()))
+    })
+    .unwrap_or(FACE_NEAR_SAME_COLOR_THRESHOLD)
 }
 
 /// Helper: extract an integer buffer-local variable.
@@ -7157,7 +7163,10 @@ impl FaceResolver {
 
     pub(crate) fn set_font_encoding_charset_alist_from_vars(&mut self, vars: VariableView<'_>) {
         let pairs = vars
-            .value(LayoutVar::FontEncodingCharsetAlist.sym_id())
+            .value_without_buffer(
+                neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+                LayoutVar::FontEncodingCharsetAlist.sym_id(),
+            )
             .map(neovm_core::emacs_core::fontset::parse_font_encoding_charset_alist)
             .unwrap_or_default();
         self.font_encoding_charset_alist = std::sync::Arc::from(pairs);

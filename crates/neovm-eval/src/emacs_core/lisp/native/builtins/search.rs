@@ -4099,6 +4099,7 @@ fn replace_match_declared_string(
     md: &super::regex::MatchData,
     subexp: usize,
     vars: crate::emacs_core::eval::VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
     mode: SymbolMode,
 ) -> EvalResult {
     let _obarray = vars.obarray();
@@ -4240,7 +4241,7 @@ fn replace_match_declared_string(
             }
             if byte == bytes.len() {
                 let style =
-                    neovm_text::emacs_core::coding::effective_text_quoting_style(vars, mode);
+                    neovm_text::emacs_core::coding::effective_text_quoting_style(vars, buf, mode);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(
@@ -4291,8 +4292,9 @@ fn replace_match_declared_string(
                 }
                 code if code == u32::from(b'?') => {} // GNU's string-path exception
                 _ => {
-                    let style =
-                        neovm_text::emacs_core::coding::effective_text_quoting_style(vars, mode);
+                    let style = neovm_text::emacs_core::coding::effective_text_quoting_style(
+                        vars, buf, mode,
+                    );
                     return Err(signal(
                         LispCondition::Error,
                         vec![Value::string(
@@ -4389,7 +4391,11 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
     };
     // C-level `error()' messages are requoted via `text-quoting-style' by
     // GNU's doprnt (e.g. "Invalid use of `\\' ..." -> curly quotes).
-    let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(vars, mode);
+    let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
+        vars,
+        buffers.current_buffer(),
+        mode,
+    );
     let c_error = |msg: String| {
         signal(
             "error",
@@ -4423,7 +4429,14 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
                 && newtext_lisp.as_bytes().contains(&b'\\')
                 && (0..md.group_count()).any(|index| md.has_unchecked_signed_group(index));
             if declared_source || unchecked_subexp || unchecked_backref {
-                return replace_match_declared_string(args, md, subexp, vars, mode);
+                return replace_match_declared_string(
+                    args,
+                    md,
+                    subexp,
+                    vars,
+                    buffers.current_buffer(),
+                    mode,
+                );
             }
         }
         let string_md_snapshot = md_snapshot.as_ref().map(match_data_for_explicit_string_arg);
@@ -4656,6 +4669,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
             // `text-quoting-style' by GNU's doprnt.
             let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
                 eval.variables(),
+                eval.edit.buffers.current_buffer(),
                 eval.symbol_mode(),
             );
             let change =

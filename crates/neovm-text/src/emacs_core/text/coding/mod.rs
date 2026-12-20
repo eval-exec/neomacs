@@ -906,16 +906,17 @@ pub fn effective_text_quoting_style<
     V: neovm_edit::emacs_core::edit_host::EditVariableRead<'a>,
 >(
     vars: V,
+    buf: Option<&neovm_edit::buffer::Buffer>,
     mode: SymbolMode,
 ) -> TextQuotingStyle {
     let var = vars
-        .value_by_name("text-quoting-style")
+        .value_in_buffer(buf, intern("text-quoting-style"))
         .unwrap_or(Value::NIL);
     let flag = vars
-        .value_by_name("internal--text-quoting-flag")
+        .value_in_buffer(buf, intern("internal--text-quoting-flag"))
         .unwrap_or(Value::NIL);
     let table = vars
-        .value_by_name("standard-display-table")
+        .value_in_buffer(buf, intern("standard-display-table"))
         .unwrap_or(Value::NIL);
     resolve_text_quoting_style(
         var,
@@ -2477,7 +2478,10 @@ impl CodingSystemManager {
 
 fn cons_coding_system_variable<S: TextVariableStore>(vars: &mut S, name: SymId) {
     let var = intern("coding-system-list");
-    let current = vars.view().value_or_nil(var);
+    let current = vars.view().value_or_nil_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        var,
+    );
     vars.store(var, Value::cons(Value::from_sym_id(name), current));
 }
 
@@ -2497,7 +2501,10 @@ fn coding_system_alist_has_name(mut alist: Value, name: &str) -> bool {
 
 fn cons_coding_system_alist<S: TextVariableStore>(vars: &mut S, name: SymId) {
     let var = intern("coding-system-alist");
-    let current = vars.view().value_or_nil(var);
+    let current = vars.view().value_or_nil_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        var,
+    );
     let name_str = resolve_sym(name);
     if coding_system_alist_has_name(current, name_str) {
         return;

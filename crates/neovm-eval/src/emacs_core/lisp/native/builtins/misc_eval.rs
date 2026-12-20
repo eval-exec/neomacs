@@ -6,7 +6,6 @@ use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode;
 use neovm_edit::buffer::text_props::PropertyPlistApplication;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, LispCharPos1};
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
 use neovm_value::args::LispArgsExt;
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 #[doc(hidden)]
@@ -919,14 +918,6 @@ pub fn builtin_compare_buffer_substrings(
         args,
         canon,
     )
-}
-
-pub(super) fn dynamic_or_global_symbol_value_in_state<'a, Vars: EditVariableRead<'a>>(
-    vars: Vars,
-    _dynamic: &[OrderedRuntimeBindingMap],
-    name: &str,
-) -> Option<Value> {
-    vars.value_by_name(name)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

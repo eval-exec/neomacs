@@ -69,12 +69,20 @@ fn fixed_image_keys_match_by_name_for_void_and_non_numeric_values() {
         eval.obarray_mut().set_symbol_value_id(scale, value);
         eval.obarray_mut().set_symbol_value_id(limit, value);
         assert_eq!(
-            eval.variables().value(scale),
-            eval.variables().value_by_name("image-scaling-factor")
+            eval.variables()
+                .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, scale),
+            eval.variables().value_by_name_without_buffer(
+                neovm_value::symbol::BufferlessAccess::Test,
+                "image-scaling-factor",
+            )
         );
         assert_eq!(
-            eval.variables().value(limit),
-            eval.variables().value_by_name("max-image-size")
+            eval.variables()
+                .value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, limit),
+            eval.variables().value_by_name_without_buffer(
+                neovm_value::symbol::BufferlessAccess::Test,
+                "max-image-size",
+            )
         );
         let result = environment(&eval, frame);
         assert_eq!(
@@ -92,10 +100,19 @@ fn fixed_image_keys_match_by_name_for_void_and_non_numeric_values() {
         &empty,
     );
     assert_eq!(
-        view.value(scale),
-        view.value_by_name("image-scaling-factor")
+        view.value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, scale),
+        view.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            "image-scaling-factor",
+        )
     );
-    assert_eq!(view.value(limit), view.value_by_name("max-image-size"));
+    assert_eq!(
+        view.value_without_buffer(neovm_value::symbol::BufferlessAccess::Test, limit),
+        view.value_by_name_without_buffer(
+            neovm_value::symbol::BufferlessAccess::Test,
+            "max-image-size",
+        )
+    );
     let absent =
         image_scale_environment(eval.frame_manager().get(frame).expect("frame"), view, None);
     assert_eq!(absent.default_scale, ImageDefaultScale::Auto);

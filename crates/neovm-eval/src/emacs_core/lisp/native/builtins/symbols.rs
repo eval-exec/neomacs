@@ -1039,7 +1039,10 @@ pub fn symbol_property_get(
     // follows defvaralias and reads the slot `specbind` writes, so a let-bound
     // override is honored.
     let obarray = eval.obarray();
-    let overrides = eval.variable_value_or_nil(overriding_plist_environment_symbol());
+    let overrides = eval.variable_value_or_nil_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        overriding_plist_environment_symbol(),
+    );
     if overrides.is_cons()
         && let Some(plist) = assq_cdr_swp(&symbol_value, overrides, symbols_with_pos_enabled)
         && let Some(propval) =
@@ -6801,8 +6804,11 @@ fn is_global_obarray_proxy_in_state(
     vars: crate::emacs_core::eval::VariableView<'_>,
     value: &Value,
 ) -> bool {
-    vars.value_by_name("obarray")
-        .is_some_and(|proxy| proxy.bits() == value.bits())
+    vars.value_by_name_without_buffer(
+        neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+        "obarray",
+    )
+    .is_some_and(|proxy| proxy.bits() == value.bits())
 }
 
 /// (mapatoms FUNCTION &optional OBARRAY) — call FUNCTION with each interned symbol.

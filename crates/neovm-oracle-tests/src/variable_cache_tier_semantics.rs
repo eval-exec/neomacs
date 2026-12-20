@@ -385,3 +385,63 @@ fn oracle_buffer_local_defvar_lisp_builtin_readers() {
     ]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
 }
+
+/// Builtin readers upgraded from buffer-blind `VariableView` reads to
+/// `value_in_buffer` during the `BufferlessAccess` guardrail audit must honor
+/// per-buffer and `setq-local` bindings (`case-fold-search` in `char-equal`,
+/// `inhibit-field-text-motion` in `constrain-to-field`, `text-quoting-style`
+/// in C error quoting, `where-is-preferred-modifier` in `where-is-internal`,
+/// and `standard-display-table` in `current-column`).
+#[test]
+fn oracle_bufferless_guardrail_upgraded_builtin_readers() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((r-char-equal
+         (list
+           (with-temp-buffer (setq case-fold-search t) (char-equal ?a ?A))
+           (with-temp-buffer (setq case-fold-search nil) (char-equal ?a ?A))))
+        (r-field-inhibit
+         (with-temp-buffer
+           (insert "abcdef")
+           (put-text-property 3 5 'field 'f1)
+           (list
+             (constrain-to-field 1 4)
+             (progn
+               (setq-local inhibit-field-text-motion t)
+               (constrain-to-field 1 4)))))
+        (r-quote
+         (list
+           (with-temp-buffer
+             (setq-local text-quoting-style 'grave)
+             (condition-case err
+                 (call-interactively (lambda () (interactive "!") nil))
+               (error (cadr err))))
+           (with-temp-buffer
+             (setq-local text-quoting-style 'straight)
+             (condition-case err
+                 (call-interactively (lambda () (interactive "!") nil))
+               (error (cadr err))))))
+        (r-where-is
+         (with-temp-buffer
+           (let ((map (make-sparse-keymap)))
+             (define-key map [?\C-1] 'ignore)
+             (define-key map [?\M-1] 'ignore)
+             (list
+               (progn
+                 (setq-local where-is-preferred-modifier 'control)
+                 (key-description (where-is-internal 'ignore map t)))
+               (progn
+                 (setq-local where-is-preferred-modifier 'meta)
+                 (key-description (where-is-internal 'ignore map t)))))))
+        (r-display-table
+         (with-temp-buffer
+           (let ((dt (make-display-table)))
+             (aset dt ?a [?X ?Y ?Z])
+             (setq-local standard-display-table dt)
+             (insert "a")
+             (current-column)))))
+    (list r-char-equal r-field-inhibit r-quote r-where-is r-display-table))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((t nil) (3 1) (\"Invalid control letter `!' (#o041, #x0021) in interactive calling string\" \"Invalid control letter '!' (#o041, #x0021) in interactive calling string\") (\"C-1\" \"M-1\") 3)""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

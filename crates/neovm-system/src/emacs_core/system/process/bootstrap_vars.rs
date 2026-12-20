@@ -68,8 +68,9 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
 /// When nil, pipe-based I/O is used instead.
 pub(super) fn process_connection_type_is_pty(
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
 ) -> bool {
-    match vars.value_by_name("process-connection-type") {
+    match vars.value_in_buffer(buf, neovm_value::intern::intern("process-connection-type")) {
         Some(v) if v.is_nil() => false,
         Some(_) => true,
         // Default is t (PTY) when the variable has not been set.

@@ -6194,6 +6194,7 @@ fn where_is_preference_reuses_one_predeclared_snapshot() {
 
     let preferred_modifier = WhereIsPreferredModifier::snapshot(
         VariableView::canonical(CanonicalAccess::TEST, &obarray),
+        None,
         crate::tagged::SymbolMode::Bare,
     );
     crate::emacs_core::intern::reset_intern_calls();
@@ -6236,6 +6237,7 @@ fn where_is_preferred_modifier_accepts_gnu_solitary_names() {
         assert_eq!(
             WhereIsPreferredModifier::snapshot(
                 VariableView::canonical(CanonicalAccess::TEST, &obarray),
+                None,
                 crate::tagged::SymbolMode::Bare
             )
             .mask(),

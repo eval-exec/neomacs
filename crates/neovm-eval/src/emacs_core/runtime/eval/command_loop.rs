@@ -3691,7 +3691,10 @@ impl Context {
         if self.unwind_cleanup_depth != 0 {
             return;
         }
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if !throw_on_input.is_nil() {
             // Owner-scoped write: GNU `Vquit_flag = Vthrow_on_input`
             // (`keyboard.c:3869-3871`) unconditionally overwrites this owner's
@@ -4367,7 +4370,12 @@ impl Context {
             std::sync::atomic::AtomicBool::new(false);
 
         let sym = neovm_value::intern::intern("attempt-orderly-shutdown-on-fatal-signal");
-        let orderly = !self.variable_value_or_nil(sym).is_nil();
+        let orderly = !self
+            .variable_value_or_nil_without_buffer(
+                neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                sym,
+            )
+            .is_nil();
         let mut ran_orderly = false;
         if orderly && !FATAL_ABORT_IN_PROGRESS.swap(true, std::sync::atomic::Ordering::AcqRel) {
             ran_orderly = true;
@@ -4471,7 +4479,10 @@ impl Context {
         if quit_flag.as_symbol_id(symbol_mode) == Some(self.kill_emacs_symbol) {
             return false;
         }
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         !(!throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0))
     }
 
@@ -4499,7 +4510,10 @@ impl Context {
     /// `quit-flag` set or tripping `force_quit_count` on repeated reads.
     #[doc(hidden)]
     pub fn clear_quit_flag_after_read_char_under_inhibit_quit(&mut self) {
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         let quit_flag = self.raw_quit_flag_value();
         let is_while_no_input =
             !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
@@ -4510,7 +4524,10 @@ impl Context {
 
     #[doc(hidden)]
     pub fn clear_quit_flag_after_read_key_sequence_event(&mut self, event: &Value) {
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
 
         let quit_flag = self.raw_quit_flag_value();
         // while-no-input is active iff `throw-on-input` is non-nil AND the
@@ -4633,7 +4650,10 @@ impl Context {
             return Ok(());
         }
 
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if throw_on_input.is_nil() {
             return Ok(());
         }
@@ -4749,7 +4769,10 @@ impl GcInhibitGuard<'_> {
         // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
         ctx.overwrite_owned_quit_flag(Value::NIL);
 
-        let throw_on_input = ctx.variable_value_or_nil(ctx.throw_on_input_symbol);
+        let throw_on_input = ctx.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            ctx.throw_on_input_symbol,
+        );
 
         if flag.as_symbol_id(symbol_mode) == Some(ctx.kill_emacs_symbol) {
             // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)

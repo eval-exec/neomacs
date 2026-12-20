@@ -5060,7 +5060,10 @@ impl crate::emacs_core::eval::Context {
                     // Treat an unbound variable as not opted in rather than
                     // signalling `void-variable' inside special-event service.
                     if self
-                        .variable_value_or_nil(intern("font-use-system-font"))
+                        .variable_value_or_nil_without_buffer(
+                            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+                            intern("font-use-system-font"),
+                        )
                         .is_nil()
                     {
                         continue;
@@ -7476,7 +7479,10 @@ impl crate::emacs_core::eval::Context {
             self.process_quit_flag()?;
             return Ok(None);
         }
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        let throw_on_input = self.variable_value_or_nil_without_buffer(
+            neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
+            self.throw_on_input_symbol,
+        );
         if !throw_on_input.is_nil()
             && neovm_value::value::equal_value(&quit_flag, &throw_on_input, 0)
         {

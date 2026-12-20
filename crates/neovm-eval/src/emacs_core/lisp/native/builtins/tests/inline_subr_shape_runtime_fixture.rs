@@ -1165,7 +1165,10 @@ fn assert_core_set_char_table_range_matches_canonical_descriptor(context: &mut C
     // Exercise the real TextHost variable view, not the no-view style helper.
     let previous_style = context
         .variables()
-        .value_by_name("text-quoting-style")
+        .value_in_buffer(
+            context.edit.buffers.current_buffer(),
+            intern("text-quoting-style"),
+        )
         .unwrap_or(Value::NIL);
     for (style, message) in [
         ("grave", "Invalid RANGE argument to `set-char-table-range'"),

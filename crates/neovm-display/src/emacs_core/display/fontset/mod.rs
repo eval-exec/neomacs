@@ -2876,6 +2876,7 @@ pub fn fontset_arg_for_set_fontset_font(
         // the effective `text-quoting-style` before it becomes signal data.
         let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
             eval.variables(),
+            eval.edit.buffers.current_buffer(),
             eval.symbol_mode(),
         );
         let message = neovm_text::emacs_core::coding::requote_c_error_message(

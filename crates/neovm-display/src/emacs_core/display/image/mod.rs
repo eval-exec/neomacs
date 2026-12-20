@@ -2236,6 +2236,7 @@ pub(super) fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>
     }
     let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
         eval.symbol_mode(),
     );
     for diagnostic in diagnostics {
