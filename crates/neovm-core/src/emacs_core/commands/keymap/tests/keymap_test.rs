@@ -2082,3 +2082,47 @@ fn r7_f1_fset_loaded_keymap_with_autoload_invalidates_where_is_index_947() {
         "fset of a loaded keymap containing an unloaded autoload must invalidate cached where-is index (r6-F1)"
     );
 }
+
+#[test]
+fn menu_bar_active_keymaps_respects_buffer_local_overriding_map_and_menu_flag_1161() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let selected_buf = eval.edit.buffers.create_buffer(" *menu-selected-1161*");
+    let other_buf = eval.edit.buffers.create_buffer(" *menu-other-1161*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 800, 600, selected_buf);
+
+    eval.edit.buffers.set_current(selected_buf);
+    let override_map = eval
+        .eval_str(
+            r#"(let ((m (make-sparse-keymap)))
+                 (define-key m "a" 'menu-override-1161)
+                 (set (make-local-variable 'overriding-local-map) m)
+                 (set (make-local-variable 'overriding-local-map-menu-flag) t)
+                 m)"#,
+        )
+        .expect("install buffer-local overriding-local-map and menu flag");
+
+    // Switch current-buffer away from the selected window's buffer to verify
+    // menu-bar resolution reads both buffer-local variables from the selected
+    // window's buffer rather than the ambient current buffer.
+    eval.edit.buffers.set_current(other_buf);
+    let maps = menu_bar_active_keymaps_for_frame_read_only(&eval, frame_id);
+    assert!(
+        maps.contains(&override_map),
+        "menu-bar active maps must include the selected window buffer's buffer-local overriding-local-map when its buffer-local overriding-local-map-menu-flag is non-nil"
+    );
+
+    // Clearing overriding-local-map-menu-flag buffer-locally in the selected
+    // window's buffer suppresses overriding-local-map from the menu bar.
+    eval.edit.buffers.set_current(selected_buf);
+    eval.eval_str("(set (make-local-variable 'overriding-local-map-menu-flag) nil)")
+        .expect("clear buffer-local menu flag");
+    eval.edit.buffers.set_current(other_buf);
+    let maps_without_flag = menu_bar_active_keymaps_for_frame_read_only(&eval, frame_id);
+    assert!(
+        !maps_without_flag.contains(&override_map),
+        "clearing buffer-local overriding-local-map-menu-flag must exclude overriding-local-map from menu-bar active maps"
+    );
+}

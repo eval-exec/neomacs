@@ -5021,6 +5021,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
 
     let delete_frame = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("delete-frame")],
         true,
@@ -5028,6 +5029,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let focus_in = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("focus-in")],
         true,
@@ -5035,6 +5037,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let focus_out = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("focus-out")],
         true,
@@ -5042,6 +5045,7 @@ fn special_event_map_bootstraps_delete_frame_and_focus_handlers() {
     );
     let file_notify = crate::emacs_core::keymap::lookup_key_in_keymaps_in_obarray(
         VariableView::canonical(CanonicalAccess::TEST, ev.obarray()),
+        None,
         &[special_event_map],
         &[Value::symbol("file-notify")],
         true,

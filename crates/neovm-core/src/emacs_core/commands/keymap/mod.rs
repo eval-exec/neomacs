@@ -315,13 +315,16 @@ pub fn menu_bar_active_keymaps_for_frame_read_only(
     ctx: &Context,
     frame_id: crate::window::FrameId,
 ) -> Vec<Value> {
-    let selected_window = ctx
+    let selected = ctx
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.selected_window())
-        .map(|window| Value::make_window(window.id().0));
+        .and_then(|frame| frame.selected_window());
+    let selected_window = selected.map(|window| Value::make_window(window.id().0));
+    let target_buffer_id = selected
+        .and_then(|window| window.buffer_id())
+        .or_else(|| ctx.edit.buffers.current_buffer_id());
     let obey_overriding_local_maps = KeymapStateVariable::OverridingLocalMapMenuFlag
-        .global_value(ctx.variables())
+        .value_in_buffer_id(ctx.variables(), &ctx.edit.buffers, target_buffer_id)
         .is_some_and(|value| value.is_truthy());
 
     let Ok(mut maps) = current_active_maps_for_position_read_only(
@@ -353,7 +356,7 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
     let mut maps = Vec::new();
 
     if let Some(emulation_raw) =
-        KeymapStateVariable::EmulationModeMapAlists.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapStateVariable::EmulationModeMapAlists.value_in_buffer_id(vars, buffers, buffer_id)
         && let Some(emulation_entries) = list_to_vec(&emulation_raw)
     {
         for entry in emulation_entries {
@@ -378,7 +381,7 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
     }
 
     let overriding = KeymapStateVariable::MinorModeOverridingMapAlist
-        .buffer_or_global_value(vars, buffers, buffer_id);
+        .value_in_buffer_id(vars, buffers, buffer_id);
     if let Some(ref overriding_maps) = overriding {
         collect_map_entries_from_alist_in_state(
             vars,
@@ -393,7 +396,7 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
     }
 
     if let Some(regular) =
-        KeymapStateVariable::MinorModeMapAlist.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapStateVariable::MinorModeMapAlist.value_in_buffer_id(vars, buffers, buffer_id)
     {
         collect_map_entries_from_alist_in_state(
             vars,

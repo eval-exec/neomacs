@@ -2069,6 +2069,42 @@ pub fn emacs_event_to_key_event(event: &Value) -> Option<KeyEvent> {
     }
 }
 
+/// Storage scope of a GNU keymap state variable.
+///
+/// Encoding the GNU `DEFVAR_LISP` vs. `DEFVAR_KBOARD` distinction in the type
+/// system prevents callers from accidentally bypassing buffer-local lookup on
+/// buffer-capable variables such as `overriding-local-map` or
+/// `meta-prefix-char`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeymapVarScope {
+    /// GNU `DEFVAR_LISP`: consults the target buffer's local binding first,
+    /// then falls back to the dynamic/global value (`VariableView::value_in_buffer`).
+    BufferLocalOrGlobal,
+    /// GNU `DEFVAR_KBOARD`: terminal-local only; cannot be buffer-local.
+    TerminalLocal,
+}
+
+/// Read-only variable and buffer context for keymap lookups that consult
+/// buffer-capable state variables such as `meta-prefix-char`.
+#[derive(Clone, Copy)]
+pub struct KeymapLookupEnv<'a> {
+    pub vars: VariableView<'a>,
+    pub buffer: Option<&'a neovm_edit::buffer::Buffer>,
+}
+
+impl<'a> KeymapLookupEnv<'a> {
+    pub fn new(vars: VariableView<'a>, buffer: Option<&'a neovm_edit::buffer::Buffer>) -> Self {
+        Self { vars, buffer }
+    }
+
+    pub fn for_context(ctx: &'a Context) -> Self {
+        Self {
+            vars: ctx.variables(),
+            buffer: ctx.edit.buffers.current_buffer(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum KeymapStateVariable {
@@ -2082,6 +2118,18 @@ pub enum KeymapStateVariable {
 }
 
 impl KeymapStateVariable {
+    pub const fn scope(self) -> KeymapVarScope {
+        match self {
+            Self::EmulationModeMapAlists
+            | Self::MetaPrefixChar
+            | Self::MinorModeMapAlist
+            | Self::MinorModeOverridingMapAlist
+            | Self::OverridingLocalMap
+            | Self::OverridingLocalMapMenuFlag => KeymapVarScope::BufferLocalOrGlobal,
+            Self::OverridingTerminalLocalMap => KeymapVarScope::TerminalLocal,
+        }
+    }
+
     pub fn symbol_id(self) -> SymId {
         use std::sync::OnceLock;
 
@@ -2112,30 +2160,40 @@ impl KeymapStateVariable {
         }
     }
 
-    pub fn global_value(self, vars: VariableView<'_>) -> Option<Value> {
-        vars.value(self.symbol_id())
+    /// Read this variable according to its GNU storage scope in `buffer`.
+    pub fn value_in_buffer(
+        self,
+        vars: VariableView<'_>,
+        buffer: Option<&neovm_edit::buffer::Buffer>,
+    ) -> Option<Value> {
+        match self.scope() {
+            KeymapVarScope::BufferLocalOrGlobal => vars.value_in_buffer(buffer, self.symbol_id()),
+            KeymapVarScope::TerminalLocal => vars.value(self.symbol_id()),
+        }
     }
 
-    pub fn buffer_or_global_value(
+    /// Read this variable according to its GNU storage scope in `buffer_id`.
+    pub fn value_in_buffer_id(
         self,
         vars: VariableView<'_>,
         buffers: &neovm_edit::buffer::BufferManager,
         buffer_id: Option<neovm_edit::buffer::BufferId>,
     ) -> Option<Value> {
-        dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
-            vars,
-            &[],
-            buffers,
-            buffer_id,
-            self.symbol_id(),
-        )
+        let buffer = buffer_id.and_then(|id| buffers.get(id));
+        self.value_in_buffer(vars, buffer)
+    }
+
+    /// Read this variable according to its GNU storage scope in `ctx`'s current
+    /// buffer.
+    pub fn value_in_current_buffer(self, ctx: &Context) -> Option<Value> {
+        self.value_in_buffer(ctx.variables(), ctx.edit.buffers.current_buffer())
     }
 }
 
 /// GNU's buffer-local-or-global variable read for a keymap state variable.
 ///
-/// Prefers the exact buffer's local slot, then the dynamic/global value. The
-/// core active-map resolver above eval also reads through this helper.
+/// Prefers the exact buffer's local slot (via `VariableView::value_in_buffer`),
+/// then the dynamic/global value.
 pub fn dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
     vars: VariableView<'_>,
     _dynamic: &[OrderedRuntimeBindingMap],
@@ -2143,13 +2201,8 @@ pub fn dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
     buffer_id: Option<neovm_edit::buffer::BufferId>,
     sym_id: SymId,
 ) -> Option<Value> {
-    if let Some(buffer_id) = buffer_id
-        && let Some(buf) = buffers.get(buffer_id)
-        && let Some(value) = buf.get_buffer_local_by_sym_id(sym_id)
-    {
-        return Some(value);
-    }
-    vars.value(sym_id)
+    let buffer = buffer_id.and_then(|id| buffers.get(id));
+    vars.value_in_buffer(buffer, sym_id)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2209,7 +2262,7 @@ pub fn list_keymap_lookup_one_runtime(
             // map first, including any higher-precedence command.
             let variable = KeymapStateVariable::MetaPrefixChar;
             let mut prefix = variable
-                .global_value(resolution.variables())
+                .value_in_current_buffer(resolution)
                 .and_then(|value| value.as_fixnum())
                 .unwrap_or(KEY_META_PREFIX_CHAR_DEFAULT);
             if prefix & KEY_CHAR_META != 0 {
@@ -2245,11 +2298,12 @@ pub fn list_keymap_lookup_one_runtime(
 
 pub fn expand_meta_prefix_char_events_in_obarray(
     vars: VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
     events: &[Value],
     symbol_mode: SymbolMode,
 ) -> Option<Vec<Value>> {
     let meta_prefix = KeymapStateVariable::MetaPrefixChar
-        .global_value(vars)
+        .value_in_buffer(vars, buffer)
         .and_then(|v| v.as_fixnum())?;
 
     let mut changed = false;
@@ -2322,6 +2376,7 @@ pub fn lookup_key_in_obarray(
 
 pub fn lookup_key_in_keymaps_in_obarray(
     vars: VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
     keymaps: &[Value],
     events: &[Value],
     t_ok: bool,
@@ -2339,7 +2394,8 @@ pub fn lookup_key_in_keymaps_in_obarray(
             return direct;
         }
 
-        if let Some(expanded) = expand_meta_prefix_char_events_in_obarray(vars, events, symbol_mode)
+        if let Some(expanded) =
+            expand_meta_prefix_char_events_in_obarray(vars, buffer, events, symbol_mode)
         {
             let expanded_result =
                 lookup_key_in_obarray(obarray, keymap, &expanded, t_ok, symbol_mode);
@@ -3001,7 +3057,7 @@ pub fn collect_minor_mode_map_entries_in_state(
     let mut entries = Vec::new();
 
     if let Some(emulation_raw) =
-        KeymapStateVariable::EmulationModeMapAlists.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapStateVariable::EmulationModeMapAlists.value_in_buffer_id(vars, buffers, buffer_id)
         && let Some(emulation_entries) = list_to_vec(&emulation_raw)
     {
         for entry in emulation_entries {
@@ -3026,7 +3082,7 @@ pub fn collect_minor_mode_map_entries_in_state(
     }
 
     let overriding = KeymapStateVariable::MinorModeOverridingMapAlist
-        .buffer_or_global_value(vars, buffers, buffer_id);
+        .value_in_buffer_id(vars, buffers, buffer_id);
     if let Some(ref overriding_maps) = overriding {
         collect_minor_mode_entries_from_alist_in_state(
             vars,
@@ -3041,7 +3097,7 @@ pub fn collect_minor_mode_map_entries_in_state(
     }
 
     if let Some(regular) =
-        KeymapStateVariable::MinorModeMapAlist.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapStateVariable::MinorModeMapAlist.value_in_buffer_id(vars, buffers, buffer_id)
     {
         collect_minor_mode_entries_from_alist_in_state(
             vars,
@@ -3179,6 +3235,45 @@ struct PositionMapLayers {
     keymap: Value,
 }
 
+/// Resolve the buffer that GNU `Fcurrent_active_maps` switches to before
+/// consulting `Voverriding_local_map` (`src/keymap.c:1667-1695`).
+fn target_buffer_id_for_position(
+    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
+    buffers: &neovm_edit::buffer::BufferManager,
+    position: Option<&Value>,
+) -> Option<neovm_edit::buffer::BufferId> {
+    let window_val = position.and_then(|pos| {
+        if pos.is_cons() {
+            let car = pos.cons_car();
+            car.is_window().then_some(car)
+        } else if pos.is_window() {
+            Some(*pos)
+        } else {
+            None
+        }
+    });
+    if let Some(window_id) = window_val
+        .and_then(|w| w.as_window_id())
+        .map(neovm_edit::emacs_core::display_metrics::WindowId)
+    {
+        for frame_id in frames.frame_list() {
+            let Some(frame) = frames.get(frame_id) else {
+                continue;
+            };
+            let Some(window) = frame.find_window(window_id) else {
+                continue;
+            };
+            if let Some(buffer_id) = window.buffer_id()
+                && buffers.get(buffer_id).is_some()
+            {
+                return Some(buffer_id);
+            }
+            break;
+        }
+    }
+    buffers.current_buffer_id()
+}
+
 fn active_map_position(
     frames: &crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -3250,7 +3345,7 @@ fn active_map_position(
     let Some(slots) = list_to_vec(position) else {
         return Ok(Some(default_position));
     };
-    if slots.len() < 6 {
+    if slots.is_empty() {
         return Ok(Some(default_position));
     }
 
@@ -3258,7 +3353,11 @@ fn active_map_position(
         Some(id) => neovm_edit::emacs_core::display_metrics::WindowId(id),
         None => return Ok(Some(default_position)),
     };
-    let char_pos = slots[5].as_int().or_else(|| slots[1].as_int());
+    let char_pos = slots
+        .get(5)
+        .copied()
+        .and_then(Value::as_int)
+        .or_else(|| slots.get(1).copied().and_then(Value::as_int));
     let displayed_string = DisplayedStringPosition::from_position_slots(&slots, symbol_mode);
 
     for frame_id in frames.frame_list() {
@@ -3500,14 +3599,21 @@ fn current_active_maps_from_parts(
     current_local_map: Value,
     global_map: Value,
     minor_maps: Vec<Value>,
-    overriding_local_map: Option<Value>,
-    overriding_terminal_local_map: Option<Value>,
     obey_overriding_local_maps: bool,
     position: Option<&Value>,
     symbol_mode: SymbolMode,
 ) -> Result<Vec<Value>, Flow> {
-    let active_position = active_map_position(frames, buffers, position, symbol_mode)?;
-    let current_buffer_id = active_position.map(|pos| pos.buffer_id);
+    // Mirror GNU `Fcurrent_active_maps` (`src/keymap.c:1667-1703`): determine
+    // the buffer targeted by `position` FIRST, then read `overriding-local-map`
+    // in that buffer (respecting `setq-local` and `let`), and short-circuit
+    // before range-checking an integer/marker `position`.
+    let target_buffer_id = target_buffer_id_for_position(frames, buffers, position);
+    let overriding_terminal_local_map = KeymapStateVariable::OverridingTerminalLocalMap
+        .value_in_buffer_id(vars, buffers, target_buffer_id)
+        .filter(|value| !value.is_nil());
+    let overriding_local_map = KeymapStateVariable::OverridingLocalMap
+        .value_in_buffer_id(vars, buffers, target_buffer_id)
+        .filter(|value| !value.is_nil());
 
     if obey_overriding_local_maps
         && overriding_terminal_local_map.is_none()
@@ -3515,6 +3621,9 @@ fn current_active_maps_from_parts(
     {
         return Ok(vec![overriding_local_map, global_map]);
     }
+
+    let active_position = active_map_position(frames, buffers, position, symbol_mode)?;
+    let current_buffer_id = active_position.map(|pos| pos.buffer_id);
 
     let mut maps = Vec::new();
 
@@ -3560,28 +3669,7 @@ pub fn current_active_maps_for_position(
     obey_overriding_local_maps: bool,
     position: Option<&Value>,
 ) -> Result<Vec<Value>, Flow> {
-    let symbol_mode = ctx.symbol_mode();
-    let global_map = ctx.current_global_map();
-    let overriding_local_map = KeymapStateVariable::OverridingLocalMap
-        .global_value(ctx.variables())
-        .and_then(|value| maybe_keymap_in_obarray(&ctx.obarray, &value, symbol_mode));
-    let overriding_terminal_local_map = KeymapStateVariable::OverridingTerminalLocalMap
-        .global_value(ctx.variables())
-        .and_then(|value| maybe_keymap_in_obarray(&ctx.obarray, &value, symbol_mode));
-
-    current_active_maps_from_parts(
-        ctx.variables(),
-        &ctx.frames,
-        &ctx.edit.buffers,
-        ctx.edit.buffers.current_local_map(),
-        global_map,
-        Vec::new(),
-        overriding_local_map,
-        overriding_terminal_local_map,
-        obey_overriding_local_maps,
-        position,
-        symbol_mode,
-    )
+    current_active_maps_for_position_read_only(ctx, obey_overriding_local_maps, position)
 }
 
 pub fn current_active_maps_for_position_read_only(
@@ -3591,12 +3679,6 @@ pub fn current_active_maps_for_position_read_only(
 ) -> Result<Vec<Value>, Flow> {
     let symbol_mode = ctx.symbol_mode();
     let global_map = ctx.current_global_map();
-    let overriding_local_map = KeymapStateVariable::OverridingLocalMap
-        .global_value(ctx.variables())
-        .and_then(|value| maybe_keymap_in_obarray(&ctx.obarray, &value, symbol_mode));
-    let overriding_terminal_local_map = KeymapStateVariable::OverridingTerminalLocalMap
-        .global_value(ctx.variables())
-        .and_then(|value| maybe_keymap_in_obarray(&ctx.obarray, &value, symbol_mode));
 
     current_active_maps_from_parts(
         ctx.variables(),
@@ -3605,8 +3687,6 @@ pub fn current_active_maps_for_position_read_only(
         ctx.edit.buffers.current_local_map(),
         global_map,
         Vec::new(),
-        overriding_local_map,
-        overriding_terminal_local_map,
         obey_overriding_local_maps,
         position,
         symbol_mode,
@@ -5211,14 +5291,15 @@ const KEY_META_PREFIX_CHAR_DEFAULT: i64 = 27;
 pub fn list_keymap_accessible(
     keymap: Value,
     prefix: &[Value],
-    obarray: Option<VariableView<'_>>,
+    env: Option<KeymapLookupEnv<'_>>,
     out: &mut Vec<Value>,
     symbol_mode: SymbolMode,
 ) -> Result<(), Flow> {
-    let meta_prefix_char = obarray
-        .and_then(|o| KeymapStateVariable::MetaPrefixChar.global_value(o))
+    let meta_prefix_char = env
+        .and_then(|e| KeymapStateVariable::MetaPrefixChar.value_in_buffer(e.vars, e.buffer))
         .and_then(|v| v.as_fixnum())
         .unwrap_or(KEY_META_PREFIX_CHAR_DEFAULT);
+    let obarray = env.map(|e| e.vars);
 
     let start = if prefix.is_empty() {
         KeymapResolution::Loaded(keymap)

@@ -3342,6 +3342,7 @@ impl crate::emacs_core::eval::Context {
         };
         let binding = crate::emacs_core::eval::keymap_lookup::lookup_key_in_keymaps_in_obarray(
             self.variables(),
+            self.edit.buffers.current_buffer(),
             &[special_event_map],
             &[lookup_event],
             true,
