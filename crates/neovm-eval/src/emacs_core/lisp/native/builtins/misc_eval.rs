@@ -87,9 +87,18 @@ pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(S
 /// GNU `process.c:Fwaiting_for_user_input_p`: read the command input wait state.
 /// Core and the eval unit runtime register this same evaluator-backed entry.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_waiting_for_user_input_p_ctx(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_waiting_for_user_input_p_ctx_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_waiting_for_user_input_p_ctx_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("waiting-for-user-input-p", &args, 0)?;
     Ok(Value::bool_val(eval.waiting_for_user_input()))
@@ -105,21 +114,39 @@ pub fn single_command_key_vector_in_state(read_command_keys: &[Value]) -> Value 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_this_single_command_keys_impl(
     read_command_keys: &[Value],
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("this-single-command-keys", &args, 0)?;
+    builtin_this_single_command_keys_impl_slice(read_command_keys, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_this_single_command_keys_impl_slice(
+    read_command_keys: &[Value],
+    args: &[Value],
+) -> EvalResult {
+    expect_args("this-single-command-keys", args, 0)?;
     Ok(single_command_key_vector_in_state(read_command_keys))
 }
 
 /// `(this-single-command-keys)` -> vector of keys that invoked current command.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_this_single_command_keys(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_this_single_command_keys_impl(eval.read_command_keys(), args)
+    builtin_this_single_command_keys_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_this_single_command_keys_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    builtin_this_single_command_keys_impl_slice(eval.read_command_keys(), args)
 }
 
 /// `current-time-list` selects the timestamp representation (GNU
@@ -2803,7 +2830,13 @@ pub(crate) fn builtin_write_char_impl(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_propertize(args: Vec<Value>) -> EvalResult {
+    builtin_propertize_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_propertize_slice(args: &[Value]) -> EvalResult {
     expect_min_args("propertize", &args, 1)?;
 
     let string = match args[0].kind() {

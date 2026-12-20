@@ -9635,7 +9635,13 @@ fn window_line_height_impl(
 /// Batch semantics: direction is validated as a fixnum and the command
 /// signals `args-out-of-range` in non-window contexts.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_move_point_visually(args: Vec<Value>) -> EvalResult {
+    builtin_move_point_visually_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_move_point_visually_slice(args: &[Value]) -> EvalResult {
     expect_args("move-point-visually", &args, 1)?;
     match args[0].kind() {
         ValueKind::Fixnum(v) => Err(signal(
@@ -9654,7 +9660,13 @@ pub fn builtin_move_point_visually(args: Vec<Value>) -> EvalResult {
 /// Lookup an image map at coordinates. Stub implementation
 /// returns nil while preserving arity validation.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_lookup_image_map(args: Vec<Value>) -> EvalResult {
+    builtin_lookup_image_map_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_lookup_image_map_slice(args: &[Value]) -> EvalResult {
     expect_args("lookup-image-map", &args, 3)?;
     if !args[0].is_nil() {
         expect_fixnum_arg("fixnump", &args[1])?;
@@ -9887,7 +9899,13 @@ pub fn builtin_current_bidi_paragraph_direction_slice(
 /// Batch compatibility: this currently returns nil and only enforces the
 /// `fixnump` argument contract when PARAGRAPH-DIRECTION is non-nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_bidi_resolved_levels(args: Vec<Value>) -> EvalResult {
+    builtin_bidi_resolved_levels_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_bidi_resolved_levels_slice(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-resolved-levels", &args, 0, 1)?;
     if let Some(direction) = args.first()
         && !direction.is_nil()
@@ -9905,7 +9923,13 @@ pub fn builtin_bidi_resolved_levels(args: Vec<Value>) -> EvalResult {
 ///   type checks and returns nil;
 /// - when arg3 is nil, arg1 and arg2 must satisfy `integer-or-marker-p`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_bidi_find_overridden_directionality(args: Vec<Value>) -> EvalResult {
+    builtin_bidi_find_overridden_directionality_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_bidi_find_overridden_directionality_slice(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-find-overridden-directionality", &args, 3, 4)?;
     let third = &args[2];
     if third.is_nil() {
@@ -10182,9 +10206,18 @@ pub fn builtin_tab_bar_height_ctx_slice(
 /// buffer, so the long-line display shortcuts and the
 /// `fontification-functions` narrowing are in effect.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_long_line_optimizations_p(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_long_line_optimizations_p_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_long_line_optimizations_p_slice(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("long-line-optimizations-p", &args, 0)?;
     let present = ctx

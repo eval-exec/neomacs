@@ -968,7 +968,7 @@ fn lisp_string_char_codes(s: &LispString) -> impl Iterator<Item = u32> + '_ {
 /// (uppercase first, lowercase rest).  If OBJ is a character, uppercase it.
 #[doc(hidden)]
 pub fn capitalize_with_word_pred(
-    args: Vec<Value>,
+    args: &[Value],
     is_word: impl Fn(u32) -> bool,
     casetab: &CaseTableOverride,
     encoding: CaseEncoding,
@@ -1012,7 +1012,7 @@ pub fn capitalize_with_word_pred(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_capitalize(args: Vec<Value>) -> EvalResult {
     capitalize_with_word_pred(
-        args,
+        &args,
         standard_word_predicate,
         &CaseTableOverride::none(),
         CaseEncoding::Multibyte,
@@ -1023,7 +1023,7 @@ pub(crate) fn builtin_capitalize(args: Vec<Value>) -> EvalResult {
 /// a string, leaving the rest unchanged.  For a char, uppercase it.
 #[doc(hidden)]
 pub fn upcase_initials_with_word_pred(
-    args: Vec<Value>,
+    args: &[Value],
     is_word: impl Fn(u32) -> bool,
     casetab: &CaseTableOverride,
     encoding: CaseEncoding,
@@ -1067,7 +1067,7 @@ pub fn upcase_initials_with_word_pred(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_upcase_initials(args: Vec<Value>) -> EvalResult {
     upcase_initials_with_word_pred(
-        args,
+        &args,
         standard_word_predicate,
         &CaseTableOverride::none(),
         CaseEncoding::Multibyte,

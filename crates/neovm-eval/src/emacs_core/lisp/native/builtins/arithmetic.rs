@@ -2576,7 +2576,13 @@ pub fn builtin_log_slice(args: &[Value]) -> EvalResult {
 /// promote on overflow. The headline audit case is `(expt 2 100)`
 /// which used to return 0 because `2_i64.wrapping_pow(100)` wraps.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_expt(args: Vec<Value>) -> EvalResult {
+    builtin_expt_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_expt_slice(args: &[Value]) -> EvalResult {
     expect_args("expt", &args, 2)?;
     // GNU `Fexpt` (data.c) does CHECK_NUMBER on both args first, so any
     // non-numeric argument must signal `numberp`, not the more specific

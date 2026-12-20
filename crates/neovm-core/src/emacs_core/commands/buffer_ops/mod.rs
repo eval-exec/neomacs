@@ -26,9 +26,17 @@ use crate::emacs_core::error::{
 use crate::emacs_core::value::{Value, ValueKind, VecLikeType};
 use neovm_edit::emacs_core::edit_host::EditHost;
 
+#[inline]
 pub(crate) fn builtin_replace_region_contents(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_replace_region_contents_slice(eval, &args)
+}
+
+pub(crate) fn builtin_replace_region_contents_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("replace-region-contents", &args, 3, 6)?;
     let current_id = eval
@@ -346,9 +354,18 @@ pub(crate) fn builtin_replace_buffer_contents(
     builtin_replace_region_contents(eval, region_args)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_buffer_multibyte(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_buffer_multibyte_slice(eval, &args)
+}
+
+pub(crate) fn builtin_set_buffer_multibyte_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-buffer-multibyte", &args, 1)?;
     let flag = args[0];
@@ -684,9 +701,18 @@ pub(crate) fn builtin_set_buffer_multibyte(
     Ok(flag)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_buffer_list(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_list_slice(eval, &args)
+}
+
+pub(crate) fn builtin_buffer_list_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("buffer-list", &args, 1)?;
     let ids = args
@@ -727,9 +753,18 @@ pub(crate) fn builtin_buffer_list(
     Ok(Value::list(vals))
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_other_buffer(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_other_buffer_slice(eval, &args)
+}
+
+pub(crate) fn builtin_other_buffer_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     other_buffer_impl_in_state(frames, &mut buffers, args)
@@ -777,7 +812,7 @@ fn other_buffer_candidate(
 pub(crate) fn other_buffer_impl_in_state(
     frames: &mut crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("other-buffer", &args, 3)?;
 
@@ -831,7 +866,7 @@ fn other_buffer_for_killed_buffer(
     killed_value: Value,
 ) -> Result<Option<crate::buffer::BufferId>, crate::emacs_core::error::Flow> {
     let (frames, mut buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let other = other_buffer_impl_in_state(frames, &mut buffers, vec![killed_value])?;
+    let other = other_buffer_impl_in_state(frames, &mut buffers, &[killed_value])?;
     Ok(other.as_buffer_id())
 }
 

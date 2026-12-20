@@ -171,9 +171,18 @@ fn input_pending_now(ctx: &crate::emacs_core::eval::Context) -> bool {
         || !ctx.quit_flag_value().is_nil()
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_input_pending_p(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_input_pending_p_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_input_pending_p_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("input-pending-p", &args, 1)?;
     ctx.sync_keyboard_terminal_owner();
@@ -199,9 +208,18 @@ pub(crate) fn builtin_input_pending_p(
 /// `(discard-input)`
 ///
 /// Discard pending unread command events for the current scope.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_discard_input(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_discard_input_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_discard_input_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("discard-input", &args, 0)?;
     ctx.set_runtime_binding_by_sym_id(intern("unread-command-events"), Value::NIL)?;
@@ -242,7 +260,7 @@ pub(crate) fn builtin_discard_input(
 /// `drafts/keyboard-command-loop-audit.md`.
 pub(crate) fn builtin_insert_special_event(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("insert-special-event", &args, 1)?;
     let event = args[0];
@@ -267,9 +285,18 @@ pub(crate) fn builtin_insert_special_event(
 // ---------------------------------------------------------------------------
 
 /// `(current-input-mode)` -> `(INTERRUPT FLOW META QUIT)`
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_current_input_mode(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_current_input_mode_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_current_input_mode_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("current-input-mode", &args, 0)?;
     let (interrupt, flow, meta, quit) = ctx.current_input_mode_tuple();
@@ -285,7 +312,13 @@ pub(crate) fn builtin_current_input_mode(
 ///
 /// Batch-compatible behavior currently tracks INTERRUPT plus Lisp-visible
 /// QUIT while leaving FLOW/META fixed.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_input_mode(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_set_input_mode_slice(eval, &args)
+}
+
+pub(crate) fn builtin_set_input_mode_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("set-input-mode", &args, 3)?;
     expect_max_args("set-input-mode", &args, 4)?;
     eval.set_input_mode_interrupt(args[0].is_truthy());
@@ -302,7 +335,16 @@ pub(crate) fn builtin_set_input_mode(eval: &mut Context, args: Vec<Value>) -> Ev
 // ---------------------------------------------------------------------------
 
 /// `(set-input-interrupt-mode INTERRUPT)`
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_input_interrupt_mode(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_set_input_interrupt_mode_slice(eval, &args)
+}
+
+pub(crate) fn builtin_set_input_interrupt_mode_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("set-input-interrupt-mode", &args, 1)?;
     eval.set_input_mode_interrupt(args[0].is_truthy());
     Ok(Value::NIL)
@@ -376,7 +418,13 @@ pub(crate) fn builtin_read_key_sequence_vector_in_runtime(
 /// `(set-input-meta-mode META)`
 ///
 /// Batch-compatible behavior: accepts GNU-compatible optional TERMINAL and returns nil.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_input_meta_mode(args: Vec<Value>) -> EvalResult {
+    builtin_set_input_meta_mode_slice(&args)
+}
+
+pub(crate) fn builtin_set_input_meta_mode_slice(args: &[Value]) -> EvalResult {
     expect_min_args("set-input-meta-mode", &args, 1)?;
     expect_max_args("set-input-meta-mode", &args, 2)?;
     Ok(Value::NIL)
@@ -385,7 +433,13 @@ pub(crate) fn builtin_set_input_meta_mode(args: Vec<Value>) -> EvalResult {
 /// `(set-output-flow-control FLOW)`
 ///
 /// Batch-compatible behavior: accepts one argument and returns nil.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_output_flow_control(args: Vec<Value>) -> EvalResult {
+    builtin_set_output_flow_control_slice(&args)
+}
+
+pub(crate) fn builtin_set_output_flow_control_slice(args: &[Value]) -> EvalResult {
     expect_min_args("set-output-flow-control", &args, 1)?;
     expect_max_args("set-output-flow-control", &args, 2)?;
     Ok(Value::NIL)
@@ -412,7 +466,13 @@ fn set_quit_char_in_context(eval: &mut Context, quit: Value) -> EvalResult {
 }
 
 /// GNU-compatible quit-char setter for the current evaluator.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_set_quit_char(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_set_quit_char_slice(eval, &args)
+}
+
+pub(crate) fn builtin_set_quit_char_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-quit-char", &args, 1)?;
     set_quit_char_in_context(eval, args[0])
 }
@@ -430,7 +490,9 @@ pub(crate) fn builtin_waiting_for_user_input_p(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
+#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_waiting_for_user_input_p_ctx;
+pub(crate) use neovm_eval::emacs_core::builtins::builtin_waiting_for_user_input_p_ctx_slice;
 
 // ---------------------------------------------------------------------------
 // 17. read-char
@@ -454,7 +516,12 @@ pub(crate) fn display_read_prompt(eval: &mut Context, args: &[Value]) {
     }
 }
 
+#[inline]
 pub(crate) fn builtin_read_char(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_char_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_char_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
     crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
     display_read_prompt(eval, &args);
@@ -541,7 +608,12 @@ pub(crate) fn builtin_read_key(eval: &mut Context, args: Vec<Value>) -> EvalResu
 /// Read a sequence of keystrokes that forms a complete key binding.
 /// In batch mode, consumes one queued event. In interactive mode, uses the
 /// evaluator's `read_key_sequence()` to accumulate keys through prefix keymaps.
+#[inline]
 pub(crate) fn builtin_read_key_sequence(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_key_sequence_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_key_sequence_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(value) = builtin_read_key_sequence_in_runtime(eval, &args)? {
         return Ok(value);
     }
@@ -578,7 +650,15 @@ pub(crate) fn finish_read_key_sequence_interactive_in_runtime(
 ///
 /// Batch mode: returns next `unread-command-events` event as a single-element
 /// vector when present, otherwise an empty vector.
+#[inline]
 pub(crate) fn builtin_read_key_sequence_vector(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_key_sequence_vector_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_key_sequence_vector_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     if let Some(value) = builtin_read_key_sequence_vector_in_runtime(eval, &args)? {
         return Ok(value);
     }
@@ -601,7 +681,12 @@ pub(crate) fn finish_read_key_sequence_vector_interactive_in_runtime(
 /// Read an event from the command input.
 /// In batch mode, reads from `unread-command-events`, returns nil if empty.
 /// In interactive mode, blocks on the input channel via `read_char()`.
+#[inline]
 pub(crate) fn builtin_read_event(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_event_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_event_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
     crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
     display_read_prompt(eval, &args);
@@ -641,7 +726,13 @@ pub(crate) fn finish_read_event_interactive_in_runtime(
 /// Read a character from the command input, discarding non-character events.
 /// In batch mode, consumes `unread-command-events` until a character is found.
 /// In interactive mode, blocks on the input channel, skipping non-character events.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_read_char_exclusive(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_char_exclusive_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_char_exclusive_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     // GNU checks `inhibit-interaction` before showing the prompt (src/keyboard.c).
     crate::emacs_core::minibuffer::barf_if_interaction_inhibited(eval)?;
     display_read_prompt(eval, &args);

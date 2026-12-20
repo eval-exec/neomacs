@@ -222,7 +222,13 @@ pub(crate) fn publish_gnu_frame_redraw(
 ///
 /// NeoVM does not support terminal script logging.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
+    builtin_open_termscript_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_open_termscript_slice(args: &[Value]) -> EvalResult {
     expect_args("open-termscript", &args, 1)?;
     Err(signal(
         "error",
@@ -232,7 +238,13 @@ pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
 
 /// (ding &optional ARG) -> nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
+    builtin_ding_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ding_slice(args: &[Value]) -> EvalResult {
     expect_args_range("ding", &args, 0, 1)?;
     Ok(Value::NIL)
 }
@@ -347,7 +359,13 @@ pub fn builtin_internal_show_cursor_p_slice(
 /// Internal frame sorting predicate.  In NeoVM all frames have equal
 /// z-order so this always returns nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_z_order_lessp(args: Vec<Value>) -> EvalResult {
+    builtin_frame_z_order_lessp_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_z_order_lessp_slice(args: &[Value]) -> EvalResult {
     expect_args("frame--z-order-lessp", &args, 2)?;
     Ok(Value::NIL)
 }

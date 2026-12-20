@@ -377,7 +377,13 @@ pub(crate) fn rassq_exact_for_test(key: Value, alist: Value, swp: bool) -> EvalR
 
 /// `(make-list LENGTH INIT)` -- create a list of LENGTH elements, each INIT.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_list(args: Vec<Value>) -> EvalResult {
+    builtin_make_list_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_list_slice(args: &[Value]) -> EvalResult {
     expect_args("make-list", &args, 2)?;
     let length = expect_wholenump(&args[0])?;
     let init = &args[1];
@@ -527,7 +533,13 @@ pub(crate) fn builtin_subst_char_in_string(args: Vec<Value>) -> EvalResult {
 
 /// `(string-to-unibyte STRING)` -- convert to unibyte storage.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_string_to_unibyte(args: Vec<Value>) -> EvalResult {
+    builtin_string_to_unibyte_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_to_unibyte_slice(args: &[Value]) -> EvalResult {
     use neovm_value::emacs_char;
     expect_args("string-to-unibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {

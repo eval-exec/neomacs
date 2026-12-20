@@ -3568,7 +3568,13 @@ pub fn builtin_string_slice(args: &[Value]) -> EvalResult {
 
 /// `(unibyte-string &rest BYTES)` -> unibyte storage string.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
+    builtin_unibyte_string_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_unibyte_string_slice(args: &[Value]) -> EvalResult {
     let mut bytes = Vec::with_capacity(args.len());
     for arg in args {
         let n = match arg.kind() {
@@ -3576,7 +3582,7 @@ pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
             _other => {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), arg],
+                    vec![Value::symbol("integerp"), *arg],
                 ));
             }
         };

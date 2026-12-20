@@ -2998,9 +2998,18 @@ pub fn builtin_delete_and_extract_region_slice<H: crate::emacs_core::edit_host::
 
 /// `(erase-buffer)` — delete all text and remove any narrowing restriction.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_erase_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_erase_buffer_slice<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("erase-buffer", &args, 0)?;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {

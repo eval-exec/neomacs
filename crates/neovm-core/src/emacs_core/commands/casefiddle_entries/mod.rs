@@ -20,7 +20,7 @@ use neovm_value::value::*;
 
 fn casify_region_in_state(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     name: &'static str,
     action: CaseAction,
 ) -> EvalResult {
@@ -183,7 +183,7 @@ fn casify_replace_current_buffer_region(
 
 fn casify_word_in_state(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     name: &'static str,
     action: CaseAction,
 ) -> EvalResult {
@@ -226,7 +226,7 @@ fn casify_word_in_state(
 /// syntax), and case mapping follows the current buffer's case table.
 pub(crate) fn builtin_capitalize_in_state(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let is_word = crate::emacs_core::syntax::casing_word_predicate(eval);
     let casetab = case_table_override_for_current_buffer(eval)?;
@@ -241,7 +241,7 @@ pub(crate) fn builtin_capitalize_in_state(
 /// Dispatched form: word boundaries follow the current buffer's syntax table.
 pub(crate) fn builtin_upcase_initials_in_state(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let is_word = crate::emacs_core::syntax::casing_word_predicate(eval);
     let casetab = case_table_override_for_current_buffer(eval)?;
@@ -255,46 +255,61 @@ pub(crate) fn builtin_upcase_initials_in_state(
 
 pub(crate) fn builtin_downcase_region(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     casify_region_in_state(ctx, args, "downcase-region", CaseAction::Down)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_upcase_region(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_upcase_region_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_upcase_region_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     casify_region_in_state(ctx, args, "upcase-region", CaseAction::Up)
 }
 
 pub(crate) fn builtin_capitalize_region(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     casify_region_in_state(ctx, args, "capitalize-region", CaseAction::Capitalize)
 }
 
 pub(crate) fn builtin_upcase_initials_region(
     ctx: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     casify_region_in_state(ctx, args, "upcase-initials-region", CaseAction::Initials)
 }
 
-pub(crate) fn builtin_downcase_word(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_downcase_word(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     casify_word_in_state(ctx, args, "downcase-word", CaseAction::Down)
 }
 
-pub(crate) fn builtin_upcase_word(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_upcase_word(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     casify_word_in_state(ctx, args, "upcase-word", CaseAction::Up)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_capitalize_word(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_capitalize_word_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_capitalize_word_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     casify_word_in_state(ctx, args, "capitalize-word", CaseAction::Capitalize)
 }
