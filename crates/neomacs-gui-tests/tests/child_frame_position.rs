@@ -77,7 +77,7 @@ fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() 
         .unwrap();
     let parent_width = parent["frame_pixel_width"].as_f64().unwrap();
     let parent_height = parent["frame_pixel_height"].as_f64().unwrap();
-    let parent_child_origin_y = parent["frame_placement"]["child_origin_in_frame"]["y"]
+    let parent_child_origin_y = parent["frame_placement"]["external_bar_insets"]["top"]
         .as_f64()
         .unwrap();
     let parent_native_height = parent_height - parent_child_origin_y;

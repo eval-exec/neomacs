@@ -198,8 +198,6 @@ pub trait DisplayFrameExt {
 
     fn clear_pending_gui_resize(&mut self);
 
-    fn child_frame_viewport_origin(&self) -> (f32, f32);
-
     fn window_text_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect;
 
     fn window_text_area_bounds(&self) -> Rect;
@@ -660,10 +658,6 @@ impl DisplayFrameExt for Frame {
         self.pending_gui_resize = None;
     }
 
-    fn child_frame_viewport_origin(&self) -> (f32, f32) {
-        (0.0, self.child_frame_native_origin_px() as f32)
-    }
-
     fn window_text_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
         let mut bounds = self.window_area_bounds_with_chrome(reserve_chrome);
         let minibuffer_height = self
@@ -1061,7 +1055,7 @@ impl DisplayFrameExt for Frame {
             self.top_pos,
             self.width,
             self.height,
-            self.child_frame_native_origin_px(),
+            self.external_bar_insets_px(),
             self.z_order,
             snapshots.clone(),
         )

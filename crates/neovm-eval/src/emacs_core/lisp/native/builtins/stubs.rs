@@ -166,7 +166,7 @@ struct NeomacsGuiFrameGeometry {
     tool_bar_height: i64,
     tab_bar_height: i64,
     internal_border_width: i64,
-    tool_bar_position: Value,
+    tool_bar_position: crate::emacs_core::eval::data::window_state::ToolBarPosition,
 }
 
 /// Resolve FRAME and read its GUI geometry, or nil for a frame that GNU's X
@@ -212,12 +212,8 @@ fn neomacs_gui_frame_geometry(
     let Some(frame) = ctx.frame_manager().get(frame_id) else {
         return Ok(None);
     };
-    let tool_bar_position = frame
-        .parameters
-        .get(&Value::symbol("tool-bar-position"))
-        .copied()
-        .filter(|value| !value.is_nil())
-        .unwrap_or_else(|| Value::symbol("top"));
+    let tool_bar_position = frame.tool_bar_position();
+    let regions = frame.surface_regions();
     let tool_bar_native_macos = frame.uses_native_macos_tool_bar();
     // GNU `src/nsfns.m:3606-3607`: on macOS NS, `tool-bar-external` reflects
     // `FRAME_EXTERNAL_TOOL_BAR(f)` for every GUI frame (including child frames,
@@ -236,8 +232,8 @@ fn neomacs_gui_frame_geometry(
         .or_else(|| ctx.frame_manager().frame_display_origin(frame_id))
         .unwrap_or((frame.left_pos, frame.top_pos));
     Ok(Some(NeomacsGuiFrameGeometry {
-        width: i64::from(frame.width),
-        height: i64::from(frame.height),
+        width: i64::from(regions.surface_width),
+        height: i64::from(regions.surface_height),
         left,
         top,
         native_insets: frame.native_frame_insets,
@@ -246,8 +242,8 @@ fn neomacs_gui_frame_geometry(
         tool_bar_native_macos,
         tool_bar_external,
         tool_bar_height,
-        tab_bar_height: i64::from(frame.tab_bar_height),
-        internal_border_width: frame.internal_border_width().max(0),
+        tab_bar_height: i64::from(regions.tab_bar_height),
+        internal_border_width: i64::from(regions.internal_border_width),
         tool_bar_position,
     }))
 }
@@ -354,7 +350,7 @@ pub fn neomacs_frame_geometry_value(
                 Value::NIL
             },
         ),
-        entry("tool-bar-position", geometry.tool_bar_position),
+        entry("tool-bar-position", geometry.tool_bar_position.as_symbol()),
         entry("tool-bar-size", pair(tool_width, geometry.tool_bar_height)),
         entry(
             "internal-border-width",

@@ -320,16 +320,16 @@ impl RenderApp {
                 y,
             };
         };
-        if let Some((frame_id, local_x, local_y)) = window_state
+        if let Some(hit) = window_state
             .render
             .compositor
             .child_frames
             .hit_test(frame_x, frame_y)
         {
             PointerOwner::Child {
-                frame_id,
-                x: local_x,
-                y: local_y,
+                frame_id: hit.frame_id().get(),
+                x: hit.local_x(),
+                y: hit.local_y(),
             }
         } else {
             PointerOwner::Root {
@@ -344,10 +344,8 @@ impl RenderApp {
         x: f32,
         y: f32,
     ) -> (f32, f32, u64) {
-        if let Some((fid, local_x, local_y)) =
-            window_state.render.compositor.child_frames.hit_test(x, y)
-        {
-            (local_x, local_y, fid)
+        if let Some(hit) = window_state.render.compositor.child_frames.hit_test(x, y) {
+            (hit.local_x(), hit.local_y(), hit.frame_id().get())
         } else {
             (x, y, window_state.render.emacs_frame_id)
         }
@@ -860,7 +858,7 @@ impl RenderApp {
             return Self::pointer_target_for_frame_window(primary_state, x, y);
         }
         let primary_frame_id = self.frame_windows.primary_event_frame_id();
-        if let Some((fid, local_x, local_y)) = self
+        if let Some(hit) = self
             .frame_windows
             .primary_window()
             .expect("primary child frames")
@@ -869,7 +867,7 @@ impl RenderApp {
             .child_frames
             .hit_test(x, y)
         {
-            (local_x, local_y, fid)
+            (hit.local_x(), hit.local_y(), hit.frame_id().get())
         } else {
             (x, y, primary_frame_id)
         }

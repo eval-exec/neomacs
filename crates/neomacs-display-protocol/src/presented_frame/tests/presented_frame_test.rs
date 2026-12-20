@@ -322,3 +322,34 @@ fn place_child_yields_empty_clip_when_parent_external_bars_fill_surface() {
     assert_eq!(placed.root_relative(), root_rect(0.0, 34.0, 100.0, 40.0));
     assert_eq!(placed.clip_in_root(), PresentedClip::Empty);
 }
+
+#[test]
+fn external_bar_insets_validate_all_four_edges_and_clip_descendants() {
+    assert!(ExternalBarInsets::new(-1.0, 0.0, 0.0, 0.0).is_err());
+    assert!(ExternalBarInsets::new(0.0, 0.0, -1.0, 0.0).is_err());
+    assert!(ExternalBarInsets::new(0.0, 0.0, 0.0, f32::NAN).is_err());
+    assert!(
+        serde_json::from_str::<ExternalBarInsets>(
+            r#"{"left":0.0,"top":34.0,"right":0.0,"bottom":-2.0}"#
+        )
+        .is_err()
+    );
+
+    let insets = ExternalBarInsets::new(24.0, 34.0, 16.0, 20.0).unwrap();
+    let root = placement(1, 10, None, parent_rect(0.0, 0.0, 200.0, 150.0), 0)
+        .with_external_bar_insets(insets);
+    // Native box in root coords is x=[24..184] (w=160), y=[34..130] (h=96).
+    let child = placement(2, 11, Some(1), parent_rect(-10.0, -5.0, 200.0, 120.0), 1);
+    let scene = PresentedFrameScene::from_placements([root, child]).unwrap();
+    let placed = scene
+        .place(PlaceChildQuery::new(
+            DisplayFrameId::new(2),
+            PresentationId::new(11),
+        ))
+        .unwrap();
+    assert_eq!(placed.root_relative(), root_rect(14.0, 29.0, 200.0, 120.0));
+    assert_eq!(
+        placed.clip_in_root(),
+        PresentedClip::Rect(root_rect(24.0, 34.0, 160.0, 96.0))
+    );
+}

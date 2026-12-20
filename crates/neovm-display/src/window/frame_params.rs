@@ -20,21 +20,7 @@ pub use neovm_value::display_vocab::FrameParam;
 pub use neovm_value::display_vocab::FrameFullscreen;
 
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumString, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
-pub(crate) enum FrameToolBarPosition {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-#[cfg(test)]
-impl FrameToolBarPosition {
-    pub fn from_symbol_value(value: &Value) -> Option<Self> {
-        value.as_bare_symbol_name()?.parse().ok()
-    }
-}
+pub(crate) use neovm_eval::emacs_core::eval::data::window_state::ToolBarPosition as FrameToolBarPosition;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumString, IntoStaticStr)]
