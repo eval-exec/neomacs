@@ -1133,14 +1133,12 @@ pub(crate) static ECHO_KEYSTROKES_HELP: WellKnown = WellKnown::EchoKeystrokesHel
 pub(crate) static EXECUTING_KBD_MACRO: WellKnown = WellKnown::ExecutingKbdMacro;
 pub(crate) static INPUT_METHOD_FUNCTION: WellKnown = WellKnown::InputMethodFunction;
 pub(crate) static KEY_TRANSLATION_MAP: WellKnown = WellKnown::KeyTranslationMap;
-pub(crate) static KEYBOARD_TRANSLATE_TABLE: WellKnown = WellKnown::KeyboardTranslateTable;
 pub(crate) static LAST_NONMENU_EVENT: WellKnown = WellKnown::LastNonmenuEvent;
 pub(crate) static THIS_COMMAND_KEYS_SHIFT_TRANSLATED: WellKnown =
     WellKnown::ThisCommandKeysShiftTranslated;
 pub(crate) static TRANSLATE_UPPER_CASE_KEY_BINDINGS: WellKnown =
     WellKnown::TranslateUpperCaseKeyBindings;
 pub(crate) static PREFIX_HELP_COMMAND: WellKnown = WellKnown::PrefixHelpCommand;
-pub(crate) static LAST_KBD_MACRO: WellKnown = WellKnown::LastKbdMacro;
 pub(crate) static AUTO_SAVE_TIMEOUT: WellKnown = WellKnown::AutoSaveTimeout;
 pub(crate) static UNREAD_POST_INPUT_METHOD_EVENTS: WellKnown =
     WellKnown::UnreadPostInputMethodEvents;
@@ -1287,10 +1285,16 @@ impl KeyboardRuntime {
         self.active_terminal_id = terminal_id;
     }
 
-    pub fn delete_terminal_kboard(&mut self, terminal_id: u64) {
+    /// GNU `delete_kboard` (`src/keyboard.c:13164-13190`): the terminal's
+    /// board ends with it.  When it was the current board, `successor`'s
+    /// board becomes current (GNU: the selected frame's), so no board of a
+    /// deleted terminal is ever parked.  A successor equal to `terminal_id`
+    /// starts that terminal over with a fresh board.
+    pub fn delete_terminal_kboard(&mut self, terminal_id: u64, successor: u64) {
         self.parked_kboards.remove(&terminal_id);
         if self.active_terminal_id == terminal_id {
-            self.kboard = KBoard::default();
+            self.kboard = self.parked_kboards.remove(&successor).unwrap_or_default();
+            self.active_terminal_id = successor;
         }
     }
 

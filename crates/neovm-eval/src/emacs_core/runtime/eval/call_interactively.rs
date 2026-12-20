@@ -421,8 +421,12 @@ impl CallInteractivelyCommandIdentity {
             real_this_command: eval
                 .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
                 .unwrap_or(Value::NIL),
+            // `KVAR (current_kboard, Vlast_command)` (`src/callint.c:284`).
             last_command: eval
-                .eval_symbol_by_id(CommandLoopSymbol::LastCommand.id())
+                .kvar(
+                    eval.current_kboard(),
+                    neovm_value::forward::KeyboardVariable::LastCommand,
+                )
                 .unwrap_or(Value::NIL),
         }
     }
@@ -454,7 +458,13 @@ impl CallInteractivelyCommandIdentity {
             CommandLoopSymbol::RealThisCommand.id(),
             self.real_this_command,
         );
-        eval.assign_by_id(CommandLoopSymbol::LastCommand.id(), self.last_command);
+        // `kset_last_command (current_kboard, save_last_command)`
+        // (`src/callint.c:343`, `799`).
+        eval.kset(
+            eval.current_kboard(),
+            neovm_value::forward::KeyboardVariable::LastCommand,
+            self.last_command,
+        );
     }
 }
 

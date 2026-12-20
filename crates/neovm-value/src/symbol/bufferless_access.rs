@@ -16,6 +16,11 @@
 //! omitting a buffer is semantically valid. Sites reading a `DEFVAR_LISP`,
 //! `DEFVAR_BOOL`, `DEFVAR_INT`, or `DEFVAR_PER_BUFFER` control variable with
 //! a buffer in scope should use `value_in_buffer` instead.
+//!
+//! There is deliberately no variant for `DEFVAR_KBOARD` variables: GNU C code
+//! reads them as `KVAR (current_kboard, ...)`, the input keyboard, which is
+//! not the selected frame's keyboard that a variable read resolves through.
+//! Rust code reads them with `Context::kvar` on an explicit keyboard handle.
 
 /// Why a variable read intentionally omits a [`Buffer`](crate::value::buffer_vocab::BufferLocalView).
 ///
@@ -24,9 +29,6 @@
 /// rejects unannotated bufferless reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BufferlessAccess {
-    /// GNU `DEFVAR_KBOARD` terminal-local variable (`KBOARD_OBJFWDP` in
-    /// `src/data.c:2287`), which GNU forbids making buffer-local.
-    TerminalLocal,
     /// Caller intentionally wants the global/default binding (GNU
     /// `Fdefault_value`), or is falling back to the default after an already-
     /// checked buffer-local binding was absent.

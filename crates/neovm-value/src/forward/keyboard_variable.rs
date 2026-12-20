@@ -90,9 +90,12 @@ impl KeyboardVariable {
         self.into()
     }
 
-    /// The variable's symbol.
+    /// The variable's symbol, interned once per variable.
     pub fn symbol(self) -> crate::intern::SymId {
-        crate::intern::intern(self.name())
+        use std::sync::OnceLock;
+        static SYMBOLS: [OnceLock<crate::intern::SymId>; KeyboardVariable::COUNT] =
+            [const { OnceLock::new() }; KeyboardVariable::COUNT];
+        *SYMBOLS[self as usize].get_or_init(|| crate::intern::intern(self.name()))
     }
 
     /// The variable named by `symbol`, if it is one.

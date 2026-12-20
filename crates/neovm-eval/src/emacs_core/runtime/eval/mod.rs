@@ -9116,6 +9116,7 @@ pub use green::{
     host_service_turn_active_here,
 };
 mod keyboard_forwarding;
+pub use keyboard_forwarding::Kboard;
 mod owner_bindings;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use owner_bindings::{Channel, UndoTarget};

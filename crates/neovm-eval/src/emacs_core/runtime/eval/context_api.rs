@@ -1954,8 +1954,8 @@ impl Context {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
             self.observe_keyboard_input_frame(frame_id);
         } else {
-            self.select_input_terminal_kboard(
-                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            self.set_current_kboard(
+                self.terminal_kboard(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
             );
         }
     }
@@ -1969,8 +1969,8 @@ impl Context {
             let frame_id = self.resolve_redirected_input_frame(frame_id);
             self.select_input_frame_kboard(frame_id);
         } else {
-            self.select_input_terminal_kboard(
-                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            self.set_current_kboard(
+                self.terminal_kboard(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
             );
         }
     }
@@ -2046,8 +2046,8 @@ impl Context {
     }
 
     fn select_input_frame_kboard(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
-        if let Some(terminal_id) = self.frames.get(frame_id).map(|frame| frame.terminal_id) {
-            self.select_input_terminal_kboard(terminal_id);
+        if let Some(kb) = self.frame_kboard(frame_id) {
+            self.set_current_kboard(kb);
         }
     }
 

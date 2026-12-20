@@ -17,6 +17,7 @@ use crate::emacs_core::eval::{
     CommandLoopDiagnostic, CommandLoopExit, ConditionFrame, Context, ModeLineUpdateTarget,
     ResumeTarget, ShutdownRequest, format_startup_value,
 };
+use crate::emacs_core::forward::KeyboardVariable;
 use crate::emacs_core::intern::{SymId, WellKnown, format_symbol_name_for_diagnostic};
 use crate::emacs_core::value::{Value, ValueKind, eq_value_swp, equal_value};
 
@@ -148,6 +149,21 @@ impl CommandLoopHost for Context {
             self.command_loop_mut().recursive_depth += 1;
             // GNU Frecursive_edit raises update_mode_lines after entering.
             self.request_mode_line_update(ModeLineUpdateTarget::AllBuffers);
+        }
+
+        // GNU `temporarily_switch_to_single_kboard` (keyboard.c:918-943): a
+        // nested recursive edit (`Frecursive_edit`, keyboard.c:829-830) and a
+        // minibuffer read (`read_minibuf`, minibuf.c:715-716) make the
+        // selected frame's keyboard current.  The outermost command loop
+        // keeps the keyboard input last came from.
+        if (!increment_depth || self.recursive_command_loop_depth() > 0)
+            && let Some(kb) = self
+                .frame_manager()
+                .selected_frame()
+                .map(|frame| frame.id)
+                .and_then(|frame| self.frame_kboard(frame))
+        {
+            self.set_current_kboard(kb);
         }
 
         // GNU `recursive_edit_1` owns these bindings around the entire
@@ -535,8 +551,9 @@ impl CommandLoopHost for Context {
                     let diagnostic = self.capture_command_loop_diagnostic(&sig);
                     // GNU `cmd_error' clears both prefix arguments and key
                     // echoing before calling `cmd_error_internal'.
-                    self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
-                    self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), Value::NIL);
+                    let kb = self.current_kboard();
+                    self.kset(kb, KeyboardVariable::PrefixArg, Value::NIL);
+                    self.kset(kb, KeyboardVariable::LastPrefixArg, Value::NIL);
                     self.cancel_key_echo_state();
 
                     let data = self.signal_error_data_value(&sig);
@@ -639,7 +656,13 @@ impl CommandLoopHost for Context {
             let outgoing_prefix_arg = self
                 .eval_symbol_by_id(CommandLoopSymbol::CurrentPrefixArg.id())
                 .unwrap_or(Value::NIL);
-            self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), outgoing_prefix_arg);
+            // `kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg)`
+            // (`src/keyboard.c:1561`).
+            self.kset(
+                self.current_kboard(),
+                KeyboardVariable::LastPrefixArg,
+                outgoing_prefix_arg,
+            );
 
             // Reset this-command and related variables before reading
             // the next key sequence.  GNU keyboard.c:1416-1419 clears
@@ -998,13 +1021,16 @@ impl CommandLoopHost for Context {
             // kset_real_last_command near the bottom of command_loop_1).
             // Undo uses `last-command` to decide whether a following undo
             // continues the same undo chain or starts a redo.
+            // They are the current keyboard's (`kset_* (current_kboard, ...)`,
+            // `src/keyboard.c:1579-1582`).
+            let kb = self.current_kboard();
             if let Ok(this_cmd) = self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id()) {
-                self.assign_by_id(CommandLoopSymbol::LastCommand.id(), this_cmd);
+                self.kset(kb, KeyboardVariable::LastCommand, this_cmd);
             }
             let real_this = self
                 .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
                 .unwrap_or(Value::NIL);
-            self.assign_by_id(CommandLoopSymbol::RealLastCommand.id(), real_this);
+            self.kset(kb, KeyboardVariable::RealLastCommand, real_this);
 
             // GNU records the real command as last-repeatable-command for
             // ordinary key events.
@@ -1012,7 +1038,7 @@ impl CommandLoopHost for Context {
                 .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
                 .unwrap_or(Value::NIL);
             if !last_event.is_cons() {
-                self.assign_by_id(CommandLoopSymbol::LastRepeatableCommand.id(), real_this);
+                self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
             }
 
             // Reset this-original-command for the next iteration so
@@ -1022,7 +1048,7 @@ impl CommandLoopHost for Context {
 
             if self.command_loop().keyboard.kboard.defining_kbd_macro
                 && self
-                    .eval_symbol_by_id(CommandLoopSymbol::PrefixArg.id())
+                    .kvar(self.current_kboard(), KeyboardVariable::PrefixArg)
                     .unwrap_or(Value::NIL)
                     .is_nil()
             {
@@ -1069,8 +1095,9 @@ impl CommandLoopHost for Context {
     /// `inhibit-redisplay` during startup and clears it from an initial
     /// `post-command-hook` before the first input wait/redisplay.
     fn command_loop_1_entry_prologue(&mut self) -> EvalResult {
-        self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::LastPrefixArg.id(), Value::NIL);
+        let kb = self.current_kboard();
+        self.kset(kb, KeyboardVariable::PrefixArg, Value::NIL);
+        self.kset(kb, KeyboardVariable::LastPrefixArg, Value::NIL);
         self.assign_by_id(CommandLoopSymbol::DeactivateMark.id(), Value::NIL);
 
         // GNU `command_loop_1` clears `this_command_key_count` and
@@ -1098,22 +1125,26 @@ impl CommandLoopHost for Context {
             }
         }
 
+        // `kset_* (current_kboard, ...)` (`src/keyboard.c:1353-1356`); the
+        // hooks above may have made another keyboard current.
+        let kb = self.current_kboard();
         let this_command = self
             .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
             .unwrap_or(Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::LastCommand.id(), this_command);
+        self.kset(kb, KeyboardVariable::LastCommand, this_command);
 
         let real_this_command = self
             .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
             .unwrap_or(Value::NIL);
-        self.assign_by_id(CommandLoopSymbol::RealLastCommand.id(), real_this_command);
+        self.kset(kb, KeyboardVariable::RealLastCommand, real_this_command);
 
         let last_command_event = self
             .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
             .unwrap_or(Value::NIL);
         if !last_command_event.is_cons() {
-            self.assign_by_id(
-                CommandLoopSymbol::LastRepeatableCommand.id(),
+            self.kset(
+                kb,
+                KeyboardVariable::LastRepeatableCommand,
                 real_this_command,
             );
         }
@@ -1200,7 +1231,12 @@ impl CommandLoopHost for Context {
         if !saved_running {
             self.command_loop_mut().running = true;
         }
-        self.assign_by_id(CommandLoopSymbol::PrefixArg.id(), Value::NIL);
+        // `kset_prefix_arg (current_kboard, Qnil)` (`src/macros.c:366`).
+        self.kset(
+            self.current_kboard(),
+            KeyboardVariable::PrefixArg,
+            Value::NIL,
+        );
         let result = self.command_loop_2();
         if !saved_running && self.command_loop().running {
             self.command_loop_mut().running = false;

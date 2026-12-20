@@ -465,8 +465,13 @@ fn describe_buffer_binding_sections(
 
     // GNU prefers `overriding-terminal-local-map`, falls back to
     // `overriding-local-map`, and when either is in force describes ONLY it.
-    let overriding = super::KeymapTerminalVariable::OverridingTerminalLocalMap
-        .value(eval.variables())
+    // The terminal-local map is the current keyboard's
+    // (`KVAR (current_kboard, ...)`, `src/keymap.c:2900`).
+    let overriding = eval
+        .kvar(
+            eval.current_kboard(),
+            neovm_value::forward::KeyboardVariable::OverridingTerminalLocalMap,
+        )
         .filter(|map| !map.is_nil())
         .or_else(|| {
             super::KeymapBufferVariable::OverridingLocalMap
