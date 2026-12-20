@@ -4,16 +4,8 @@ use super::*;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::subr::{SubrArity, SubrSpec};
 
-fn collect_vec(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    Ok(Value::list(args))
-}
-
 fn collect_slice(_ctx: &mut Context, args: &[Value]) -> EvalResult {
     Ok(Value::list(args.to_vec()))
-}
-
-fn collect_without_context(args: Vec<Value>) -> EvalResult {
-    Ok(Value::list(args))
 }
 
 fn call_staged(ctx: &mut Context, spec: SubrSpec, supplied: &[Value]) -> Value {
@@ -35,11 +27,7 @@ fn call_staged(ctx: &mut Context, spec: SubrSpec, supplied: &[Value]) -> Value {
 fn fixed_physical_width_legacy_entries_receive_all_slots() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    for function in [
-        SubrFn::Many(collect_vec),
-        SubrFn::ManySlice(collect_slice),
-        SubrFn::ManyNoContext(collect_without_context),
-    ] {
+    for function in [SubrFn::ManySlice(collect_slice)] {
         for width in 0..=8 {
             let spec = SubrSpec::native(
                 "physical-width-fixed-probe",
@@ -67,11 +55,7 @@ fn fixed_physical_width_legacy_entries_receive_all_slots() {
 fn fixed_physical_width_many_entries_keep_exact_supplied_values() {
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    for function in [
-        SubrFn::Many(collect_vec),
-        SubrFn::ManySlice(collect_slice),
-        SubrFn::ManyNoContext(collect_without_context),
-    ] {
+    for function in [SubrFn::ManySlice(collect_slice)] {
         let spec = SubrSpec::native(
             "physical-width-many-probe",
             function,
@@ -97,12 +81,12 @@ fn fixed_physical_width_uses_resolved_entry_after_function_cell_replacement() {
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::native(
         "physical-width-frozen-probe",
-        SubrFn::Many(collect_vec),
+        SubrFn::ManySlice(collect_slice),
         SubrArity::new(0, Some(3)),
     ));
     ctx.register_subr(SubrSpec::native(
         "physical-width-replacement-probe",
-        SubrFn::Many(collect_vec),
+        SubrFn::ManySlice(collect_slice),
         SubrArity::new(0, Some(1)),
     ));
     let symbol = intern("physical-width-frozen-probe");

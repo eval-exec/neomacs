@@ -104,10 +104,7 @@ fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static EXPIRED: AtomicBool = AtomicBool::new(false);
-    fn keep_going(
-        _ctx: &mut Context,
-        _args: Vec<Value>,
-    ) -> Result<Value, neovm_value::error::Flow> {
+    fn keep_going(_ctx: &mut Context, _args: &[Value]) -> Result<Value, neovm_value::error::Flow> {
         Ok(Value::bool_val(!EXPIRED.load(Ordering::Relaxed)))
     }
 
@@ -116,7 +113,7 @@ fn quit_request_from_another_thread_interrupts_an_evaluator_loop() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::new(
         "qtest-quit-loop-keep-going",
-        NativeFn::ContextVec(keep_going),
+        NativeFn::ContextSlice(keep_going),
         SubrArity::new(0, Some(0)),
     ));
     let bridge = ctx.quit_requested.clone();
@@ -170,7 +167,7 @@ fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
     static LOOP_ITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     fn mark_loop_entered(
         _ctx: &mut Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> Result<Value, neovm_value::error::Flow> {
         LOOP_ENTERED.store(true, Ordering::Release);
         LOOP_ITERS.fetch_add(1, Ordering::Release);
@@ -185,7 +182,7 @@ fn three_quit_requests_clear_inhibit_quit_and_interrupt_loop() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::new(
         "qtest-mark-inhibit-loop-entered",
-        NativeFn::ContextVec(mark_loop_entered),
+        NativeFn::ContextSlice(mark_loop_entered),
         SubrArity::new(0, Some(0)),
     ));
     let bridge = ctx.quit_requested.clone();
@@ -986,7 +983,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
 
     fn s2_raise_cg(
         _ctx: &mut crate::emacs_core::eval::Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> neovm_value::error::EvalResult {
         if let Some(req) = S2_BRIDGE.lock().unwrap().as_ref() {
             req.request();
@@ -996,7 +993,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
 
     fn s2_record_fqc(
         ctx: &mut crate::emacs_core::eval::Context,
-        _args: Vec<Value>,
+        _args: &[Value],
     ) -> neovm_value::error::EvalResult {
         S2_FQC
             .lock()
@@ -1011,12 +1008,12 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
     S2_FQC.lock().unwrap().clear();
     ctx.register_subr(SubrSpec::new(
         "neomacs--s2-raise-cg",
-        NativeFn::ContextVec(s2_raise_cg),
+        NativeFn::ContextSlice(s2_raise_cg),
         SubrArity::new(0, Some(0)),
     ));
     ctx.register_subr(SubrSpec::new(
         "neomacs--s2-record-fqc",
-        NativeFn::ContextVec(s2_record_fqc),
+        NativeFn::ContextSlice(s2_record_fqc),
         SubrArity::new(0, Some(0)),
     ));
 

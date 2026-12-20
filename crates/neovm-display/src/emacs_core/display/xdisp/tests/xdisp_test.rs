@@ -8482,7 +8482,7 @@ fn ensure_fontified_for_redisplay_unwinds_immediately_on_throw_outside_transacti
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     eval.register_subr(neovm_eval::emacs_core::subr::SubrSpec::new(
         "f1-run-ensure-fontified",
-        neovm_eval::emacs_core::subr::NativeFn::ContextVec(|ctx, _args| {
+        neovm_eval::emacs_core::subr::NativeFn::ContextSlice(|ctx, _args| {
             let buffer = ctx
                 .edit
                 .buffers

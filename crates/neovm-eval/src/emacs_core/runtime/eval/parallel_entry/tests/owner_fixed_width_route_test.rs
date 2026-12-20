@@ -41,10 +41,6 @@ fn slice_probe(_ctx: &mut Context, args: &[Value]) -> EvalResult {
     Ok(signature(args))
 }
 
-fn vec_probe(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    Ok(signature(&args))
-}
-
 /// A Green context whose probes are registered first: a Green runtime
 /// captures the subr tables when it starts, and a subr registered after that
 /// would be invisible to its owners (`debug_assert_native_tables_open`).
@@ -152,10 +148,7 @@ fn run_owner_route(
 #[test]
 fn fixed_width_owner_direct_adapter_pads_legacy_slice_and_vec() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_probe)] {
         for supplied in [&["7"][..], &["7", "nil"][..]] {
             assert_eq!(
                 run_owner_route(function, Some(3), supplied, false),
@@ -168,10 +161,7 @@ fn fixed_width_owner_direct_adapter_pads_legacy_slice_and_vec() {
 #[test]
 fn fixed_width_owner_direct_adapter_preserves_many_prefix() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_probe)] {
         assert_eq!(run_owner_route(function, None, &["7"], false), "(23 t)");
         assert_eq!(
             run_owner_route(function, None, &["7", "nil"], false),

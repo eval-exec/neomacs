@@ -37,6 +37,45 @@ fn collect_prod_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
+fn native_fn_and_subr_fn_have_no_legacy_vec_variants() {
+    use crate::emacs_core::eval::subr_abi::SubrFn;
+    use crate::emacs_core::subr::NativeFn;
+
+    // Exhaustive match without a wildcard: re-introducing any `Vec<Value>`
+    // variant (`ContextVec`, `NoContextVec`, `SubrFn::Many`, `SubrFn::ManyNoContext`)
+    // fails to compile here.
+    fn assert_native_fn_zero_alloc(f: NativeFn) {
+        match f {
+            NativeFn::ContextSlice(_) => {}
+        }
+    }
+    fn assert_subr_fn_zero_alloc(f: SubrFn) {
+        match f {
+            SubrFn::ManySlice(_)
+            | SubrFn::A0(_)
+            | SubrFn::A1(_)
+            | SubrFn::A2(_)
+            | SubrFn::A3(_)
+            | SubrFn::A4(_)
+            | SubrFn::A5(_)
+            | SubrFn::A6(_)
+            | SubrFn::A7(_)
+            | SubrFn::A8(_) => {}
+        }
+    }
+
+    fn probe(
+        _ctx: &mut crate::emacs_core::eval::Context,
+        _args: &[neovm_value::value::Value],
+    ) -> neovm_value::error::EvalResult {
+        Ok(neovm_value::value::Value::NIL)
+    }
+    let nf = NativeFn::ContextSlice(probe);
+    assert_native_fn_zero_alloc(nf);
+    assert_subr_fn_zero_alloc(nf.into_subr_fn());
+}
+
+#[test]
 fn builtins_production_subr_specs_use_zero_alloc_dispatch() {
     let builtins_dir = crate_root().join("src/emacs_core/lisp/native/builtins");
     let mut files = Vec::new();

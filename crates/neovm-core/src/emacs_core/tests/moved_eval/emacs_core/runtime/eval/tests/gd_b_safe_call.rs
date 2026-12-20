@@ -102,13 +102,13 @@ fn gd_b_safe_call_qt_handler_catches_quit_and_non_error_conditions() {
 
 #[test]
 fn gd_b_safe_call_preserves_values_and_nonlocal_throws() {
-    fn call_safe(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn call_safe(ctx: &mut Context, args: &[Value]) -> EvalResult {
         ctx.safe_funcall(args[0], vec![])
     }
     let mut ctx = crate::test_utils::new_context();
     ctx.register_subr(SubrSpec::new(
         "gd-b-safe-call",
-        NativeFn::ContextVec(call_safe),
+        NativeFn::ContextSlice(call_safe),
         SubrArity::new(1, Some(1)),
     ));
     assert_eq!(
@@ -209,15 +209,15 @@ fn display_when_aborts_to_top_level_when_form_triggers_nested_redisplay_then_sig
 
 #[test]
 fn clear_echo_message_entry_points_propagate_throw_and_preserve_message_buf_print() {
-    fn clear_current(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn clear_current(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.clear_current_message()?;
         Ok(Value::NIL)
     }
-    fn clear_key_echo(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn clear_key_echo(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.clear_key_echo_message()?;
         Ok(Value::NIL)
     }
-    fn clear_for_kbd(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn clear_for_kbd(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.clear_current_message_for_keyboard_input()?;
         Ok(Value::NIL)
     }
@@ -225,17 +225,17 @@ fn clear_echo_message_entry_points_propagate_throw_and_preserve_message_buf_prin
     let mut ctx = crate::test_utils::new_context();
     ctx.register_subr(SubrSpec::new(
         "gd-b-test-clear-current",
-        NativeFn::ContextVec(clear_current),
+        NativeFn::ContextSlice(clear_current),
         SubrArity::new(0, Some(0)),
     ));
     ctx.register_subr(SubrSpec::new(
         "gd-b-test-clear-key-echo",
-        NativeFn::ContextVec(clear_key_echo),
+        NativeFn::ContextSlice(clear_key_echo),
         SubrArity::new(0, Some(0)),
     ));
     ctx.register_subr(SubrSpec::new(
         "gd-b-test-clear-for-kbd",
-        NativeFn::ContextVec(clear_for_kbd),
+        NativeFn::ContextSlice(clear_for_kbd),
         SubrArity::new(0, Some(0)),
     ));
     ctx.eval_str("(setq clear-message-function (lambda () (throw 'clear-escape 'escaped)))")

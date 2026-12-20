@@ -62,7 +62,7 @@ fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
 /// recover native state without calling those watchers or seeding lazy tables.
 #[test]
 fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding() {
-    fn record_unlet(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn record_unlet(ctx: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             ctx.obarray
                 .set_symbol_value_id(intern("printer-panic-unlet-ran"), Value::T);
@@ -80,7 +80,7 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
             .set_symbol_value_id(intern("printer-panic-unlet-ran"), Value::NIL);
         ctx.register_subr(SubrSpec::new(
             "printer-body-panic-watcher",
-            NativeFn::ContextVec(record_unlet),
+            NativeFn::ContextSlice(record_unlet),
             SubrArity::new(4, Some(4)),
         ));
         let depth = ctx.specpdl.len();
@@ -149,7 +149,7 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
 /// recovery owners if the callback unwinds through Rust.
 #[test]
 fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
-    fn panic_unlet(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn panic_unlet(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("contained Rust panic in printer cleanup watcher");
         }
@@ -163,7 +163,7 @@ fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
         ctx.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
         ctx.register_subr(SubrSpec::new(
             "printer-finish-panic-watcher",
-            NativeFn::ContextVec(panic_unlet),
+            NativeFn::ContextSlice(panic_unlet),
             SubrArity::new(4, Some(4)),
         ));
         let depth = ctx.specpdl.len();

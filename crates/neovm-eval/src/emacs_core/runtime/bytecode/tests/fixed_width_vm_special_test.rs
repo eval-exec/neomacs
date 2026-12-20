@@ -54,7 +54,7 @@ fn assert_native_frame(ctx: &Context) {
     }
 }
 
-fn collect_native_slots(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_native_slots(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert_native_frame(ctx);
     HITS.fetch_add(1, Ordering::Relaxed);
     let mut encoded = args.len() as i64;
@@ -75,7 +75,7 @@ fn new_context(minimum: u16, maximum: Option<u16>) -> Context {
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     ctx.register_subr(SubrSpec::new(
         NAME,
-        NativeFn::ContextVec(collect_native_slots),
+        NativeFn::ContextSlice(collect_native_slots),
         SubrArity::new(minimum, maximum),
     ));
     HITS.store(0, Ordering::Relaxed);
@@ -202,7 +202,7 @@ fn fixed_width_vm_special_checks_original_arity_before_padding() {
     }
 }
 
-fn collect_heap_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_heap_after_gc(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert_native_frame(ctx);
     assert_eq!(args.len(), 3);
     assert!(args[1].is_nil() && args[2].is_nil());
@@ -227,7 +227,7 @@ fn fixed_width_vm_special_facades_root_heap_arguments_during_exact_gc() {
         let mut ctx = new_context(1, Some(3));
         ctx.register_subr(SubrSpec::new(
             NAME,
-            NativeFn::ContextVec(collect_heap_after_gc),
+            NativeFn::ContextSlice(collect_heap_after_gc),
             SubrArity::new(1, Some(3)),
         ));
         // No quoted constant, global variable or explicit root owns this cons.

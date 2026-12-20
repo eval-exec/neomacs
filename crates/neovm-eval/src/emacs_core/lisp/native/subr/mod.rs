@@ -59,7 +59,7 @@
 use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
 use crate::emacs_core::eval::subr_abi::{
     SubrFn, SubrFn0, SubrFn1, SubrFn2, SubrFn3, SubrFn4, SubrFn5, SubrFn6, SubrFn7, SubrFn8,
-    SubrFnMany, SubrFnManyNoContext, SubrFnManySlice,
+    SubrFnManySlice,
 };
 use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::header::SubrDispatchKind;
@@ -199,9 +199,9 @@ impl SubrArity {
     }
 }
 
-/// Vector/slice calling convention for a native Lisp subroutine.
+/// Slice calling convention for a native Lisp subroutine.
 ///
-/// Vector entrypoints may implement either a fixed or unbounded Lisp arity, so
+/// Slice entrypoints may implement either a fixed or unbounded Lisp arity, so
 /// their [`SubrArity`] remains an independent declaration. Fixed-slot
 /// entrypoints use [`SubrSpec::fixed0`], [`SubrSpec::fixed1`],
 /// [`SubrSpec::fixed2`] through [`SubrSpec::fixed8`] instead: those constructors
@@ -209,18 +209,14 @@ impl SubrArity {
 #[derive(Clone, Copy)]
 #[doc(hidden)]
 pub enum NativeFn {
-    ContextVec(SubrFnMany),
     ContextSlice(SubrFnManySlice),
-    NoContextVec(SubrFnManyNoContext),
 }
 
 impl NativeFn {
     #[doc(hidden)]
     pub const fn into_subr_fn(self) -> SubrFn {
         match self {
-            Self::ContextVec(function) => SubrFn::Many(function),
             Self::ContextSlice(function) => SubrFn::ManySlice(function),
-            Self::NoContextVec(function) => SubrFn::ManyNoContext(function),
         }
     }
 }

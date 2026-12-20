@@ -125,7 +125,7 @@ fn print_target_escape_watched_refusal_preserves_binding_and_buffer_cleanup() {
     use crate::emacs_core::eval::{Context, VarCacheTier, set_var_cache_tiers_for_test};
     #[doc(hidden)]
     pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
-    fn watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watcher(ctx: &mut Context, args: &[Value]) -> EvalResult {
         let seen = Value::make_buffer(ctx.edit.buffers.current_buffer_id().unwrap());
         if args.get(2) == Some(&Value::symbol("let")) {
             ctx.obarray
@@ -154,7 +154,7 @@ fn print_target_escape_watched_refusal_preserves_binding_and_buffer_cleanup() {
         .set_symbol_value_id(intern("target-watch-other"), Value::make_buffer(other));
     ctx.register_subr(SubrSpec::new(
         "target-escape-watcher",
-        NativeFn::ContextVec(watcher),
+        NativeFn::ContextSlice(watcher),
         SubrArity::new(4, Some(4)),
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(

@@ -45,11 +45,6 @@ fn slice_probe(ctx: &mut Context, args: &[Value]) -> EvalResult {
     Ok(signature(args))
 }
 
-fn vec_probe(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    assert_inline_has_no_subr_frame(ctx);
-    Ok(signature(&args))
-}
-
 fn register_probe(
     ctx: &mut Context,
     function: NativeFn,
@@ -130,10 +125,7 @@ fn interpreted_inline(
 #[test]
 fn fixed_width_inline_generic_interpreter_pads_slice_and_vec() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_probe)] {
         for supplied in [vec![Value::fixnum(7)], vec![Value::fixnum(7), Value::NIL]] {
             assert_eq!(
                 interpreted_inline(function, Some(3), &supplied, false),
@@ -146,10 +138,7 @@ fn fixed_width_inline_generic_interpreter_pads_slice_and_vec() {
 #[test]
 fn fixed_width_inline_generic_interpreter_preserves_many_prefix() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_probe)] {
         assert_eq!(
             interpreted_inline(function, None, &[Value::fixnum(7)], false),
             Value::fixnum(23)
@@ -258,10 +247,7 @@ fn native_inline(
 #[test]
 fn fixed_width_inline_generic_jit_tier_b_pads_slice_and_vec() {
     crate::test_utils::init_test_tracing();
-    for function in [
-        NativeFn::ContextSlice(slice_probe),
-        NativeFn::ContextVec(vec_probe),
-    ] {
+    for function in [NativeFn::ContextSlice(slice_probe)] {
         assert_eq!(
             native_inline(function, Some(3), &[Value::fixnum(7)], false),
             Value::fixnum(14_080)

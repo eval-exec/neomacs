@@ -3199,14 +3199,14 @@ fn nested_recursive_edit_propagates_top_level_and_runs_unwind_cleanup() {
 fn command_loop_runs_initial_post_command_hook_before_first_command() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
+        NativeFn::ContextSlice(stop_command_loop_for_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -16105,7 +16105,7 @@ fn while_no_input_ignore_events_bootstraps_monitors_changed_like_gnu() {
 fn while_no_input_catches_pending_key_queued_during_body() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16121,7 +16121,7 @@ fn while_no_input_catches_pending_key_queued_during_body() {
     ev.set_variable("noninteractive", Value::NIL);
     ev.register_subr(SubrSpec::new(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
+        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -16141,7 +16141,7 @@ fn while_no_input_catches_pending_key_queued_during_body() {
 fn while_no_input_catches_pending_key_across_load_boundary() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16171,7 +16171,7 @@ fn while_no_input_catches_pending_key_across_load_boundary() {
     );
     ev.register_subr(SubrSpec::new(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
+        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -16194,7 +16194,7 @@ fn while_no_input_catches_pending_key_across_load_boundary() {
 fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16213,7 +16213,7 @@ fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
     ev.set_variable("noninteractive", Value::NIL);
     ev.register_subr(SubrSpec::new(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
+        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -16250,7 +16250,7 @@ fn with_selected_window_restores_after_while_no_input_keyboard_interrupt() {
 fn while_no_input_unwinds_inner_with_selected_window_on_keyboard_input() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16269,7 +16269,7 @@ fn while_no_input_unwinds_inner_with_selected_window_on_keyboard_input() {
     ev.set_variable("noninteractive", Value::NIL);
     ev.register_subr(SubrSpec::new(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
+        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -16351,7 +16351,7 @@ fn sit_for_requeues_delayed_input_after_with_selected_window_cleanup() {
 fn safe_run_hook_preserves_selected_window_after_while_no_input_interrupt() {
     crate::test_utils::init_test_tracing();
 
-    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn queue_key_for_while_no_input_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "queue helper should not receive arguments");
         ctx.command_loop_mut()
             .keyboard
@@ -16370,7 +16370,7 @@ fn safe_run_hook_preserves_selected_window_after_while_no_input_interrupt() {
     ev.set_variable("noninteractive", Value::NIL);
     ev.register_subr(SubrSpec::new(
         "neo-queue-key-for-while-no-input-test",
-        NativeFn::ContextVec(queue_key_for_while_no_input_test),
+        NativeFn::ContextSlice(queue_key_for_while_no_input_test),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -25544,7 +25544,7 @@ fn command_loop_test_context() -> Context {
     ev
 }
 
-fn stop_command_loop_error_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn stop_command_loop_error_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
     assert!(args.is_empty(), "stop helper should not receive arguments");
     ctx.command_loop_mut().running = false;
     Ok(Value::NIL)
@@ -25565,7 +25565,7 @@ fn command_loop_error_test_context() -> (Context, Value) {
 
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-error-test",
-        NativeFn::ContextVec(stop_command_loop_error_test),
+        NativeFn::ContextSlice(stop_command_loop_error_test),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -25787,14 +25787,14 @@ fn command_loop_emits_typed_diagnostics_for_error_and_quit() {
 fn command_loop_emits_structured_timing_for_one_user_command() {
     let mut ev = command_loop_test_context();
 
-    fn stop_observed_command(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_observed_command(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-observed-command-loop",
-        NativeFn::ContextVec(stop_observed_command),
+        NativeFn::ContextSlice(stop_observed_command),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -25835,14 +25835,14 @@ fn command_loop_emits_structured_timing_for_one_user_command() {
 fn command_loop_anonymous_closure_capturing_shared_dag_completes_under_debug_tracing() {
     let mut ev = command_loop_test_context();
 
-    fn stop_dag_closure_loop(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_dag_closure_loop(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-dag-closure-loop",
-        NativeFn::ContextVec(stop_dag_closure_loop),
+        NativeFn::ContextSlice(stop_dag_closure_loop),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -25961,14 +25961,14 @@ fn command_loop_input_interval_triggers_auto_save_hook() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_after_auto_save_probe(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_after_auto_save_probe(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-after-auto-save-probe",
-        NativeFn::ContextVec(stop_command_loop_after_auto_save_probe),
+        NativeFn::ContextSlice(stop_command_loop_after_auto_save_probe),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -26029,7 +26029,7 @@ fn command_loop_idle_timeout_triggers_auto_save_hook() {
 
     fn stop_command_loop_after_idle_auto_save_probe(
         ctx: &mut Context,
-        args: Vec<Value>,
+        args: &[Value],
     ) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
@@ -26037,7 +26037,7 @@ fn command_loop_idle_timeout_triggers_auto_save_hook() {
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-after-idle-auto-save-probe",
-        NativeFn::ContextVec(stop_command_loop_after_idle_auto_save_probe),
+        NativeFn::ContextSlice(stop_command_loop_after_idle_auto_save_probe),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -26119,14 +26119,14 @@ fn unbound_key_runs_undefined_command_and_per_command_hooks() {
 
     // A Rust subr the post-command-hook can call to (a) count and (b)
     // stop the loop after the first iteration, so the test terminates.
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
+        NativeFn::ContextSlice(stop_command_loop_for_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -26229,14 +26229,14 @@ fn yes_or_no_p_preserves_callers_real_this_command() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_yes_or_no_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_yes_or_no_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-for-yes-or-no-test",
-        NativeFn::ContextVec(stop_command_loop_for_yes_or_no_test),
+        NativeFn::ContextSlice(stop_command_loop_for_yes_or_no_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -26280,14 +26280,14 @@ fn command_loop_dispatches_select_window_before_following_key() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-for-select-window-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
+        NativeFn::ContextSlice(stop_command_loop_for_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -26369,14 +26369,14 @@ fn deactivate_mark_runs_after_post_command_hook() {
     crate::test_utils::init_test_tracing();
     let mut ev = command_loop_test_context();
 
-    fn stop_command_loop_for_test(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn stop_command_loop_for_test(ctx: &mut Context, args: &[Value]) -> EvalResult {
         assert!(args.is_empty(), "stop helper should not receive arguments");
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-command-loop-for-test",
-        NativeFn::ContextVec(stop_command_loop_for_test),
+        NativeFn::ContextSlice(stop_command_loop_for_test),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -30506,7 +30506,7 @@ fn inlined_bobp_and_eobp_track_the_accessible_bounds_like_gnu() {
 
 #[test]
 fn native_input_progress_waits_through_command_hooks_and_finalization() {
-    fn probe(ctx: &mut Context, _: Vec<Value>) -> EvalResult {
+    fn probe(ctx: &mut Context, _: &[Value]) -> EvalResult {
         let checkpoints = ctx.input_progress.checkpoint();
         // The startup post-command hook runs before reading any input.
         assert!(checkpoints.iter().all(|checkpoint| checkpoint.through == 0));
@@ -30516,7 +30516,7 @@ fn native_input_progress_waits_through_command_hooks_and_finalization() {
     neovm_eval::test_support::authority::set_noninteractive_for_test(&mut ev, false);
     ev.register_subr(SubrSpec::new(
         "neo-input-progress-probe",
-        NativeFn::ContextVec(probe),
+        NativeFn::ContextSlice(probe),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str("(setq pre-command-hook '(neo-input-progress-probe) post-command-hook '(neo-input-progress-probe))").unwrap();
@@ -30615,7 +30615,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
     #[doc(hidden)]
     pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
     use neovm_value::error::EvalResult;
-    fn panic_during_unlet(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn panic_during_unlet(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("exercise Rust panic in explicit scope finish");
         }
@@ -30629,7 +30629,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
         .set_symbol_value_id(symbol, Value::fixnum(10));
     ctx.register_subr(SubrSpec::new(
         "scope-finish-watcher-panic",
-        NativeFn::ContextVec(panic_during_unlet),
+        NativeFn::ContextSlice(panic_during_unlet),
         SubrArity::new(4, Some(4)),
     ));
     let depth = ctx.specpdl().len();
@@ -30673,7 +30673,7 @@ fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     #[doc(hidden)]
     pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
     use neovm_value::error::EvalResult;
-    fn watcher(_: &mut Context, args: Vec<Value>) -> EvalResult {
+    fn watcher(_: &mut Context, args: &[Value]) -> EvalResult {
         if args.get(2) == Some(&Value::symbol("unlet")) {
             panic!("contained watcher panic while unwind roots are owned");
         }
@@ -30687,7 +30687,7 @@ fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     ctx.try_specbind(symbol, Value::fixnum(20)).unwrap();
     ctx.register_subr(SubrSpec::new(
         "unwind-roots-independent-watcher",
-        NativeFn::ContextVec(watcher),
+        NativeFn::ContextSlice(watcher),
         SubrArity::new(4, Some(4)),
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(

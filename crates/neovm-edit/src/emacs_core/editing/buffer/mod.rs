@@ -4143,8 +4143,14 @@ pub fn builtin_insert_byte_3<H: EditHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("insert-byte", &args, 2, 3)?;
+    builtin_insert_byte_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_byte_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    expect_args_range("insert-byte", args, 2, 3)?;
     builtin_insert_byte_3(
         host,
         args[0],

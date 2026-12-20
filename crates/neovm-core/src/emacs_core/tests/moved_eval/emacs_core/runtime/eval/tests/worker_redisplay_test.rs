@@ -165,7 +165,7 @@ fn a_busy_pass_is_not_recorded_and_the_next_redisplay_paints() {
     let mut main = started_green(|main| {
         main.register_subr(SubrSpec::new(
             "r4-hold-engine",
-            NativeFn::ContextVec(hold_engine),
+            NativeFn::ContextSlice(hold_engine),
             SubrArity::new(1, Some(1)),
         ));
     });
@@ -209,7 +209,7 @@ fn a_busy_pass_is_not_recorded_and_the_next_redisplay_paints() {
     );
 }
 
-fn hold_engine(_context: &mut Context, args: Vec<Value>) -> crate::emacs_core::error::EvalResult {
+fn hold_engine(_context: &mut Context, args: &[Value]) -> crate::emacs_core::error::EvalResult {
     ENGINE_HELD.store(!args[0].is_nil(), Ordering::SeqCst);
     Ok(Value::T)
 }
@@ -309,7 +309,7 @@ fn the_debugger_releases_the_redisplay_marker() {
     let mut main = started_green(|main| {
         main.register_subr(SubrSpec::new(
             "r4-enter-debugger",
-            NativeFn::ContextVec(enter_debugger),
+            NativeFn::ContextSlice(enter_debugger),
             SubrArity::new(0, Some(0)),
         ));
     });
@@ -355,16 +355,13 @@ fn the_debugger_releases_the_redisplay_marker() {
     assert_eq!(print_value(&main.eval_str("r4-debugged").unwrap()), "t");
 }
 
-fn enter_debugger(
-    context: &mut Context,
-    _args: Vec<Value>,
-) -> crate::emacs_core::error::EvalResult {
+fn enter_debugger(context: &mut Context, _args: &[Value]) -> crate::emacs_core::error::EvalResult {
     context.call_debugger(vec![Value::symbol("debug")])
 }
 
 fn redisplay_transaction_active_p(
     context: &mut Context,
-    _args: Vec<Value>,
+    _args: &[Value],
 ) -> crate::emacs_core::error::EvalResult {
     Ok(Value::bool_val(context.gnu_redisplay_transaction_active()))
 }
@@ -381,12 +378,12 @@ fn main_debugger_abort_does_not_clear_parked_workers_active_transaction() {
     let mut main = started_green(|main| {
         main.register_subr(SubrSpec::new(
             "r4-enter-debugger",
-            NativeFn::ContextVec(enter_debugger),
+            NativeFn::ContextSlice(enter_debugger),
             SubrArity::new(0, Some(0)),
         ));
         main.register_subr(SubrSpec::new(
             "r4-tx-active-p",
-            NativeFn::ContextVec(redisplay_transaction_active_p),
+            NativeFn::ContextSlice(redisplay_transaction_active_p),
             SubrArity::new(0, Some(0)),
         ));
     });

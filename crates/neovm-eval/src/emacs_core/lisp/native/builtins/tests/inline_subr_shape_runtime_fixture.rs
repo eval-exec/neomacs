@@ -899,10 +899,6 @@ macro_rules! same_core_subr_entry {
     ($expected:expr, $actual:expr) => {{
         use crate::emacs_core::eval::subr_abi::SubrFn;
         match ($expected.function(), $actual.function) {
-            (Some(SubrFn::Many(a)), Some(SubrFn::Many(b))) => a as usize == b as usize,
-            (Some(SubrFn::ManyNoContext(a)), Some(SubrFn::ManyNoContext(b))) => {
-                a as usize == b as usize
-            }
             (Some(SubrFn::ManySlice(a)), Some(SubrFn::ManySlice(b))) => a as usize == b as usize,
             (Some(SubrFn::A0(a)), Some(SubrFn::A0(b))) => a as usize == b as usize,
             (Some(SubrFn::A1(a)), Some(SubrFn::A1(b))) => a as usize == b as usize,

@@ -9166,7 +9166,7 @@ fn insert_file_contents_empty_auto_coding_error_restores_state_after_gc() {
     );
 }
 
-fn panicking_empty_file_coding_probe(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn panicking_empty_file_coding_probe(eval: &mut Context, _args: &[Value]) -> EvalResult {
     let buffer = eval.edit.buffers.current_buffer().expect("staged source");
     assert!(!buffer.get_multibyte());
     assert_eq!(buffer.total_char_len().get(), 6000);
@@ -9201,7 +9201,7 @@ fn assert_empty_file_coding_panic_restores_source(filename_fallback: bool) {
         .expect("source mode");
     eval.register_subr(SubrSpec::new(
         "neovm-panicking-file-coding",
-        NativeFn::ContextVec(panicking_empty_file_coding_probe),
+        NativeFn::ContextSlice(panicking_empty_file_coding_probe),
         SubrArity::new(1, Some(2)),
     ));
     eval.eval_str("(defalias 'undo-auto-amalgamate (lambda (&rest _) nil)) (setq buffer-undo-list (list (cons 8 9)) coding-system-for-read nil)").unwrap();
@@ -9263,7 +9263,7 @@ fn empty_filename_coding_native_panic_restores_source() {
     assert_empty_file_coding_panic_restores_source(true);
 }
 
-fn panicking_nonempty_file_coding_probe(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn panicking_nonempty_file_coding_probe(eval: &mut Context, args: &[Value]) -> EvalResult {
     let buffer = eval
         .edit
         .buffers
@@ -9300,7 +9300,7 @@ fn nonempty_auto_coding_native_panic_restores_current_buffer() {
     eval.edit.buffers.create_buffer(" *coding-panic-other*");
     eval.register_subr(SubrSpec::new(
         "neovm-panicking-file-coding",
-        NativeFn::ContextVec(panicking_nonempty_file_coding_probe),
+        NativeFn::ContextSlice(panicking_nonempty_file_coding_probe),
         SubrArity::new(2, Some(2)),
     ));
     eval.eval_str("(defalias 'undo-auto-amalgamate (lambda (&rest _) nil)) (insert \"original\") (goto-char 3) (setq buffer-undo-list (list (cons 8 9)) coding-system-for-read nil set-auto-coding-function 'neovm-panicking-file-coding)").unwrap();
@@ -9522,7 +9522,7 @@ fn empty_coding_probe_rejects_a_swapped_text_owner_even_when_char_ticks_collide(
 
 // Native panic fixture: exercises Rust unwinding through the actual
 // format-decode callback path of the insert-file pipeline.
-fn p410_panicking_format_decode(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn p410_panicking_format_decode(eval: &mut Context, _args: &[Value]) -> EvalResult {
     assert!(
         eval.visible_variable_value_or_nil("inhibit-point-motion-hooks")
             .is_truthy()
@@ -9577,7 +9577,7 @@ fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
     }
     eval.register_subr(SubrSpec::new(
         "format-decode",
-        NativeFn::ContextVec(p410_panicking_format_decode),
+        NativeFn::ContextSlice(p410_panicking_format_decode),
         SubrArity::new(3, Some(3)),
     ));
     let original_count = eval.specpdl().len();

@@ -1549,7 +1549,7 @@ fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() 
     use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
     use neovm_value::error::EvalResult;
 
-    fn worker_boundary_probe(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn worker_boundary_probe(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         // Attempt to mint a baseline witness from a non-Main worker -> must be None.
         let outer = ctx.specpdl().len();
         let guard = ctx.enter_command_loop_baseline_scope(outer, true)?;
@@ -1567,7 +1567,7 @@ fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() 
     // Register test subr BEFORE starting Green threads (hosted/Green startup order).
     ctx.register_subr(SubrSpec::new(
         "e7p2-worker-boundary-probe",
-        NativeFn::ContextVec(worker_boundary_probe),
+        NativeFn::ContextSlice(worker_boundary_probe),
         SubrArity::new(0, Some(0)),
     ));
     ctx.start_green_threads()

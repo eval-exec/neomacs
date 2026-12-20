@@ -128,13 +128,13 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
     let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
     assert!(ev.frame_manager_mut().select_frame(frame));
     let _input_owner = InputGateOwner::install(&mut ev);
-    fn stop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn stop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-async-map-test",
-        NativeFn::ContextVec(stop),
+        NativeFn::ContextSlice(stop),
         SubrArity::new(0, Some(0)),
     ));
     ev.eval_str(
@@ -177,13 +177,13 @@ fn command_loop_first_key_after_nested_timer_key_sequence_starts_fresh() {
     let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, old);
     assert!(ev.frame_manager_mut().select_frame(frame));
     let _input_owner = InputGateOwner::install(&mut ev);
-    fn stop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn stop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
     ev.register_subr(SubrSpec::new(
         "neo-stop-nested-read-test",
-        NativeFn::ContextVec(stop),
+        NativeFn::ContextSlice(stop),
         SubrArity::new(0, Some(0)),
     ));
     if let Err(err) = ev.eval_str(
@@ -261,7 +261,7 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
     assert!(ev.frame_manager_mut().select_frame(frame));
 
-    fn arm_and_probe(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn arm_and_probe(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         assert!(
             ctx.is_command_loop_baseline_active_for_test(),
             "D1: interactive command_loop_1 must carry an active CommandLoopBaseline witness"
@@ -271,30 +271,30 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
             ctx.is_parallel_activation_active_for_test(),
         ))
     }
-    fn probe_active(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn probe_active(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(Value::list(vec![
             Value::bool_val(ctx.is_parallel_activation_active_for_test()),
             Value::bool_val(ctx.legacy_jit_withdrawn_for_test()),
         ]))
     }
-    fn stop_loop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    fn stop_loop(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
 
     ev.register_subr(SubrSpec::new(
         "e7p2-test-arm",
-        NativeFn::ContextVec(arm_and_probe),
+        NativeFn::ContextSlice(arm_and_probe),
         SubrArity::new(0, Some(0)),
     ));
     ev.register_subr(SubrSpec::new(
         "e7p2-test-probe",
-        NativeFn::ContextVec(probe_active),
+        NativeFn::ContextSlice(probe_active),
         SubrArity::new(0, Some(0)),
     ));
     ev.register_subr(SubrSpec::new(
         "e7p2-test-stop",
-        NativeFn::ContextVec(stop_loop),
+        NativeFn::ContextSlice(stop_loop),
         SubrArity::new(0, Some(0)),
     ));
 
@@ -377,17 +377,17 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     assert!(ev2.frame_manager_mut().select_frame(frame2));
     ev2.register_subr(SubrSpec::new(
         "e7p2-test-arm",
-        NativeFn::ContextVec(arm_and_probe),
+        NativeFn::ContextSlice(arm_and_probe),
         SubrArity::new(0, Some(0)),
     ));
     ev2.register_subr(SubrSpec::new(
         "e7p2-test-probe",
-        NativeFn::ContextVec(probe_active),
+        NativeFn::ContextSlice(probe_active),
         SubrArity::new(0, Some(0)),
     ));
     ev2.register_subr(SubrSpec::new(
         "e7p2-test-stop",
-        NativeFn::ContextVec(stop_loop),
+        NativeFn::ContextSlice(stop_loop),
         SubrArity::new(0, Some(0)),
     ));
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev2)

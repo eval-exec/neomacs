@@ -89,7 +89,7 @@ fn committed_scroll_guard_keeps_outer_active_owner_and_restores_idle_owner() {
 /// storage-only, so neither the unwind form nor the variable watcher runs.
 #[test]
 fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
-    fn panic_on_recovery_lisp(eval: &mut Context, _: Vec<Value>) -> EvalResult {
+    fn panic_on_recovery_lisp(eval: &mut Context, _: &[Value]) -> EvalResult {
         eval.obarray
             .set_symbol_value("redisplay-recovery-lisp-ran", Value::T);
         panic!("Lisp callback must not run during Rust panic recovery");
@@ -102,7 +102,7 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
     let count = eval.specpdl.len();
     eval.register_subr(SubrSpec::new(
         "redisplay-recovery-panic",
-        NativeFn::ContextVec(panic_on_recovery_lisp),
+        NativeFn::ContextSlice(panic_on_recovery_lisp),
         SubrArity::new(0, None),
     ));
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
