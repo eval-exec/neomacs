@@ -86,18 +86,28 @@ impl KeyboardQuitGate {
             .disposition(source)
     }
 
+    /// Readers consult `owner` only after seeing `locked`, so a lock is
+    /// written before the flag is raised, and an unlock lowers the flag
+    /// first.  Publishing the any-kboard state while unlocked, which every
+    /// command in a single-terminal session does, is one atomic swap.
     pub(super) fn publish(&self, owner: KeyboardQuitOwner) {
-        let locked = !matches!(owner, KeyboardQuitOwner::AnyKeyboard);
-        if !locked {
-            self.locked.store(false, Ordering::Release);
+        match owner {
+            KeyboardQuitOwner::AnyKeyboard => {
+                if self.locked.swap(false, Ordering::AcqRel) {
+                    *self.write_owner() = KeyboardQuitOwner::AnyKeyboard;
+                }
+            }
+            owner @ KeyboardQuitOwner::Keyboard { .. } => {
+                *self.write_owner() = owner;
+                self.locked.store(true, Ordering::Release);
+            }
         }
-        *self
-            .owner
+    }
+
+    fn write_owner(&self) -> std::sync::RwLockWriteGuard<'_, KeyboardQuitOwner> {
+        self.owner
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = owner;
-        if locked {
-            self.locked.store(true, Ordering::Release);
-        }
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -152,6 +162,29 @@ mod tests {
     fn unlocking_restores_interrupts() {
         let gate = locked_to(0);
         gate.publish(KeyboardQuitOwner::AnyKeyboard);
+        assert_eq!(
+            gate.disposition(QuitInputSource::Terminal(7)),
+            QuitDisposition::Interrupt
+        );
+        gate.publish(KeyboardQuitOwner::AnyKeyboard);
+        assert_eq!(
+            gate.disposition(QuitInputSource::Frame(20)),
+            QuitDisposition::Interrupt
+        );
+    }
+
+    #[test]
+    fn relocking_publishes_the_new_owner() {
+        let gate = locked_to(0);
+        gate.publish(KeyboardQuitOwner::AnyKeyboard);
+        gate.publish(KeyboardQuitOwner::Keyboard {
+            terminal: 7,
+            frames: HashMap::from([(10, 0), (20, 7)]),
+        });
+        assert_eq!(
+            gate.disposition(QuitInputSource::Frame(10)),
+            QuitDisposition::QueueForKeyboard
+        );
         assert_eq!(
             gate.disposition(QuitInputSource::Terminal(7)),
             QuitDisposition::Interrupt

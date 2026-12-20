@@ -357,20 +357,19 @@ impl Context {
             KboardInputLock::AnyKboard => KeyboardQuitOwner::AnyKeyboard,
             KboardInputLock::SingleKboard => {
                 let terminal = self.current_kboard().terminal;
-                let frames = self
-                    .frames
-                    .frame_list()
-                    .into_iter()
-                    .filter_map(|frame| {
-                        self.frames
-                            .get(frame)
-                            .map(|state| (frame.0, state.terminal_id))
-                    })
-                    .collect::<std::collections::HashMap<_, _>>();
-                if frames.values().any(|&owner| owner != terminal) {
-                    KeyboardQuitOwner::Keyboard { terminal, frames }
-                } else {
+                let live = &self.frames.frames;
+                // Every command locks input, so the single-terminal case
+                // must stay free of allocation.
+                if live.values().all(|frame| frame.terminal_id == terminal) {
                     KeyboardQuitOwner::AnyKeyboard
+                } else {
+                    KeyboardQuitOwner::Keyboard {
+                        terminal,
+                        frames: live
+                            .iter()
+                            .map(|(id, frame)| (id.0, frame.terminal_id))
+                            .collect(),
+                    }
                 }
             }
         };
