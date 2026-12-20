@@ -699,7 +699,11 @@ fn query_cache_rows_reuses_fontified_span_under_active_fontification_functions_1
     );
     assert_eq!(reused.end(), first.end());
 
-    // Stripping `fontified` on the cached span must immediately refuse reuse.
+    // Stripping `fontified` on the cached span refuses reuse; moreover, once
+    // that unfontified span is cached under the unchanged noop hook (`ignore`),
+    // a subsequent query with unchanged `props_modified_tick` and unchanged
+    // `fontification-functions` must still walk strictly because
+    // `snapshot_fontification_status` reports `Pending`.
     eval.eval_str("(put-text-property 1 5 'fontified nil)")
         .unwrap();
     probe::reset();
@@ -709,6 +713,14 @@ fn query_cache_rows_reuses_fontified_span_under_active_fontification_functions_1
     assert!(
         probe::max_depth() > 0,
         "unfontifying the cached span must refuse reuse and run the canonical walk"
+    );
+    probe::reset();
+    let _still_pending = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert!(
+        probe::max_depth() > 0,
+        "an unfontified cached span with unchanged props_modified_tick must still miss strictly via snapshot_fontification_status"
     );
 }
 
@@ -755,14 +767,29 @@ fn retained_rows_query_reuses_fontified_gui_rows_after_hook_installed_1166() {
         "published GUI rows must stay reusable after setting fontification-functions on a fontified buffer"
     );
 
-    // Stripping `fontified` must refuse published GUI rows so a fresh walk
-    // runs `fontification-functions` per GNU `handle_fontified_prop`.
-    eval.eval_str("(put-text-property 6 10 'fontified nil)")
+    // Republish an unfontified buffer with `fontification-functions = nil`,
+    // then ONLY install `fontification-functions` without touching any text
+    // properties. Because `props_modified_tick` is unchanged, `match_for_reuse`
+    // succeeds and refusal isolates `snapshot_fontification_status`.
+    eval.eval_str(
+        "(progn
+           (setq fontification-functions nil)
+           (put-text-property 6 10 'fontified nil))",
+    )
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "published unfontified GUI rows must serve while fontification-functions is nil"
+    );
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
         .unwrap();
     assert!(
         engine
             .query_published_gui_rows(&eval, frame, window, scope)
             .is_none(),
-        "unfontifying the buffer must refuse published GUI rows when fontification-functions is non-nil"
+        "installing fontification-functions on an unfontified published buffer must refuse reuse strictly via snapshot_fontification_status"
     );
 }
