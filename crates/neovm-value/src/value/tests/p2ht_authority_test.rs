@@ -16,22 +16,22 @@ fn p2ht_layout_pins_the_jit_read_offset() {
 
     // Measured after dropping obsolete rehash_size/rehash_threshold, boxing
     // cold custom-test/pending metadata into Option<Box<HashTableExtra>>,
-    // compacting SwitchPlanCache to an 8-byte AtomicPtr, and using 16-byte
-    // sentinel HashTableSlot entries:
-    //   HashTableStorage = 104B (down from 192B)
-    //   LispHashTable    = 120B (down from 264B)
-    //   HashTableObj     = 160B (down from 304B, 24B header + 120B payload +
-    //                      8B authority + 1B test_depth + 7B pad) — drops from
-    //                      glibc's 320B chunk class to the 176B chunk class
-    //                      (usable payload 168B).
+    // compacting SwitchPlanCache to an 8-byte AtomicPtr, using 16-byte
+    // sentinel HashTableSlot entries, and replacing free_slots: Vec<HashSlot>
+    // with a 4-byte intrusive freelist head (Option<FreeSlotNode>):
+    //   HashTableStorage = 88B  (down from 104B / 192B)
+    //   LispHashTable    = 104B (down from 120B / 264B)
+    //   HashTableObj     = 144B (down from 160B / 304B, 24B header + 104B
+    //                      payload + 8B authority + 1B test_depth + 7B pad) —
+    //                      drops into glibc's 160B chunk class (usable 152B).
     assert_eq!(size_of::<HashTableSlot>(), 16);
-    assert_eq!(size_of::<HashTableObj>(), 160);
+    assert_eq!(size_of::<HashTableObj>(), 144);
     assert!(
-        size_of::<HashTableObj>() <= 168,
-        "glibc 176-byte chunk usable payload is 168"
+        size_of::<HashTableObj>() <= 152,
+        "glibc 160-byte chunk usable payload is 152"
     );
-    assert_eq!(size_of::<LispHashTable>(), 120);
-    assert_eq!(size_of::<HashTableStorage>(), 104);
+    assert_eq!(size_of::<LispHashTable>(), 104);
+    assert_eq!(size_of::<HashTableStorage>(), 88);
 
     let epoch_offset = offset_of!(HashTableObj, table.data.switch_epoch);
     assert_eq!(
@@ -39,8 +39,8 @@ fn p2ht_layout_pins_the_jit_read_offset() {
         epoch_offset,
         "the JIT const must name the real field"
     );
-    assert_eq!(offset_of!(HashTableObj, authority), 144);
-    assert_eq!(offset_of!(HashTableObj, test_depth), 152);
+    assert_eq!(offset_of!(HashTableObj, authority), 128);
+    assert_eq!(offset_of!(HashTableObj, test_depth), 136);
 }
 
 #[test]

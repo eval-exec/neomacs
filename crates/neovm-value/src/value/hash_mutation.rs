@@ -167,41 +167,16 @@ impl HashTableStorage {
         let Some((hash, slot)) = found else {
             return Ok(());
         };
-        let index_before = self.index.capacity();
-        let free_before = self.free_slots.capacity();
+        // Removal links the freed slot onto the intrusive freelist inside the
+        // vacant `HashTableSlot::value` word, so removal never allocates or
+        // grows backing storage.
+        let _ = &mut report;
         self.remove_found(hash, slot);
-        if self.free_slots.capacity() > free_before {
-            self.charge_removal_growth(index_before, free_before, &mut report);
-        }
         Ok(())
     }
 
-    /// Removal cannot change slot capacity. Reconstruct the original whole
-    /// materialized-domain snapshot only after the free-list actually grows,
-    /// retaining the same saturating byte calculation and index-loss offset.
-    #[cold]
-    #[inline(never)]
-    fn charge_removal_growth(
-        &self,
-        index_before: usize,
-        free_before: usize,
-        report: &mut impl FnMut(usize),
-    ) {
-        let before = HashTableStorageCapacities {
-            index: index_before,
-            slots: self.slots.capacity(),
-            free_slots: free_before,
-            has_extra: self.has_runtime_extra(),
-        }
-        .materialized_bytes();
-        let grown = self.materialized_storage_bytes().saturating_sub(before);
-        if grown != 0 {
-            report(grown);
-        }
-    }
-
     /// With a no-op reporter this is also the detached/sealed allocation
-    /// body. Only an exhausted Vec takes a capacity snapshot.
+    /// body. Only an exhausted `slots` Vec takes a capacity snapshot.
     #[inline]
     pub(super) fn alloc_slot_with_growth(
         &mut self,
@@ -209,9 +184,12 @@ impl HashTableStorage {
         value: Value,
         report: &mut impl FnMut(usize),
     ) -> HashSlot {
-        if let Some(slot) = self.free_slots.pop() {
-            debug_assert!(self.slots[slot.index()].is_vacant());
-            self.slots[slot.index()] = HashTableSlot::occupied(key, value);
+        if let Some(node) = self.free_head {
+            let slot = node.slot();
+            let slot_ref = &mut self.slots[slot.index()];
+            debug_assert!(slot_ref.is_vacant());
+            self.free_head = slot_ref.vacant_next();
+            *slot_ref = HashTableSlot::occupied(key, value);
             slot
         } else {
             let slot = HashSlot(self.slots.len());

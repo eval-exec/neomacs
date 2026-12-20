@@ -2323,10 +2323,9 @@ impl Obarray {
     }
 
     pub fn new() -> Self {
-        // Build the host-mirror and hash-table id tables before any Lisp can
-        // unintern one of their names (lead #22357 N3).
+        // Build the host-mirror id table before any Lisp can unintern one of
+        // its names (lead #22357 N3).
         let _ = host_mirror_ids();
-        crate::value::init_hash_table_sym_ids();
         let mut ob = Self {
             symbols: SymbolChunks::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -5686,9 +5685,8 @@ impl Obarray {
         function_unbound: Vec<SymId>,
         function_epoch: u64,
     ) -> Result<Self, ObarrayRestoreError> {
-        // As in `new`: the id tables exist before any restored Lisp runs.
+        // As in `new`: the id table exists before any restored Lisp runs.
         let _ = host_mirror_ids();
-        crate::value::init_hash_table_sym_ids();
         let max_slot = symbols
             .iter()
             .map(|(id, _)| Self::slot_index(*id))

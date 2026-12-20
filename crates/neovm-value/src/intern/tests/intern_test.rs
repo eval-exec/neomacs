@@ -1166,6 +1166,62 @@ fn coding_property_well_known_ids_survive_isolated_unintern_and_reintern() {
 }
 
 #[test]
+fn hash_table_well_known_ids_survive_isolated_unintern_and_reintern() {
+    crate::test_utils::init_test_tracing();
+    let mut registry = SymbolRegistry::new();
+    let syms = [
+        (WellKnown::Eq, "eq"),
+        (WellKnown::Eql, "eql"),
+        (WellKnown::Equal, "equal"),
+        (WellKnown::KeywordTest, ":test"),
+        (WellKnown::KeywordSize, ":size"),
+        (WellKnown::KeywordPurecopy, ":purecopy"),
+        (WellKnown::KeywordRehashSize, ":rehash-size"),
+        (WellKnown::KeywordRehashThreshold, ":rehash-threshold"),
+        (WellKnown::KeywordWeakness, ":weakness"),
+        (WellKnown::Key, "key"),
+        (WellKnown::Value, "value"),
+        (WellKnown::HashTableTest, "hash-table-test"),
+        (WellKnown::KeyOrValue, "key-or-value"),
+        (WellKnown::KeyAndValue, "key-and-value"),
+    ];
+    for (offset, (sym, spelling)) in syms.into_iter().enumerate() {
+        let original = sym.id();
+        assert_eq!(
+            original.0,
+            WellKnown::SetBufferMultibyte.id().0 + 1 + offset as u32,
+            "hash-table WellKnown constants append after SetBufferMultibyte"
+        );
+        assert_eq!(sym.name(), spelling);
+        assert_eq!(registry.lookup(spelling), Some(original));
+        assert!(registry.unintern_canonical_symbol(original));
+        let fresh = registry.intern(spelling);
+        assert_ne!(
+            fresh, original,
+            "a new obarray member cannot retarget hash-table DEFSYM identity"
+        );
+        assert_eq!(sym.id(), original);
+        assert_eq!(registry.resolve(sym.id()), spelling);
+    }
+    assert_eq!(
+        crate::value::HashTableTest::from_sym_id(WellKnown::Eq.id()),
+        Some(crate::value::HashTableTest::Eq)
+    );
+    assert_eq!(
+        crate::value::HashTableWeakness::from_sym_id(WellKnown::KeyAndValue.id()),
+        Some(crate::value::HashTableWeakness::KeyAndValue)
+    );
+    assert_eq!(
+        crate::value::HashTableMakeKeyword::from_sym_id(WellKnown::KeywordTest.id()),
+        Some(crate::value::HashTableMakeKeyword::Test)
+    );
+    assert_eq!(
+        crate::value::hash_table_test_prop_sym_id(),
+        WellKnown::HashTableTest.id()
+    );
+}
+
+#[test]
 fn native_plist_keyword_ids_survive_isolated_unintern_and_reintern() {
     crate::test_utils::init_test_tracing();
     let mut registry = SymbolRegistry::new();

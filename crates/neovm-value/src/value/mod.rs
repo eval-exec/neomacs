@@ -939,15 +939,51 @@ pub struct HashTableEntry {
     pub value: Value,
 }
 
+/// Non-zero 1-based slot index for the intrusive vacant-slot freelist.
+///
+/// Using `NonZeroU32` gives `Option<FreeSlotNode>` a 4-byte niche layout so
+/// `HashTableStorage` stores the freelist head inline in 4 bytes (zero heap
+/// allocation on `remhash`), and vacant slots store the next link in their
+/// unused `HashTableSlot::value` word as an immediate Lisp fixnum (or `nil`
+/// for end-of-list), keeping both slot words safe for GC/concurrent scans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct FreeSlotNode(std::num::NonZeroU32);
+
+impl FreeSlotNode {
+    #[inline(always)]
+    pub(crate) fn from_slot(slot: HashSlot) -> Self {
+        let index = u32::try_from(slot.index())
+            .expect("hash table slot index exceeds u32 intrusive freelist capacity");
+        let non_zero = index
+            .checked_add(1)
+            .and_then(std::num::NonZeroU32::new)
+            .expect("hash table slot index exceeds u32::MAX - 1");
+        Self(non_zero)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn slot(self) -> HashSlot {
+        HashSlot((self.0.get() - 1) as usize)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn raw_index(self) -> u32 {
+        self.0.get() - 1
+    }
+}
+
 /// Compact 16-byte hash-table slot (matching GNU's `key_and_value` pair).
 ///
-/// Vacant slots store `key = Value::HASH_UNUSED, value = Value::NIL` (matching
-/// GNU `HASH_UNUSED_ENTRY_KEY = INVALID_LISP_VALUE`, `src/lisp.h:2651-2654`).
-/// Because `TaggedValue` is an 8-byte `usize` with no Rust niche,
-/// `Option<HashTableEntry>` was 24 bytes per slot; using the crate-private
-/// non-Lisp `HASH_UNUSED` sentinel keeps every slot 16 bytes with zero padding,
-/// admits every valid Lisp value (including `Value::UNBOUND`) as a key, and
-/// keeps both words initialized for concurrent GC snapshot scans.
+/// Vacant slots store `key = Value::HASH_UNUSED` (matching GNU
+/// `HASH_UNUSED_ENTRY_KEY = INVALID_LISP_VALUE`, `src/lisp.h:2651-2654`) and
+/// link the intrusive freelist through `value` as either `Value::NIL`
+/// (end-of-list) or `Value::fixnum(next_slot_index)`. Because `TaggedValue` is
+/// an 8-byte `usize` with no Rust niche, `Option<HashTableEntry>` was 24 bytes
+/// per slot; using the crate-private non-Lisp `HASH_UNUSED` sentinel keeps
+/// every slot 16 bytes with zero padding, admits every valid Lisp value
+/// (including `Value::UNBOUND`) as a key, and keeps both words initialized
+/// non-heap immediates for concurrent GC snapshot scans.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct HashTableSlot {
@@ -955,6 +991,8 @@ pub struct HashTableSlot {
 }
 
 const _: () = {
+    assert!(size_of::<FreeSlotNode>() == 4);
+    assert!(size_of::<Option<FreeSlotNode>>() == 4);
     assert!(size_of::<HashTableEntry>() == 16);
     assert!(size_of::<HashTableSlot>() == 16);
 };
@@ -966,6 +1004,38 @@ impl HashTableSlot {
             value: Value::NIL,
         },
     };
+
+    /// Build a vacant slot linked to `next` on the intrusive freelist.
+    #[inline(always)]
+    pub(crate) fn vacant_linked(next: Option<FreeSlotNode>) -> Self {
+        let value = match next {
+            None => Value::NIL,
+            Some(node) => Value::fixnum(i64::from(node.raw_index())),
+        };
+        Self {
+            entry: HashTableEntry {
+                key: Value::HASH_UNUSED,
+                value,
+            },
+        }
+    }
+
+    /// Read the next freelist node stored inside a vacant slot.
+    #[inline(always)]
+    pub(crate) fn vacant_next(self) -> Option<FreeSlotNode> {
+        debug_assert!(self.is_vacant());
+        if self.entry.value.is_nil() {
+            None
+        } else {
+            let index = self
+                .entry
+                .value
+                .as_fixnum()
+                .and_then(|n| usize::try_from(n).ok())
+                .expect("vacant hash-table slot freelist link must be nil or non-negative fixnum");
+            Some(FreeSlotNode::from_slot(HashSlot(index)))
+        }
+    }
 
     #[inline(always)]
     pub fn occupied(key: Value, value: Value) -> Self {
@@ -1006,6 +1076,23 @@ impl HashTableSlot {
             None
         }
     }
+
+    /// Remove an occupied entry and link the vacated slot onto the intrusive
+    /// freelist ahead of `next`.
+    #[inline(always)]
+    pub(crate) fn take_into_freelist(
+        &mut self,
+        next: Option<FreeSlotNode>,
+    ) -> Option<HashTableEntry> {
+        if self.is_occupied() {
+            Some(std::mem::replace(
+                &mut self.entry,
+                Self::vacant_linked(next).entry,
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 /// Cold metadata allocated lazily only for hash tables that carry a custom
@@ -1028,7 +1115,7 @@ pub(crate) struct HashTableExtra {
     ///
     /// INVARIANT: a slot appears here under `h` exactly when `user_hashes` maps
     /// it to `h`, and neither map holds a vacant slot. Every removal path drops
-    /// the memo before returning the slot to `free_slots`.
+    /// the memo before linking the slot onto the intrusive freelist.
     user_buckets: rustc_hash::FxHashMap<i64, smallvec::SmallVec<[HashSlot; 1]>>,
     /// Dump entries not yet hydrated into `index`/`slots` (GNU pdumper's
     /// hash_rehash_needed, lazily). Each entry is `(key, value)`.
@@ -1057,7 +1144,6 @@ impl HashTableExtra {
 pub(crate) struct HashTableStorageCapacities {
     index: usize,
     slots: usize,
-    free_slots: usize,
     /// True when `HashTableStorage::extra` carries runtime metadata (custom
     /// test name, user callbacks, or user-hash memos). Pending-only pdump
     /// tables remain unmaterialized (`has_extra == false`).
@@ -1069,7 +1155,6 @@ impl HashTableStorageCapacities {
         self.index
             .saturating_mul(size_of::<hash_index::IndexEntry>())
             .saturating_add(self.slots.saturating_mul(size_of::<HashTableSlot>()))
-            .saturating_add(self.free_slots.saturating_mul(size_of::<HashSlot>()))
             .saturating_add(if self.has_extra {
                 size_of::<HashTableExtra>()
             } else {
@@ -1092,7 +1177,6 @@ impl HashTableStorageCapacities {
 pub struct HashTableStorage {
     index: HashIndex,
     slots: Vec<HashTableSlot>,
-    free_slots: Vec<HashSlot>,
     /// How many times the table object has been through
     /// `with_hash_table_mut`, the choke point every mutation of a published
     /// table takes: equal epochs of ONE table object mean equal contents.
@@ -1106,6 +1190,10 @@ pub struct HashTableStorage {
     /// Cold metadata (custom test name, user-defined hash/cmp callbacks and
     /// memo maps, parked pdump entries). `None` for ordinary runtime tables.
     extra: Option<Box<HashTableExtra>>,
+    /// Intrusive freelist head for vacant entries inside `slots` (GNU
+    /// `h->next_free`). Stored inline in 4 bytes with zero heap allocation on
+    /// removal; vacant slots link via `HashTableSlot::value`.
+    free_head: Option<FreeSlotNode>,
 }
 
 impl Clone for HashTableStorage {
@@ -1113,10 +1201,10 @@ impl Clone for HashTableStorage {
         Self {
             index: self.index.clone(),
             slots: self.slots.clone(),
-            free_slots: self.free_slots.clone(),
             switch_epoch: self.switch_epoch,
             switch_plan: self.switch_plan.clone(),
             extra: self.extra.clone(),
+            free_head: self.free_head,
         }
     }
 }
@@ -1204,10 +1292,10 @@ impl HashTableStorage {
         Self {
             index,
             slots,
-            free_slots: Vec::new(),
             switch_epoch: 0,
             switch_plan: switch_plan::SwitchPlanCache::default(),
             extra: None,
+            free_head: None,
         }
     }
 
@@ -1712,23 +1800,23 @@ impl HashTableStorage {
     }
 
     /// Free the entry at `slot` (already unlinked from the index) and hand
-    /// its value back; the slot joins the free list for reuse.
+    /// its value back; the slot joins the intrusive freelist for LIFO reuse.
     fn remove_slot(&mut self, slot: HashSlot) -> Option<Value> {
         let entry = self.slots[slot.index()]
-            .take()
+            .take_into_freelist(self.free_head)
             .expect("hash index points to an empty entry slot");
-        self.free_slots.push(slot);
+        self.free_head = Some(FreeSlotNode::from_slot(slot));
         Some(entry.value)
     }
 
     // Keep the complete clear's field effects visible to the completion
-    // guard. The index can recover usable capacity while the Vecs retain it.
+    // guard. The index can recover usable capacity while the Vec retains it.
     #[inline(always)]
     pub fn clear(&mut self) {
         self.switch_plan.invalidate();
         self.index.clear();
         self.slots.clear();
-        self.free_slots.clear();
+        self.free_head = None;
         if let Some(extra) = self.extra.as_deref_mut()
             && (!extra.user_hashes.is_empty() || !extra.user_buckets.is_empty())
         {
@@ -1928,7 +2016,7 @@ impl HashTableStorage {
         // planned. Here so a storage-level removal is safe on its own.
         self.switch_plan.invalidate();
         let slots = &mut self.slots;
-        let free_slots = &mut self.free_slots;
+        let free_head = &mut self.free_head;
         let extra = self.extra.as_deref_mut();
         let (mut user_hashes, mut user_buckets) = match extra {
             Some(extra) if !extra.user_hashes.is_empty() => {
@@ -1949,8 +2037,8 @@ impl HashTableStorage {
             {
                 forget_user_hash_in(hashes, buckets, slot);
             }
-            slots[slot.index()] = HashTableSlot::VACANT;
-            free_slots.push(slot);
+            slots[slot.index()] = HashTableSlot::vacant_linked(*free_head);
+            *free_head = Some(FreeSlotNode::from_slot(slot));
             false
         });
     }
@@ -1960,7 +2048,7 @@ impl HashTableStorage {
     pub fn retain(&mut self, mut keep: impl FnMut(Value, &mut Value) -> bool) {
         self.switch_plan.invalidate();
         let slots = &mut self.slots;
-        let free_slots = &mut self.free_slots;
+        let free_head = &mut self.free_head;
         let extra = self.extra.as_deref_mut();
         let (mut user_hashes, mut user_buckets) = match extra {
             Some(extra) if !extra.user_hashes.is_empty() => {
@@ -1981,10 +2069,30 @@ impl HashTableStorage {
             {
                 forget_user_hash_in(hashes, buckets, slot);
             }
-            slots[slot.index()] = HashTableSlot::VACANT;
-            free_slots.push(slot);
+            slots[slot.index()] = HashTableSlot::vacant_linked(*free_head);
+            *free_head = Some(FreeSlotNode::from_slot(slot));
             false
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn free_slot_count(&self) -> usize {
+        let mut count = 0usize;
+        let mut cursor = self.free_head;
+        while let Some(node) = cursor {
+            let slot = self.slots[node.slot().index()];
+            assert!(
+                slot.is_vacant(),
+                "intrusive freelist contains occupied slot"
+            );
+            count += 1;
+            assert!(
+                count <= self.slots.len(),
+                "intrusive freelist contains a cycle"
+            );
+            cursor = slot.vacant_next();
+        }
+        count
     }
 
     #[inline]
@@ -2023,7 +2131,6 @@ impl HashTableStorage {
         HashTableStorageCapacities {
             index: self.index.capacity(),
             slots: self.slots.capacity(),
-            free_slots: self.free_slots.capacity(),
             has_extra: self.has_runtime_extra(),
         }
     }
@@ -2096,29 +2203,21 @@ pub enum HashTableTest {
 
 impl HashTableTest {
     #[inline]
-    fn cached_sym_ids() -> &'static [SymId; 3] {
-        static IDS: std::sync::OnceLock<[SymId; 3]> = std::sync::OnceLock::new();
-        IDS.get_or_init(|| [intern("eql"), intern("eq"), intern("equal")])
-    }
-
-    #[inline]
-    pub fn sym_id(self) -> SymId {
-        let ids = Self::cached_sym_ids();
+    pub const fn sym_id(self) -> SymId {
         match self {
-            Self::Eql => ids[0],
-            Self::Eq => ids[1],
-            Self::Equal => ids[2],
+            Self::Eq => crate::intern::WellKnown::Eq.id(),
+            Self::Eql => crate::intern::WellKnown::Eql.id(),
+            Self::Equal => crate::intern::WellKnown::Equal.id(),
         }
     }
 
     #[inline]
-    pub fn from_sym_id(id: SymId) -> Option<Self> {
-        let ids = Self::cached_sym_ids();
-        if id == ids[1] {
+    pub const fn from_sym_id(id: SymId) -> Option<Self> {
+        if id.0 == crate::intern::WellKnown::Eq.id().0 {
             Some(Self::Eq)
-        } else if id == ids[0] {
+        } else if id.0 == crate::intern::WellKnown::Eql.id().0 {
             Some(Self::Eql)
-        } else if id == ids[2] {
+        } else if id.0 == crate::intern::WellKnown::Equal.id().0 {
             Some(Self::Equal)
         } else {
             None
@@ -2163,39 +2262,24 @@ pub enum HashTableWeakness {
 
 impl HashTableWeakness {
     #[inline]
-    fn cached_sym_ids() -> &'static [SymId; 4] {
-        static IDS: std::sync::OnceLock<[SymId; 4]> = std::sync::OnceLock::new();
-        IDS.get_or_init(|| {
-            [
-                intern("key"),
-                intern("value"),
-                intern("key-or-value"),
-                intern("key-and-value"),
-            ]
-        })
-    }
-
-    #[inline]
-    pub fn sym_id(self) -> SymId {
-        let ids = Self::cached_sym_ids();
+    pub const fn sym_id(self) -> SymId {
         match self {
-            Self::Key => ids[0],
-            Self::Value => ids[1],
-            Self::KeyOrValue => ids[2],
-            Self::KeyAndValue => ids[3],
+            Self::Key => crate::intern::WellKnown::Key.id(),
+            Self::Value => crate::intern::WellKnown::Value.id(),
+            Self::KeyOrValue => crate::intern::WellKnown::KeyOrValue.id(),
+            Self::KeyAndValue => crate::intern::WellKnown::KeyAndValue.id(),
         }
     }
 
     #[inline]
-    pub fn from_sym_id(id: SymId) -> Option<Self> {
-        let ids = Self::cached_sym_ids();
-        if id == ids[0] {
+    pub const fn from_sym_id(id: SymId) -> Option<Self> {
+        if id.0 == crate::intern::WellKnown::Key.id().0 {
             Some(Self::Key)
-        } else if id == ids[1] {
+        } else if id.0 == crate::intern::WellKnown::Value.id().0 {
             Some(Self::Value)
-        } else if id == ids[2] {
+        } else if id.0 == crate::intern::WellKnown::KeyOrValue.id().0 {
             Some(Self::KeyOrValue)
-        } else if id == ids[3] {
+        } else if id.0 == crate::intern::WellKnown::KeyAndValue.id().0 {
             Some(Self::KeyAndValue)
         } else {
             None
@@ -2236,39 +2320,24 @@ pub enum HashTableMakeKeyword {
 }
 
 impl HashTableMakeKeyword {
-    #[inline]
-    fn cached_sym_ids() -> &'static [SymId; 6] {
-        static IDS: std::sync::OnceLock<[SymId; 6]> = std::sync::OnceLock::new();
-        IDS.get_or_init(|| {
-            [
-                intern(":test"),
-                intern(":size"),
-                intern(":weakness"),
-                intern(":rehash-size"),
-                intern(":rehash-threshold"),
-                intern(":purecopy"),
-            ]
-        })
-    }
-
-    /// Match a canonical `make-hash-table` keyword by `SymId` (GNU `BASE_EQ`
-    /// semantics: zero symbol-table lock, zero `strum` string parsing, and
-    /// uninterned lookalikes are rejected).
+    /// Match a canonical `make-hash-table` keyword by compile-time `WellKnown`
+    /// `SymId` (GNU `BASE_EQ` semantics: zero symbol-table lock, zero `strum`
+    /// string parsing, survives `unintern`/pdump restore, and rejects
+    /// uninterned lookalikes).
     #[inline]
     #[doc(hidden)]
-    pub fn from_sym_id(id: SymId) -> Option<Self> {
-        let ids = Self::cached_sym_ids();
-        if id == ids[0] {
+    pub const fn from_sym_id(id: SymId) -> Option<Self> {
+        if id.0 == crate::intern::WellKnown::KeywordTest.id().0 {
             Some(Self::Test)
-        } else if id == ids[1] {
+        } else if id.0 == crate::intern::WellKnown::KeywordSize.id().0 {
             Some(Self::Size)
-        } else if id == ids[2] {
+        } else if id.0 == crate::intern::WellKnown::KeywordWeakness.id().0 {
             Some(Self::Weakness)
-        } else if id == ids[3] {
+        } else if id.0 == crate::intern::WellKnown::KeywordRehashSize.id().0 {
             Some(Self::RehashSize)
-        } else if id == ids[4] {
+        } else if id.0 == crate::intern::WellKnown::KeywordRehashThreshold.id().0 {
             Some(Self::RehashThreshold)
-        } else if id == ids[5] {
+        } else if id.0 == crate::intern::WellKnown::KeywordPurecopy.id().0 {
             Some(Self::Purecopy)
         } else {
             None
@@ -2290,24 +2359,12 @@ impl HashTableMakeKeyword {
     }
 }
 
-/// Canonical `SymId` for the `hash-table-test` symbol property, cached once at
-/// runtime startup alongside the test/weakness/keyword caches.
+/// Compile-time canonical `SymId` for the `hash-table-test` symbol property
+/// (GNU `DEFSYM (Qhash_table_test, "hash-table-test")`, `src/fns.c:6749`).
 #[inline]
 #[doc(hidden)]
-pub fn hash_table_test_prop_sym_id() -> SymId {
-    static ID: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
-    *ID.get_or_init(|| intern("hash-table-test"))
-}
-
-/// Eagerly initialize the canonical hash-table symbol ID caches before any Lisp
-/// executes (both on fresh startup in `Obarray::new` and on pdump restore in
-/// `Obarray::from_dump`), so `(unintern ...)` in user code can never shift the
-/// cached IDs.
-pub(crate) fn init_hash_table_sym_ids() {
-    let _ = HashTableTest::cached_sym_ids();
-    let _ = HashTableWeakness::cached_sym_ids();
-    let _ = HashTableMakeKeyword::cached_sym_ids();
-    let _ = hash_table_test_prop_sym_id();
+pub const fn hash_table_test_prop_sym_id() -> SymId {
+    crate::intern::WellKnown::HashTableTest.id()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
