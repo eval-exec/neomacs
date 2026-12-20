@@ -100,8 +100,22 @@ fn placed(sample: &LayoutSample, id: i64) -> PanePlacement {
         .find(|placement| {
             placement.window == live(id)
                 && placement.source == neomacs_renderer_wgpu::PaneSource::Destination
+                && placement.sample_size != Some((0.0, 0.0))
         })
         .expect("the window was placed")
+}
+
+/// Paper rects covering an opening slot. They sample nothing.
+fn slot_covers(sample: &LayoutSample) -> Vec<PanePlacement> {
+    sample
+        .panes
+        .iter()
+        .copied()
+        .filter(|placement| {
+            placement.sample_size == Some((0.0, 0.0))
+                && placement.source == neomacs_renderer_wgpu::PaneSource::Destination
+        })
+        .collect()
 }
 
 // =======================================================================
@@ -1492,6 +1506,115 @@ fn a_retarget_onto_the_current_boxes_keeps_the_opening_card() {
         "the card stays inside its slot at the old mix {:?}, not {:?}",
         card,
         carried
+    );
+}
+
+#[test]
+fn a_card_only_morph_covers_the_opening_slot_with_paper() {
+    // The backdrop is the finished frame. The slot is 200×600 and the card
+    // is smaller, so the settled window would show around it. The cover is
+    // the slot. The window that did not move is not covered, and a click in
+    // the margin falls through.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let moving = morph.sample(frame_at(origin, 50), grid());
+    assert!(
+        slot_covers(&moving).is_empty(),
+        "a neighbour that is still moving covers the slot itself: {:?}",
+        slot_covers(&moving)
+    );
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 600.0, 600.0)),
+            window(2, rect(600.0, 0.0, 200.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the opening card is still scaling");
+    let sample = spliced.sample(frame_at(origin, 50), grid());
+    let covers = slot_covers(&sample);
+    assert_eq!(covers.len(), 1, "the slot is covered once: {covers:?}");
+    let cover = covers[0];
+    assert_eq!(cover.window, live(2));
+    assert_eq!(cover.bounds, rect(600.0, 0.0, 200.0, 600.0));
+    assert_eq!(cover.mat, Some(rect(600.0, 0.0, 200.0, 600.0)));
+    assert_eq!(cover.opacity, 1.0);
+    let card = placed(&sample, 2);
+    assert!(
+        card.bounds.y > 5.0,
+        "the card is inset from the top of the slot: {:?}",
+        card.bounds
+    );
+    let projection = sample.projection(neomacs_display_protocol::PresentationId::new(3));
+    let margin = neomacs_display_protocol::GeometryPoint::<
+        neomacs_display_protocol::RootSurfaceSpace,
+        neomacs_display_protocol::LogicalPixels,
+    >::from_px(700.0, 1.0)
+    .expect("a finite point");
+    let mapped = projection.map(margin).expect("the margin maps");
+    assert!(
+        (mapped.x() - 700.0).abs() < 1e-3 && (mapped.y() - 1.0).abs() < 1e-3,
+        "a click beside the card falls through, not onto the paper: {} {}",
+        mapped.x(),
+        mapped.y()
+    );
+}
+
+#[test]
+fn a_card_only_cover_stops_where_a_still_window_overlaps_the_slot() {
+    // The new slot still crosses the window that did not move. The paper
+    // is the rest of the slot. That window stays in the backdrop.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 600.0, 600.0)),
+            window(2, rect(600.0, 0.0, 200.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let mut spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the opening card is still scaling");
+    spliced.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 600.0, 600.0)),
+            window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let again = spliced
+        .spliced(frame_at(origin, 50))
+        .expect("the card is still scaling");
+    let covers = slot_covers(&again.sample(frame_at(origin, 50), grid()));
+    assert_eq!(
+        covers.len(),
+        1,
+        "the uncovered part of the slot: {covers:?}"
+    );
+    assert_eq!(covers[0].bounds, rect(600.0, 0.0, 200.0, 600.0));
+    let still = rect(0.0, 0.0, 600.0, 600.0);
+    let overlap = intersection(covers[0].bounds, still);
+    assert!(
+        overlap.is_none_or(|rect| rect.width <= 0.5 || rect.height <= 0.5),
+        "the still window is not covered: {overlap:?}"
     );
 }
 

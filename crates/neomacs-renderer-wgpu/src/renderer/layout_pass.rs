@@ -35,6 +35,13 @@
 //! drawn before them, so their boxes cover it and the close shows only in
 //! the ground they have not reached.
 //!
+//! A morph that keeps only that card, because every surviving box is
+//! already where the new layout puts it, has no resizing window to cover
+//! the slot. The backdrop would show the settled window around the card.
+//! A zero-sample destination blit is paper over that slot, drawn before
+//! any card. It stops short of a window that did not move. Frame chrome
+//! sits outside the slot and stays in the backdrop.
+//!
 //! One consequence is worth naming, because it looks like a bug and is not.
 //! A pane still larger than its destination samples past its destination edge,
 //! into the region the picture gives to whatever sits there — its new
@@ -70,8 +77,10 @@ pub struct PaneBlit {
     ///
     /// Equal to `bounds` for a pane drawn at natural scale. The finished
     /// window, for a window that is opening: both axes of that picture scale
-    /// into `bounds`. Zero on both axes, with [`Self::mat`] set, is a closing
-    /// card's border and shadow and contributes no quad.
+    /// into `bounds`. Zero on both axes, with [`Self::mat`] set, contributes
+    /// no quad. On the previous picture that is a closing card's border and
+    /// shadow. On the destination picture it is paper covering the opening
+    /// slot, drawn before the card.
     pub content_size: (f32, f32),
     pub source: PaneSource,
     /// The source picture's interpolation weight for a pane entering or leaving.
@@ -185,9 +194,25 @@ fn opening_marks(window: Rect, slot: Rect, paper: Color, opacity: f32) -> Vec<In
 /// A closing card is several fitted patches plus one envelope. The envelope's
 /// sample is zero and its `mat` is the slot, so the pass draws the border and
 /// shadow once around the whole card. The patches keep their textures and
-/// carry no slot. An opening card has a real sample and still draws.
+/// carry no slot. An opening card has a real sample and still draws. A
+/// destination blit with an empty sample is paper over the slot, not a quad.
 fn draws_picture(pane: &PaneBlit) -> bool {
     pane.mat.is_none() || pane.content_size.0 > 0.0 || pane.content_size.1 > 0.0
+}
+
+/// Paper covering an opening slot, when this blit is that cover.
+///
+/// The sample is empty and the picture is the destination, so it is not the
+/// closing card's border. The rect is `bounds`: a still window that overlaps
+/// the slot has already been cut out.
+fn slot_cover(pane: &PaneBlit) -> Option<Rect> {
+    if pane.source != PaneSource::Destination || pane.mat.is_none() {
+        return None;
+    }
+    if pane.content_size.0 > 0.0 || pane.content_size.1 > 0.0 {
+        return None;
+    }
+    (pane.bounds.width > 0.0 && pane.bounds.height > 0.0).then_some(pane.bounds)
 }
 
 /// The overlap of `rect` and `bounds`, when it has area.
@@ -325,6 +350,7 @@ impl WgpuRenderer {
         // A closing window's marks travel with its picture, before the windows
         // that are resizing, so those boxes cover the card. An opening
         // window's marks stay with its picture, after those boxes.
+        let mut mask = Vec::new();
         let mut close_under = Vec::new();
         let mut close_over = Vec::new();
         let mut open_under = Vec::new();
@@ -335,6 +361,12 @@ impl WgpuRenderer {
             // card under them. An opening window's marks do not need that
             // picture.
             if pane.source == PaneSource::Previous && previous.is_none() {
+                continue;
+            }
+            if let Some(fill) = slot_cover(pane) {
+                // Opaque frame background. The card is drawn later, over it,
+                // so the settled window does not show around the card.
+                self.add_rect(&mut mask, fill.x, fill.y, fill.width, fill.height, &paper);
                 continue;
             }
             let Some(slot) = pane.mat else {
@@ -357,13 +389,15 @@ impl WgpuRenderer {
                 );
             }
         }
-        let close_under_end = close_under.len() as u32;
-        close_under.append(&mut close_over);
-        let close_over_end = close_under.len() as u32;
-        close_under.append(&mut open_under);
-        let open_under_end = close_under.len() as u32;
-        close_under.append(&mut open_over);
-        let ink_end = close_under.len() as u32;
+        let mask_end = mask.len() as u32;
+        mask.append(&mut close_under);
+        let close_under_end = mask.len() as u32;
+        mask.append(&mut close_over);
+        let close_over_end = mask.len() as u32;
+        mask.append(&mut open_under);
+        let open_under_end = mask.len() as u32;
+        mask.append(&mut open_over);
+        let ink_end = mask.len() as u32;
         let upload = self
             .arenas
             .image
@@ -371,12 +405,10 @@ impl WgpuRenderer {
         let Some(upload) = upload else {
             return;
         };
-        let ink = if close_under.is_empty() {
+        let ink = if mask.is_empty() {
             None
         } else {
-            self.arenas
-                .rect
-                .upload(&self.device, &self.queue, &close_under)
+            self.arenas.rect.upload(&self.device, &self.queue, &mask)
         };
 
         let mut encoder = self
@@ -456,7 +488,11 @@ impl WgpuRenderer {
                 pass.set_vertex_buffer(0, ink.buffer_slice());
                 pass.draw(start..end, 0..1);
             };
-            draw_ink(&mut pass, 0, close_under_end);
+            // Paper over an opening slot, before any card. A closing card is
+            // drawn after it, so the close stays visible where the two meet.
+            // The windows that did not move were cut out of this rect.
+            draw_ink(&mut pass, 0, mask_end);
+            draw_ink(&mut pass, mask_end, close_under_end);
             if let Some(previous) = previous {
                 draw_range(&mut pass, popin_prev_start, vertex_end, previous);
             }

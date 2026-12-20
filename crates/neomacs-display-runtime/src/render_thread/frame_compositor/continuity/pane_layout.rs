@@ -788,8 +788,28 @@ impl PaneLayoutMorph {
         let motion = self.motion.sample(frame);
         let vacated = self.vacated_at(motion);
         let mut panes = Vec::new();
+        // The backdrop is the finished frame. While a neighbour is still
+        // moving, its picture covers the opening slot. Once every surviving
+        // box is already in place, nothing does, and the settled window
+        // shows around the card. Cover that slot with paper. A window that
+        // did not move, and the frame chrome outside every window, stay in
+        // the backdrop.
+        let cover_opening_slots = !self
+            .changes()
+            .any(|change| matches!(change, PaneChange::Persisted { .. }));
         for change in self.changes() {
+            let before = panes.len();
             place(change, motion, &vacated, &mut panes);
+            if cover_opening_slots
+                && let PaneChange::Entered { window, to, .. } = change
+                && panes[before..].iter().any(|pane| {
+                    pane.window == window
+                        && pane.source == neomacs_renderer_wgpu::PaneSource::Destination
+                        && pane.mat.is_some()
+                })
+            {
+                push_slot_covers(&mut panes, window, to, &self.still);
+            }
         }
         // Snapped once, here, after every placement exists: one rect for what
         // is drawn and what is hit-tested, landing on the device grid.
@@ -834,8 +854,11 @@ pub(in crate::render_thread) struct PanePlacement {
     /// `None` samples `painted` at natural scale. `Some` is the finished
     /// window a pop-in scales into `bounds` on both axes, so the whole
     /// picture — text and mode line together — grows or shrinks as one.
-    /// `Some((0.0, 0.0))` with [`Self::mat`] set is the card's border and
-    /// shadow and samples nothing; the fitted patches are the picture.
+    /// `Some((0.0, 0.0))` with [`Self::mat`] set samples nothing. On the
+    /// previous picture it is the card's border and shadow, and the fitted
+    /// patches are the picture. On the destination picture it is paper
+    /// covering the opening slot, so the settled window does not show
+    /// around a card that is still scaling. Neither is a hit target.
     pub(in crate::render_thread) sample_size: Option<(f32, f32)>,
     /// The slot a pop-in has not yet filled, or has not yet left.
     ///
@@ -1014,6 +1037,93 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
 /// notice, and crossfading two nearly identical pictures only costs a texture
 /// and softens the glyphs for the duration.
 const REFLOW_WIDTH_EPSILON: f32 = 1.0;
+
+/// Paper over `slot`, except where a window that did not move already sits.
+///
+/// The pieces are drawn before the opening card. A touch along a shared edge
+/// is not an overlap: tiled neighbours meet at a value, and shaving that
+/// edge would open a seam.
+fn push_slot_covers(
+    out: &mut Vec<PanePlacement>,
+    window: LiveDisplayWindowId,
+    slot: Rect,
+    still: &[StillPane],
+) {
+    if slot.width <= 0.0 || slot.height <= 0.0 {
+        return;
+    }
+    let mut regions = vec![slot];
+    for pane in still {
+        let mut next = Vec::new();
+        for region in regions {
+            next.extend(subtract_rect(region, pane.rect));
+        }
+        regions = next;
+    }
+    for region in regions {
+        if region.width <= 0.0 || region.height <= 0.0 {
+            continue;
+        }
+        out.push(PanePlacement {
+            window,
+            bounds: region,
+            painted: region,
+            content_origin: (0.0, 0.0),
+            sample_size: Some((0.0, 0.0)),
+            mat: Some(slot),
+            opacity: 1.0,
+            source: neomacs_renderer_wgpu::PaneSource::Destination,
+        });
+    }
+}
+
+/// `region` with `cut` removed, when `cut` actually covers area.
+fn subtract_rect(region: Rect, cut: Rect) -> Vec<Rect> {
+    let Some(overlap) = intersection(region, cut) else {
+        return vec![region];
+    };
+    if overlap.width <= RECT_EPSILON || overlap.height <= RECT_EPSILON {
+        return vec![region];
+    }
+    let mut out = Vec::new();
+    let region_right = region.x + region.width;
+    let region_bottom = region.y + region.height;
+    let overlap_right = overlap.x + overlap.width;
+    let overlap_bottom = overlap.y + overlap.height;
+    if overlap.y - region.y > RECT_EPSILON {
+        out.push(Rect::new(
+            region.x,
+            region.y,
+            region.width,
+            overlap.y - region.y,
+        ));
+    }
+    if region_bottom - overlap_bottom > RECT_EPSILON {
+        out.push(Rect::new(
+            region.x,
+            overlap_bottom,
+            region.width,
+            region_bottom - overlap_bottom,
+        ));
+    }
+    if overlap.x - region.x > RECT_EPSILON {
+        out.push(Rect::new(
+            region.x,
+            overlap.y,
+            overlap.x - region.x,
+            overlap.height,
+        ));
+    }
+    if region_right - overlap_right > RECT_EPSILON {
+        out.push(Rect::new(
+            overlap_right,
+            overlap.y,
+            region_right - overlap_right,
+            overlap.height,
+        ));
+    }
+    out
+}
 
 /// Every placement `change` contributes at `motion`.
 ///
@@ -1695,8 +1805,13 @@ impl LayoutSample {
             // name a position in the destination at all — including it would
             // let a click resolve against text that is on its way off screen.
             // Mid-crossfade a click therefore resolves to the destination,
-            // which is the layout the user is about to have.
-            .filter(|placement| placement.source == neomacs_renderer_wgpu::PaneSource::Destination)
+            // which is the layout the user is about to have. The paper cover
+            // of an opening slot samples nothing. A click there falls
+            // through, the same as a click in the gap beside the card.
+            .filter(|placement| {
+                placement.source == neomacs_renderer_wgpu::PaneSource::Destination
+                    && placement.sample_size != Some((0.0, 0.0))
+            })
             .filter_map(|placement| {
                 let clip = neomacs_display_protocol::GeometryRect::<
                     neomacs_display_protocol::RootSurfaceSpace,

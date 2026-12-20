@@ -390,6 +390,24 @@ fn a_decoration_envelope_is_not_a_textured_quad() {
         draws_picture(&opening),
         "an opening card still samples its picture"
     );
+    let cover = PaneBlit {
+        bounds: Rect::new(600.0, 0.0, 200.0, 600.0),
+        content_origin: (0.0, 0.0),
+        content_size: (0.0, 0.0),
+        source: PaneSource::Destination,
+        opacity: 1.0,
+        mat: Some(Rect::new(600.0, 0.0, 200.0, 600.0)),
+    };
+    assert!(!draws_picture(&cover), "the slot cover is not a quad");
+    assert_eq!(slot_cover(&cover), Some(cover.bounds));
+    assert!(
+        slot_cover(&envelope).is_none(),
+        "a closing border is not paper"
+    );
+    assert!(
+        slot_cover(&opening).is_none(),
+        "an opening card is not paper"
+    );
 }
 
 #[test]
@@ -399,6 +417,9 @@ fn a_departing_pane_is_covered_by_the_panes_that_replace_it() {
     // windows pass weight 1, so their boxes replace the card wherever the two
     // cross. A window that is opening is drawn after those boxes.
     let source = include_str!("../../layout_pass.rs");
+    let mask = source
+        .find("draw_ink(&mut pass, 0, mask_end);")
+        .expect("the opening slot is covered before any card");
     let closing = source
         .find("draw_range(&mut pass, popin_prev_start, vertex_end, previous);")
         .expect("the closing card is still drawn");
@@ -409,8 +430,8 @@ fn a_departing_pane_is_covered_by_the_panes_that_replace_it() {
         .find("draw_range(&mut pass, popin_dest_start, popin_prev_start, source);")
         .expect("the opening card is still drawn");
     assert!(
-        closing < body && body < opening,
-        "the resizing windows must cover the closing card, and an opening card stays above them"
+        mask < closing && closing < body && body < opening,
+        "paper covers the slot first, then the closing card, then the resizing windows, then the opening card"
     );
 }
 
