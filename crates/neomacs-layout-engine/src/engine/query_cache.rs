@@ -4,8 +4,8 @@ use super::position_chrome::{PositionBodyPartition, PositionQueryPartition};
 use super::rows_lifetime::{CertifiedRowsHit, PublicationCandidate, StoredRows};
 use crate::buffer_source::render_attempt::QueryRowCoverage;
 use neovm_core::window::display::{
-    SnapshotFontificationStatus, WindowDisplayContextExt, layout_query_plists_are_current,
-    snapshot_fontification_status,
+    FontificationSpan, SnapshotFontificationStatus, WindowDisplayContextExt,
+    layout_query_plists_are_current, snapshot_fontification_status_for_span,
 };
 use neovm_core::{
     buffer::LispCharPos1,
@@ -344,8 +344,20 @@ impl QueryCache {
             // the compile-time proof required by `snapshot_fontification_status`
             // so `snapshot.fontified_span_memo` cannot observe stale properties.
             let pinned = recorded.pin_buffer_span(&current)?;
+            let fontification_span = match scope {
+                WindowLayoutQueryScope::Position { target } => {
+                    FontificationSpan::PrefixThrough(target)
+                }
+                _ => FontificationSpan::EntireSnapshot,
+            };
             let SnapshotFontificationStatus::Satisfied(fontification_cleared) =
-                snapshot_fontification_status(evaluator, source, snapshot, pinned)
+                snapshot_fontification_status_for_span(
+                    evaluator,
+                    source,
+                    snapshot,
+                    pinned,
+                    fontification_span,
+                )
             else {
                 return None;
             };

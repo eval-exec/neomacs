@@ -11627,7 +11627,11 @@ fn live_position_visibility_with_snapshot(
             })
         }
     };
-    let retained_valid = retained_rows_answer_for_live_window(eval, window)?;
+    let fontification_span = pos.map_or(
+        crate::window::display::FontificationSpan::EntireSnapshot,
+        crate::window::display::FontificationSpan::PrefixThrough,
+    );
+    let retained_valid = retained_rows_answer_for_live_window(eval, window, fontification_span)?;
     if retained_valid
         && let Some(frame) = eval.frame_manager().get(fid)
         && let Some(snapshot) = frame.redisplay_snapshot(wid)
@@ -12006,6 +12010,7 @@ fn resolve_presented_buffer_position(
 fn retained_rows_answer_for_live_window(
     eval: &neovm_eval::emacs_core::eval::Context,
     window: Option<&Value>,
+    fontification_span: crate::window::display::FontificationSpan,
 ) -> Result<bool, Flow> {
     let Some((fid, wid)) = resolve_live_window_identity(&eval.frame_manager(), window)? else {
         return Ok(true);
@@ -12021,7 +12026,7 @@ fn retained_rows_answer_for_live_window(
         return Ok(false);
     };
     if eval
-        .fresh_window_display_snapshot_for(fid, wid, &current)
+        .fresh_window_display_snapshot_for_span(fid, wid, &current, fontification_span)
         .is_some()
     {
         return Ok(true);
@@ -12034,7 +12039,13 @@ fn retained_rows_answer_for_live_window(
     {
         return Ok(false);
     }
-    Ok(eval.retained_position_rows_fresh_ignoring_point(fid, wid, buffer_id, &current))
+    Ok(eval.retained_position_rows_fresh_ignoring_point_for_span(
+        fid,
+        wid,
+        buffer_id,
+        &current,
+        fontification_span,
+    ))
 }
 
 /// Whether line numbering is proven not to change geometry when point moves.
@@ -13179,8 +13190,11 @@ pub fn builtin_posn_at_x_y_slice(
     let (computed, source) = match resolve_posn_at_xy_window(&eval.frame_manager(), args.get(2))? {
         Some((fid, wid, _)) => {
             let computed = compute_live_window_geometry(eval, fid, wid)?;
-            let fresh =
-                retained_rows_answer_for_live_window(eval, Some(&Value::make_window(wid.0)))?;
+            let fresh = retained_rows_answer_for_live_window(
+                eval,
+                Some(&Value::make_window(wid.0)),
+                crate::window::display::FontificationSpan::EntireSnapshot,
+            )?;
             let source = if computed.is_some() || fresh {
                 PositionGeometrySource::Redisplay
             } else {

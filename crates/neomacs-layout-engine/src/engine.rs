@@ -1148,6 +1148,9 @@ pub struct LayoutEngine {
     /// queries with evaluated Lisp conditions must never skip that walk.
     query_body_cache_state: QueryBodyCacheState,
     query_cache: query_cache::QueryCache,
+    /// Reusable scratch output builder for `MeasuredPositionChrome::measure`,
+    /// avoiding repeated per-query buffer allocations on `posn-at-point`.
+    chrome_measure_builder: crate::output::builder::DisplayOutputBuilder,
     /// Cold `Pending` images recorded by the current walk. Redisplay sizes
     /// the queue once after the walk returns, before the row is kept.
     pending_sync_images: crate::types::PendingSyncImageQueue,
@@ -3009,6 +3012,7 @@ impl LayoutEngine {
             mini_preparation_height: None,
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
+            chrome_measure_builder: crate::output::builder::DisplayOutputBuilder::new(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
             fonts: FontServiceSlot::active(FontMetricsService::new()),
@@ -3110,6 +3114,7 @@ impl LayoutEngine {
             mini_preparation_height: None,
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
+            chrome_measure_builder: crate::output::builder::DisplayOutputBuilder::new(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             timed_out_image_loads: rustc_hash::FxHashMap::default(),
             fonts: FontServiceSlot::Absent,
@@ -8382,19 +8387,13 @@ impl LayoutEngine {
                 let (query, collections) =
                     if let neovm_core::window::WindowLayoutQueryScope::Position { target } = scope {
                         let request = position_chrome::Request::new(frame_id, window_id, target);
-                        let mut run = position_chrome::QueryRun::new(
+                        position_chrome::UnmeasuredQueryRun::new(
                             self,
                             evaluator,
                             &mut query_lisp_ledger,
                             request,
-                        );
-                        run.measure_chrome();
-                        neovm_core::tagged::collection_reads::capture_normalized_with_retry_for_memo(
-                            neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
-                            &mut run,
-                            |run| run.sync_faces(),
-                            |run, retry_reset| run.read(retry_reset),
                         )
+                        .execute()
                     } else if matches!(
                         scope,
                         neovm_core::window::WindowLayoutQueryScope::Rows { .. }

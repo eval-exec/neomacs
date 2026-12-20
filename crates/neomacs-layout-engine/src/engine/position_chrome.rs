@@ -19,7 +19,7 @@ use crate::window_output::{
 };
 use neovm_core::buffer::LispCharPos1;
 use neovm_core::window::DisplayFrameManagerExt;
-use neovm_core::window::display::WindowDisplayContextExt;
+use neovm_core::window::display::{FontificationSpan, WindowDisplayContextExt};
 
 #[derive(Debug)]
 pub(super) enum MeasurementFailure {
@@ -55,8 +55,23 @@ pub(super) struct MeasuredPositionChrome {
     metrics: WindowChromeMetrics,
 }
 
+struct MeasuredChromeOutcome {
+    chrome: MeasuredPositionChrome,
+    /// Whether `after` differs from the pre-measurement freshness token
+    /// (requiring re-collection of `LiveWindowLayoutInputs`).
+    inputs_changed: bool,
+}
+
+/// Whether `sync_faces()` bumped `face_change_count` after chrome measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FaceSyncState {
+    Unchanged,
+    Changed,
+}
+
 impl MeasuredPositionChrome {
-    pub(super) fn measure(
+    #[allow(clippy::too_many_arguments)]
+    fn measure(
         evaluator: &mut neovm_core::emacs_core::Context,
         frame: neovm_core::window::FrameId,
         params: &WindowParams,
@@ -64,14 +79,37 @@ impl MeasuredPositionChrome {
         resolver: &super::super::neovm_bridge::FaceResolver,
         font_metrics: FrameFonts<'_>,
         geometry: WindowFrameGeometry,
+        builder: &mut DisplayOutputBuilder,
         pass_records: &mut crate::pass_records::PassRecords,
         captured_chrome: &mut crate::display_status_line::CapturedChromeOutputs,
-    ) -> Result<Self, MeasurementFailure> {
+    ) -> Result<MeasuredChromeOutcome, MeasurementFailure> {
         let window = neovm_core::window::WindowId(params.window_id as u64);
         let buffer = neovm_core::buffer::BufferId(params.buffer_id);
         let before = evaluator
             .window_layout_attempt_freshness(frame, window, buffer)
             .ok_or(MeasurementFailure::SourceChanged)?;
+        // When all three chrome bands are inactive, `WindowChromeRowsRenderRequest`
+        // skips every row without entering Lisp or shaping glyphs. Return
+        // directly so zero-chrome queries pay no builder/arena/snapshot overhead.
+        if params.mode_line_height <= 0.0
+            && params.header_line_height <= 0.0
+            && params.tab_line_height <= 0.0
+        {
+            return Ok(MeasuredChromeOutcome {
+                chrome: Self {
+                    frame,
+                    window,
+                    buffer,
+                    after: before,
+                    metrics: WindowChromeMetrics {
+                        tab_line_height: 0.0,
+                        header_line_height: 0.0,
+                        mode_line_height: 0.0,
+                    },
+                },
+                inputs_changed: false,
+            });
+        }
         resolver.set_current_window_parameters(
             evaluator.frame_manager().window_parameters_pairs(window),
         );
@@ -86,10 +124,10 @@ impl MeasuredPositionChrome {
                 source.name_runtime_string_owned(),
             )
         };
-        let mut builder = DisplayOutputBuilder::new();
+        builder.reset();
         let mut face_ids = FrameFaceArena::default().begin_attempt();
         builder.set_face_attempt(face_ids.clone());
-        let mut output = TextWindowOutputTarget::from_builder(&mut builder);
+        let mut output = TextWindowOutputTarget::from_builder(builder);
         begin_text_window_output(
             output.reborrow(),
             TextWindowOutputBegin {
@@ -167,16 +205,21 @@ impl MeasuredPositionChrome {
             crate::attempt_freshness::mode(),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
+        let inputs_changed = after.as_ref() != &before;
         // Unlike late redisplay chrome, GNU measures BEFORE the body here.
         // Lisp may legitimately change body inputs; the coordinator recollects
-        // them after this call. This original AFTER token gates cache admission
-        // only; physical body retries never evaluate the chrome again.
-        Ok(Self {
-            frame,
-            window,
-            buffer,
-            after: after.into_owned(),
-            metrics,
+        // them after this call when `inputs_changed` or chrome heights shifted.
+        // This original AFTER token gates cache admission only; physical body
+        // retries never evaluate the chrome again.
+        Ok(MeasuredChromeOutcome {
+            chrome: Self {
+                frame,
+                window,
+                buffer,
+                after: after.into_owned(),
+                metrics,
+            },
+            inputs_changed,
         })
     }
 
@@ -195,17 +238,24 @@ impl MeasuredPositionChrome {
         }
     }
 
-    pub(super) fn partition<'ctx>(
+    fn partition<'ctx>(
         &self,
         evaluator: &'ctx neovm_core::emacs_core::Context,
         params: &WindowParams,
         layout: WindowLayoutBox,
+        face_sync: FaceSyncState,
     ) -> Option<PositionQueryPartition<'ctx>> {
+        let freshness_current = match face_sync {
+            FaceSyncState::Unchanged => true,
+            FaceSyncState::Changed => {
+                evaluator
+                    .window_layout_attempt_freshness(self.frame, self.window, self.buffer)
+                    .as_ref()
+                    == Some(&self.after)
+            }
+        };
         (self.validate_owner(self.frame, params).is_ok()
-            && evaluator
-                .window_layout_attempt_freshness(self.frame, self.window, self.buffer)
-                .as_ref()
-                == Some(&self.after)
+            && freshness_current
             && layout.chrome() == self.metrics)
             .then_some(PositionQueryPartition {
                 evaluator,
@@ -295,18 +345,33 @@ impl Request {
     }
 }
 
-/// One logical Position query. The normalized owner is moved into the read
-/// stage; physical body retries borrow it and cannot evaluate chrome again.
-pub(super) struct QueryRun<'run> {
+/// Phase 1 (pre-capture) of a `Position` query.
+///
+/// Typestate enforces that chrome measurement ALWAYS completes outside
+/// `CollectionReadScope` before transitioning into [`MeasuredQueryRun`] for the
+/// body capture phase, making an unmeasured `Pending` state or chrome reads
+/// inside the body's `CollectionReads` certificate unrepresentable at compile
+/// time.
+pub(super) struct UnmeasuredQueryRun<'run> {
     engine: &'run mut LayoutEngine,
     evaluator: &'run mut neovm_core::emacs_core::Context,
     lisp_ledger: &'run mut super::RedisplayLispLedger,
     request: Request,
-    prepared: QueryPreparation,
 }
 
-enum QueryPreparation {
-    Pending,
+/// Phase 2 (inside `CollectionReadScope`) of a `Position` query, carrying the
+/// completed chrome preparation. Physical body retries borrow it and cannot
+/// evaluate chrome again.
+struct MeasuredQueryRun<'run> {
+    engine: &'run mut LayoutEngine,
+    evaluator: &'run mut neovm_core::emacs_core::Context,
+    lisp_ledger: &'run mut super::RedisplayLispLedger,
+    request: Request,
+    prepared: ChromePreparation,
+    face_sync: FaceSyncState,
+}
+
+enum ChromePreparation {
     RecursiveFormatter,
     Measured {
         chrome: MeasuredPositionChrome,
@@ -316,7 +381,7 @@ enum QueryPreparation {
     Refused(MeasurementFailure),
 }
 
-impl<'run> QueryRun<'run> {
+impl<'run> UnmeasuredQueryRun<'run> {
     pub(super) fn new(
         engine: &'run mut LayoutEngine,
         evaluator: &'run mut neovm_core::emacs_core::Context,
@@ -328,39 +393,58 @@ impl<'run> QueryRun<'run> {
             evaluator,
             lisp_ledger,
             request,
-            prepared: QueryPreparation::Pending,
         }
     }
 
-    /// Measure chrome BEFORE opening `CollectionReadScope`: every `Position`
-    /// query re-evaluates chrome fresh (GNU `pos_visible_p`,
-    /// `src/xdisp.c:1732-1770`), so chrome's internal Lisp reads and mutations
-    /// are never skipped on a `query_cache` hit and must not pollute the body's
-    /// `CollectionReads` certificate.
-    pub(super) fn measure_chrome(&mut self) {
+    /// Execute the complete two-phase `Position` query:
+    /// 1. Measure chrome BEFORE opening `CollectionReadScope` (GNU
+    ///    `pos_visible_p`, `src/xdisp.c:1732-1770`), so chrome's own Lisp reads
+    ///    and mutations never pollute the body's `CollectionReads` certificate.
+    /// 2. Enter `CollectionReadScope` to sync faces and either reuse
+    ///    `query_cache` / scroll-carried geometry or run the canonical body
+    ///    walk with scoped retry reset.
+    pub(super) fn execute(
+        self,
+    ) -> (
+        Option<neovm_core::window::WindowLayoutQuery>,
+        Option<neovm_core::tagged::collection_reads::CollectionReads>,
+    ) {
+        let mut measured = self.measure_chrome();
+        neovm_core::tagged::collection_reads::capture_normalized_with_retry_for_memo(
+            neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
+            &mut measured,
+            |run| run.sync_faces(),
+            |run, retry_reset| run.read(retry_reset),
+        )
+    }
+
+    fn measure_chrome(mut self) -> MeasuredQueryRun<'run> {
         let Request {
             frame,
             window,
             target,
         } = self.request;
         self.evaluator.sync_runtime_faces_for_frame(frame);
-        self.prepared = if neovm_core::emacs_core::xdisp::mode_line_display_active(self.evaluator) {
-            QueryPreparation::RecursiveFormatter
+        let prepared = if neovm_core::emacs_core::xdisp::mode_line_display_active(self.evaluator) {
+            ChromePreparation::RecursiveFormatter
         } else {
             match self.measure(frame, window, target) {
-                Ok((chrome, inputs, layout)) => QueryPreparation::Measured {
+                Ok((chrome, inputs, layout)) => ChromePreparation::Measured {
                     chrome,
                     inputs,
                     layout,
                 },
-                Err(reason) => QueryPreparation::Refused(reason),
+                Err(reason) => ChromePreparation::Refused(reason),
             }
         };
-    }
-
-    pub(super) fn sync_faces(&mut self) {
-        self.evaluator
-            .sync_runtime_faces_for_frame(self.request.frame);
+        MeasuredQueryRun {
+            engine: self.engine,
+            evaluator: self.evaluator,
+            lisp_ledger: self.lisp_ledger,
+            request: self.request,
+            prepared,
+            face_sync: FaceSyncState::Changed,
+        }
     }
 
     fn measure(
@@ -430,6 +514,7 @@ impl<'run> QueryRun<'run> {
             &fonts.resolver,
             self.engine.fonts.frame_fonts(),
             geometry,
+            &mut self.engine.chrome_measure_builder,
             &mut self.engine.pass_records,
             &mut self.lisp_ledger.captured_chrome_outputs,
         );
@@ -437,9 +522,16 @@ impl<'run> QueryRun<'run> {
         // deferred exit or source refusal, just as in the canonical renderer.
         let invalid = fonts.resolver.take_invalid_face_references();
         log_invalid_face_references(self.evaluator, &invalid);
-        let chrome = measured?;
-        // Any Lisp edits precede the body observation. Recollect from the
-        // original path, refusing replacement of the window/buffer owner.
+        let MeasuredChromeOutcome {
+            chrome,
+            inputs_changed,
+        } = measured?;
+        if !inputs_changed && chrome.position_metrics().metrics() == layout.chrome() {
+            return Ok((chrome, inputs, layout));
+        }
+        // Any Lisp edits or chrome height shifts precede the body observation.
+        // Recollect from the original path, refusing replacement of the
+        // window/buffer owner.
         let inputs = collect_live_window_layout_inputs(
             self.evaluator,
             frame,
@@ -469,8 +561,21 @@ impl<'run> QueryRun<'run> {
         );
         Ok((chrome, inputs, layout))
     }
+}
 
-    pub(super) fn read(
+impl<'run> MeasuredQueryRun<'run> {
+    fn sync_faces(&mut self) {
+        let before = self.evaluator.face_change_count();
+        self.evaluator
+            .sync_runtime_faces_for_frame(self.request.frame);
+        self.face_sync = if self.evaluator.face_change_count() == before {
+            FaceSyncState::Unchanged
+        } else {
+            FaceSyncState::Changed
+        };
+    }
+
+    fn read(
         &mut self,
         retry_reset: &mut neovm_core::tagged::collection_reads::CaptureRetryReset<'_>,
     ) -> Option<neovm_core::window::WindowLayoutQuery> {
@@ -481,21 +586,22 @@ impl<'run> QueryRun<'run> {
         } = self.request;
         let scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
         let chrome = match &self.prepared {
-            QueryPreparation::Pending
-            | QueryPreparation::Refused(MeasurementFailure::DeferredExit) => return None,
+            ChromePreparation::Refused(MeasurementFailure::DeferredExit) => return None,
             // When chrome `:eval` mutated the buffer or window tree (e.g. a
             // timer or mode-line `:eval` split/resized a sibling window),
             // discard only the pre-measured chrome partition and fall through
             // to the canonical single-window walk with fresh live inputs
             // (matching GNU `pos_visible_p`, issue #1144).
-            QueryPreparation::Refused(MeasurementFailure::SourceChanged)
-            | QueryPreparation::RecursiveFormatter => None,
-            QueryPreparation::Measured {
+            ChromePreparation::Refused(MeasurementFailure::SourceChanged)
+            | ChromePreparation::RecursiveFormatter => None,
+            ChromePreparation::Measured {
                 chrome,
                 inputs,
                 layout,
             } => {
-                if let Some(partition) = chrome.partition(self.evaluator, &inputs.window, *layout) {
+                if let Some(partition) =
+                    chrome.partition(self.evaluator, &inputs.window, *layout, self.face_sync)
+                {
                     if let Some(query) = self.engine.query_cache.get_position(partition, target) {
                         self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Some(query);
@@ -562,8 +668,13 @@ fn try_reuse_scroll_carried_position_query(
     let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
     let current =
         evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buf_id)?;
-    let carried =
-        evaluator.fresh_scroll_carried_snapshot_for_motion(frame, window, buf_id, &current)?;
+    let carried = evaluator.fresh_scroll_carried_snapshot_for_motion_span(
+        frame,
+        window,
+        buf_id,
+        &current,
+        FontificationSpan::PrefixThrough(target),
+    )?;
     if carried.window_id != window
         || !carried.regions_materialized
         || carried.line_number_cols != 0
