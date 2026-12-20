@@ -2709,11 +2709,33 @@ impl Obarray {
         }
     }
 
+    /// Resolve an alias chain starting at `target` to its non-alias terminal
+    /// symbol using Floyd's tortoise-and-hare cycle detection, returning `None`
+    /// only on a cycle.
+    fn resolve_alias_chain_target(&self, target: SymId) -> Option<SymId> {
+        let mut slow = target;
+        let mut fast = target;
+        loop {
+            let Some(next1) = self.slot(fast).and_then(LispSymbol::alias_target) else {
+                return Some(fast);
+            };
+            let Some(next2) = self.slot(next1).and_then(LispSymbol::alias_target) else {
+                return Some(next1);
+            };
+            fast = next2;
+            slow = self
+                .slot(slow)
+                .and_then(LispSymbol::alias_target)
+                .expect("tortoise stays behind hare on alias chain");
+            if slow == fast {
+                return None;
+            }
+        }
+    }
+
     /// [`Self::unslotted_value_with`]'s alias arm: follow the alias chain to
-    /// its target symbol (using Floyd's cycle detection so arbitrarily long
-    /// acyclic chains succeed and cycles return `None`) and consult BUF's
-    /// slot/local binding before falling back to the target's default or
-    /// projected value.
+    /// its target symbol and consult BUF's slot/local binding before falling
+    /// back to the target's default or projected value.
     #[cold]
     #[inline(never)]
     fn alias_value_in_buffer_with<B: BufferLocalView>(
@@ -2726,24 +2748,7 @@ impl Obarray {
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        let mut slow = target;
-        let mut fast = target;
-        let current = loop {
-            let Some(next1) = self.slot(fast).and_then(LispSymbol::alias_target) else {
-                break fast;
-            };
-            let Some(next2) = self.slot(next1).and_then(LispSymbol::alias_target) else {
-                break next1;
-            };
-            fast = next2;
-            slow = self
-                .slot(slow)
-                .and_then(LispSymbol::alias_target)
-                .expect("tortoise stays behind hare on alias chain");
-            if slow == fast {
-                return None;
-            }
-        };
+        let current = self.resolve_alias_chain_target(target)?;
         let Some(sym) = self.symbols.get(Self::slot_index(current)) else {
             return buf
                 .and_then(|buf| buf.local_binding(current, false))
@@ -2866,7 +2871,7 @@ impl Obarray {
                     Some(value)
                 }
             }
-            ValueCell::Alias(current) => self.symbol_value_id_copied_slow(current, 49),
+            ValueCell::Alias(current) => self.symbol_value_id_copied_slow(current),
             ValueCell::Localized(_) => {
                 let value = self.blv(id)?.defcell.get().cons_cdr();
                 if value.is_unbound() {
@@ -2937,35 +2942,29 @@ impl Obarray {
     #[inline(never)]
     fn alias_value_with(
         &self,
-        mut current: SymId,
+        target: SymId,
         projected: impl FnOnce(
             &Self,
             SymId,
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        let mut remaining = 49usize;
-        while remaining > 0 {
-            remaining -= 1;
-            let sym = self.symbols.get(Self::slot_index(current))?;
-            match sym.value_cell() {
-                ValueCell::Plain(v) => return (!v.is_unbound()).then_some(v),
-                ValueCell::Alias(target) => current = target,
-                ValueCell::Localized(_) => {
-                    let value = self.blv(current)?.defcell.get().cons_cdr();
-                    return (!value.is_unbound()).then_some(value);
-                }
-                ValueCell::Forwarded(fwd) => {
-                    return match fwd.load() {
-                        Some(value) => Some(value),
-                        None => fwd
-                            .thread_projection()
-                            .and_then(|projection| projected(self, current, projection)),
-                    };
-                }
+        let current = self.resolve_alias_chain_target(target)?;
+        let sym = self.symbols.get(Self::slot_index(current))?;
+        match sym.value_cell() {
+            ValueCell::Plain(v) => (!v.is_unbound()).then_some(v),
+            ValueCell::Alias(_) => unreachable!("resolve_alias_chain_target returns non-alias"),
+            ValueCell::Localized(_) => {
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
             }
+            ValueCell::Forwarded(fwd) => match fwd.load() {
+                Some(value) => Some(value),
+                None => fwd
+                    .thread_projection()
+                    .and_then(|projection| projected(self, current, projection)),
+            },
         }
-        None
     }
 
     /// Single-lookup resolution of a symbol's thread projection, following
@@ -2995,44 +2994,26 @@ impl Obarray {
     }
 
     #[cold]
-    fn symbol_value_id_copied_slow(&self, current: SymId, remaining: usize) -> Option<Value> {
-        self.alias_chain_value(current, remaining)
+    fn symbol_value_id_copied_slow(&self, current: SymId) -> Option<Value> {
+        self.alias_chain_value(current)
     }
 
-    /// The value at the end of the alias chain from CURRENT, following at
-    /// most REMAINING more links.
+    /// The canonical value at the end of the alias chain from `target`,
+    /// returning `None` on a cycle or void target.
     #[inline(always)]
-    fn alias_chain_value(&self, mut current: SymId, mut remaining: usize) -> Option<Value> {
-        while remaining > 0 {
-            remaining -= 1;
-            let sym = match self.symbols.get(Self::slot_index(current)) {
-                Some(sym) => sym,
-                _ => return None,
-            };
-            match sym.value_cell() {
-                // UNBOUND sentinel = unbound.
-                ValueCell::Plain(v) => {
-                    if v.is_unbound() {
-                        return None;
-                    }
-                    return Some(v);
-                }
-                ValueCell::Alias(target) => {
-                    current = target;
-                }
-                ValueCell::Localized(_) => {
-                    let value = self.blv(current)?.defcell.get().cons_cdr();
-                    if value.is_unbound() {
-                        return None;
-                    }
-                    return Some(value);
-                }
-                ValueCell::Forwarded(fwd) => {
-                    return fwd.load();
-                }
+    fn alias_chain_value(&self, target: SymId) -> Option<Value> {
+        let current = self.resolve_alias_chain_target(target)?;
+        let sym = self.symbols.get(Self::slot_index(current))?;
+        match sym.value_cell() {
+            // UNBOUND sentinel = unbound.
+            ValueCell::Plain(v) => (!v.is_unbound()).then_some(v),
+            ValueCell::Alias(_) => unreachable!("resolve_alias_chain_target returns non-alias"),
+            ValueCell::Localized(_) => {
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
             }
+            ValueCell::Forwarded(fwd) => fwd.load(),
         }
-        None // alias cycle
     }
 
     /// Get a symbol's value by identity, returning nil when unbound.

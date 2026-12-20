@@ -300,19 +300,29 @@ fn value_in_buffer_and_history_fallback_follow_defvaralias_to_buffer_locals() {
         r#"("global")"#
     );
 
-    // Acyclic alias chains longer than 50 links still resolve to the target's
-    // buffer-local binding without hitting an arbitrary hop cap.
+    // Acyclic alias chains longer than 50 links resolve consistently through
+    // buffer-aware, owner-routed, and canonical readers without an arbitrary
+    // hop cap.
     let mut prev = "tva-alias-target".to_owned();
     for i in 0..55 {
         let next = format!("tva-alias-chain-{i}");
         eval(&mut ev, &format!("(defvaralias '{next} '{prev})"));
         prev = next;
     }
+    let long_chain_sym = intern(&prev);
     assert_eq!(
         show(
             ev.variables()
-                .value_in_buffer(ev.edit.buffers.get(local_buf), intern(&prev))
+                .value_in_buffer(ev.edit.buffers.get(local_buf), long_chain_sym)
         ),
         r#"("two" "one" "local")"#
+    );
+    assert_eq!(show(ev.variables().value(long_chain_sym)), r#"("global")"#);
+    assert_eq!(
+        show(
+            ev.obarray()
+                .canonical_value(CanonicalAccess::TEST, long_chain_sym)
+        ),
+        r#"("global")"#
     );
 }
