@@ -7,6 +7,6 @@ use neovm_eval::emacs_core::subr::{FixedMin1, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("delete-directory-internal", |ctx, a0| crate::emacs_core::fileio::builtin_delete_directory_internal_slice(ctx, &[a0]), FixedMin1::One)),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("make-directory-internal", |ctx, a0| crate::emacs_core::fileio::builtin_make_directory_internal_slice(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("delete-directory-internal", |ctx, a0| crate::emacs_core::fileio::builtin_delete_directory_internal(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("make-directory-internal", |ctx, a0| crate::emacs_core::fileio::builtin_make_directory_internal(ctx, &[a0]), FixedMin1::One)),
 }

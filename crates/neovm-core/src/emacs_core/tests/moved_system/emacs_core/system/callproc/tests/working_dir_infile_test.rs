@@ -89,7 +89,7 @@ fn call_process_signals_setting_current_directory_for_missing_dir() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("true")),
             Value::NIL,
             Value::NIL,
@@ -117,7 +117,7 @@ fn call_process_runs_with_valid_default_directory() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("true")),
             Value::NIL,
             Value::NIL,
@@ -147,7 +147,7 @@ fn call_process_expands_relative_infile_against_default_directory() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("cat")),
             // Bare relative name — must resolve against default-directory.
             Value::string("callproc_relinfile_test.txt"),
@@ -188,7 +188,7 @@ fn call_process_region_delete_respects_buffer_read_only() {
 
     let r = builtin_call_process_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(3),
             Value::string(find_bin("cat")),
@@ -248,7 +248,7 @@ fn call_process_region_delete_happens_before_the_program_lookup_like_gnu() {
 
         let r = builtin_call_process_region(
             &mut eval,
-            vec![
+            &[
                 start,
                 Value::fixnum(6),
                 Value::string("neomacs-no-such-program-xyz"),
@@ -288,7 +288,7 @@ fn call_process_missing_infile_error_data_matches_gnu() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("cat")),
             Value::string(&missing),
             Value::NIL,
@@ -324,7 +324,7 @@ fn call_process_file_output_open_error_data_matches_gnu() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("echo")),
             Value::NIL,
             Value::list(vec![Value::keyword(":file"), Value::string(&dest)]),
@@ -358,7 +358,7 @@ fn call_process_setting_current_directory_reports_enotdir() {
 
     let r = builtin_call_process(
         &mut eval,
-        vec![
+        &[
             Value::string(find_bin("true")),
             Value::NIL,
             Value::NIL,

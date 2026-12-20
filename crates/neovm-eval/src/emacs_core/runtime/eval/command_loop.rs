@@ -760,7 +760,7 @@ impl Context {
         let roots = self.save_specpdl_roots();
         self.push_specpdl_root(filename);
         let expanded_result =
-            super::lifecycle::expand_file_name_entry(self, vec![filename, Value::NIL]);
+            super::lifecycle::expand_file_name_entry(self, &[filename, Value::NIL]);
         self.restore_specpdl_roots(roots);
         let expanded = expanded_result?;
         let expanded_string = self.expect_lisp_string(expanded)?;

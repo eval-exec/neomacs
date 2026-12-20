@@ -57,10 +57,10 @@ fn process_identity_queries_do_not_construct_child_commands() {
     crate::test_utils::init_test_tracing();
     reset_new_child_command_calls_for_test();
 
-    builtin_user_uid(vec![]).expect("user-uid should succeed");
-    builtin_user_real_uid(vec![]).expect("user-real-uid should succeed");
-    builtin_group_gid(vec![]).expect("group-gid should succeed");
-    builtin_group_real_gid(vec![]).expect("group-real-gid should succeed");
+    builtin_user_uid(&[]).expect("user-uid should succeed");
+    builtin_user_real_uid(&[]).expect("user-real-uid should succeed");
+    builtin_group_gid(&[]).expect("group-gid should succeed");
+    builtin_group_real_gid(&[]).expect("group-real-gid should succeed");
 
     assert_eq!(
         new_child_command_calls_for_test(),

@@ -7,5 +7,5 @@ use neovm_eval::emacs_core::subr::{FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("getenv-internal", |ctx, a0, a1| crate::emacs_core::process::builtin_getenv_internal_slice(ctx, &[a0, a1]), FixedMin2::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("getenv-internal", |ctx, a0, a1| crate::emacs_core::process::builtin_getenv_internal(ctx, &[a0, a1]), FixedMin2::One)),
 }

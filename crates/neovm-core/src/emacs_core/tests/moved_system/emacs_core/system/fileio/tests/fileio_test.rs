@@ -257,7 +257,7 @@ fn do_auto_save_skips_a_modified_buffer_without_an_auto_save_name() {
         .expect("current buffer")
         .insert_lisp_string(&neovm_value::heap_types::LispString::from_utf8("payload"));
 
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save runs");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save runs");
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert!(
         buf.auto_save_file_name_value().is_nil(),
@@ -302,7 +302,7 @@ fn do_auto_save_preserves_a_raw_unibyte_visited_filename_in_the_auto_save_name()
         buf.insert_lisp_string(&neovm_value::heap_types::LispString::from_utf8("payload"));
     }
 
-    builtin_do_auto_save(&mut eval, vec![])
+    builtin_do_auto_save(&mut eval, &[])
         .expect("do-auto-save should preserve raw visited file names");
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -352,7 +352,7 @@ fn auto_save_failure_time_on_the_buffer_skips_and_lisp_clears() {
         buf.set_auto_save_failure_time(now);
     }
 
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save runs");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save runs");
     assert!(
         !auto_path.exists(),
         "a failure time inside 1200 s must skip the write"
@@ -379,7 +379,7 @@ fn auto_save_failure_time_on_the_buffer_skips_and_lisp_clears() {
         .current_buffer_mut()
         .expect("current buffer")
         .set_auto_save_failure_time(stale);
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save retries");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save retries");
     assert!(
         auto_path.exists(),
         "a failure time older than 1200 s must allow the save"
@@ -537,7 +537,7 @@ fn builtin_expand_file_name_treats_drive_paths_as_absolute_on_windows() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let value = builtin_expand_file_name(
         &mut eval,
-        vec![
+        &[
             Value::string("emacs-lisp"),
             Value::string(r"D:\a\neomacs\neomacs\lisp"),
         ],
@@ -594,7 +594,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
         (r"foo\bar", "foo/bar/"),
         ("", "./"),
     ] {
-        let out = builtin_file_name_as_directory(&mut ev, vec![Value::string(input)])
+        let out = builtin_file_name_as_directory(&mut ev, &[Value::string(input)])
             .expect("file-name-as-directory");
         assert_eq!(
             out.as_utf8_str(),
@@ -614,7 +614,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
         (r"\\\", "/"),
         (r"\\server\share\dir\", "//server/share/dir"),
     ] {
-        let out = builtin_directory_file_name(&mut ev, vec![Value::string(input)])
+        let out = builtin_directory_file_name(&mut ev, &[Value::string(input)])
             .expect("directory-file-name");
         assert_eq!(
             out.as_utf8_str(),
@@ -629,7 +629,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
         ("C:/Users/alice/foo.el", "c:/Users/alice/"),
         (r"\\server\share\dir\foo.el", "//server/share/dir/"),
     ] {
-        let out = builtin_file_name_directory(&mut ev, vec![Value::string(input)])
+        let out = builtin_file_name_directory(&mut ev, &[Value::string(input)])
             .expect("file-name-directory");
         assert_eq!(
             out.as_utf8_str(),
@@ -691,7 +691,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
     } else {
         expected_os_home.to_string()
     };
-    let out = builtin_expand_file_name(&mut ev, vec![Value::string("~")])
+    let out = builtin_expand_file_name(&mut ev, &[Value::string("~")])
         .expect("expand-file-name ~ with HOME absent");
     assert_eq!(out.as_utf8_str(), Some(expected_os_home.as_str()));
 
@@ -700,7 +700,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
         (r"C:\Users\alice\foo", "c:/Users/alice/foo"),
         (r"a\b\~\foo", "~/foo"),
     ] {
-        let out = builtin_substitute_in_file_name(&mut ev, vec![Value::string(input)])
+        let out = builtin_substitute_in_file_name(&mut ev, &[Value::string(input)])
             .expect("substitute-in-file-name");
         assert_eq!(
             out.as_utf8_str(),
@@ -711,15 +711,15 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
 
     // directory-name-p accepts both `/` and `\` on Windows (src/fileio.c:710).
     assert_eq!(
-        builtin_directory_name_p(vec![Value::string(r"C:\Users\")]).unwrap(),
+        builtin_directory_name_p(&[Value::string(r"C:\Users\")]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_directory_name_p(vec![Value::string("C:/Users/")]).unwrap(),
+        builtin_directory_name_p(&[Value::string("C:/Users/")]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_directory_name_p(vec![Value::string(r"C:\Users")]).unwrap(),
+        builtin_directory_name_p(&[Value::string(r"C:\Users")]).unwrap(),
         Value::NIL
     );
 }
@@ -859,7 +859,7 @@ fn builtin_file_truename_preserves_raw_unibyte_directory_bytes() {
 
     let value = builtin_file_truename(
         &mut eval,
-        vec![Value::heap_string(
+        &[Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"alpha.txt".to_vec()),
         )],
     )
@@ -1101,7 +1101,7 @@ fn builtin_file_symlink_p_preserves_raw_unibyte_target_bytes() {
 
     let value = call_fileio_builtin!(
         builtin_file_symlink_p,
-        vec![Value::string(link_path.to_string_lossy().as_ref())]
+        &vec![Value::string(link_path.to_string_lossy().as_ref())]
     )
     .expect("file-symlink-p should preserve raw target bytes");
     assert_unibyte_string_bytes(value, target_name);
@@ -1151,7 +1151,7 @@ fn builtin_file_truename_chases_raw_unibyte_symlink_targets() {
         Value::string(format!("{}/", base.to_string_lossy())),
     );
 
-    let value = builtin_file_truename(&mut eval, vec![Value::string("link.txt")])
+    let value = builtin_file_truename(&mut eval, &[Value::string("link.txt")])
         .expect("file-truename should chase raw-byte symlink targets");
 
     let mut expected = base.as_os_str().as_bytes().to_vec();
@@ -1187,13 +1187,13 @@ fn test_read_write_file() {
     eval.eval_str("(insert \"hello, world\\n\")").unwrap();
     builtin_write_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::string(&path_str)],
+        &[Value::NIL, Value::NIL, Value::string(&path_str)],
     )
     .expect("write-region should succeed");
 
     // Read back through `insert-file-contents` into a fresh buffer.
     eval.eval_str("(erase-buffer)").unwrap();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "hello, world\n");
@@ -1203,11 +1203,11 @@ fn test_read_write_file() {
     eval.eval_str("(insert \"second line\\n\")").unwrap();
     builtin_write_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::string(&path_str), Value::T],
+        &[Value::NIL, Value::NIL, Value::string(&path_str), Value::T],
     )
     .expect("appending write-region should succeed");
     eval.eval_str("(erase-buffer)").unwrap();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "hello, world\nsecond line\n");
@@ -1217,11 +1217,11 @@ fn test_read_write_file() {
     eval.eval_str("(insert \"replaced\\n\")").unwrap();
     builtin_write_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::string(&path_str)],
+        &[Value::NIL, Value::NIL, Value::string(&path_str)],
     )
     .expect("overwriting write-region should succeed");
     eval.eval_str("(erase-buffer)").unwrap();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
     assert_eq!(buf.buffer_string(), "replaced\n");
@@ -1299,7 +1299,7 @@ fn test_builtin_delete_file_accepts_optional_trash_arg() {
 
     let result = call_fileio_builtin!(
         builtin_delete_file,
-        vec![Value::string(&path_str), Value::T]
+        &vec![Value::string(&path_str), Value::T]
     )
     .unwrap();
     assert_eq!(result, Value::NIL);
@@ -1307,7 +1307,7 @@ fn test_builtin_delete_file_accepts_optional_trash_arg() {
 
     let err = call_fileio_builtin!(
         builtin_delete_file,
-        vec![Value::string(&path_str), Value::NIL, Value::NIL]
+        &vec![Value::string(&path_str), Value::NIL, Value::NIL]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -1337,7 +1337,7 @@ fn builtin_delete_file_internal_handles_raw_unibyte_paths() {
         path.as_os_str().as_bytes().to_vec(),
     ));
 
-    call_fileio_builtin!(builtin_delete_file_internal, vec![value])
+    call_fileio_builtin!(builtin_delete_file_internal, &vec![value])
         .expect("delete-file-internal should handle raw-byte paths");
     assert!(!path.exists());
 }
@@ -1354,7 +1354,7 @@ fn test_builtin_delete_directory_basic_and_recursive() {
 
     // Non-recursive removal succeeds for empty directories.
     assert_eq!(
-        call_fileio_builtin!(builtin_delete_directory, vec![Value::string(&root_str)]).unwrap(),
+        call_fileio_builtin!(builtin_delete_directory, &vec![Value::string(&root_str)]).unwrap(),
         Value::NIL
     );
     assert!(!root.exists());
@@ -1363,8 +1363,8 @@ fn test_builtin_delete_directory_basic_and_recursive() {
     fs::create_dir_all(&root).unwrap();
     let nested = root.join("child.txt");
     fs::write(&nested, b"x").unwrap();
-    let err =
-        call_fileio_builtin!(builtin_delete_directory, vec![Value::string(&root_str)]).unwrap_err();
+    let err = call_fileio_builtin!(builtin_delete_directory, &vec![Value::string(&root_str)])
+        .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "file-error");
@@ -1376,7 +1376,7 @@ fn test_builtin_delete_directory_basic_and_recursive() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_delete_directory,
-            vec![Value::string(&root_str), Value::T]
+            &vec![Value::string(&root_str), Value::T]
         )
         .unwrap(),
         Value::NIL
@@ -1400,7 +1400,7 @@ fn test_builtin_delete_directory_eval_resolves_default_directory() {
 
     let child = base.join("child");
     fs::create_dir_all(&child).unwrap();
-    builtin_delete_directory(&mut eval, vec![Value::string("child")]).unwrap();
+    builtin_delete_directory(&mut eval, &[Value::string("child")]).unwrap();
     assert!(!child.exists());
 
     let _ = fs::remove_dir_all(base);
@@ -1421,7 +1421,7 @@ fn builtin_delete_directory_internal_handles_raw_unibyte_paths() {
         path.as_os_str().as_bytes().to_vec(),
     ));
 
-    call_fileio_builtin!(builtin_delete_directory_internal, vec![value])
+    call_fileio_builtin!(builtin_delete_directory_internal, &vec![value])
         .expect("delete-directory-internal should handle raw-byte paths");
     assert!(!path.exists());
 }
@@ -1442,7 +1442,7 @@ fn builtin_make_directory_internal_handles_raw_unibyte_paths() {
         path.as_os_str().as_bytes().to_vec(),
     ));
 
-    call_fileio_builtin!(builtin_make_directory_internal, vec![value])
+    call_fileio_builtin!(builtin_make_directory_internal, &vec![value])
         .expect("make-directory-internal should handle raw-byte paths");
     assert!(path.exists());
 
@@ -1467,7 +1467,7 @@ fn test_builtin_make_symbolic_link_core_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_make_symbolic_link,
-            vec![Value::string(&target_str), Value::string(&link_str)]
+            &vec![Value::string(&target_str), Value::string(&link_str)]
         )
         .unwrap(),
         Value::NIL
@@ -1476,7 +1476,7 @@ fn test_builtin_make_symbolic_link_core_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_make_symbolic_link,
-        vec![Value::string(&target_str), Value::string(&link_str)]
+        &vec![Value::string(&target_str), Value::string(&link_str)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -1487,7 +1487,7 @@ fn test_builtin_make_symbolic_link_core_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_make_symbolic_link,
-            vec![
+            &vec![
                 Value::string(&target_str),
                 Value::string(&link_str),
                 Value::T,
@@ -1536,14 +1536,11 @@ fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
     let link_s = link.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    builtin_make_symbolic_link(
-        &mut eval,
-        vec![Value::string("old"), Value::string(&link_s)],
-    )
-    .expect("create the existing link");
+    builtin_make_symbolic_link(&mut eval, &[Value::string("old"), Value::string(&link_s)])
+        .expect("create the existing link");
 
     let (symbol, data) = symbolic_link_signal_parts(
-        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&dir_s)])
+        builtin_make_symbolic_link(&mut eval, &[Value::string("x"), Value::string(&dir_s)])
             .expect_err("nil on an existing directory must signal"),
     );
     assert_eq!(symbol, "file-already-exists", "{data:?}");
@@ -1558,7 +1555,7 @@ fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
     let (symbol, data) = symbolic_link_signal_parts(
         builtin_make_symbolic_link(
             &mut eval,
-            vec![Value::string("x"), Value::string(&dir_s), Value::T],
+            &[Value::string("x"), Value::string(&dir_s), Value::T],
         )
         .expect_err("t on a non-empty directory must report file-exists"),
     );
@@ -1585,7 +1582,7 @@ fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
     let (symbol, data) = symbolic_link_signal_parts(
         builtin_make_symbolic_link(
             &mut eval,
-            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1)],
+            &[Value::string("x"), Value::string(&link_s), Value::fixnum(1)],
         )
         .expect_err("a negative fixnum answer must signal"),
     );
@@ -1617,7 +1614,7 @@ fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
     assert_eq!(
         builtin_make_symbolic_link(
             &mut eval,
-            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1),],
+            &[Value::string("x"), Value::string(&link_s), Value::fixnum(1),],
         )
         .expect("a positive fixnum answer replaces the link"),
         Value::NIL
@@ -1659,11 +1656,8 @@ fn make_symbolic_link_missing_parent_lisp_rows() {
     ) {
         let nil_link = link_name("lisp-nil");
         let (symbol, data) = symbolic_link_signal_parts(
-            builtin_make_symbolic_link(
-                &mut eval,
-                vec![Value::string("x"), Value::string(&nil_link)],
-            )
-            .expect_err("admin nil"),
+            builtin_make_symbolic_link(&mut eval, &[Value::string("x"), Value::string(&nil_link)])
+                .expect_err("admin nil"),
         );
         assert_eq!(symbol, "file-already-exists", "{data:?}");
         assert_eq!(
@@ -1677,7 +1671,7 @@ fn make_symbolic_link_missing_parent_lisp_rows() {
         let (symbol, data) = symbolic_link_signal_parts(
             builtin_make_symbolic_link(
                 &mut eval,
-                vec![Value::string("x"), Value::string(&t_link), Value::T],
+                &[Value::string("x"), Value::string(&t_link), Value::T],
             )
             .expect_err("admin t"),
         );
@@ -1699,7 +1693,7 @@ fn make_symbolic_link_missing_parent_lisp_rows() {
     .expect("ImpersonateSelf should install a thread token");
     let link = link_name("lisp-nonadmin");
     let (symbol, data) = symbolic_link_signal_parts(
-        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&link)])
+        builtin_make_symbolic_link(&mut eval, &[Value::string("x"), Value::string(&link)])
             .expect_err("forced non-admin"),
     );
     assert_eq!(symbol, "file-error", "{data:?}");
@@ -1739,7 +1733,7 @@ fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
 
     builtin_make_symbolic_link(
         &mut eval,
-        vec![Value::string("real-dir"), Value::string("dlink")],
+        &[Value::string("real-dir"), Value::string("dlink")],
     )
     .expect("create relative directory symlink");
     let link = base.join("dlink");
@@ -1750,7 +1744,7 @@ fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
     // the old symlink (via RemoveDirectoryW on Windows) without touching real-dir.
     builtin_make_symbolic_link(
         &mut eval,
-        vec![
+        &[
             Value::string("real-dir-2"),
             Value::string("dlink"),
             Value::T,
@@ -1771,17 +1765,17 @@ fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
     fs::write(&file_target, b"hello").unwrap();
     builtin_make_symbolic_link(
         &mut eval,
-        vec![Value::string("attr-target.txt"), Value::string("attr-link")],
+        &[Value::string("attr-target.txt"), Value::string("attr-link")],
     )
     .expect("create file symlink for file-attributes check");
     let link_attrs = crate::emacs_core::dired::builtin_file_attributes(
         &mut eval,
-        vec![Value::string("attr-link"), Value::symbol("integer")],
+        &[Value::string("attr-link"), Value::symbol("integer")],
     )
     .expect("file-attributes on symlink");
     let target_attrs = crate::emacs_core::dired::builtin_file_attributes(
         &mut eval,
-        vec![Value::string("attr-target.txt"), Value::symbol("integer")],
+        &[Value::string("attr-target.txt"), Value::symbol("integer")],
     )
     .expect("file-attributes on target");
     let link_items = crate::emacs_core::value::list_to_vec(&link_attrs).expect("link attrs list");
@@ -1820,7 +1814,7 @@ fn test_builtin_make_symbolic_link_eval_uses_default_directory() {
     fs::write(base.join("target.txt"), b"x").unwrap();
     builtin_make_symbolic_link(
         &mut eval,
-        vec![Value::string("target.txt"), Value::string("link.txt")],
+        &[Value::string("target.txt"), Value::string("link.txt")],
     )
     .unwrap();
     assert!(file_symlink_p(&base.join("link.txt").to_string_lossy()));
@@ -1858,7 +1852,7 @@ fn builtin_make_symbolic_link_keeps_relative_raw_target_bytes() {
 
     builtin_make_symbolic_link(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
                 b"target-\xFF".to_vec(),
             )),
@@ -2048,7 +2042,7 @@ fn test_builtin_rename_file_overwrite_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_rename_file,
-        vec![Value::string(&src_s), Value::string(&dst_s)]
+        &vec![Value::string(&src_s), Value::string(&dst_s)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2059,7 +2053,7 @@ fn test_builtin_rename_file_overwrite_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_rename_file,
-            vec![Value::string(&src_s), Value::string(&dst_s), Value::T]
+            &vec![Value::string(&src_s), Value::string(&dst_s), Value::T]
         )
         .unwrap(),
         Value::NIL
@@ -2069,7 +2063,7 @@ fn test_builtin_rename_file_overwrite_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_rename_file,
-        vec![
+        &vec![
             Value::string("a"),
             Value::string("b"),
             Value::NIL,
@@ -2133,7 +2127,7 @@ fn test_builtin_copy_file_optional_arg_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_copy_file,
-        vec![Value::string(&src_s), Value::string(&dst_s)]
+        &vec![Value::string(&src_s), Value::string(&dst_s)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2144,7 +2138,7 @@ fn test_builtin_copy_file_optional_arg_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_copy_file,
-            vec![Value::string(&src_s), Value::string(&dst_s), Value::T]
+            &vec![Value::string(&src_s), Value::string(&dst_s), Value::T]
         )
         .unwrap(),
         Value::NIL
@@ -2153,7 +2147,7 @@ fn test_builtin_copy_file_optional_arg_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_copy_file,
-            vec![
+            &vec![
                 Value::string(&src_s),
                 Value::string(&dst_s),
                 Value::T,
@@ -2168,7 +2162,7 @@ fn test_builtin_copy_file_optional_arg_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_copy_file,
-        vec![
+        &vec![
             Value::string("a"),
             Value::string("b"),
             Value::NIL,
@@ -2217,7 +2211,7 @@ fn copy_file_keep_time_preserves_source_modification_time() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     builtin_copy_file(
         &mut eval,
-        vec![
+        &[
             Value::string(source.display().to_string()),
             Value::string(destination.display().to_string()),
             Value::NIL,
@@ -2257,7 +2251,7 @@ fn builtin_copy_file_handles_raw_unibyte_paths() {
 
     builtin_copy_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![raw_path_value(&src), raw_path_value(&dst)],
+        &[raw_path_value(&src), raw_path_value(&dst)],
     )
     .expect("copy-file should handle raw-byte paths");
     assert_eq!(fs::read(&dst).unwrap(), b"copy me");
@@ -2282,7 +2276,7 @@ fn builtin_copy_file_directory_target_uses_source_basename() {
     let dst_dir_arg = format!("{}/", dst_dir.to_string_lossy());
     builtin_copy_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![
+        &[
             Value::string(src.to_string_lossy().as_ref()),
             Value::string(&dst_dir_arg),
         ],
@@ -2313,7 +2307,7 @@ fn test_builtin_add_name_to_file_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_add_name_to_file,
-            vec![Value::string(&src_str), Value::string(&dst_str)]
+            &vec![Value::string(&src_str), Value::string(&dst_str)]
         )
         .unwrap(),
         Value::NIL
@@ -2323,7 +2317,7 @@ fn test_builtin_add_name_to_file_semantics() {
 
     let err = call_fileio_builtin!(
         builtin_add_name_to_file,
-        vec![Value::string(&src_str), Value::string(&dst_str)]
+        &vec![Value::string(&src_str), Value::string(&dst_str)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2334,7 +2328,7 @@ fn test_builtin_add_name_to_file_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_add_name_to_file,
-            vec![Value::string(&src_str), Value::string(&dst_str), Value::T,]
+            &vec![Value::string(&src_str), Value::string(&dst_str), Value::T,]
         )
         .unwrap(),
         Value::NIL
@@ -2345,7 +2339,7 @@ fn test_builtin_add_name_to_file_semantics() {
     let dst2 = dir.join("alias2.txt").to_string_lossy().to_string();
     let err = call_fileio_builtin!(
         builtin_add_name_to_file,
-        vec![Value::string(&missing), Value::string(&dst2)]
+        &vec![Value::string(&missing), Value::string(&dst2)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2377,7 +2371,7 @@ fn builtin_rename_file_handles_raw_unibyte_paths() {
 
     builtin_rename_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![raw_path_value(&src), raw_path_value(&dst)],
+        &[raw_path_value(&src), raw_path_value(&dst)],
     )
     .expect("rename-file should handle raw-byte paths");
     assert!(!src.exists());
@@ -2403,7 +2397,7 @@ fn builtin_rename_file_directory_target_uses_source_basename() {
     let dst_dir_arg = format!("{}/", dst_dir.to_string_lossy());
     builtin_rename_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![
+        &[
             Value::string(src.to_string_lossy().as_ref()),
             Value::string(&dst_dir_arg),
         ],
@@ -2437,7 +2431,7 @@ fn builtin_add_name_to_file_handles_raw_unibyte_paths() {
 
     builtin_add_name_to_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![raw_path_value(&src), raw_path_value(&dst)],
+        &[raw_path_value(&src), raw_path_value(&dst)],
     )
     .expect("add-name-to-file should handle raw-byte paths");
     assert_same_file_path_bufs(&src, &dst);
@@ -2462,7 +2456,7 @@ fn builtin_add_name_to_file_directory_target_uses_source_basename() {
     let dst_dir_arg = format!("{}/", dst_dir.to_string_lossy());
     builtin_add_name_to_file(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![
+        &[
             Value::string(src.to_string_lossy().as_ref()),
             Value::string(&dst_dir_arg),
         ],
@@ -2495,7 +2489,7 @@ fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
     let dst_dir_arg = format!("{}/", dst_dir.to_string_lossy());
     builtin_make_symbolic_link(
         &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![
+        &[
             Value::string(target.to_string_lossy().as_ref()),
             Value::string(&dst_dir_arg),
         ],
@@ -2562,7 +2556,7 @@ fn test_builtin_expand_file_name() {
     crate::test_utils::init_test_tracing();
     let result = call_fileio_builtin!(
         builtin_expand_file_name,
-        vec![Value::string("/usr/local/bin/emacs")]
+        &vec![Value::string("/usr/local/bin/emacs")]
     );
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("/usr/local/bin/emacs"));
@@ -2570,13 +2564,13 @@ fn test_builtin_expand_file_name() {
     // GNU treats an explicit non-string DEFAULT-DIRECTORY as root.
     let result = call_fileio_builtin!(
         builtin_expand_file_name,
-        vec![Value::string("a"), Value::symbol("x")]
+        &vec![Value::string("a"), Value::symbol("x")]
     );
     assert_eq!(result.unwrap().as_utf8_str(), Some("/a"));
 
     let result = call_fileio_builtin!(
         builtin_expand_file_name,
-        vec![Value::string("a"), Value::NIL, Value::NIL]
+        &vec![Value::string("a"), Value::NIL, Value::NIL]
     );
     assert!(result.is_err());
 }
@@ -2593,13 +2587,13 @@ fn test_builtin_expand_file_name_eval_uses_default_directory() {
     // `default_directory_in_state` reads.
     eval.set_variable("default-directory", Value::string("/tmp/neovm-expand/"));
 
-    let with_implicit = builtin_expand_file_name(&mut eval, vec![Value::string("alpha.txt")]);
+    let with_implicit = builtin_expand_file_name(&mut eval, &[Value::string("alpha.txt")]);
     assert_eq!(
         with_implicit.unwrap().as_utf8_str(),
         Some("/tmp/neovm-expand/alpha.txt")
     );
 
-    let with_nil = builtin_expand_file_name(&mut eval, vec![Value::string("beta.txt"), Value::NIL]);
+    let with_nil = builtin_expand_file_name(&mut eval, &[Value::string("beta.txt"), Value::NIL]);
     assert_eq!(
         with_nil.unwrap().as_utf8_str(),
         Some("/tmp/neovm-expand/beta.txt")
@@ -2616,28 +2610,28 @@ fn builtin_expand_file_name_empty_name_and_empty_default_dir_returns_empty() {
     // `empty_unibyte_string`, so they are `eq`, the recursive expansion of
     // DEFAULT-DIRECTORY is skipped, and the empty NAME is returned unchanged.
     let both_empty =
-        builtin_expand_file_name(&mut eval, vec![Value::string(""), Value::string("")]).unwrap();
+        builtin_expand_file_name(&mut eval, &[Value::string(""), Value::string("")]).unwrap();
     assert_eq!(both_empty.as_utf8_str(), Some(""));
 
     // GNU: `(expand-file-name "")` [nil/absent dir] => "/base/dir" — falls back
     // to `default-directory`.  The canonical empty-string identity must not
     // conflate an omitted/nil directory with an explicit empty string.
-    let empty_name_nil_dir = builtin_expand_file_name(&mut eval, vec![Value::string("")]).unwrap();
+    let empty_name_nil_dir = builtin_expand_file_name(&mut eval, &[Value::string("")]).unwrap();
     assert_eq!(empty_name_nil_dir.as_utf8_str(), Some("/base/dir"));
 
     let empty_name_explicit_nil =
-        builtin_expand_file_name(&mut eval, vec![Value::string(""), Value::NIL]).unwrap();
+        builtin_expand_file_name(&mut eval, &[Value::string(""), Value::NIL]).unwrap();
     assert_eq!(empty_name_explicit_nil.as_utf8_str(), Some("/base/dir"));
 
     // GNU: `(expand-file-name "x" "")` => "/base/dir/x" — only NAME is empty, so
     // DEFAULT-DIRECTORY "" is still expanded against `default-directory`.
     let nonempty_name_empty_dir =
-        builtin_expand_file_name(&mut eval, vec![Value::string("x"), Value::string("")]).unwrap();
+        builtin_expand_file_name(&mut eval, &[Value::string("x"), Value::string("")]).unwrap();
     assert_eq!(nonempty_name_empty_dir.as_utf8_str(), Some("/base/dir/x"));
 
     // GNU: `(expand-file-name "" "/other/")` => "/other" — non-empty explicit dir.
     let empty_name_other_dir =
-        builtin_expand_file_name(&mut eval, vec![Value::string(""), Value::string("/other/")])
+        builtin_expand_file_name(&mut eval, &[Value::string(""), Value::string("/other/")])
             .unwrap();
     assert_eq!(empty_name_other_dir.as_utf8_str(), Some("/other"));
 }
@@ -2653,7 +2647,7 @@ fn builtin_expand_file_name_preserves_raw_unibyte_default_directory_bytes() {
 
     let value = builtin_expand_file_name(
         &mut eval,
-        vec![Value::heap_string(
+        &[Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"alpha.txt".to_vec()),
         )],
     )
@@ -2673,7 +2667,7 @@ fn builtin_expand_file_name_promotes_ascii_unibyte_name_for_multibyte_default_di
 
     let value = builtin_expand_file_name(
         &mut eval,
-        vec![Value::heap_string(
+        &[Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"alpha.txt".to_vec()),
         )],
     )
@@ -2717,13 +2711,13 @@ fn test_fileio_eval_prefers_current_buffer_local_default_directory() {
         .expect("buffer local default-directory should set");
 
     assert_eq!(
-        builtin_expand_file_name(&mut eval, vec![Value::string("alpha.txt")])
+        builtin_expand_file_name(&mut eval, &[Value::string("alpha.txt")])
             .unwrap()
             .as_utf8_str(),
         Some(base.join("alpha.txt").to_string_lossy().as_ref())
     );
     assert_eq!(
-        builtin_file_truename(&mut eval, vec![Value::string("alpha.txt")])
+        builtin_file_truename(&mut eval, &[Value::string("alpha.txt")])
             .unwrap()
             .as_utf8_str(),
         Some(
@@ -2734,15 +2728,15 @@ fn test_fileio_eval_prefers_current_buffer_local_default_directory() {
         )
     );
     assert_eq!(
-        builtin_file_exists_p(&mut eval, vec![Value::string("alpha.txt")]).unwrap(),
+        builtin_file_exists_p(&mut eval, &[Value::string("alpha.txt")]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_file_directory_p(&mut eval, vec![Value::string("subdir")]).unwrap(),
+        builtin_file_directory_p(&mut eval, &[Value::string("subdir")]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_file_regular_p(&mut eval, vec![Value::string("alpha.txt")]).unwrap(),
+        builtin_file_regular_p(&mut eval, &[Value::string("alpha.txt")]).unwrap(),
         Value::T
     );
 
@@ -2754,7 +2748,7 @@ fn test_builtin_file_truename_counter_validation() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(
         builtin_file_truename,
-        vec![Value::string("/tmp"), Value::list(vec![])]
+        &vec![Value::string("/tmp"), Value::list(vec![])]
     )
     .unwrap();
     let tmp = fs::canonicalize("/tmp").expect("canonical /tmp");
@@ -2762,7 +2756,7 @@ fn test_builtin_file_truename_counter_validation() {
 
     let err = call_fileio_builtin!(
         builtin_file_truename,
-        vec![Value::string("/tmp"), Value::fixnum(1)]
+        &vec![Value::string("/tmp"), Value::fixnum(1)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2775,7 +2769,7 @@ fn test_builtin_file_truename_counter_validation() {
 
     let err = call_fileio_builtin!(
         builtin_file_truename,
-        vec![
+        &vec![
             Value::string("/tmp"),
             Value::list(vec![Value::symbol("visited")]),
         ]
@@ -2826,7 +2820,7 @@ fn test_builtin_file_truename_eval_uses_default_directory() {
         Value::string("/tmp/neovm-file-truename/"),
     );
 
-    let value = builtin_file_truename(&mut eval, vec![Value::string("alpha.txt")]).unwrap();
+    let value = builtin_file_truename(&mut eval, &[Value::string("alpha.txt")]).unwrap();
     let expected = fs::canonicalize("/tmp")
         .expect("canonical /tmp")
         .join("neovm-file-truename/alpha.txt");
@@ -2840,14 +2834,14 @@ fn test_builtin_file_truename_eval_uses_default_directory() {
 fn test_builtin_make_temp_file_core_paths() {
     crate::test_utils::init_test_tracing();
     let file =
-        call_fileio_builtin!(builtin_make_temp_file, vec![Value::string("neovm-mtf-")]).unwrap();
+        call_fileio_builtin!(builtin_make_temp_file, &vec![Value::string("neovm-mtf-")]).unwrap();
     let file_path = file.as_utf8_str().unwrap().to_string();
     assert!(file_exists_p(&file_path));
     delete_file(&file_path).unwrap();
 
     let dir = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neovm-mtf-dir-"), Value::T]
+        &vec![Value::string("neovm-mtf-dir-"), Value::T]
     )
     .unwrap();
     let dir_path = dir.as_utf8_str().unwrap().to_string();
@@ -2856,7 +2850,7 @@ fn test_builtin_make_temp_file_core_paths() {
 
     let with_text = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![
+        &vec![
             Value::string("neovm-mtf-text-"),
             Value::NIL,
             Value::string(".txt"),
@@ -2884,7 +2878,7 @@ fn test_builtin_make_temp_file_private_unix_mode_bits() {
 
     let file = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neovm-mtf-mode-")]
+        &vec![Value::string("neovm-mtf-mode-")]
     )
     .unwrap();
     let file_path = file.as_utf8_str().unwrap().to_string();
@@ -2897,7 +2891,7 @@ fn test_builtin_make_temp_file_private_unix_mode_bits() {
 
     let dir = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neovm-mtf-mode-dir-"), Value::T]
+        &vec![Value::string("neovm-mtf-mode-dir-"), Value::T]
     )
     .unwrap();
     let dir_path = dir.as_utf8_str().unwrap().to_string();
@@ -2912,7 +2906,7 @@ fn test_builtin_make_temp_file_private_unix_mode_bits() {
 #[test]
 fn test_builtin_make_temp_file_validation() {
     crate::test_utils::init_test_tracing();
-    let err = call_fileio_builtin!(builtin_make_temp_file, vec![Value::fixnum(1)]).unwrap_err();
+    let err = call_fileio_builtin!(builtin_make_temp_file, &vec![Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -2923,7 +2917,7 @@ fn test_builtin_make_temp_file_validation() {
 
     let err = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neo"), Value::NIL, Value::fixnum(1)]
+        &vec![Value::string("neo"), Value::NIL, Value::fixnum(1)]
     )
     .unwrap_err();
     match err.into_kind() {
@@ -2940,7 +2934,7 @@ fn builtin_file_name_directory_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(
         builtin_file_name_directory,
-        vec![Value::heap_string(
+        &vec![Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(
                 b"/tmp/neovm-\xFF/alpha.txt".to_vec()
             )
@@ -2956,7 +2950,7 @@ fn builtin_file_name_nondirectory_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(
         builtin_file_name_nondirectory,
-        vec![Value::heap_string(
+        &vec![Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"/tmp/neovm-\xFF".to_vec())
         )]
     )
@@ -2970,7 +2964,7 @@ fn builtin_file_name_as_directory_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(
         builtin_file_name_as_directory,
-        vec![Value::heap_string(
+        &vec![Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"neovm-\xFF".to_vec())
         )]
     )
@@ -2984,7 +2978,7 @@ fn builtin_directory_file_name_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(
         builtin_directory_file_name,
-        vec![Value::heap_string(
+        &vec![Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(b"neovm-\xFF/".to_vec())
         )]
     )
@@ -3006,7 +3000,7 @@ fn test_builtin_make_temp_file_eval_honors_temp_directory() {
         Value::string(format!("{}/", dir.to_string_lossy())),
     );
 
-    let value = builtin_make_temp_file(&mut eval, vec![Value::string("eval-neo-")]).unwrap();
+    let value = builtin_make_temp_file(&mut eval, &[Value::string("eval-neo-")]).unwrap();
     let path = value.as_utf8_str().unwrap().to_string();
     assert!(path.starts_with(&dir.to_string_lossy().to_string()));
     assert!(file_exists_p(&path));
@@ -3021,7 +3015,7 @@ fn test_builtin_make_nearby_temp_file_core_semantics() {
     crate::test_utils::init_test_tracing();
     let path = call_fileio_builtin!(
         builtin_make_nearby_temp_file,
-        vec![Value::string("neovm-nearby-")]
+        &vec![Value::string("neovm-nearby-")]
     )
     .unwrap();
     let path_str = path.as_utf8_str().unwrap().to_string();
@@ -3030,7 +3024,7 @@ fn test_builtin_make_nearby_temp_file_core_semantics() {
 
     let dir = call_fileio_builtin!(
         builtin_make_nearby_temp_file,
-        vec![Value::string("neovm-nearby-dir-"), Value::T]
+        &vec![Value::string("neovm-nearby-dir-"), Value::T]
     )
     .unwrap();
     let dir_str = dir.as_utf8_str().unwrap().to_string();
@@ -3042,7 +3036,7 @@ fn test_builtin_make_nearby_temp_file_core_semantics() {
     fs::create_dir_all(&base).unwrap();
     let prefix = base.join("child-").to_string_lossy().to_string();
     let nearby =
-        call_fileio_builtin!(builtin_make_nearby_temp_file, vec![Value::string(&prefix)]).unwrap();
+        call_fileio_builtin!(builtin_make_nearby_temp_file, &vec![Value::string(&prefix)]).unwrap();
     let nearby_str = nearby.as_utf8_str().unwrap().to_string();
     assert_eq!(
         file_name_directory(&nearby_str),
@@ -3068,8 +3062,7 @@ fn test_builtin_make_nearby_temp_file_eval_relative_prefix_uses_temp_dir() {
         Value::string(format!("{}/", base.to_string_lossy())),
     );
 
-    let err =
-        builtin_make_nearby_temp_file(&mut eval, vec![Value::string("sub/child-")]).unwrap_err();
+    let err = builtin_make_nearby_temp_file(&mut eval, &[Value::string("sub/child-")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "file-missing"),
         other => panic!("expected signal, got {:?}", other),
@@ -3080,17 +3073,17 @@ fn test_builtin_make_nearby_temp_file_eval_relative_prefix_uses_temp_dir() {
 #[test]
 fn test_builtin_file_predicates() {
     crate::test_utils::init_test_tracing();
-    let result = call_fileio_builtin!(builtin_file_exists_p, vec![Value::string("/tmp")]);
+    let result = call_fileio_builtin!(builtin_file_exists_p, &vec![Value::string("/tmp")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 
-    let result = call_fileio_builtin!(builtin_file_directory_p, vec![Value::string("/tmp")]);
+    let result = call_fileio_builtin!(builtin_file_directory_p, &vec![Value::string("/tmp")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 
     let result = call_fileio_builtin!(
         builtin_file_exists_p,
-        vec![Value::string("/no_such_file_xyz")]
+        &vec![Value::string("/no_such_file_xyz")]
     );
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
@@ -3102,7 +3095,7 @@ fn test_builtin_access_file_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_access_file,
-            vec![Value::string("/tmp"), Value::string("read")]
+            &vec![Value::string("/tmp"), Value::string("read")]
         )
         .unwrap(),
         Value::NIL
@@ -3110,7 +3103,7 @@ fn test_builtin_access_file_semantics() {
 
     let missing = call_fileio_builtin!(
         builtin_access_file,
-        vec![
+        &vec![
             Value::string("/definitely-not-here-neovm"),
             Value::string("read"),
         ]
@@ -3130,7 +3123,7 @@ fn test_builtin_access_file_semantics() {
 
     let file_type = call_fileio_builtin!(
         builtin_access_file,
-        vec![Value::fixnum(1), Value::string("read")]
+        &vec![Value::fixnum(1), Value::string("read")]
     )
     .expect_err("FILE should require string");
     match file_type.into_kind() {
@@ -3143,7 +3136,7 @@ fn test_builtin_access_file_semantics() {
 
     let op_type = call_fileio_builtin!(
         builtin_access_file,
-        vec![Value::string("/tmp"), Value::fixnum(1)]
+        &vec![Value::string("/tmp"), Value::fixnum(1)]
     )
     .expect_err("OPERATION should require string");
     match op_type.into_kind() {
@@ -3167,7 +3160,7 @@ fn builtin_access_file_preserves_raw_unibyte_filename_in_errors() {
         raw_missing.as_os_str().as_bytes().to_vec(),
     ));
 
-    let err = call_fileio_builtin!(builtin_access_file, vec![raw_value, Value::string("read")])
+    let err = call_fileio_builtin!(builtin_access_file, &vec![raw_value, Value::string("read")])
         .expect_err("missing raw-byte file should signal");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3188,7 +3181,7 @@ fn test_builtin_file_modes_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_modes,
-            vec![Value::string("/tmp/neovm-file-modes-missing")]
+            &vec![Value::string("/tmp/neovm-file-modes-missing")]
         )
         .unwrap(),
         Value::NIL
@@ -3196,14 +3189,17 @@ fn test_builtin_file_modes_semantics() {
 
     let path = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neovm-file-modes-")]
+        &vec![Value::string("neovm-file-modes-")]
     )
     .unwrap();
     let path_str = path.as_utf8_str().unwrap().to_string();
-    let mode = call_fileio_builtin!(builtin_file_modes, vec![Value::string(&path_str)]).unwrap();
+    let mode = call_fileio_builtin!(builtin_file_modes, &vec![Value::string(&path_str)]).unwrap();
     assert!(mode.is_fixnum());
-    let with_flag =
-        call_fileio_builtin!(builtin_file_modes, vec![Value::string(&path_str), Value::T]).unwrap();
+    let with_flag = call_fileio_builtin!(
+        builtin_file_modes,
+        &vec![Value::string(&path_str), Value::T]
+    )
+    .unwrap();
     assert!(with_flag.is_fixnum());
     delete_file(&path_str).unwrap();
 }
@@ -3234,16 +3230,16 @@ fn builtin_file_modes_treats_any_non_nil_flag_as_nofollow() {
     let link_name = Value::string(link.to_string_lossy());
     let nofollow = call_fileio_builtin!(
         builtin_file_modes,
-        vec![link_name, Value::symbol("nofollow")]
+        &vec![link_name, Value::symbol("nofollow")]
     )
     .unwrap();
     let arbitrary = call_fileio_builtin!(
         builtin_file_modes,
-        vec![link_name, Value::symbol("anything-non-nil")]
+        &vec![link_name, Value::symbol("anything-non-nil")]
     )
     .unwrap();
-    let t_flag = call_fileio_builtin!(builtin_file_modes, vec![link_name, Value::T]).unwrap();
-    let follow = call_fileio_builtin!(builtin_file_modes, vec![link_name, Value::NIL]).unwrap();
+    let t_flag = call_fileio_builtin!(builtin_file_modes, &vec![link_name, Value::T]).unwrap();
+    let follow = call_fileio_builtin!(builtin_file_modes, &vec![link_name, Value::NIL]).unwrap();
 
     assert_eq!(arbitrary, nofollow);
     assert_eq!(t_flag, nofollow);
@@ -3269,7 +3265,7 @@ fn builtin_file_modes_handles_raw_unibyte_paths() {
         path.as_os_str().as_bytes().to_vec(),
     ));
 
-    let mode = call_fileio_builtin!(builtin_file_modes, vec![value]).unwrap();
+    let mode = call_fileio_builtin!(builtin_file_modes, &vec![value]).unwrap();
     assert!(mode.is_fixnum());
 
     let _ = fs::remove_file(&path);
@@ -3308,31 +3304,31 @@ fn builtin_file_predicates_handle_raw_unibyte_paths() {
     }
 
     assert_eq!(
-        call_fileio_builtin!(builtin_file_exists_p, vec![file_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_exists_p, &vec![file_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_readable_p, vec![file_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_readable_p, &vec![file_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_writable_p, vec![file_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_writable_p, &vec![file_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_regular_p, vec![file_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_regular_p, &vec![file_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_executable_p, vec![file_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_executable_p, &vec![file_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_directory_p, vec![dir_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_directory_p, &vec![dir_value]).unwrap(),
         Value::T
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_accessible_directory_p, vec![dir_value]).unwrap(),
+        call_fileio_builtin!(builtin_file_accessible_directory_p, &vec![dir_value]).unwrap(),
         Value::T
     );
 
@@ -3356,7 +3352,7 @@ fn test_builtin_file_modes_eval_respects_default_directory() {
         "default-directory",
         Value::string(format!("{}/", base.to_string_lossy())),
     );
-    let mode = builtin_file_modes(&mut eval, vec![Value::string("alpha.txt")]).unwrap();
+    let mode = builtin_file_modes(&mut eval, &[Value::string("alpha.txt")]).unwrap();
     assert!(mode.is_fixnum());
 
     let _ = fs::remove_dir_all(&base);
@@ -3367,7 +3363,7 @@ fn test_builtin_set_file_modes_semantics() {
     crate::test_utils::init_test_tracing();
     let path = call_fileio_builtin!(
         builtin_make_temp_file,
-        vec![Value::string("neovm-set-file-modes-")]
+        &vec![Value::string("neovm-set-file-modes-")]
     )
     .unwrap();
     let path_str = path.as_utf8_str().unwrap().to_string();
@@ -3375,7 +3371,7 @@ fn test_builtin_set_file_modes_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_set_file_modes,
-            vec![Value::string(&path_str), Value::fixnum(0o600)]
+            &vec![Value::string(&path_str), Value::fixnum(0o600)]
         )
         .unwrap(),
         Value::NIL
@@ -3383,13 +3379,13 @@ fn test_builtin_set_file_modes_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_set_file_modes,
-            vec![Value::string(&path_str), Value::fixnum(0o640), Value::T]
+            &vec![Value::string(&path_str), Value::fixnum(0o640), Value::T]
         )
         .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        call_fileio_builtin!(builtin_file_modes, vec![Value::string(&path_str)])
+        call_fileio_builtin!(builtin_file_modes, &vec![Value::string(&path_str)])
             .unwrap()
             .as_int(),
         Some(0o640)
@@ -3413,9 +3409,9 @@ fn builtin_set_file_modes_handles_raw_unibyte_paths() {
         path.as_os_str().as_bytes().to_vec(),
     ));
 
-    call_fileio_builtin!(builtin_set_file_modes, vec![value, Value::fixnum(0o600)])
+    call_fileio_builtin!(builtin_set_file_modes, &vec![value, Value::fixnum(0o600)])
         .expect("set-file-modes should handle raw-byte paths");
-    let mode = call_fileio_builtin!(builtin_file_modes, vec![value]).unwrap();
+    let mode = call_fileio_builtin!(builtin_file_modes, &vec![value]).unwrap();
     assert_eq!(mode.as_int(), Some(0o600));
 
     let _ = fs::remove_file(&path);
@@ -3433,7 +3429,7 @@ fn builtin_set_file_modes_preserves_raw_unibyte_filename_in_errors() {
         missing.as_os_str().as_bytes().to_vec(),
     ));
 
-    let err = call_fileio_builtin!(builtin_set_file_modes, vec![value, Value::fixnum(0o600)])
+    let err = call_fileio_builtin!(builtin_set_file_modes, &vec![value, Value::fixnum(0o600)])
         .expect_err("missing raw-byte file should signal");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3464,14 +3460,14 @@ fn test_builtin_set_file_modes_eval_respects_default_directory() {
     );
     builtin_set_file_modes(
         &mut eval,
-        vec![Value::string("alpha.txt"), Value::fixnum(0o600)],
+        &[Value::string("alpha.txt"), Value::fixnum(0o600)],
     )
     .unwrap();
     drop(eval);
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_modes,
-            vec![Value::string(file.to_string_lossy().to_string())]
+            &vec![Value::string(file.to_string_lossy().to_string())]
         )
         .unwrap()
         .as_int(),
@@ -3497,7 +3493,7 @@ fn test_builtin_directory_files_args() {
 
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::string("\\.el$"),
@@ -3512,14 +3508,14 @@ fn test_builtin_directory_files_args() {
 
     let unsorted = call_fileio_builtin!(
         builtin_directory_files,
-        vec![Value::string(&dir_str), Value::NIL, Value::NIL, Value::T,]
+        &vec![Value::string(&dir_str), Value::NIL, Value::NIL, Value::T,]
     )
     .unwrap();
     let unsorted_items = list_to_vec(&unsorted).unwrap();
 
     let unsorted_limited = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::NIL,
@@ -3534,7 +3530,7 @@ fn test_builtin_directory_files_args() {
 
     let sorted_limited = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::NIL,
@@ -3553,7 +3549,7 @@ fn test_builtin_directory_files_args() {
 
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::NIL,
@@ -3566,7 +3562,7 @@ fn test_builtin_directory_files_args() {
 
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::NIL,
@@ -3578,7 +3574,7 @@ fn test_builtin_directory_files_args() {
 
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::NIL,
@@ -3615,7 +3611,7 @@ fn directory_files_decodes_names_before_matching_and_returning_them() {
     );
     let result = builtin_directory_files(
         &mut eval,
-        vec![
+        &[
             Value::string(dir.to_string_lossy().to_string()),
             Value::NIL,
             Value::string("Übung"),
@@ -3655,7 +3651,7 @@ fn directory_files_keeps_ascii_decoded_names_unibyte_like_gnu() {
     );
     let result = builtin_directory_files(
         &mut eval,
-        vec![Value::string(dir.to_string_lossy().to_string())],
+        &[Value::string(dir.to_string_lossy().to_string())],
     )
     .expect("directory-files should decode directory entries");
 
@@ -3773,7 +3769,7 @@ fn test_builtin_directory_files_eval_respects_default_directory() {
 
     let result = builtin_directory_files(
         &mut eval,
-        vec![
+        &[
             Value::string("fixtures"),
             Value::NIL,
             Value::string("\\.el$"),
@@ -3832,7 +3828,7 @@ fn test_builtin_directory_files_nonexistent_signals_file_missing() {
     crate::test_utils::init_test_tracing();
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![Value::string("/nonexistent_dir_xyz_12345")]
+        &vec![Value::string("/nonexistent_dir_xyz_12345")]
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "file-missing"),
@@ -3852,7 +3848,7 @@ fn test_builtin_directory_files_invalid_regexp_signals_invalid_regexp() {
 
     let result = call_fileio_builtin!(
         builtin_directory_files,
-        vec![
+        &vec![
             Value::string(&dir_str),
             Value::NIL,
             Value::string("[invalid"),
@@ -3882,25 +3878,25 @@ fn test_builtin_file_ops_eval_respects_default_directory() {
 
     builtin_copy_file(
         &mut eval,
-        vec![Value::string("alpha.txt"), Value::string("beta.txt")],
+        &[Value::string("alpha.txt"), Value::string("beta.txt")],
     )
     .unwrap();
     assert!(base.join("beta.txt").exists());
 
     builtin_rename_file(
         &mut eval,
-        vec![Value::string("beta.txt"), Value::string("gamma.txt")],
+        &[Value::string("beta.txt"), Value::string("gamma.txt")],
     )
     .unwrap();
     assert!(!base.join("beta.txt").exists());
     assert!(base.join("gamma.txt").exists());
 
-    builtin_delete_file(&mut eval, vec![Value::string("gamma.txt")]).unwrap();
+    builtin_delete_file(&mut eval, &[Value::string("gamma.txt")]).unwrap();
     assert!(!base.join("gamma.txt").exists());
 
     builtin_add_name_to_file(
         &mut eval,
-        vec![Value::string("alpha.txt"), Value::string("delta.txt")],
+        &[Value::string("alpha.txt"), Value::string("delta.txt")],
     )
     .unwrap();
     assert!(base.join("delta.txt").exists());
@@ -3908,7 +3904,7 @@ fn test_builtin_file_ops_eval_respects_default_directory() {
         &base.join("alpha.txt").to_string_lossy(),
         &base.join("delta.txt").to_string_lossy(),
     );
-    builtin_delete_file(&mut eval, vec![Value::string("delta.txt")]).unwrap();
+    builtin_delete_file(&mut eval, &[Value::string("delta.txt")]).unwrap();
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -3930,7 +3926,7 @@ fn test_builtin_rename_file_eval_overwrite_semantics() {
 
     let err = builtin_rename_file(
         &mut eval,
-        vec![Value::string("src.txt"), Value::string("dst.txt")],
+        &[Value::string("src.txt"), Value::string("dst.txt")],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -3941,7 +3937,7 @@ fn test_builtin_rename_file_eval_overwrite_semantics() {
     assert_eq!(
         builtin_rename_file(
             &mut eval,
-            vec![Value::string("src.txt"), Value::string("dst.txt"), Value::T],
+            &[Value::string("src.txt"), Value::string("dst.txt"), Value::T],
         )
         .unwrap(),
         Value::NIL
@@ -3969,7 +3965,7 @@ fn test_builtin_copy_file_eval_optional_arg_semantics() {
 
     let err = builtin_copy_file(
         &mut eval,
-        vec![Value::string("src.txt"), Value::string("dst.txt")],
+        &[Value::string("src.txt"), Value::string("dst.txt")],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -3980,7 +3976,7 @@ fn test_builtin_copy_file_eval_optional_arg_semantics() {
     assert_eq!(
         builtin_copy_file(
             &mut eval,
-            vec![Value::string("src.txt"), Value::string("dst.txt"), Value::T],
+            &[Value::string("src.txt"), Value::string("dst.txt"), Value::T],
         )
         .unwrap(),
         Value::NIL
@@ -3993,14 +3989,14 @@ fn test_builtin_copy_file_eval_optional_arg_semantics() {
 fn test_builtin_file_name_ops() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
-    let result = builtin_file_name_directory(&mut ev, vec![Value::string("/home/user/test.el")]);
+    let result = builtin_file_name_directory(&mut ev, &[Value::string("/home/user/test.el")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("/home/user/"));
 
     #[cfg(windows)]
     {
         let result = builtin_file_name_directory(
             &mut ev,
-            vec![Value::string(
+            &[Value::string(
                 r"D:\a\neomacs\neomacs\lisp\international\uni-titlecase.el",
             )],
         );
@@ -4010,27 +4006,27 @@ fn test_builtin_file_name_ops() {
         );
     }
 
-    let result = builtin_file_name_nondirectory(&mut ev, vec![Value::string("/home/user/test.el")]);
+    let result = builtin_file_name_nondirectory(&mut ev, &[Value::string("/home/user/test.el")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("test.el"));
 
     #[cfg(windows)]
     {
         let result = builtin_file_name_nondirectory(
             &mut ev,
-            vec![Value::string(
+            &[Value::string(
                 r"D:\a\neomacs\neomacs\lisp\international\uni-titlecase.el",
             )],
         );
         assert_eq!(result.unwrap().as_utf8_str(), Some("uni-titlecase.el"));
     }
 
-    let result = builtin_file_name_as_directory(&mut ev, vec![Value::string("/home/user")]);
+    let result = builtin_file_name_as_directory(&mut ev, &[Value::string("/home/user")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("/home/user/"));
 
-    let result = builtin_directory_file_name(&mut ev, vec![Value::string("/home/user/")]);
+    let result = builtin_directory_file_name(&mut ev, &[Value::string("/home/user/")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("/home/user"));
 
-    let result = builtin_file_name_concat(vec![
+    let result = builtin_file_name_concat(&[
         Value::string("foo"),
         Value::string(""),
         Value::NIL,
@@ -4043,10 +4039,10 @@ fn test_builtin_file_name_ops() {
 fn test_builtin_file_name_ops_strict_types() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
-    assert!(builtin_file_name_directory(&mut ev, vec![Value::symbol("x")]).is_err());
-    assert!(builtin_file_name_nondirectory(&mut ev, vec![Value::symbol("x")]).is_err());
-    assert!(builtin_file_name_as_directory(&mut ev, vec![Value::symbol("x")]).is_err());
-    assert!(builtin_directory_file_name(&mut ev, vec![Value::symbol("x")]).is_err());
+    assert!(builtin_file_name_directory(&mut ev, &[Value::symbol("x")]).is_err());
+    assert!(builtin_file_name_nondirectory(&mut ev, &[Value::symbol("x")]).is_err());
+    assert!(builtin_file_name_as_directory(&mut ev, &[Value::symbol("x")]).is_err());
+    assert!(builtin_directory_file_name(&mut ev, &[Value::symbol("x")]).is_err());
 }
 
 #[test]
@@ -4226,10 +4222,10 @@ fn file_name_misc_bootstrap_error_shapes_match_gnu_files_el() {
 #[test]
 fn test_builtin_file_name_concat_strict_types() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_file_name_concat(vec![Value::NIL, Value::string("bar")]);
+    let result = builtin_file_name_concat(&[Value::NIL, Value::string("bar")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("bar"));
 
-    let result = builtin_file_name_concat(vec![Value::symbol("foo"), Value::string("bar")]);
+    let result = builtin_file_name_concat(&[Value::symbol("foo"), Value::string("bar")]);
     assert!(result.is_err());
 }
 
@@ -4238,21 +4234,21 @@ fn test_builtin_path_predicates() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let result = builtin_file_name_absolute_p(vec![Value::string("/tmp")]);
+    let result = builtin_file_name_absolute_p(&[Value::string("/tmp")]);
     assert_eq!(result.unwrap(), Value::T);
 
-    let result = builtin_file_name_absolute_p(vec![Value::string("tmp")]);
+    let result = builtin_file_name_absolute_p(&[Value::string("tmp")]);
     assert_eq!(result.unwrap(), Value::NIL);
 
-    let result = builtin_file_name_absolute_p(vec![Value::string(
+    let result = builtin_file_name_absolute_p(&[Value::string(
         "~neovm-user-that-should-not-exist-94d11b/tmp",
     )]);
     assert_eq!(result.unwrap(), Value::NIL);
 
-    let result = builtin_directory_name_p(vec![Value::string("foo/")]);
+    let result = builtin_directory_name_p(&[Value::string("foo/")]);
     assert_eq!(result.unwrap(), Value::T);
 
-    let result = builtin_directory_name_p(vec![Value::string("foo")]);
+    let result = builtin_directory_name_p(&[Value::string("foo")]);
     assert_eq!(result.unwrap(), Value::NIL);
 
     let base = fileio_scratch
@@ -4271,34 +4267,34 @@ fn test_builtin_path_predicates() {
 #[test]
 fn test_builtin_path_predicates_strict_types() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_file_name_absolute_p(vec![Value::symbol("foo")]);
+    let result = builtin_file_name_absolute_p(&[Value::symbol("foo")]);
     assert!(result.is_err());
 
-    let result = builtin_directory_name_p(vec![Value::NIL]);
+    let result = builtin_directory_name_p(&[Value::NIL]);
     assert!(result.is_err());
 }
 
 #[test]
 fn test_builtin_file_predicates_strict_types() {
     crate::test_utils::init_test_tracing();
-    assert!(call_fileio_builtin!(builtin_file_exists_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_readable_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_writable_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_directory_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_regular_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_symlink_p, vec![Value::NIL]).is_err());
-    assert!(call_fileio_builtin!(builtin_file_name_case_insensitive_p, vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_exists_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_readable_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_writable_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_directory_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_regular_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_symlink_p, &vec![Value::NIL]).is_err());
+    assert!(call_fileio_builtin!(builtin_file_name_case_insensitive_p, &vec![Value::NIL]).is_err());
     assert!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![Value::NIL, Value::string("/tmp")]
+            &vec![Value::NIL, Value::string("/tmp")]
         )
         .is_err()
     );
     assert!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![Value::string("/tmp"), Value::NIL]
+            &vec![Value::string("/tmp"), Value::NIL]
         )
         .is_err()
     );
@@ -4317,12 +4313,12 @@ fn test_eval_file_predicates_respect_default_directory() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     eval.set_variable("default-directory", Value::string(dir.to_string_lossy()));
 
-    let is_dir = builtin_file_directory_p(&mut eval, vec![Value::string("subdir")])
+    let is_dir = builtin_file_directory_p(&mut eval, &[Value::string("subdir")])
         .expect("file-directory-p eval");
     assert!(is_dir.is_truthy());
 
-    let exists = builtin_file_exists_p(&mut eval, vec![Value::string("subdir")])
-        .expect("file-exists-p eval");
+    let exists =
+        builtin_file_exists_p(&mut eval, &[Value::string("subdir")]).expect("file-exists-p eval");
     assert!(exists.is_truthy());
 
     let _ = fs::remove_dir_all(&dir);
@@ -4343,7 +4339,7 @@ fn test_file_name_case_insensitive_eval_respects_default_directory() {
 
     let absolute = call_fileio_builtin!(
         builtin_file_name_case_insensitive_p,
-        vec![Value::string(file.to_string_lossy())]
+        &vec![Value::string(file.to_string_lossy())]
     )
     .expect("absolute case-insensitive query");
 
@@ -4352,9 +4348,8 @@ fn test_file_name_case_insensitive_eval_respects_default_directory() {
         "default-directory",
         Value::string(format!("{}/", dir.to_string_lossy())),
     );
-    let relative =
-        builtin_file_name_case_insensitive_p(&mut eval, vec![Value::string("alpha.txt")])
-            .expect("relative case-insensitive query");
+    let relative = builtin_file_name_case_insensitive_p(&mut eval, &[Value::string("alpha.txt")])
+        .expect("relative case-insensitive query");
     assert_eq!(relative, absolute);
 
     let _ = fs::remove_dir_all(&dir);
@@ -4372,11 +4367,9 @@ fn builtin_file_system_info_handles_raw_unibyte_paths() {
         return;
     };
 
-    let value = builtin_file_system_info(
-        &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![raw_path_value(&dir)],
-    )
-    .expect("file-system-info should accept raw-byte paths");
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let value = builtin_file_system_info(&mut eval, &[raw_path_value(&dir)])
+        .expect("file-system-info should accept raw-byte paths");
     let parts = list_to_vec(&value).expect("file-system-info should return list");
     assert_eq!(parts.len(), 3);
     assert!(parts.iter().all(|value| value.is_fixnum()));
@@ -4396,7 +4389,7 @@ fn test_file_system_info_eval_respects_default_directory() {
     let mut absolute_eval = crate::emacs_core::eval_hook_installers::new_context();
     let absolute = builtin_file_system_info(
         &mut absolute_eval,
-        vec![Value::string(dir.to_string_lossy().as_ref())],
+        &[Value::string(dir.to_string_lossy().as_ref())],
     )
     .expect("absolute file-system-info");
     // `absolute` is read after the next constructor. Park so that heap stays
@@ -4408,7 +4401,7 @@ fn test_file_system_info_eval_respects_default_directory() {
         "default-directory",
         Value::string(format!("{}/", dir.to_string_lossy())),
     );
-    let relative = builtin_file_system_info(&mut eval, vec![Value::string(".")])
+    let relative = builtin_file_system_info(&mut eval, &[Value::string(".")])
         .expect("relative file-system-info");
     let absolute_parts = list_to_vec(&absolute).expect("absolute file-system-info list");
     let relative_parts = list_to_vec(&relative).expect("relative file-system-info list");
@@ -4441,7 +4434,7 @@ fn test_builtin_file_newer_than_file_p_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![
+            &vec![
                 Value::string(new.to_string_lossy()),
                 Value::string(old.to_string_lossy()),
             ]
@@ -4452,7 +4445,7 @@ fn test_builtin_file_newer_than_file_p_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![
+            &vec![
                 Value::string(old.to_string_lossy()),
                 Value::string(new.to_string_lossy()),
             ]
@@ -4463,7 +4456,7 @@ fn test_builtin_file_newer_than_file_p_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![
+            &vec![
                 Value::string(missing.to_string_lossy()),
                 Value::string(old.to_string_lossy()),
             ]
@@ -4474,7 +4467,7 @@ fn test_builtin_file_newer_than_file_p_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![
+            &vec![
                 Value::string(old.to_string_lossy()),
                 Value::string(missing.to_string_lossy()),
             ]
@@ -4511,7 +4504,7 @@ fn test_file_newer_than_file_p_eval_respects_default_directory() {
 
     let result = builtin_file_newer_than_file_p(
         &mut eval,
-        vec![Value::string("new.txt"), Value::string("old.txt")],
+        &[Value::string("new.txt"), Value::string("old.txt")],
     )
     .expect("relative newer check");
     assert_eq!(result, Value::T);
@@ -4546,7 +4539,7 @@ fn builtin_file_newer_than_file_p_handles_raw_unibyte_paths() {
     assert_eq!(
         builtin_file_newer_than_file_p(
             &mut crate::emacs_core::eval_hook_installers::new_context(),
-            vec![raw_path_value(&new), raw_path_value(&old)]
+            &[raw_path_value(&new), raw_path_value(&old)]
         )
         .expect("raw file-newer-than-file-p"),
         Value::T
@@ -4572,7 +4565,7 @@ fn test_builtin_set_file_times_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_set_file_times,
-            vec![Value::string(older.to_string_lossy()), Value::fixnum(0),]
+            &vec![Value::string(older.to_string_lossy()), Value::fixnum(0),]
         )
         .expect("set-file-times"),
         Value::T
@@ -4580,7 +4573,7 @@ fn test_builtin_set_file_times_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_set_file_times,
-            vec![Value::string(newer.to_string_lossy()), Value::NIL, Value::T,]
+            &vec![Value::string(newer.to_string_lossy()), Value::NIL, Value::T,]
         )
         .expect("set-file-times with flag"),
         Value::T
@@ -4588,7 +4581,7 @@ fn test_builtin_set_file_times_semantics() {
     assert_eq!(
         call_fileio_builtin!(
             builtin_file_newer_than_file_p,
-            vec![
+            &vec![
                 Value::string(newer.to_string_lossy()),
                 Value::string(older.to_string_lossy()),
             ]
@@ -4621,7 +4614,7 @@ fn builtin_set_file_times_handles_raw_unibyte_paths() {
     assert_eq!(
         builtin_set_file_times(
             &mut crate::emacs_core::eval_hook_installers::new_context(),
-            vec![raw_path_value(&file), Value::fixnum(0)],
+            &[raw_path_value(&file), Value::fixnum(0)],
         )
         .expect("raw set-file-times"),
         Value::T
@@ -4657,11 +4650,8 @@ fn test_set_file_times_eval_respects_default_directory() {
     );
 
     assert_eq!(
-        builtin_set_file_times(
-            &mut eval,
-            vec![Value::string("alpha.txt"), Value::fixnum(0)],
-        )
-        .expect("eval set-file-times"),
+        builtin_set_file_times(&mut eval, &[Value::string("alpha.txt"), Value::fixnum(0)],)
+            .expect("eval set-file-times"),
         Value::T
     );
     let mtime = fs::metadata(&file)
@@ -4687,12 +4677,12 @@ fn test_visited_file_modtime_state_builtins_use_current_buffer_file_name() {
         .expect("current buffer");
 
     assert_eq!(
-        builtin_verify_visited_file_modtime(&mut eval, vec![Value::make_buffer(current)])
+        builtin_verify_visited_file_modtime(&mut eval, &[Value::make_buffer(current)])
             .expect("verify-visited-file-modtime"),
         Value::T
     );
 
-    let missing = builtin_set_visited_file_modtime(&mut eval, vec![Value::NIL])
+    let missing = builtin_set_visited_file_modtime(&mut eval, &[Value::NIL])
         .expect_err("missing visited file should signal");
     match missing.into_kind() {
         FlowKind::Signal(sig) => {
@@ -4707,7 +4697,7 @@ fn test_visited_file_modtime_state_builtins_use_current_buffer_file_name() {
         .set_buffer_file_name(current, Value::string("/tmp/neovm-visited-file.txt"))
         .expect("buffer file name should set");
     assert_eq!(
-        builtin_set_visited_file_modtime(&mut eval, vec![Value::NIL])
+        builtin_set_visited_file_modtime(&mut eval, &[Value::NIL])
             .expect("set-visited-file-modtime"),
         Value::NIL
     );
@@ -4716,37 +4706,36 @@ fn test_visited_file_modtime_state_builtins_use_current_buffer_file_name() {
 #[test]
 fn test_default_file_modes_round_trip() {
     crate::test_utils::init_test_tracing();
-    let original = builtin_default_file_modes(vec![])
+    let original = builtin_default_file_modes(&[])
         .expect("default-file-modes")
         .as_int()
         .expect("default-file-modes int");
     assert_eq!(
-        builtin_set_default_file_modes(vec![Value::fixnum(0o700)]).expect("set-default-file-modes"),
+        builtin_set_default_file_modes(&[Value::fixnum(0o700)]).expect("set-default-file-modes"),
         Value::NIL
     );
     assert_eq!(
-        builtin_default_file_modes(vec![])
+        builtin_default_file_modes(&[])
             .expect("default-file-modes after set")
             .as_int(),
         Some(0o700)
     );
-    let _ = builtin_set_default_file_modes(vec![Value::fixnum(original)]);
+    let _ = builtin_set_default_file_modes(&[Value::fixnum(original)]);
 }
 
 #[test]
 fn test_default_file_modes_argument_errors() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_set_default_file_modes(vec![]).is_err());
-    assert!(builtin_default_file_modes(vec![Value::fixnum(1)]).is_err());
-    assert!(builtin_set_default_file_modes(vec![Value::NIL]).is_err());
+    assert!(builtin_set_default_file_modes(&[]).is_err());
+    assert!(builtin_default_file_modes(&[Value::fixnum(1)]).is_err());
+    assert!(builtin_set_default_file_modes(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn test_builtin_substitute_in_file_name() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
-    let result =
-        builtin_substitute_in_file_name(&mut ev, vec![Value::string("$HOME/foo")]).unwrap();
+    let result = builtin_substitute_in_file_name(&mut ev, &[Value::string("$HOME/foo")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("$HOME/foo"));
     drop(ev);
 
@@ -4767,7 +4756,7 @@ fn test_builtin_substitute_in_file_name() {
 fn test_builtin_substitute_in_file_name_strict_type() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
-    let result = builtin_substitute_in_file_name(&mut ev, vec![Value::symbol("foo")]);
+    let result = builtin_substitute_in_file_name(&mut ev, &[Value::symbol("foo")]);
     assert!(result.is_err());
 }
 
@@ -4775,11 +4764,11 @@ fn test_builtin_substitute_in_file_name_strict_type() {
 fn test_builtin_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     // expand-file-name needs at least 1 arg
-    let result = call_fileio_builtin!(builtin_expand_file_name, vec![]);
+    let result = call_fileio_builtin!(builtin_expand_file_name, &vec![]);
     assert!(result.is_err());
 
     // file-exists-p needs exactly 1 arg
-    let result = call_fileio_builtin!(builtin_file_exists_p, vec![]);
+    let result = call_fileio_builtin!(builtin_file_exists_p, &vec![]);
     assert!(result.is_err());
 }
 
@@ -4804,7 +4793,7 @@ fn test_insert_file_contents_and_write_region() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
 
     // insert-file-contents
-    let result = builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)]);
+    let result = builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)]);
     assert!(result.is_ok());
 
     // Check that the buffer now contains the text
@@ -4816,7 +4805,7 @@ fn test_insert_file_contents_and_write_region() {
     let out_str = out_path.to_string_lossy().to_string();
     let result = builtin_write_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::string(&out_str)],
+        &[Value::NIL, Value::NIL, Value::string(&out_str)],
     );
     assert!(result.is_ok());
 
@@ -4863,7 +4852,7 @@ fn insert_file_contents_non_visit_change_hooks_match_gnu() {
     )
     .expect("hook setup should evaluate");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
 
     let rendered = format_eval_result(&eval.eval_str(
@@ -4893,7 +4882,7 @@ fn test_insert_file_contents_visit_sets_file_name_and_clears_modified() {
     std::fs::write(&path_str, "visited text").unwrap();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let result = builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str), Value::T])
+    let result = builtin_insert_file_contents(&mut eval, &[Value::string(&path_str), Value::T])
         .expect("insert-file-contents with visit should succeed");
     let parts = list_to_vec(&result).expect("insert-file-contents should return list");
     assert_eq!(parts[0].as_utf8_str(), Some(path_str.as_str()));
@@ -4948,7 +4937,7 @@ fn insert_file_contents_visit_does_not_signal_change_hooks_like_gnu() {
     )
     .expect("hook setup should evaluate");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str), Value::T])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str), Value::T])
         .expect("visited insert-file-contents should succeed");
 
     let rendered = format_eval_result(&eval.eval_str(
@@ -4999,7 +4988,7 @@ fn insert_file_contents_replace_preserves_matching_ends_and_hooks_like_gnu() {
 
     builtin_insert_file_contents(
         &mut eval,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::NIL,
@@ -5064,7 +5053,7 @@ fn insert_file_contents_visit_replace_hides_file_name_from_change_hooks_like_gnu
 
     builtin_insert_file_contents(
         &mut eval,
-        vec![
+        &[
             Value::string(&path_str),
             Value::T,
             Value::NIL,
@@ -5110,7 +5099,7 @@ fn insert_file_contents_visit_missing_file_completes_visit_before_error() {
         .expect("current buffer");
     let _ = eval.edit.buffers.set_buffer_modified_flag(current, true);
 
-    let err = builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str), Value::T])
+    let err = builtin_insert_file_contents(&mut eval, &[Value::string(&path_str), Value::T])
         .expect_err("missing visited file should signal file-missing");
     match err.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
@@ -5159,7 +5148,7 @@ fn insert_file_contents_sets_last_coding_before_after_insert_hook() {
     )
     .expect("define hook");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str), Value::T])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str), Value::T])
         .expect("insert-file-contents with visit should succeed");
 
     assert_eq!(
@@ -5293,7 +5282,7 @@ fn insert_file_contents_preserves_lone_cr_in_lf_text() {
     let path_str = path.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should preserve embedded cr");
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -5316,7 +5305,7 @@ fn insert_file_contents_consumes_utf8_signature() {
     let path_str = path.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should consume UTF-8 signature");
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -5422,7 +5411,7 @@ fn insert_file_contents_preserves_decoded_charset_text_property() {
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     eval.set_variable("coding-system-for-read", Value::symbol("cn-gb-2312-unix"));
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should decode GB2312");
 
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -6086,7 +6075,7 @@ fn insert_file_contents_empty_buffer_auto_coding_uses_current_buffer_like_gnu() 
     )
     .expect("install set-auto-coding-function probe");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
 
     assert_eq!(
@@ -6150,7 +6139,7 @@ fn insert_file_contents_sets_last_coding_before_after_insert_file_set_coding() {
     )
     .expect("install after-insert-file-set-coding probe");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should decode dos fixture");
 
     assert_eq!(
@@ -6280,7 +6269,7 @@ fn builtin_insert_file_contents_handles_raw_unibyte_filename() {
     };
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let result = builtin_insert_file_contents(&mut eval, vec![raw_path_value(&path), Value::T])
+    let result = builtin_insert_file_contents(&mut eval, &[raw_path_value(&path), Value::T])
         .expect("insert-file-contents should accept raw-byte filenames");
     let parts = list_to_vec(&result).expect("insert-file-contents should return list");
     assert_unibyte_string_bytes(parts[0], path.as_os_str().as_bytes());
@@ -6312,7 +6301,7 @@ fn test_insert_file_contents_visit_rejects_partial_and_nonempty_visits() {
     let mut eval_partial = crate::emacs_core::eval_hook_installers::new_context();
     let partial = builtin_insert_file_contents(
         &mut eval_partial,
-        vec![Value::string(&path_str), Value::T, Value::fixnum(0)],
+        &[Value::string(&path_str), Value::T, Value::fixnum(0)],
     )
     .expect_err("visit with BEG should reject");
     match partial.into_kind() {
@@ -6335,7 +6324,7 @@ fn test_insert_file_contents_visit_rejects_partial_and_nonempty_visits() {
         .expect("current buffer")
         .insert("x");
     let nonempty =
-        builtin_insert_file_contents(&mut eval_nonempty, vec![Value::string(&path_str), Value::T])
+        builtin_insert_file_contents(&mut eval_nonempty, &[Value::string(&path_str), Value::T])
             .expect_err("visit in non-empty buffer without replace should reject");
     match nonempty.into_kind() {
         FlowKind::Signal(sig) => {
@@ -6395,7 +6384,7 @@ fn insert_file_contents_visit_decodes_text_enriched_formats() {
     )
     .expect("stub format decode setup");
 
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str), Value::T])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str), Value::T])
         .expect("insert-file-contents should decode text/enriched");
 
     assert_eq!(
@@ -6506,7 +6495,7 @@ fn test_insert_file_contents_beg_end_semantics() {
     let mut eval_slice = crate::emacs_core::eval_hook_installers::new_context();
     let inserted = builtin_insert_file_contents(
         &mut eval_slice,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::fixnum(2),
@@ -6534,7 +6523,7 @@ fn test_insert_file_contents_beg_end_semantics() {
     let mut eval_empty = crate::emacs_core::eval_hook_installers::new_context();
     let inserted_zero = builtin_insert_file_contents(
         &mut eval_empty,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::fixnum(4),
@@ -6557,7 +6546,7 @@ fn test_insert_file_contents_beg_end_semantics() {
     let mut eval_tail = crate::emacs_core::eval_hook_installers::new_context();
     let inserted_tail = builtin_insert_file_contents(
         &mut eval_tail,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::fixnum(2),
@@ -6580,7 +6569,7 @@ fn test_insert_file_contents_beg_end_semantics() {
     let mut eval_bad = crate::emacs_core::eval_hook_installers::new_context();
     let bad_offset = builtin_insert_file_contents(
         &mut eval_bad,
-        vec![
+        &[
             Value::string(&path_str),
             Value::NIL,
             Value::fixnum(-1),
@@ -6619,7 +6608,7 @@ fn test_insert_file_contents_and_write_region_arity_bounds() {
     let mut eval_insert_ok = crate::emacs_core::eval_hook_installers::new_context();
     let insert_ok = builtin_insert_file_contents(
         &mut eval_insert_ok,
-        vec![
+        &[
             Value::string(&file_str),
             Value::NIL,
             Value::NIL,
@@ -6634,7 +6623,7 @@ fn test_insert_file_contents_and_write_region_arity_bounds() {
     let mut eval_insert_bad = crate::emacs_core::eval_hook_installers::new_context();
     let insert_bad = builtin_insert_file_contents(
         &mut eval_insert_bad,
-        vec![
+        &[
             Value::string(&file_str),
             Value::NIL,
             Value::NIL,
@@ -6668,7 +6657,7 @@ fn test_insert_file_contents_and_write_region_arity_bounds() {
         .insert("x");
     builtin_write_region(
         &mut eval_write_ok,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -6690,7 +6679,7 @@ fn test_insert_file_contents_and_write_region_arity_bounds() {
         .insert("x");
     let write_bad = builtin_write_region(
         &mut eval_write_bad,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -6762,7 +6751,7 @@ fn test_eval_fileio_relative_paths_respect_default_directory() {
     let mut eval_insert = crate::emacs_core::eval_hook_installers::new_context();
     eval_insert.set_variable("default-directory", Value::string(&default_dir));
     let inserted =
-        builtin_insert_file_contents(&mut eval_insert, vec![Value::string("alpha.txt")]).unwrap();
+        builtin_insert_file_contents(&mut eval_insert, &[Value::string("alpha.txt")]).unwrap();
     let inserted_parts = list_to_vec(&inserted).unwrap();
     assert_eq!(inserted_parts[0].as_utf8_str(), Some(alpha_str.as_str()));
     let ibuf = eval_insert.edit.buffers.current_buffer().unwrap();
@@ -6779,7 +6768,7 @@ fn test_eval_fileio_relative_paths_respect_default_directory() {
         .insert("neo");
     builtin_write_region(
         &mut eval_write,
-        vec![Value::NIL, Value::NIL, Value::string("out.txt")],
+        &[Value::NIL, Value::NIL, Value::string("out.txt")],
     )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&out_str).unwrap(), "neo");
@@ -6821,7 +6810,7 @@ fn test_write_region_bounds_and_order_semantics() {
 
     builtin_write_region(
         &mut eval,
-        vec![Value::fixnum(3), Value::fixnum(1), Value::string(&out_str)],
+        &[Value::fixnum(3), Value::fixnum(1), Value::string(&out_str)],
     )
     .expect("write-region should accept reversed in-range bounds");
     assert_eq!(std::fs::read_to_string(&out_str).unwrap(), "ab");
@@ -6843,7 +6832,7 @@ fn test_write_region_bounds_and_order_semantics() {
     );
     builtin_write_region(
         &mut eval,
-        vec![marker_start, marker_end, Value::string(&out_str)],
+        &[marker_start, marker_end, Value::string(&out_str)],
     )
     .expect("write-region should accept marker bounds");
     assert_eq!(std::fs::read_to_string(&out_str).unwrap(), "bc");
@@ -6851,7 +6840,7 @@ fn test_write_region_bounds_and_order_semantics() {
     for (start, end) in [(-1, 2), (1, -1), (1, 9)] {
         let err = builtin_write_region(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(start),
                 Value::fixnum(end),
                 Value::string(&out_str),
@@ -6896,7 +6885,7 @@ fn test_write_region_mustbenew_excl_semantics() {
     eval.edit.buffers.current_buffer_mut().unwrap().insert("hi");
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&new_str),
@@ -6912,7 +6901,7 @@ fn test_write_region_mustbenew_excl_semantics() {
     // --- excl on an EXISTING file: signals file-already-exists. ---
     let err = builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&new_str),
@@ -6964,7 +6953,7 @@ fn test_write_region_visit_sets_file_name_and_clears_modified() {
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -7032,7 +7021,7 @@ fn write_region_reports_nonvisiting_interactive_operation() {
             .insert("neo");
         builtin_write_region(
             &mut eval,
-            vec![
+            &[
                 Value::NIL,
                 Value::NIL,
                 Value::string(&out_str),
@@ -7088,7 +7077,7 @@ fn write_region_unlocks_a_successfully_saved_file() {
         .current_buffer_mut()
         .unwrap()
         .insert("neo");
-    crate::emacs_core::filelock::builtin_lock_file(&mut eval, vec![Value::string(&out_str)])
+    crate::emacs_core::filelock::builtin_lock_file(&mut eval, &[Value::string(&out_str)])
         .expect("first modification should lock the visited file");
     assert!(
         fs::symlink_metadata(&lock_path).is_ok(),
@@ -7097,7 +7086,7 @@ fn write_region_unlocks_a_successfully_saved_file() {
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -7148,16 +7137,13 @@ fn write_region_unlocks_explicit_lockname_after_open_error() {
         .current_buffer_mut()
         .unwrap()
         .insert("neo");
-    crate::emacs_core::filelock::builtin_lock_file(
-        &mut eval,
-        vec![Value::string(&lock_target_str)],
-    )
-    .expect("pre-existing explicit lock");
+    crate::emacs_core::filelock::builtin_lock_file(&mut eval, &[Value::string(&lock_target_str)])
+        .expect("pre-existing explicit lock");
     assert!(fs::symlink_metadata(&lock_path).is_ok());
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -7203,7 +7189,7 @@ fn test_write_region_visit_updates_recorded_modtime_and_size() {
         .buffers
         .set_buffer_file_name(current, Value::string(&out_str))
         .expect("set visited file");
-    builtin_set_visited_file_modtime(&mut eval, vec![Value::NIL])
+    builtin_set_visited_file_modtime(&mut eval, &[Value::NIL])
         .expect("record initial visited file modtime");
 
     eval.edit
@@ -7213,7 +7199,7 @@ fn test_write_region_visit_updates_recorded_modtime_and_size() {
         .insert("a\nb\n");
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(&out_str),
@@ -7224,7 +7210,7 @@ fn test_write_region_visit_updates_recorded_modtime_and_size() {
     .expect("write-region with visit should succeed");
 
     assert_eq!(
-        builtin_verify_visited_file_modtime(&mut eval, vec![])
+        builtin_verify_visited_file_modtime(&mut eval, &[])
             .expect("verify-visited-file-modtime after visiting write"),
         Value::T
     );
@@ -7260,7 +7246,7 @@ fn test_write_region_string_start_numeric_append_and_visit_string_semantics() {
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::string("XY"),
             Value::NIL,
             Value::string(&out_str),
@@ -7313,14 +7299,14 @@ fn test_write_region_preserves_unibyte_raw_bytes() {
 
     builtin_write_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::string(&out_str)],
+        &[Value::NIL, Value::NIL, Value::string(&out_str)],
     )
     .expect("write-region should preserve raw buffer bytes");
     assert_eq!(fs::read(&out_path).unwrap(), vec![0xFF]);
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
                 0xFE, 0xFF,
             ])),
@@ -7365,7 +7351,7 @@ fn builtin_write_region_handles_raw_unibyte_filename_and_visit() {
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             raw_path_value(&out_path),
@@ -7419,7 +7405,7 @@ fn builtin_write_region_does_not_create_backup_for_raw_unibyte_filename() {
 
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             raw_path_value(&out_path),
@@ -7693,7 +7679,7 @@ fn builtin_do_auto_save_preserves_raw_unibyte_filename_and_bytes() {
         buf.set_auto_save_file_name_value(auto_name.clone());
         buf.set_buffer_local("buffer-auto-save-file-name", auto_name);
     }
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save should preserve raw filenames");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save should preserve raw filenames");
 
     assert_eq!(fs::read(&auto_path).unwrap(), vec![0xFF, b'A']);
     let buf = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -7770,11 +7756,11 @@ struct DefaultFileModesScope {
 #[cfg(unix)]
 impl DefaultFileModesScope {
     fn set(modes: i64) -> Self {
-        let previous = builtin_default_file_modes(vec![])
+        let previous = builtin_default_file_modes(&[])
             .expect("default-file-modes")
             .as_int()
             .expect("default-file-modes is an integer");
-        builtin_set_default_file_modes(vec![Value::fixnum(modes)]).expect("set-default-file-modes");
+        builtin_set_default_file_modes(&[Value::fixnum(modes)]).expect("set-default-file-modes");
         Self { previous }
     }
 }
@@ -7782,7 +7768,7 @@ impl DefaultFileModesScope {
 #[cfg(unix)]
 impl Drop for DefaultFileModesScope {
     fn drop(&mut self) {
-        let _ = builtin_set_default_file_modes(vec![Value::fixnum(self.previous)]);
+        let _ = builtin_set_default_file_modes(&[Value::fixnum(self.previous)]);
     }
 }
 
@@ -7849,7 +7835,7 @@ fn do_auto_save_creates_the_auto_save_file_with_the_visited_file_modes() {
             Some(&visited.to_string_lossy()),
             &auto_save,
         );
-        builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+        builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
 
         assert_eq!(
             fs::read_to_string(&auto_save).expect("read auto-save file"),
@@ -7916,7 +7902,7 @@ fn do_auto_save_uses_0666_without_an_existing_visited_file() {
         None,
         &draft_auto_save,
     );
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
     assert_eq!(file_permission_bits(&draft_auto_save), 0o644);
 
     // A buffer visiting a file that has never been saved.
@@ -7932,7 +7918,7 @@ fn do_auto_save_uses_0666_without_an_existing_visited_file() {
         Some(&new_file.to_string_lossy()),
         &new_auto_save,
     );
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
     assert!(
         !new_file.exists(),
         "auto-saving must not create the visited file"
@@ -7954,7 +7940,7 @@ fn do_auto_save_uses_0666_without_an_existing_visited_file() {
         Some(&under_file.to_string_lossy()),
         &under_file_auto_save,
     );
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
     assert_eq!(file_permission_bits(&under_file_auto_save), 0o644);
 }
 
@@ -8003,7 +7989,7 @@ fn do_auto_save_writes_nothing_when_the_visited_file_cannot_be_stat_ed() {
         Some(&locked.to_string_lossy()),
         &locked_auto_save,
     );
-    let result = builtin_do_auto_save(&mut eval, vec![]);
+    let result = builtin_do_auto_save(&mut eval, &[]);
     fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o700))
         .expect("restore locked directory");
 
@@ -8047,7 +8033,7 @@ fn do_auto_save_keeps_the_modes_of_an_existing_auto_save_file() {
             Some(&visited.to_string_lossy()),
             &auto_save,
         );
-        builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+        builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
 
         assert_eq!(
             fs::read_to_string(&auto_save).expect("read auto-save file"),
@@ -8100,7 +8086,7 @@ fn do_auto_save_takes_a_remote_visited_file_modes_from_its_handler() {
         Some("/m2-remote:host:/secret.txt"),
         &auto_save,
     );
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
 
     assert_eq!(
         eval.eval_str("m2-remote-modes-asked")
@@ -8168,7 +8154,7 @@ fn do_auto_save_skips_a_buffer_whose_modes_handler_signals() {
         &local_auto_save,
     );
 
-    builtin_do_auto_save(&mut eval, vec![]).expect("the handler error stays inside do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("the handler error stays inside do-auto-save");
 
     assert!(
         !remote_auto_save.exists(),
@@ -8216,7 +8202,7 @@ fn do_auto_save_writes_the_text_a_modes_handler_inserted() {
         Some("/m2-remote:host:/secret.txt"),
         &auto_save,
     );
-    builtin_do_auto_save(&mut eval, vec![]).expect("do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("do-auto-save");
 
     assert_eq!(
         fs::read_to_string(&auto_save).expect("read auto-save file"),
@@ -8286,7 +8272,7 @@ fn do_auto_save_warns_about_a_buffer_it_cannot_auto_save() {
         &unwritable_auto_save,
     );
 
-    builtin_do_auto_save(&mut eval, vec![]).expect("the errors stay inside do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("the errors stay inside do-auto-save");
     let warnings = |eval: &mut Context| {
         eval.eval_str("(prin1-to-string (reverse m2-warnings))")
             .expect("read the witness")
@@ -8304,7 +8290,7 @@ fn do_auto_save_warns_about_a_buffer_it_cannot_auto_save() {
     assert_eq!(eval.edit.buffers.current_buffer_id(), entry_buffer);
     assert!(!remote_auto_save.exists());
 
-    builtin_do_auto_save(&mut eval, vec![]).expect("second pass");
+    builtin_do_auto_save(&mut eval, &[]).expect("second pass");
     assert_eq!(
         warnings(&mut eval),
         expected,
@@ -8316,7 +8302,7 @@ fn do_auto_save_warns_about_a_buffer_it_cannot_auto_save() {
         .get_mut(notes_id)
         .expect("notes buffer")
         .insert("more\n");
-    builtin_do_auto_save(&mut eval, vec![]).expect("third pass");
+    builtin_do_auto_save(&mut eval, &[]).expect("third pass");
     assert_eq!(
         eval.eval_str("(length m2-warnings)")
             .expect("read the witness")
@@ -8378,7 +8364,7 @@ fn auto_save_error_calls_ring_bell_function_with_the_variable_nil() {
                            m2-bell-saw-nil (null ring-bell-function)))))"#,
     )
     .expect("install the ring-bell witness");
-    builtin_do_auto_save(&mut eval, vec![]).expect("the error stays inside do-auto-save");
+    builtin_do_auto_save(&mut eval, &[]).expect("the error stays inside do-auto-save");
     assert_eq!(eval.eval_symbol("m2-bell-called").unwrap(), Value::T);
     assert_eq!(
         eval.eval_symbol("m2-bell-saw-nil").unwrap(),
@@ -8403,7 +8389,7 @@ fn auto_save_error_ring_bell_does_not_signal_inside_a_keyboard_macro() {
     let (_dir, mut eval, _auto_save) = auto_save_error_fixture();
     eval.eval_str("(setq executing-kbd-macro t)")
         .expect("enter a keyboard macro");
-    builtin_do_auto_save(&mut eval, vec![]).expect("ring_bell never signals a user-error");
+    builtin_do_auto_save(&mut eval, &[]).expect("ring_bell never signals a user-error");
 }
 
 #[cfg(unix)]
@@ -8424,7 +8410,7 @@ fn auto_save_error_never_writes_bel_in_batch() {
     if std::env::var_os(BELL_PROBE_ENV).is_some() {
         let _modes = DefaultFileModesScope::set(0o755);
         let (_dir, mut eval, _auto_save) = auto_save_error_fixture();
-        builtin_do_auto_save(&mut eval, vec![]).expect("probe do-auto-save");
+        builtin_do_auto_save(&mut eval, &[]).expect("probe do-auto-save");
         println!("{BELL_PROBE_MARKER}");
         return;
     }
@@ -8690,7 +8676,7 @@ fn directory_files_match_reads_current_buffer_syntax_table() {
         .expect("modify-syntax-entry");
     let result = builtin_directory_files(
         &mut eval,
-        vec![
+        &[
             Value::string(&dir_str),
             Value::NIL,
             Value::string("\\`\\sw+\\'"),
@@ -8739,12 +8725,12 @@ fn find_file_name_handler_reads_current_buffer_syntax_table() {
 
     let hit = builtin_find_file_name_handler(
         &mut eval,
-        vec![Value::string("abc"), Value::symbol("insert-file-contents")],
+        &[Value::string("abc"), Value::symbol("insert-file-contents")],
     )
     .unwrap();
     let miss = builtin_find_file_name_handler(
         &mut eval,
-        vec![Value::string("zzz"), Value::symbol("insert-file-contents")],
+        &[Value::string("zzz"), Value::symbol("insert-file-contents")],
     )
     .unwrap();
     let hit_name = hit.as_bare_symbol_name().map(|name| name.to_string());
@@ -8797,7 +8783,7 @@ fn verify_visited_file_modtime_uses_its_buffer_argument_like_gnu() {
 
     // The visiting buffer is current and its recorded modtime is stale, so
     // an omitted BUF answers nil...
-    let current_answer = builtin_verify_visited_file_modtime(&mut eval, vec![])
+    let current_answer = builtin_verify_visited_file_modtime(&mut eval, &[])
         .expect("verify-visited-file-modtime with no BUF");
     assert!(
         current_answer.is_nil(),
@@ -8806,7 +8792,7 @@ fn verify_visited_file_modtime_uses_its_buffer_argument_like_gnu() {
     // ...while BUF naming a buffer that visits nothing answers t.  Ignoring
     // BUF and re-reading the current buffer would answer nil here.
     let other_answer =
-        builtin_verify_visited_file_modtime(&mut eval, vec![Value::make_buffer(original)])
+        builtin_verify_visited_file_modtime(&mut eval, &[Value::make_buffer(original)])
             .expect("verify-visited-file-modtime with BUF");
     assert_eq!(
         other_answer,
@@ -8839,7 +8825,7 @@ fn set_visited_file_modtime_refuses_an_indirect_buffer() {
         .expect("indirect buffer");
     eval.edit.buffers.set_current(indirect);
 
-    match builtin_set_visited_file_modtime(&mut eval, vec![]).kinded() {
+    match builtin_set_visited_file_modtime(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -8867,10 +8853,9 @@ fn set_visited_file_modtime_flags_are_the_two_values_visited_file_modtime_return
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
 
     for flag in [0, -1] {
-        builtin_set_visited_file_modtime(&mut eval, vec![Value::fixnum(flag)])
+        builtin_set_visited_file_modtime(&mut eval, &[Value::fixnum(flag)])
             .expect("an in-range modtime flag");
-        let reported =
-            builtin_visited_file_modtime(&mut eval, vec![]).expect("visited-file-modtime");
+        let reported = builtin_visited_file_modtime(&mut eval, &[]).expect("visited-file-modtime");
         assert_eq!(
             reported.as_fixnum(),
             Some(flag),
@@ -8878,7 +8863,7 @@ fn set_visited_file_modtime_flags_are_the_two_values_visited_file_modtime_return
         );
     }
 
-    match builtin_set_visited_file_modtime(&mut eval, vec![Value::fixnum(5)]).kinded() {
+    match builtin_set_visited_file_modtime(&mut eval, &[Value::fixnum(5)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
             assert_eq!(
@@ -9044,7 +9029,7 @@ fn insert_file_contents_auto_coding_probe_size_is_the_probe_length() {
                    'neovm-test-set-auto-coding-function))"#,
     )
     .expect("install set-auto-coding-function probe");
-    builtin_insert_file_contents(&mut eval, vec![Value::string(&path_str)])
+    builtin_insert_file_contents(&mut eval, &[Value::string(&path_str)])
         .expect("insert-file-contents should succeed");
     assert_eq!(
         eval.visible_variable_value_or_nil("neovm-test-auto-coding-size")
@@ -9085,7 +9070,7 @@ fn insert_file_contents_empty_auto_coding_keeps_the_full_source() {
                    'neovm-test-set-auto-coding-function))"#,
     )
     .expect("install auto-coding observer");
-    builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_string_lossy())])
+    builtin_insert_file_contents(&mut eval, &[Value::string(path.to_string_lossy())])
         .expect("insert-file-contents should succeed");
     assert_eq!(
         eval.visible_variable_value_or_nil("neovm-test-auto-coding-size")
@@ -9124,7 +9109,7 @@ fn insert_file_contents_empty_auto_coding_decodes_callback_mutations() {
         ))
         .unwrap();
         let result =
-            builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())])
+            builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())])
                 .unwrap();
         assert_eq!(result.cons_cdr().cons_car().as_fixnum(), Some(count));
         let actual = eval.eval_str("(list (buffer-size) (char-after 3501) (char-after 3502) enable-multibyte-characters (point))").unwrap();
@@ -9153,8 +9138,7 @@ fn insert_file_contents_empty_auto_coding_error_restores_state_after_gc() {
         .unwrap();
     eval.eval_str("(setq buffer-undo-list (list (cons 8 9)) coding-system-for-read nil set-auto-coding-function (lambda (_name _size) (goto-char 3501) (insert \"YZ\") (garbage-collect) (error \"probe failed\")))").unwrap();
     assert!(
-        builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())])
-            .is_err()
+        builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())]).is_err()
     );
     let actual = eval
         .eval_str("(list (buffer-size) enable-multibyte-characters buffer-undo-list (point))")
@@ -9220,8 +9204,7 @@ fn assert_empty_file_coding_panic_restores_source(filename_fallback: bool) {
     let initial_roots = root_count(&eval);
     let boundary = eval.module_boundary_snapshot();
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ =
-            builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())]);
+        let _ = builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())]);
     }))
     .expect_err("native callback must propagate its panic");
     assert_eq!(
@@ -9307,8 +9290,7 @@ fn nonempty_auto_coding_native_panic_restores_current_buffer() {
     let original_undo = eval.edit.buffers.get(source).unwrap().get_undo_list();
     let boundary = eval.module_boundary_snapshot();
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ =
-            builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())]);
+        let _ = builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())]);
     }))
     .expect_err("native callback must propagate its panic");
     assert_eq!(
@@ -9365,11 +9347,9 @@ fn insert_file_contents_empty_filename_coding_sees_and_can_change_raw_source() {
             "#
             ))
             .unwrap();
-            let result = builtin_insert_file_contents(
-                &mut eval,
-                vec![Value::string(path.to_str().unwrap())],
-            )
-            .unwrap();
+            let result =
+                builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())])
+                    .unwrap();
             assert_eq!(
                 result.cons_cdr().cons_car().as_fixnum(),
                 Some(length as i64 + 1)
@@ -9423,11 +9403,8 @@ fn empty_coding_probe_preserves_callback_modified_state_and_ticks_on_error() {
                       file-coding-system-alist '(("." . neovm-error-filename-coding)))
             "#)).unwrap();
             assert!(
-                builtin_insert_file_contents(
-                    &mut eval,
-                    vec![Value::string(path.to_str().unwrap())]
-                )
-                .is_err()
+                builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())])
+                    .is_err()
             );
             let actual = eval.eval_str("(list neovm-probe-seen (buffer-size) (buffer-modified-p) (equal neovm-probe-after (list (buffer-modified-tick) (buffer-chars-modified-tick))) enable-multibyte-characters)").unwrap();
             let expected = Value::list(vec![
@@ -9471,7 +9448,7 @@ fn empty_coding_probe_exposes_raw_text_without_moving_existing_markers_or_overla
     "#,
     )
     .unwrap();
-    builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())]).unwrap();
+    builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())]).unwrap();
     let actual = eval.eval_str("(list neovm-probe-seen (marker-position neovm-probe-marker) (overlay-start neovm-probe-overlay) (overlay-end neovm-probe-overlay))").unwrap();
     let expected = eval.eval_str("'((1 1 1 1 6000) 6001 6001 6001)").unwrap();
     assert!(
@@ -9509,8 +9486,7 @@ fn empty_coding_probe_rejects_a_swapped_text_owner_even_when_char_ticks_collide(
     )
     .unwrap();
     let result =
-        builtin_insert_file_contents(&mut eval, vec![Value::string(path.to_str().unwrap())])
-            .unwrap();
+        builtin_insert_file_contents(&mut eval, &[Value::string(path.to_str().unwrap())]).unwrap();
     assert_eq!(result.cons_cdr().cons_car().as_fixnum(), Some(0));
     assert!(eval.eval_str("neovm-probe-collided").unwrap().is_t());
     assert!(eval.edit.buffers.current_buffer().unwrap().is_text_empty());
@@ -9717,8 +9693,7 @@ fn assert_auto_save_write_handler_args(visited: bool) {
         "auto-save-visited-file-name",
         if visited { Value::T } else { Value::NIL },
     );
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T])
-        .expect("native auto-save handler pass");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("native auto-save handler pass");
     let actual = eval.eval_str("asr-write-args").unwrap();
     eprintln!(
         "AUTO_SAVE_HANDLER visited={visited} args={actual:?} target_exists={}",
@@ -9780,7 +9755,7 @@ fn auto_save_write_region_handler_receives_full_args_visit_t_without_retargeting
 fn auto_save_write_region_handler_mutation_is_written_and_marked_once() {
     let (_dir, mut eval, target) = auto_save_write_handler_fixture();
     eval.eval_str("(setq asr-action 'mutate)").unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("handler edit/delegation");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("handler edit/delegation");
     eprintln!(
         "AUTO_SAVE_MUTATION count={:?} target={target:?}",
         eval.eval_str("asr-write-count").unwrap()
@@ -9793,7 +9768,7 @@ fn auto_save_write_region_handler_mutation_is_written_and_marked_once() {
         current.get_buffer_local("buffer-saved-size"),
         Some(Value::fixnum(18))
     );
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).unwrap();
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).unwrap();
     assert_eq!(
         eval.eval_str("asr-write-count").unwrap(),
         Value::fixnum(1),
@@ -9838,7 +9813,7 @@ fn auto_save_write_region_handler_original_matched_throw_escapes_before_marking(
 fn auto_save_write_region_handler_dispatch_is_native_despite_redefined_function_cell() {
     let (_dir, mut eval, target) = auto_save_write_handler_fixture();
     eval.eval_str("(fset 'write-region (lambda (&rest arguments) (error \"shadow write-region must not run\")))").unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("direct native dispatcher");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("direct native dispatcher");
     assert_eq!(eval.eval_str("asr-write-count").unwrap(), Value::fixnum(1));
     assert!(!target.exists());
 }
@@ -9848,7 +9823,7 @@ fn write_region_successful_handler_keeps_return_value_and_visit_bookkeeping() {
     let (_dir, mut eval, target) = auto_save_write_handler_fixture();
     let result = builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string("sub/../handled-save"),
@@ -9892,7 +9867,7 @@ fn write_region_handler_expands_string_visit_before_selecting_default_lockname()
     let original_visit = Value::string("asr-visit:relative");
     let result = builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string("sub/../handled-save"),
@@ -9941,7 +9916,7 @@ fn auto_save_write_region_handler_delegation_preserves_visited_creation_mode() {
     )
     .unwrap();
     eval.eval_str("(setq asr-action 'delegate)").unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("actual delegated auto-save");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("actual delegated auto-save");
     eprintln!(
         "AUTO_SAVE_DELEGATED_MODE count={:?} mode={:o}",
         eval.eval_str("asr-write-count").unwrap(),
@@ -9959,7 +9934,7 @@ fn auto_save_write_region_handler_delegation_preserves_visited_creation_mode() {
     fs::remove_file(&target).unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -9998,7 +9973,7 @@ fn auto_save_write_region_matched_throw_restores_delegated_native_write_policy()
     eval.eval_str("(setq asr-action 'delegate)").unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -10029,7 +10004,7 @@ fn assert_recursive_auto_save_handler_native_policy(action: &str, outcome: &str)
     .unwrap();
     eval.obarray_mut()
         .set_symbol_value("asr-action", Value::from_sym_id(intern(action)));
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T])
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T])
         .expect("outer handler resumes after inner native scope");
     eprintln!(
         "AUTO_SAVE_RECURSIVE action={action} mode={:o} count={:?}",
@@ -10086,7 +10061,7 @@ fn assert_auto_save_file_format_policy(
         .expect("format value in the subject heap");
     eval.set_variable("buffer-auto-save-file-format", auto_formats);
     let original = eval.edit.buffers.current_buffer_id().unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T])
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T])
         .expect("canonical native format annotation");
     assert_eq!(fs::read(&target).unwrap(), expected);
     let actual_args = eval.eval_str("asr-format-args").unwrap();
@@ -10139,7 +10114,7 @@ fn write_region_ordinary_uses_buffer_file_format_despite_auto_save_format() {
     let original = eval.edit.buffers.current_buffer_id().unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -10183,7 +10158,7 @@ fn assert_auto_save_write_coding_policy(equal_names: bool, invalid_coding: bool)
             "utf-16le-unix"
         }),
     );
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("GNU auto-save coding choice");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("GNU auto-save coding choice");
     let (expected_bytes, expected_coding): (&[u8], &str) = if equal_names {
         (&[0xe9, 0, 0x0a, 0], "utf-16le-unix")
     } else {
@@ -10228,7 +10203,7 @@ fn write_region_ordinary_distinct_names_preserve_bound_coding() {
     .unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -10250,7 +10225,7 @@ fn auto_save_write_region_active_visit_t_suppresses_native_wrote_message() {
     eval.eval_str("(setq asr-action 'delegate auto-save-visited-file-name t noninteractive nil)")
         .unwrap();
     assert!(eval.current_message_text().is_none());
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T])
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T])
         .expect("active canonical visiting write");
     assert_eq!(fs::read(&target).unwrap(), b"seed\n");
     assert!(
@@ -10267,7 +10242,7 @@ fn write_region_ordinary_interactive_visit_t_reports_native_wrote_message() {
     assert!(eval.current_message_text().is_none());
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -10292,7 +10267,7 @@ fn write_region_ordinary_batch_visit_t_suppresses_native_wrote_message() {
     assert!(eval.current_message_text().is_none());
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(target.to_string_lossy()),
@@ -10322,7 +10297,7 @@ fn auto_save_write_region_nil_start_captures_same_buffer_format_append() {
     "#,
     )
     .unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("format append auto-save");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("format append auto-save");
     assert_eq!(fs::read(&target).unwrap(), b"seed\ntail\n");
 }
 
@@ -10340,7 +10315,7 @@ fn auto_save_write_region_nil_start_uses_late_narrowing_and_annotation_origin() 
     "#,
     )
     .unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T]).expect("format narrowing auto-save");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("format narrowing auto-save");
     assert_eq!(
         fs::read(&target).unwrap(),
         b"XcdYe",
@@ -10383,8 +10358,7 @@ fn auto_save_write_region_format_switch_does_not_enqueue_extra_post_annotation_b
     "#,
     )
     .unwrap();
-    builtin_do_auto_save(&mut eval, vec![Value::T, Value::T])
-        .expect("format replacement auto-save");
+    builtin_do_auto_save(&mut eval, &[Value::T, Value::T]).expect("format replacement auto-save");
     assert_eq!(fs::read(&target).unwrap(), b"FORMAT\n");
     assert_eq!(
         eval.eval_str("asr-post-buffers").unwrap(),
@@ -10407,7 +10381,7 @@ fn write_region_regular_annotation_switch_enqueues_replacement_post_annotation_b
     .unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(6),
             Value::string(target.to_string_lossy()),
@@ -10447,7 +10421,7 @@ fn write_region_explicit_range_survives_format_switch_away_and_back() {
     let original = eval.eval_str("asr-original").unwrap();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::string(target.to_string_lossy()),
@@ -10799,7 +10773,7 @@ fn write_region_visiting_marks_all_mode_lines_only_on_native_visiting_write() {
     eval.settle_gnu_redisplay_marks_for_test();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(f1.to_string_lossy()),
@@ -10817,7 +10791,7 @@ fn write_region_visiting_marks_all_mode_lines_only_on_native_visiting_write() {
     eval.settle_gnu_redisplay_marks_for_test();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(f2.to_string_lossy()),
@@ -10836,7 +10810,7 @@ fn write_region_visiting_marks_all_mode_lines_only_on_native_visiting_write() {
         eval.settle_gnu_redisplay_marks_for_test();
         builtin_write_region(
             &mut eval,
-            vec![
+            &[
                 Value::NIL,
                 Value::NIL,
                 Value::string(f2.to_string_lossy()),
@@ -10874,7 +10848,7 @@ fn write_region_visiting_marks_all_mode_lines_only_on_native_visiting_write() {
     eval.settle_gnu_redisplay_marks_for_test();
     builtin_write_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(f3.to_string_lossy()),

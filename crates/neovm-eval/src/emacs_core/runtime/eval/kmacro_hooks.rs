@@ -12,7 +12,7 @@ use neovm_value::{HookInstallError, HookInstallStatus};
 use std::sync::OnceLock;
 
 /// One GNU keyboard-macro entry point.
-pub(crate) type KmacroCommand = fn(&mut Context, Vec<Value>) -> EvalResult;
+pub(crate) type KmacroCommand = fn(&mut Context, &[Value]) -> EvalResult;
 
 /// The five keyboard-macro bodies retained in the published descriptor.
 #[derive(Clone, Copy)]

@@ -61,13 +61,7 @@ pub(crate) fn builtin_gnutls_macs(args: &[Value]) -> EvalResult {
     ))
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_gnutls_errorp(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
-    builtin_gnutls_errorp_slice(&args, mode)
-}
-
-pub(crate) fn builtin_gnutls_errorp_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_errorp(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-errorp", &args, 1)?;
     if mode.unwrap(args[0]) == Value::T || args[0].is_symbol_named("gnutls-e-again", mode) {
         Ok(Value::NIL)
@@ -77,7 +71,7 @@ pub(crate) fn builtin_gnutls_errorp_slice(args: &[Value], mode: SymbolMode) -> E
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gnutls_error_string(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_error_string(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-error-string", &args, 1)?;
     gnutls_error_string_impl(None, args[0], mode)
 }
@@ -101,7 +95,7 @@ fn gnutls_error_string_impl(eval: Option<&Context>, error: Value, mode: SymbolMo
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gnutls_error_fatalp(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_error_fatalp(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-error-fatalp", &args, 1)?;
     gnutls_error_fatalp_impl(None, args[0], mode)
 }
@@ -194,16 +188,7 @@ fn gnutls_error_code_string(code: i64) -> &'static str {
     }
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_gnutls_peer_status_warning_describe(
-    args: Vec<Value>,
-    mode: SymbolMode,
-) -> EvalResult {
-    builtin_gnutls_peer_status_warning_describe_slice(&args, mode)
-}
-
-pub(crate) fn builtin_gnutls_peer_status_warning_describe_slice(
     args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
@@ -253,13 +238,7 @@ fn gnutls_peer_status_warning_description(symbol: &str) -> Option<&'static str> 
     }
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_gnutls_format_certificate(args: Vec<Value>) -> EvalResult {
-    builtin_gnutls_format_certificate_slice(&args)
-}
-
-pub(crate) fn builtin_gnutls_format_certificate_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_gnutls_format_certificate(args: &[Value]) -> EvalResult {
     expect_args("gnutls-format-certificate", &args, 1)?;
     let cert = expect_lisp_string(&args[0])?;
     let formatted = format_x509_certificate_pem(cert.as_bytes()).map_err(|err| {
@@ -273,26 +252,14 @@ pub(crate) fn builtin_gnutls_format_certificate_slice(args: &[Value]) -> EvalRes
     Ok(Value::string(formatted))
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_gnutls_hash_digest(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
-    builtin_gnutls_hash_digest_slice(&args, mode)
-}
-
-pub(crate) fn builtin_gnutls_hash_digest_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_hash_digest(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-digest", &args, 2)?;
     let algorithm = gnutls_digest_algorithm(&args[0], mode)?;
     let input = gnutls_crypto_input_bytes(&args[1], "digest input")?;
     Ok(unibyte_value(&algorithm.digest(&input)))
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_gnutls_hash_mac(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
-    builtin_gnutls_hash_mac_slice(&args, mode)
-}
-
-pub(crate) fn builtin_gnutls_hash_mac_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_gnutls_hash_mac(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-mac", &args, 3)?;
     let algorithm = gnutls_mac_algorithm(&args[0], mode)?;
     let key = gnutls_crypto_input_bytes(&args[1], "MAC key")?;
@@ -305,16 +272,7 @@ pub(crate) fn builtin_gnutls_symmetric_decrypt(args: &[Value], mode: SymbolMode)
     gnutls_symmetric_cipher(args, GnutlsCipherOperation::Decrypt, mode)
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_gnutls_symmetric_encrypt(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
-    builtin_gnutls_symmetric_encrypt_slice(&args, mode)
-}
-
-pub(crate) fn builtin_gnutls_symmetric_encrypt_slice(
-    args: &[Value],
-    mode: SymbolMode,
-) -> EvalResult {
+pub(crate) fn builtin_gnutls_symmetric_encrypt(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args_range("gnutls-symmetric-encrypt", &args, 4, 5)?;
     gnutls_symmetric_cipher(args, GnutlsCipherOperation::Encrypt, mode)
 }

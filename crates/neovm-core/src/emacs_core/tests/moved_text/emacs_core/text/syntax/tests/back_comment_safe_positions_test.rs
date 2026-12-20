@@ -292,7 +292,7 @@ fn backward_comment(
         buf.goto_emacs_byte_pos(byte);
     }
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(bypass));
-    let out = builtin_forward_comment(eval, vec![Value::fixnum(-1)]).expect("forward-comment");
+    let out = builtin_forward_comment(eval, &[Value::fixnum(-1)]).expect("forward-comment");
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(false));
     let point = eval
         .edit

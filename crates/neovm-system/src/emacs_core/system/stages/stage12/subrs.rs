@@ -7,8 +7,8 @@ use neovm_eval::emacs_core::subr::{FixedMin1, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("lock-buffer", |ctx, a0| crate::emacs_core::filelock::builtin_lock_buffer_slice(ctx, &[a0]), FixedMin1::Zero)),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("lock-file", |ctx, a0| crate::emacs_core::filelock::builtin_lock_file_slice(ctx, &[a0]), FixedMin1::One)),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("unlock-buffer", |ctx| crate::emacs_core::filelock::builtin_unlock_buffer_slice(ctx, &[]))),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("unlock-file", |ctx, a0| crate::emacs_core::filelock::builtin_unlock_file_slice(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("lock-buffer", |ctx, a0| crate::emacs_core::filelock::builtin_lock_buffer(ctx, &[a0]), FixedMin1::Zero)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("lock-file", |ctx, a0| crate::emacs_core::filelock::builtin_lock_file(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("unlock-buffer", |ctx| crate::emacs_core::filelock::builtin_unlock_buffer(ctx, &[]))),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("unlock-file", |ctx, a0| crate::emacs_core::filelock::builtin_unlock_file(ctx, &[a0]), FixedMin1::One)),
 }

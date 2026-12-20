@@ -139,16 +139,7 @@ pub(crate) fn expect_optional_live_window_designator(
     ))
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_run_window_configuration_change_hook(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_run_window_configuration_change_hook_slice(eval, &args)
-}
-
-pub(crate) fn builtin_run_window_configuration_change_hook_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1115,15 +1106,7 @@ pub(crate) fn builtin_window_configuration_equal_p(args: &[Value]) -> EvalResult
     }
 }
 
-#[inline(never)]
 pub(crate) fn builtin_current_window_configuration(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_window_configuration_slice(eval, &args)
-}
-
-pub(crate) fn builtin_current_window_configuration_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

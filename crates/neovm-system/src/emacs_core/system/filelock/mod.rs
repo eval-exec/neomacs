@@ -209,7 +209,7 @@ fn make_lock_file_name(
     // Call the canonical primitive directly: Fexpand_file_name is not a call
     // through the replaceable Lisp function cell.  Its returned object is the
     // actual argument to make-lock-file-name, including properties and aliases.
-    let expanded = super::fileio::builtin_expand_file_name(eval, vec![filename])?;
+    let expanded = super::fileio::builtin_expand_file_name(eval, &[filename])?;
     eval.push_specpdl_root(expanded);
     if !eval.obarray().fboundp("make-lock-file-name") {
         // Preserve the existing bootstrap fallback before files.el is loaded.
@@ -773,16 +773,7 @@ fn file_locked_p(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_lock_file(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_lock_file_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_lock_file_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -792,16 +783,7 @@ pub fn builtin_lock_file_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_unlock_file(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_unlock_file_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_unlock_file_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -810,18 +792,8 @@ pub fn builtin_unlock_file_slice(
     unlock_file(eval, args[0])
 }
 
-#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-#[inline]
 pub(crate) fn builtin_file_locked_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_file_locked_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub(crate) fn builtin_file_locked_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -831,16 +803,7 @@ pub(crate) fn builtin_file_locked_p_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_lock_buffer(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_lock_buffer_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_lock_buffer_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -876,16 +839,7 @@ pub fn builtin_lock_buffer_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_unlock_buffer(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_unlock_buffer_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_unlock_buffer_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

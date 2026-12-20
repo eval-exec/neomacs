@@ -18,7 +18,7 @@ fn tz_test_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn reset_tz_rule() {
-    let _ = builtin_set_time_zone_rule(vec![Value::NIL]);
+    let _ = builtin_set_time_zone_rule(&[Value::NIL]);
 }
 
 fn bootstrap_eval(src: &str) -> Vec<String> {
@@ -343,7 +343,7 @@ fn builtin_current_time_wrong_arity() {
 #[test]
 fn builtin_float_time_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_float_time(vec![]).unwrap();
+    let result = builtin_float_time(&[]).unwrap();
     match result.kind() {
         ValueKind::Float => {
             let f = result.as_float().unwrap();
@@ -364,7 +364,7 @@ fn builtin_float_time_from_list() {
         Value::fixnum(500_000),
         Value::fixnum(0),
     ]);
-    let result = builtin_float_time(vec![list]).unwrap();
+    let result = builtin_float_time(&[list]).unwrap();
     match result.kind() {
         ValueKind::Float => {
             let f = result.as_float().unwrap();
@@ -377,7 +377,7 @@ fn builtin_float_time_from_list() {
 #[test]
 fn builtin_float_time_from_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_float_time(vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_float_time(&[Value::fixnum(42)]).unwrap();
     match result.kind() {
         ValueKind::Float => {
             let f = result.as_float().unwrap();
@@ -392,7 +392,7 @@ fn builtin_time_add_basic() {
     crate::test_utils::init_test_tracing();
     let a = Value::fixnum(100);
     let b = Value::fixnum(200);
-    let result = builtin_time_add(vec![a, b]).unwrap();
+    let result = builtin_time_add(&[a, b]).unwrap();
     assert_eq!(result.as_int(), Some(300));
 }
 
@@ -401,7 +401,7 @@ fn builtin_time_subtract_basic() {
     crate::test_utils::init_test_tracing();
     let a = Value::fixnum(300);
     let b = Value::fixnum(100);
-    let result = builtin_time_subtract(vec![a, b]).unwrap();
+    let result = builtin_time_subtract(&[a, b]).unwrap();
     assert_eq!(result.as_int(), Some(200));
 }
 
@@ -420,7 +420,7 @@ fn time_add_preserves_gnu_list_timestamp_form_for_seconds_to_time_inputs() {
         Value::fixnum(0),
         Value::fixnum(0),
     ]);
-    let result = builtin_time_add(vec![a, b]).unwrap();
+    let result = builtin_time_add(&[a, b]).unwrap();
     assert_eq!(
         list_to_vec(&result).unwrap(),
         vec![
@@ -436,13 +436,13 @@ fn time_add_preserves_gnu_list_timestamp_form_for_seconds_to_time_inputs() {
 fn time_arithmetic_preserves_gnu_numeric_and_ticks_hz_forms() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_time_add(vec![Value::fixnum(1), Value::fixnum(2)])
+        builtin_time_add(&[Value::fixnum(1), Value::fixnum(2)])
             .unwrap()
             .as_int(),
         Some(3)
     );
 
-    let cons_result = builtin_time_add(vec![
+    let cons_result = builtin_time_add(&[
         Value::cons(Value::fixnum(3), Value::fixnum(2)),
         Value::cons(Value::fixnum(1), Value::fixnum(2)),
     ])
@@ -454,28 +454,28 @@ fn time_arithmetic_preserves_gnu_numeric_and_ticks_hz_forms() {
 #[test]
 fn builtin_time_less_p_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_less_p(vec![Value::fixnum(1), Value::fixnum(2)]).unwrap();
+    let result = builtin_time_less_p(&[Value::fixnum(1), Value::fixnum(2)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn builtin_time_less_p_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_less_p(vec![Value::fixnum(2), Value::fixnum(1)]).unwrap();
+    let result = builtin_time_less_p(&[Value::fixnum(2), Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn builtin_time_equal_p_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_equal_p(vec![Value::fixnum(42), Value::fixnum(42)]).unwrap();
+    let result = builtin_time_equal_p(&[Value::fixnum(42), Value::fixnum(42)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn builtin_time_equal_p_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_equal_p(vec![Value::fixnum(42), Value::fixnum(43)]).unwrap();
+    let result = builtin_time_equal_p(&[Value::fixnum(42), Value::fixnum(43)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -484,7 +484,7 @@ fn builtin_current_time_string_known_time() {
     crate::test_utils::init_test_tracing();
     // 2024-01-15 12:30:45 UTC
     let epoch = encode_to_epoch_secs(45, 30, 12, 15, 1, 2024);
-    let result = builtin_current_time_string(vec![Value::fixnum(epoch), Value::T]).unwrap();
+    let result = builtin_current_time_string(&[Value::fixnum(epoch), Value::T]).unwrap();
     let s = result.as_utf8_str().unwrap();
     assert!(s.contains("Jan"));
     assert!(s.contains("12:30:45"));
@@ -495,7 +495,7 @@ fn builtin_current_time_string_known_time() {
 #[test]
 fn builtin_current_time_string_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_current_time_string(vec![]).unwrap();
+    let result = builtin_current_time_string(&[]).unwrap();
     assert!(result.is_string());
 }
 
@@ -505,7 +505,7 @@ fn builtin_current_time_zone_default() {
     let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
-    let result = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    let result = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
     assert!(items[0].is_integer());
@@ -515,7 +515,7 @@ fn builtin_current_time_zone_default() {
 #[test]
 fn builtin_current_time_string_honors_explicit_zone_argument() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_current_time_string(vec![
+    let result = builtin_current_time_string(&[
         Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
         Value::fixnum(3600),
     ])
@@ -526,7 +526,7 @@ fn builtin_current_time_string_honors_explicit_zone_argument() {
 #[test]
 fn builtin_encode_time_known() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_encode_time(vec![
+    let result = builtin_encode_time(&[
         Value::fixnum(0),
         Value::fixnum(0),
         Value::fixnum(0),
@@ -552,7 +552,7 @@ fn builtin_encode_time_known() {
 fn builtin_encode_time_normalizes_out_of_range_month_like_gnu() {
     crate::test_utils::init_test_tracing();
     let enc = |day: i64, month: i64, year: i64| -> i64 {
-        let r = builtin_encode_time(vec![
+        let r = builtin_encode_time(&[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::fixnum(0),
@@ -579,7 +579,7 @@ fn builtin_encode_time_normalizes_out_of_range_month_like_gnu() {
 #[test]
 fn builtin_encode_time_y2k() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_encode_time(vec![
+    let result = builtin_encode_time(&[
         Value::fixnum(0),
         Value::fixnum(0),
         Value::fixnum(0),
@@ -598,14 +598,14 @@ fn builtin_encode_time_y2k() {
 #[test]
 fn builtin_encode_time_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_encode_time(vec![]);
+    let result = builtin_encode_time(&[]);
     assert!(result.is_err());
 }
 
 #[test]
 fn builtin_encode_time_decoded_time_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_encode_time(vec![Value::list(vec![
+    let result = builtin_encode_time(&[Value::list(vec![
         Value::fixnum(0),
         Value::fixnum(0),
         Value::fixnum(0),
@@ -626,7 +626,7 @@ fn builtin_encode_time_decoded_time_list() {
 #[test]
 fn builtin_encode_time_honors_zone_offset() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_encode_time(vec![Value::list(vec![
+    let result = builtin_encode_time(&[Value::list(vec![
         Value::fixnum(0),
         Value::fixnum(0),
         Value::fixnum(0),
@@ -647,7 +647,7 @@ fn builtin_encode_time_honors_zone_offset() {
 #[test]
 fn builtin_decode_time_epoch_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_decode_time(vec![Value::fixnum(0), Value::T]).unwrap();
+    let result = builtin_decode_time(&[Value::fixnum(0), Value::T]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 9);
     assert_eq!(items[0].as_int(), Some(0)); // sec
@@ -665,7 +665,7 @@ fn builtin_decode_time_epoch_zero() {
 fn builtin_decode_time_honors_explicit_zone_argument() {
     crate::test_utils::init_test_tracing();
 
-    let plus = builtin_decode_time(vec![Value::fixnum(0), Value::fixnum(3600)]).unwrap();
+    let plus = builtin_decode_time(&[Value::fixnum(0), Value::fixnum(3600)]).unwrap();
     let plus_items = list_to_vec(&plus).unwrap();
     assert_eq!(plus_items[2].as_int(), Some(1)); // hour
     assert_eq!(plus_items[3].as_int(), Some(1)); // day
@@ -674,7 +674,7 @@ fn builtin_decode_time_honors_explicit_zone_argument() {
     assert_eq!(plus_items[7], Value::NIL);
     assert_eq!(plus_items[8].as_int(), Some(3600));
 
-    let minus = builtin_decode_time(vec![Value::fixnum(0), Value::fixnum(-3600)]).unwrap();
+    let minus = builtin_decode_time(&[Value::fixnum(0), Value::fixnum(-3600)]).unwrap();
     let minus_items = list_to_vec(&minus).unwrap();
     assert_eq!(minus_items[2].as_int(), Some(23)); // hour
     assert_eq!(minus_items[3].as_int(), Some(31)); // day
@@ -691,9 +691,9 @@ fn builtin_decode_time_nil_zone_uses_time_zone_rule() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    builtin_set_time_zone_rule(vec![Value::fixnum(-3600)]).unwrap();
-    let implicit = builtin_decode_time(vec![Value::fixnum(0)]).unwrap();
-    let explicit_nil = builtin_decode_time(vec![Value::fixnum(0), Value::NIL]).unwrap();
+    builtin_set_time_zone_rule(&[Value::fixnum(-3600)]).unwrap();
+    let implicit = builtin_decode_time(&[Value::fixnum(0)]).unwrap();
+    let explicit_nil = builtin_decode_time(&[Value::fixnum(0), Value::NIL]).unwrap();
     assert_eq!(implicit, explicit_nil);
 
     let items = list_to_vec(&implicit).unwrap();
@@ -710,11 +710,11 @@ fn builtin_decode_time_nil_zone_uses_time_zone_rule() {
 fn builtin_decode_time_form_t_preserves_input_precision() {
     crate::test_utils::init_test_tracing();
 
-    let integer = builtin_decode_time(vec![Value::fixnum(42), Value::T, Value::T]).unwrap();
+    let integer = builtin_decode_time(&[Value::fixnum(42), Value::T, Value::T]).unwrap();
     let integer_items = list_to_vec(&integer).unwrap();
     assert_eq!(integer_items[0].as_int(), Some(42));
 
-    let micro = builtin_decode_time(vec![
+    let micro = builtin_decode_time(&[
         Value::list(vec![
             Value::fixnum(0),
             Value::fixnum(1),
@@ -728,7 +728,7 @@ fn builtin_decode_time_form_t_preserves_input_precision() {
     assert_eq!(micro_items[0].cons_car().as_int(), Some(1_250_000));
     assert_eq!(micro_items[0].cons_cdr().as_int(), Some(1_000_000));
 
-    let pico = builtin_decode_time(vec![
+    let pico = builtin_decode_time(&[
         Value::list(vec![
             Value::fixnum(0),
             Value::fixnum(1),
@@ -744,7 +744,7 @@ fn builtin_decode_time_form_t_preserves_input_precision() {
     assert_eq!(pico_items[0].cons_cdr().as_int(), Some(1_000_000_000_000));
 
     let default_form =
-        builtin_decode_time(vec![Value::make_float(1.25), Value::T, Value::NIL]).unwrap();
+        builtin_decode_time(&[Value::make_float(1.25), Value::T, Value::NIL]).unwrap();
     let default_items = list_to_vec(&default_form).unwrap();
     assert_eq!(default_items[0].as_int(), Some(1));
 }
@@ -768,7 +768,7 @@ fn builtin_encode_time_honors_explicit_nil_dst() {
     reset_tz_rule();
 
     let encode = |dst: Value| -> i64 {
-        let result = builtin_encode_time(vec![Value::list(vec![
+        let result = builtin_encode_time(&[Value::list(vec![
             Value::fixnum(0),    // sec
             Value::fixnum(0),    // min
             Value::fixnum(12),   // hour
@@ -810,7 +810,7 @@ fn builtin_decode_time_form_t_preserves_nanosecond_subsec() {
         Value::make_int(1_700_000_000_123_456_789),
         Value::make_int(1_000_000_000),
     );
-    let result = builtin_decode_time(vec![time, Value::fixnum(0), Value::T]).unwrap();
+    let result = builtin_decode_time(&[time, Value::fixnum(0), Value::T]).unwrap();
     let items = list_to_vec(&result).unwrap();
 
     // SEC slot is a (TICKS . HZ) pair: HZ * 20 + (ticks mod HZ)
@@ -831,7 +831,7 @@ fn builtin_decode_time_form_t_preserves_nanosecond_subsec() {
 #[test]
 fn builtin_decode_time_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_decode_time(vec![]).unwrap();
+    let result = builtin_decode_time(&[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 9);
 }
@@ -840,7 +840,7 @@ fn builtin_decode_time_no_args() {
 fn builtin_encode_decode_roundtrip() {
     crate::test_utils::init_test_tracing();
     // Encode a specific time.
-    let encoded = builtin_encode_time(vec![
+    let encoded = builtin_encode_time(&[
         Value::fixnum(30),
         Value::fixnum(45),
         Value::fixnum(14),
@@ -852,7 +852,7 @@ fn builtin_encode_decode_roundtrip() {
     .unwrap();
 
     // Decode it back.
-    let decoded = builtin_decode_time(vec![encoded, Value::T]).unwrap();
+    let decoded = builtin_decode_time(&[encoded, Value::T]).unwrap();
     let items = list_to_vec(&decoded).unwrap();
     assert_eq!(items[0].as_int(), Some(30)); // sec
     assert_eq!(items[1].as_int(), Some(45)); // min
@@ -865,7 +865,7 @@ fn builtin_encode_decode_roundtrip() {
 #[test]
 fn builtin_time_convert_to_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_convert(vec![Value::fixnum(1000)]).unwrap();
+    let result = builtin_time_convert(&[Value::fixnum(1000)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 4);
     let high = items[0].as_int().unwrap();
@@ -876,14 +876,14 @@ fn builtin_time_convert_to_list() {
 #[test]
 fn builtin_time_convert_to_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_time_convert(vec![Value::fixnum(1000), Value::symbol("integer")]).unwrap();
+    let result = builtin_time_convert(&[Value::fixnum(1000), Value::symbol("integer")]).unwrap();
     assert_eq!(result.as_int(), Some(1000));
 }
 
 #[test]
 fn builtin_time_convert_rejects_float_output_form_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_time_convert(vec![Value::fixnum(1000), Value::symbol("float")])
+    let err = builtin_time_convert(&[Value::fixnum(1000), Value::symbol("float")])
         .expect_err("GNU rejects `float' as a time-convert output form");
     assert_invalid_time_frequency(err);
 }
@@ -892,7 +892,7 @@ fn builtin_time_convert_rejects_float_output_form_like_gnu() {
 fn builtin_time_convert_with_t() {
     crate::test_utils::init_test_tracing();
     // GNU: exact integer seconds preserve one-second resolution.
-    let result = builtin_time_convert(vec![Value::fixnum(42), Value::T]).unwrap();
+    let result = builtin_time_convert(&[Value::fixnum(42), Value::T]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let ticks = result.cons_car().as_int().expect("expected int ticks");
@@ -913,7 +913,7 @@ fn builtin_time_convert_rejects_unknown_frequency_forms_like_gnu() {
         Value::fixnum(0),
         Value::fixnum(-1),
     ] {
-        let err = builtin_time_convert(vec![Value::fixnum(1), form])
+        let err = builtin_time_convert(&[Value::fixnum(1), form])
             .expect_err("invalid FORM should signal");
         assert_invalid_time_frequency(err);
     }
@@ -930,7 +930,7 @@ fn current_time_and_time_convert_respect_current_time_list() {
     assert_eq!(current.cons_cdr().as_int(), Some(1_000_000_000));
 
     let converted =
-        builtin_time_convert_in_context(&mut eval, vec![Value::fixnum(1), Value::NIL]).unwrap();
+        builtin_time_convert_in_context(&mut eval, &[Value::fixnum(1), Value::NIL]).unwrap();
     assert!(converted.is_cons());
     assert_eq!(converted.cons_car().as_int(), Some(1));
     assert_eq!(converted.cons_cdr().as_int(), Some(1));
@@ -958,21 +958,20 @@ fn builtin_time_convert_float_preserves_gnu_binary_precision() {
     crate::test_utils::init_test_tracing();
 
     // GNU `decode_float_time' treats all significand bits as significant.
-    let result = builtin_time_convert(vec![Value::make_float(3.5), Value::T]).unwrap();
+    let result = builtin_time_convert(&[Value::make_float(3.5), Value::T]).unwrap();
     assert_eq!(result.cons_car().as_int(), Some(7_881_299_347_898_368));
     assert_eq!(result.cons_cdr().as_int(), Some(2_251_799_813_685_248));
 
     let result =
-        builtin_time_convert(vec![Value::make_float(1_760_000_000.123456), Value::T]).unwrap();
+        builtin_time_convert(&[Value::make_float(1_760_000_000.123456), Value::T]).unwrap();
     assert_eq!(result.cons_car().as_int(), Some(7_381_975_040_517_812));
     assert_eq!(result.cons_cdr().as_int(), Some(4_194_304));
 
-    let result = builtin_time_convert(vec![Value::make_float(-0.1), Value::T]).unwrap();
+    let result = builtin_time_convert(&[Value::make_float(-0.1), Value::T]).unwrap();
     assert_eq!(result.cons_car().as_int(), Some(-7_205_759_403_792_794));
     assert_eq!(result.cons_cdr().as_int(), Some(72_057_594_037_927_936));
 
-    let result =
-        builtin_time_convert(vec![Value::make_float(-0.1), Value::symbol("list")]).unwrap();
+    let result = builtin_time_convert(&[Value::make_float(-0.1), Value::symbol("list")]).unwrap();
     assert_eq!(
         list_to_vec(&result).unwrap(),
         vec![
@@ -991,9 +990,9 @@ fn builtin_set_time_zone_rule_t() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    let result = builtin_set_time_zone_rule(vec![Value::T]).unwrap();
+    let result = builtin_set_time_zone_rule(&[Value::T]).unwrap();
     assert!(result.is_nil());
-    let tz = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    let tz = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         tz,
         Value::list(vec![
@@ -1011,22 +1010,22 @@ fn builtin_set_time_zone_rule_fixed_offsets() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    builtin_set_time_zone_rule(vec![Value::fixnum(3600)]).unwrap();
-    let plus = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    builtin_set_time_zone_rule(&[Value::fixnum(3600)]).unwrap();
+    let plus = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         plus,
         Value::list(vec![Value::fixnum(3600), Value::string("+01")])
     );
 
-    builtin_set_time_zone_rule(vec![Value::fixnum(-3600)]).unwrap();
-    let minus = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    builtin_set_time_zone_rule(&[Value::fixnum(-3600)]).unwrap();
+    let minus = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         minus,
         Value::list(vec![Value::fixnum(-3600), Value::string("-01")])
     );
 
-    builtin_set_time_zone_rule(vec![Value::fixnum(1)]).unwrap();
-    let one = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    builtin_set_time_zone_rule(&[Value::fixnum(1)]).unwrap();
+    let one = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         one,
         Value::list(vec![Value::fixnum(1), Value::string("+000001")])
@@ -1041,15 +1040,15 @@ fn builtin_set_time_zone_rule_string_specs() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    builtin_set_time_zone_rule(vec![Value::string("UTC")]).unwrap();
-    let utc = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    builtin_set_time_zone_rule(&[Value::string("UTC")]).unwrap();
+    let utc = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         utc,
         Value::list(vec![Value::fixnum(0), Value::string("UTC")])
     );
 
-    builtin_set_time_zone_rule(vec![Value::string("JST-9")]).unwrap();
-    let jst = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
+    builtin_set_time_zone_rule(&[Value::string("JST-9")]).unwrap();
+    let jst = builtin_current_time_zone_in_context(&mut eval, &[]).unwrap();
     assert_eq!(
         jst,
         Value::list(vec![Value::fixnum(32400), Value::string("JST")])
@@ -1063,7 +1062,7 @@ fn builtin_set_time_zone_rule_invalid_spec() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    match builtin_set_time_zone_rule(vec![Value::keyword(":x")]).kinded() {
+    match builtin_set_time_zone_rule(&[Value::keyword(":x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -1141,7 +1140,7 @@ fn builtin_current_time_zone_validates_and_clamps_explicit_zone() {
             ),
         ] {
             assert_eq!(
-                builtin_current_time_zone_in_context(&mut eval, vec![t, zone]).unwrap(),
+                builtin_current_time_zone_in_context(&mut eval, &[t, zone]).unwrap(),
                 expected
             );
         }
@@ -1153,51 +1152,51 @@ fn builtin_current_time_zone_validates_and_clamps_explicit_zone() {
     // with the numeric "+00" abbreviation (libc empties the zone; GNU
     // synthesizes "+00").
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, named(5400, "X")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, named(5400, "X")]).unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("+00")]),
     );
 
     // A valid (>=3 char) NAME is kept; its offset still passes through libc.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, named(5400, "ABC")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, named(5400, "ABC")]).unwrap(),
         Value::list(vec![Value::fixnum(5400), Value::string("ABC")]),
     );
 
     // Named offset beyond +/-24h: the magnitude is clamped, the name retained.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, named(90000, "ABC")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, named(90000, "ABC")]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("ABC")]),
     );
 
     // Integer offset clamped to [-86400, 86400]; the numeric abbreviation
     // reflects the *requested* hour count ("+25"/"+48"), not the clamped one.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(-90000)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::fixnum(-90000)]).unwrap(),
         Value::list(vec![Value::fixnum(-86400), Value::string("-25")]),
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(172800)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::fixnum(172800)]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("+48")]),
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(86400)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::fixnum(86400)]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("+24")]),
     );
 
     // Sub-hour integer offsets format the full numeric abbreviation.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(5400)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::fixnum(5400)]).unwrap(),
         Value::list(vec![Value::fixnum(5400), Value::string("+0130")]),
     );
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(3661)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::fixnum(3661)]).unwrap(),
         Value::list(vec![Value::fixnum(3661), Value::string("+010101")]),
     );
 
     // A malformed POSIX TZ string falls back to UTC with the "+00" abbreviation
     // (not the empty string libc reports).
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::string("X1Y,J1,J365")])
+        builtin_current_time_zone_in_context(&mut eval, &[t, Value::string("X1Y,J1,J365")])
             .unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("+00")]),
     );
@@ -1216,7 +1215,7 @@ fn builtin_decode_time_short_named_zone_falls_back_to_utc() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    let decoded = builtin_decode_time(vec![
+    let decoded = builtin_decode_time(&[
         Value::fixnum(1_700_000_000),
         Value::list(vec![Value::fixnum(-18000), Value::string("E")]),
     ])
@@ -1230,7 +1229,7 @@ fn builtin_decode_time_short_named_zone_falls_back_to_utc() {
     assert_eq!(items[8].as_int(), Some(utcoff));
 
     // A valid named offset still applies normally.
-    let valid = builtin_decode_time(vec![
+    let valid = builtin_decode_time(&[
         Value::fixnum(1_700_000_000),
         Value::list(vec![Value::fixnum(-18000), Value::string("EST")]),
     ])
@@ -1249,7 +1248,7 @@ fn builtin_current_time_zone_with_zone_arg() {
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    let gmt = builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::T]).unwrap();
+    let gmt = builtin_current_time_zone_in_context(&mut eval, &[Value::NIL, Value::T]).unwrap();
     assert_eq!(
         gmt,
         Value::list(vec![
@@ -1258,15 +1257,14 @@ fn builtin_current_time_zone_with_zone_arg() {
         ])
     );
 
-    let plus =
-        builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::fixnum(3600)])
-            .unwrap();
+    let plus = builtin_current_time_zone_in_context(&mut eval, &[Value::NIL, Value::fixnum(3600)])
+        .unwrap();
     assert_eq!(
         plus,
         Value::list(vec![Value::fixnum(3600), Value::string("+01")])
     );
 
-    match builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::keyword(":x")])
+    match builtin_current_time_zone_in_context(&mut eval, &[Value::NIL, Value::keyword(":x")])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -1308,9 +1306,8 @@ fn current_time_zone_name_is_decoded_with_locale_coding_system() {
     ] {
         eval.obarray_view_mut()
             .set_symbol_value("locale-coding-system", coding);
-        let got =
-            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0), wet.clone()])
-                .unwrap();
+        let got = builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0), wet.clone()])
+            .unwrap();
         let items = list_to_vec(&got).unwrap();
         assert_eq!(items[0], Value::fixnum(0), "{coding:?}");
         assert_eq!(items[1].as_utf8_str(), Some("WET"), "{coding:?}");
@@ -1322,7 +1319,7 @@ fn current_time_zone_name_is_decoded_with_locale_coding_system() {
         );
 
         let numeric =
-            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0), short.clone()])
+            builtin_current_time_zone_in_context(&mut eval, &[Value::fixnum(0), short.clone()])
                 .unwrap();
         let items = list_to_vec(&numeric).unwrap();
         assert_eq!(items[0], Value::fixnum(0), "{coding:?}");
@@ -1336,7 +1333,7 @@ fn current_time_zone_name_is_decoded_with_locale_coding_system() {
         let formatted =
             crate::emacs_core::format_time_entries::builtin_format_time_string_in_context(
                 &mut eval,
-                vec![Value::string("[%Z]"), Value::fixnum(0), short.clone()],
+                &[Value::string("[%Z]"), Value::fixnum(0), short.clone()],
             )
             .unwrap();
         assert_eq!(formatted.as_utf8_str(), Some("[]"), "{coding:?}");
@@ -1445,7 +1442,7 @@ fn time_add_with_usec_overflow() {
         Value::fixnum(500_000),
         Value::fixnum(0),
     ]);
-    let result = builtin_time_add(vec![a, b]).unwrap();
+    let result = builtin_time_add(&[a, b]).unwrap();
     assert_eq!(
         list_to_vec(&result).unwrap(),
         vec![
@@ -1472,7 +1469,7 @@ fn time_subtract_with_usec_borrow() {
         Value::fixnum(500_000),
         Value::fixnum(0),
     ]);
-    let result = builtin_time_subtract(vec![a, b]).unwrap();
+    let result = builtin_time_subtract(&[a, b]).unwrap();
     assert_eq!(
         list_to_vec(&result).unwrap(),
         vec![
@@ -1487,7 +1484,7 @@ fn time_subtract_with_usec_borrow() {
 #[test]
 fn float_time_nil_arg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_float_time(vec![Value::NIL]).unwrap();
+    let result = builtin_float_time(&[Value::NIL]).unwrap();
     match result.kind() {
         ValueKind::Float => {
             let f = result.as_float().unwrap();
@@ -1508,7 +1505,7 @@ fn time_operations_with_mixed_formats() {
         Value::fixnum(250_000),
         Value::fixnum(0),
     ]);
-    let result = builtin_time_add(vec![a, b]).unwrap();
+    let result = builtin_time_add(&[a, b]).unwrap();
     assert_eq!(
         list_to_vec(&result).unwrap(),
         vec![
@@ -1523,7 +1520,7 @@ fn time_operations_with_mixed_formats() {
 #[test]
 fn current_time_string_epoch() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_current_time_string(vec![Value::fixnum(0), Value::T]).unwrap();
+    let result = builtin_current_time_string(&[Value::fixnum(0), Value::T]).unwrap();
     let s = result.as_utf8_str().unwrap();
     // 1970-01-01 00:00:00 UTC, Thursday
     assert!(s.contains("Thu"));
@@ -1600,7 +1597,7 @@ fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
     unsafe { std::env::remove_var("TZ") };
     refresh_host_tz();
     reset_timefns_thread_locals();
-    let wall_tz = builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap();
+    let wall_tz = builtin_current_time_zone_in_context(&mut eval, &[epoch]).unwrap();
 
     // Pick a distinct fixed-offset POSIX TZ string that differs from host wall clock.
     let wall_off = list_to_vec(&wall_tz).unwrap()[0].as_int().unwrap();
@@ -1623,21 +1620,20 @@ fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
 
     // Startup `ZoneRule::Local` honors ambient process `TZ`.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[epoch]).unwrap(),
         expected_ambient
     );
     // Explicit `'wall` bypasses ambient `TZ` and reads system wall-clock time.
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![epoch, Value::symbol("wall")])
-            .unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[epoch, Value::symbol("wall")]).unwrap(),
         wall_tz
     );
     // `(set-time-zone-rule nil)` selects `'wall` and unsets process `TZ` once
     // (GNU `src/timefns.c:328-329, 1982`).
-    builtin_set_time_zone_rule(vec![Value::NIL]).unwrap();
+    builtin_set_time_zone_rule(&[Value::NIL]).unwrap();
     assert!(std::env::var_os("TZ").is_none());
     assert_eq!(
-        builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, &[epoch]).unwrap(),
         wall_tz
     );
 }
@@ -1852,7 +1848,7 @@ fn decode_time_huge_input_signals_not_representable_no_hang() {
     crate::test_utils::init_test_tracing();
     // (decode-time most-positive-fixnum t)
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_int(MOST_POSITIVE_FIXNUM),
             Value::T,
         ])),
@@ -1860,9 +1856,7 @@ fn decode_time_huge_input_signals_not_representable_no_hang() {
     );
     // (decode-time 1e18 t)
     assert_eq!(
-        condition_case_print(builtin_decode_time(
-            vec![Value::make_float(1e18), Value::T,]
-        )),
+        condition_case_print(builtin_decode_time(&[Value::make_float(1e18), Value::T,])),
         "(error \"Specified time is not representable\")"
     );
 }
@@ -1875,28 +1869,28 @@ fn decode_time_huge_input_signals_not_representable_no_hang() {
 fn decode_time_year_range_boundary_matches_gnu() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_int(67_768_036_191_676_800),
             Value::T,
         ])),
         "(error \"Specified time is not representable\")"
     );
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_int(67_768_036_191_676_799),
             Value::T,
         ])),
         "(59 59 23 31 12 2147485547 3 nil 0)"
     );
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_int(-67_768_040_609_740_801),
             Value::T,
         ])),
         "(error \"Specified time is not representable\")"
     );
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_int(-67_768_040_609_740_800),
             Value::T,
         ])),
@@ -1930,7 +1924,7 @@ fn encode_time_nil_second_returns_ticks_hz_like_gnu() {
     crate::test_utils::init_test_tracing();
     let _guard = tz_test_lock();
     reset_tz_rule();
-    let result = builtin_encode_time(vec![Value::list(vec![
+    let result = builtin_encode_time(&[Value::list(vec![
         Value::NIL, // SECOND = nil -> current time
         Value::fixnum(0),
         Value::fixnum(0),
@@ -1964,7 +1958,7 @@ fn encode_time_symbol_second_signals_invalid_time_specification() {
     crate::test_utils::init_test_tracing();
     let _guard = tz_test_lock();
     reset_tz_rule();
-    let result = builtin_encode_time(vec![Value::list(vec![
+    let result = builtin_encode_time(&[Value::list(vec![
         Value::symbol("foo"), // SECOND = symbol -> invalid time spec
         Value::fixnum(0),
         Value::fixnum(0),
@@ -1992,12 +1986,12 @@ fn encode_time_field_list_reports_consp_per_cell_like_gnu() {
     reset_tz_rule();
     // (encode-time 0)
     assert_eq!(
-        condition_case_print(builtin_encode_time(vec![Value::fixnum(0)])),
+        condition_case_print(builtin_encode_time(&[Value::fixnum(0)])),
         "(wrong-type-argument consp 0)"
     );
     // (encode-time '(0 . 1000))
     assert_eq!(
-        condition_case_print(builtin_encode_time(vec![Value::cons(
+        condition_case_print(builtin_encode_time(&[Value::cons(
             Value::fixnum(0),
             Value::fixnum(1000),
         )])),
@@ -2005,7 +1999,7 @@ fn encode_time_field_list_reports_consp_per_cell_like_gnu() {
     );
     // (encode-time '(0 0 0))
     assert_eq!(
-        condition_case_print(builtin_encode_time(vec![Value::list(vec![
+        condition_case_print(builtin_encode_time(&[Value::list(vec![
             Value::fixnum(0),
             Value::fixnum(0),
             Value::fixnum(0),
@@ -2027,7 +2021,7 @@ fn encode_time_field_list_reports_consp_per_cell_like_gnu() {
         ),
     );
     assert_eq!(
-        condition_case_print(builtin_encode_time(vec![improper])),
+        condition_case_print(builtin_encode_time(&[improper])),
         "(wrong-type-argument consp 1970)"
     );
     reset_tz_rule();
@@ -2041,23 +2035,19 @@ fn time_convert_invalid_frequency_appends_offending_value_like_gnu() {
     crate::test_utils::init_test_tracing();
     // (time-convert 1 0)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
-            Value::fixnum(1),
-            Value::fixnum(0),
-        ])),
+        condition_case_print(builtin_time_convert(&[Value::fixnum(1), Value::fixnum(0),])),
         "(error \"Invalid time frequency\" 0)"
     );
     // (time-convert 1 -5)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
-            Value::fixnum(1),
-            Value::fixnum(-5),
-        ])),
+        condition_case_print(builtin_time_convert(
+            &[Value::fixnum(1), Value::fixnum(-5),]
+        )),
         "(error \"Invalid time frequency\" -5)"
     );
     // (time-convert 1 'bogus)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
+        condition_case_print(builtin_time_convert(&[
             Value::fixnum(1),
             Value::symbol("bogus"),
         ])),
@@ -2074,7 +2064,7 @@ fn time_convert_non_finite_float_matches_gnu() {
     crate::test_utils::init_test_tracing();
     // (time-convert 1.0e+INF t)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
+        condition_case_print(builtin_time_convert(&[
             Value::make_float(f64::INFINITY),
             Value::T,
         ])),
@@ -2082,7 +2072,7 @@ fn time_convert_non_finite_float_matches_gnu() {
     );
     // (time-convert -1.0e+INF t)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
+        condition_case_print(builtin_time_convert(&[
             Value::make_float(f64::NEG_INFINITY),
             Value::T,
         ])),
@@ -2090,7 +2080,7 @@ fn time_convert_non_finite_float_matches_gnu() {
     );
     // (time-convert 0.0e+NaN t)
     assert_eq!(
-        condition_case_print(builtin_time_convert(vec![
+        condition_case_print(builtin_time_convert(&[
             Value::make_float(f64::NAN),
             Value::T,
         ])),
@@ -2100,7 +2090,7 @@ fn time_convert_non_finite_float_matches_gnu() {
     let _guard = tz_test_lock();
     reset_tz_rule();
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::make_float(f64::INFINITY),
             Value::T,
         ])),
@@ -2120,7 +2110,7 @@ fn decode_time_bad_time_value_signals_invalid_time_specification() {
     reset_tz_rule();
     // (decode-time "not-a-time" t)
     assert_eq!(
-        condition_case_print(builtin_decode_time(vec![
+        condition_case_print(builtin_decode_time(&[
             Value::string("not-a-time"),
             Value::T,
         ])),

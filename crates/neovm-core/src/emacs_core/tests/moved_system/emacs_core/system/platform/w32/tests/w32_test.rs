@@ -95,7 +95,7 @@ fn shell_execute_requires_a_string_document() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     // (OPERATION DOCUMENT ...): DOCUMENT is the second argument and is the
     // only one GNU type-checks.
-    let error = w32_shell_execute(&mut eval, vec![Value::string("open"), Value::fixnum(1)])
+    let error = w32_shell_execute(&mut eval, &[Value::string("open"), Value::fixnum(1)])
         .expect_err("a non-string document must signal");
     match error.into_kind() {
         FlowKind::Signal(signal) => {
@@ -120,7 +120,7 @@ fn shell_execute_missing_local_file_signals_gnu_error() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let error = w32_shell_execute(
         &mut eval,
-        vec![
+        &[
             Value::string("open"),
             Value::string(missing.to_string_lossy().to_string()),
         ],
@@ -158,7 +158,7 @@ fn shell_execute_reads_operation_from_the_first_argument() {
     // wrong-type-argument, proving the first slot is read as OPERATION.
     let error = w32_shell_execute(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::string(missing.to_string_lossy().to_string()),
         ],
@@ -256,7 +256,7 @@ mod w32_select_tests {
 
         // Pure ASCII write: returns input string, sets last-coding-system-used
         // to raw-text, clears next-selection-coding-system.
-        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("a\nb\rc")])
+        let res = w32_set_clipboard_data(&mut ctx, &[Value::string("a\nb\rc")])
             .expect("ascii set succeeds");
         assert_eq!(res.as_utf8_str(), Some("a\nb\rc"));
         assert_eq!(
@@ -269,7 +269,7 @@ mod w32_select_tests {
         );
 
         // GNU src/w32select.c:979-982: own clipboard read returns nil.
-        let own = w32_get_clipboard_data(&mut ctx, vec![]).expect("own read");
+        let own = w32_get_clipboard_data(&mut ctx, &[]).expect("own read");
         assert!(own.is_nil(), "own clipboard read must return nil like GNU");
 
         // Verify stored CRLF bytes in backend (LF->CRLF, lone CR preserved).
@@ -281,7 +281,7 @@ mod w32_select_tests {
             "next-selection-coding-system",
             Value::symbol("utf-16le-unix"),
         );
-        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("café\n")])
+        let res = w32_set_clipboard_data(&mut ctx, &[Value::string("café\n")])
             .expect("unicode set succeeds");
         assert_eq!(res.as_utf8_str(), Some("café\n"));
         assert_eq!(
@@ -300,7 +300,7 @@ mod w32_select_tests {
         let mut ctx = eval_with_w32select();
         ctx.set_variable("next-selection-coding-system", Value::symbol("utf-8-dos"));
 
-        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("café\n")])
+        let res = w32_set_clipboard_data(&mut ctx, &[Value::string("café\n")])
             .expect("utf-8-dos set succeeds");
         assert_eq!(res.as_utf8_str(), Some("café\n"));
         assert_eq!(
@@ -337,7 +337,7 @@ mod w32_select_tests {
             None,
             true,
         );
-        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("u16 read");
+        let got = w32_get_clipboard_data(&mut ctx, &[]).expect("u16 read");
         assert_eq!(got.as_utf8_str(), Some("line1\nlone\rcr\ncafé"));
         assert_eq!(
             ctx.visible_variable_value_or_nil("last-coding-system-used"),
@@ -355,7 +355,7 @@ mod w32_select_tests {
             "next-selection-coding-system",
             Value::symbol("utf-16le-unix"),
         );
-        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("synthesized u16 read");
+        let got = w32_get_clipboard_data(&mut ctx, &[]).expect("synthesized u16 read");
         assert_eq!(got.as_utf8_str(), Some("ascii\nline2\rlone"));
         assert_eq!(
             ctx.visible_variable_value_or_nil("last-coding-system-used"),
@@ -377,7 +377,7 @@ mod w32_select_tests {
             "next-selection-coding-system",
             Value::symbol("utf-16le-unix"),
         );
-        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("fallback cf_text read");
+        let got = w32_get_clipboard_data(&mut ctx, &[]).expect("fallback cf_text read");
         assert_eq!(got.as_utf8_str(), Some("ascii\nline2\rlone"));
         assert_eq!(
             ctx.visible_variable_value_or_nil("last-coding-system-used"),
@@ -396,7 +396,7 @@ mod w32_select_tests {
             true,
         );
         ctx.set_variable("next-selection-coding-system", Value::symbol("utf-8-unix"));
-        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("utf-8-unix cf_text read");
+        let got = w32_get_clipboard_data(&mut ctx, &[]).expect("utf-8-unix cf_text read");
         assert_eq!(got.as_utf8_str(), Some("a\nb\rc"));
         assert_eq!(
             ctx.visible_variable_value_or_nil("last-coding-system-used"),
@@ -422,9 +422,8 @@ mod w32_select_tests {
         );
 
         for flow in [
-            w32_get_clipboard_data(&mut ctx, vec![]).expect_err("read must signal"),
-            w32_set_clipboard_data(&mut ctx, vec![Value::string("x")])
-                .expect_err("write must signal"),
+            w32_get_clipboard_data(&mut ctx, &[]).expect_err("read must signal"),
+            w32_set_clipboard_data(&mut ctx, &[Value::string("x")]).expect_err("write must signal"),
         ] {
             match flow.into_kind() {
                 FlowKind::Signal(sig) => {
@@ -461,16 +460,16 @@ mod w32_select_tests {
         let mut ctx = eval_with_w32select();
 
         assert_eq!(
-            w32_selection_exists_p(&mut ctx, vec![Value::symbol("CLIPBOARD")]).unwrap(),
+            w32_selection_exists_p(&mut ctx, &[Value::symbol("CLIPBOARD")]).unwrap(),
             Value::T
         );
         assert_eq!(
-            w32_selection_exists_p(&mut ctx, vec![Value::symbol("PRIMARY")]).unwrap(),
+            w32_selection_exists_p(&mut ctx, &[Value::symbol("PRIMARY")]).unwrap(),
             Value::NIL
         );
 
         // CF_LOCALE is skipped from w32-selection-targets.
-        let targets = w32_selection_targets(&mut ctx, vec![Value::symbol("CLIPBOARD")]).unwrap();
+        let targets = w32_selection_targets(&mut ctx, &[Value::symbol("CLIPBOARD")]).unwrap();
         let names: Vec<&str> = targets
             .as_vector_data()
             .expect("vector")
@@ -481,7 +480,7 @@ mod w32_select_tests {
 
         let media = w32_get_clipboard_data_media(
             &mut ctx,
-            vec![
+            &[
                 Value::list(vec![Value::symbol("HTML Format")]),
                 Value::string("unused.tmp"),
                 Value::T,
@@ -500,7 +499,7 @@ mod w32_select_tests {
         );
         let raw_media = w32_get_clipboard_data_media(
             &mut ctx,
-            vec![
+            &[
                 Value::list(vec![Value::symbol("HTML Format")]),
                 Value::string("unused.tmp"),
                 Value::T,

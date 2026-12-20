@@ -45,11 +45,11 @@ pub mod test_support {
     use neovm_value::error::Flow;
     use neovm_value::value::Value;
 
-    pub fn init_bus(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flow> {
+    pub fn init_bus(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
         super::connection::init_bus(ctx, &args)
     }
 
-    pub fn get_unique_name(args: Vec<Value>) -> Result<Value, Flow> {
+    pub fn get_unique_name(args: &[Value]) -> Result<Value, Flow> {
         super::connection::get_unique_name(&args)
     }
 

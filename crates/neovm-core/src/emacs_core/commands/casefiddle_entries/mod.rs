@@ -260,19 +260,7 @@ pub(crate) fn builtin_downcase_region(
     casify_region_in_state(ctx, args, "downcase-region", CaseAction::Down)
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_upcase_region(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_upcase_region_slice(ctx, &args)
-}
-
-pub(crate) fn builtin_upcase_region_slice(
-    ctx: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_upcase_region(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     casify_region_in_state(ctx, args, "upcase-region", CaseAction::Up)
 }
 
@@ -298,16 +286,7 @@ pub(crate) fn builtin_upcase_word(ctx: &mut super::eval::Context, args: &[Value]
     casify_word_in_state(ctx, args, "upcase-word", CaseAction::Up)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_capitalize_word(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_capitalize_word_slice(ctx, &args)
-}
-
-pub(crate) fn builtin_capitalize_word_slice(
     ctx: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {

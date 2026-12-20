@@ -30,7 +30,7 @@ fn kill_buffer_prunes_redisplay_revisions_of_the_retired_buffer_only() {
     }
 
     let result =
-        builtin_kill_buffer(&mut eval, vec![Value::make_buffer(doomed)]).expect("kill-buffer");
+        builtin_kill_buffer(&mut eval, &[Value::make_buffer(doomed)]).expect("kill-buffer");
     assert_eq!(result, Value::T);
     assert!(eval.edit.buffers.get(doomed).is_none());
     assert!(

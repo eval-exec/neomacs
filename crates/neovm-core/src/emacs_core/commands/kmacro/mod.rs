@@ -174,15 +174,7 @@ pub(crate) fn plan_execute_kbd_macro(
 /// the last macro instead of starting a new one.  Signals an error if
 /// already recording.  With APPEND and nil NO-EXEC, replay the previous
 /// macro before starting the new appended definition, matching GNU Emacs.
-#[inline]
 pub(crate) fn builtin_start_kbd_macro(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_start_kbd_macro_slice(eval, &args)
-}
-
-pub(crate) fn builtin_start_kbd_macro_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -196,18 +188,7 @@ pub(crate) fn builtin_start_kbd_macro_slice(
 /// (end-kbd-macro &optional REPEAT LOOPFUNC) -> nil
 ///
 /// Stop recording a keyboard macro and optionally replay it.
-#[inline]
-pub(crate) fn builtin_end_kbd_macro(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_end_kbd_macro_slice(eval, &args)
-}
-
-pub(crate) fn builtin_end_kbd_macro_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_end_kbd_macro(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("end-kbd-macro", &args, 2)?;
     let repeat = if let Some(value) = args.first() {
         expect_int(value).unwrap_or(1)
@@ -228,15 +209,7 @@ pub(crate) fn builtin_end_kbd_macro_slice(
 /// (call-last-kbd-macro &optional REPEAT LOOPFUNC) -> nil
 ///
 /// Execute the last keyboard macro.
-#[inline]
 pub(crate) fn builtin_call_last_kbd_macro(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_call_last_kbd_macro_slice(eval, &args)
-}
-
-pub(crate) fn builtin_call_last_kbd_macro_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -298,15 +271,7 @@ pub(crate) fn builtin_call_last_kbd_macro_slice(
 ///
 /// Execute MACRO (a vector, string, or symbol) COUNT times.
 /// If MACRO is a symbol, its function definition is used.
-#[inline]
 pub(crate) fn builtin_execute_kbd_macro(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_execute_kbd_macro_slice(eval, &args)
-}
-
-pub(crate) fn builtin_execute_kbd_macro_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -321,7 +286,7 @@ pub(crate) fn builtin_execute_kbd_macro_slice(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn name_last_kbd_macro_impl(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     call_name: &'static str,
 ) -> EvalResult {
     expect_args(call_name, &args, 1)?;
@@ -360,7 +325,7 @@ fn name_last_kbd_macro_impl(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_name_last_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     name_last_kbd_macro_impl(eval, args, "name-last-kbd-macro")
 }
@@ -369,7 +334,7 @@ pub(crate) fn builtin_name_last_kbd_macro(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_last_kbd_macro(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("last-kbd-macro", &args, 0)?;
     Ok(eval.last_kbd_macro())
@@ -379,7 +344,7 @@ pub(crate) fn builtin_last_kbd_macro(
 ///
 /// Compatibility subset: accepts vector and string macro encodings.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_kmacro_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_kmacro_p(args: &[Value]) -> EvalResult {
     expect_args("kmacro-p", &args, 1)?;
     Ok(Value::bool_val(args[0].is_vector() || args[0].is_string()))
 }
@@ -388,15 +353,7 @@ pub(crate) fn builtin_kmacro_p(args: Vec<Value>) -> EvalResult {
 ///
 /// Add EVENT to the keyboard macro currently being recorded.
 /// If not currently recording, this is a no-op.
-#[inline]
 pub(crate) fn builtin_store_kbd_macro_event(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_store_kbd_macro_event_slice(eval, &args)
-}
-
-pub(crate) fn builtin_store_kbd_macro_event_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {

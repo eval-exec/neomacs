@@ -153,16 +153,7 @@ fn unlock_buffer_file_before_retirement(
     result.map(|_| ())
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_kill_buffer(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_kill_buffer_slice(eval, &args)
-}
-
-pub(crate) fn builtin_kill_buffer_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

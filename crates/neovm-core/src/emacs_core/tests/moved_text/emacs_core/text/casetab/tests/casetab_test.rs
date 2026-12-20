@@ -236,11 +236,8 @@ fn custom_case_table_overrides_upcase_region() {
     let mut ev = ctx_with_pair('z' as i64, 'A' as i64);
     let buffer_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
     ev.edit.buffers.insert_into_buffer(buffer_id, "Az");
-    super::super::casefiddle::builtin_upcase_region(
-        &mut ev,
-        vec![Value::fixnum(1), Value::fixnum(3)],
-    )
-    .expect("upcase-region");
+    super::super::casefiddle::builtin_upcase_region(&mut ev, &[Value::fixnum(1), Value::fixnum(3)])
+        .expect("upcase-region");
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.buffer_string(), "zz");
 }

@@ -1830,7 +1830,7 @@ fn interactive_lambda_r_capital_spec_uses_use_region_p_semantics() {
 fn interactive_p_false_by_default() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_interactive_p(&mut ev, vec![]);
+    let result = builtin_interactive_p(&mut ev, &[]);
     assert!(result.unwrap().is_nil());
 }
 
@@ -1839,7 +1839,7 @@ fn interactive_p_nil_when_interactive() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.interactive_mut().push_interactive_call(true);
-    let result = builtin_interactive_p(&mut ev, vec![]);
+    let result = builtin_interactive_p(&mut ev, &[]);
     ev.interactive_mut().pop_interactive_call();
     assert!(result.unwrap().is_nil());
 }
@@ -1848,7 +1848,7 @@ fn interactive_p_nil_when_interactive() {
 fn called_interactively_p_false_by_default() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_called_interactively_p(&mut ev, vec![]);
+    let result = builtin_called_interactively_p(&mut ev, &[]);
     assert!(result.unwrap().is_nil());
 }
 
@@ -1856,7 +1856,7 @@ fn called_interactively_p_false_by_default() {
 fn called_interactively_p_with_kind() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_called_interactively_p(&mut ev, vec![Value::symbol("any")]);
+    let result = builtin_called_interactively_p(&mut ev, &[Value::symbol("any")]);
     assert!(result.unwrap().is_nil());
 }
 
@@ -1865,7 +1865,7 @@ fn called_interactively_p_kind_interactive_is_nil_when_interactive() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.interactive_mut().push_interactive_call(true);
-    let result = builtin_called_interactively_p(&mut ev, vec![Value::symbol("interactive")]);
+    let result = builtin_called_interactively_p(&mut ev, &[Value::symbol("interactive")]);
     ev.interactive_mut().pop_interactive_call();
     assert!(result.unwrap().is_nil());
 }
@@ -1875,7 +1875,7 @@ fn called_interactively_p_kind_any_is_t_when_interactive() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.interactive_mut().push_interactive_call(true);
-    let result = builtin_called_interactively_p(&mut ev, vec![Value::symbol("any")]);
+    let result = builtin_called_interactively_p(&mut ev, &[Value::symbol("any")]);
     ev.interactive_mut().pop_interactive_call();
     assert!(result.unwrap().is_truthy());
 }
@@ -1885,7 +1885,7 @@ fn called_interactively_p_unknown_kind_is_t_when_interactive() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.interactive_mut().push_interactive_call(true);
-    let result = builtin_called_interactively_p(&mut ev, vec![Value::symbol("foo")]);
+    let result = builtin_called_interactively_p(&mut ev, &[Value::symbol("foo")]);
     ev.interactive_mut().pop_interactive_call();
     assert!(result.unwrap().is_truthy());
 }
@@ -1895,7 +1895,7 @@ fn called_interactively_p_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let result =
-        builtin_called_interactively_p(&mut ev, vec![Value::symbol("any"), Value::symbol("extra")]);
+        builtin_called_interactively_p(&mut ev, &[Value::symbol("any"), Value::symbol("extra")]);
     assert!(result.is_err());
 }
 
@@ -1907,7 +1907,7 @@ fn called_interactively_p_too_many_args() {
 fn this_command_keys_empty() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_this_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_this_command_keys(&mut ev, &[]).unwrap();
     assert_eq!(result.as_utf8_str(), Some(""));
 }
 
@@ -1917,7 +1917,7 @@ fn this_command_keys_after_set() {
     let mut ev = crate::test_utils::new_context();
     ev.set_this_command_keys_from_string(&crate::heap_types::LispString::from_utf8("ab"))
         .unwrap();
-    let result = builtin_this_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_this_command_keys(&mut ev, &[]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("ab"));
 }
 
@@ -1925,7 +1925,7 @@ fn this_command_keys_after_set() {
 fn this_command_keys_vector_empty() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_this_command_keys_vector(&mut ev, vec![]).unwrap();
+    let result = builtin_this_command_keys_vector(&mut ev, &[]).unwrap();
     assert!(result.is_vector());
 }
 
@@ -1935,7 +1935,7 @@ fn this_command_keys_vector_after_set() {
     let mut ev = crate::test_utils::new_context();
     ev.set_this_command_keys_from_string(&crate::heap_types::LispString::from_utf8("x"))
         .unwrap();
-    let result = builtin_this_command_keys_vector(&mut ev, vec![]).unwrap();
+    let result = builtin_this_command_keys_vector(&mut ev, &[]).unwrap();
     if result.is_vector() {
         let v = result.as_vector_data().unwrap().clone();
         assert_eq!(v.len(), 1);
@@ -1951,10 +1951,10 @@ fn this_command_keys_uses_read_command_key_chars() {
     let mut ev = crate::test_utils::new_context();
     ev.set_read_command_keys(vec![Value::fixnum(97)]);
 
-    let text = builtin_this_command_keys(&mut ev, vec![]).unwrap();
+    let text = builtin_this_command_keys(&mut ev, &[]).unwrap();
     assert_eq!(text.as_utf8_str(), Some("a"));
 
-    let vec_result = builtin_this_command_keys_vector(&mut ev, vec![]).unwrap();
+    let vec_result = builtin_this_command_keys_vector(&mut ev, &[]).unwrap();
     match vec_result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = vec_result.as_vector_data().unwrap().clone();
@@ -1970,7 +1970,7 @@ fn this_command_keys_returns_vector_for_non_char_read_command_keys() {
     let mut ev = crate::test_utils::new_context();
     ev.set_read_command_keys(vec![Value::list(vec![Value::symbol("mouse-1")])]);
 
-    let result = builtin_this_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_this_command_keys(&mut ev, &[]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -2006,7 +2006,7 @@ fn this_single_command_raw_keys_tracks_raw_sequence() {
         vec![Value::fixnum('a' as i64)],
     );
 
-    let result = builtin_this_single_command_raw_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_this_single_command_raw_keys(&mut ev, &[]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();
@@ -2022,11 +2022,11 @@ fn clear_this_command_keys_clears_read_key_context() {
     let mut ev = crate::test_utils::new_context();
     ev.set_read_command_keys(vec![Value::fixnum(97)]);
 
-    let result = builtin_clear_this_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_clear_this_command_keys(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(ev.read_command_keys(), &[]);
 
-    let vec_result = builtin_this_command_keys_vector(&mut ev, vec![]).unwrap();
+    let vec_result = builtin_this_command_keys_vector(&mut ev, &[]).unwrap();
     match vec_result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = vec_result.as_vector_data().unwrap().clone();
@@ -2049,8 +2049,8 @@ fn set_this_command_keys_clears_raw_sequence_history() {
     ))
     .unwrap();
 
-    let translated = builtin_this_command_keys_vector(&mut ev, vec![]).unwrap();
-    let raw = builtin_this_single_command_raw_keys(&mut ev, vec![]).unwrap();
+    let translated = builtin_this_command_keys_vector(&mut ev, &[]).unwrap();
+    let raw = builtin_this_single_command_raw_keys(&mut ev, &[]).unwrap();
     match translated.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = translated.as_vector_data().unwrap().clone();
@@ -2081,7 +2081,7 @@ fn clear_this_command_keys_without_keep_record_clears_recent_input_history() {
     ev.record_input_event(Value::fixnum(97));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(97)]);
 
-    let result = builtin_clear_this_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_clear_this_command_keys(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert!(ev.recent_input_events().is_empty());
 }
@@ -2093,7 +2093,7 @@ fn clear_this_command_keys_with_nil_keep_record_clears_recent_input_history() {
     ev.record_input_event(Value::fixnum(98));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(98)]);
 
-    let result = builtin_clear_this_command_keys(&mut ev, vec![Value::NIL]).unwrap();
+    let result = builtin_clear_this_command_keys(&mut ev, &[Value::NIL]).unwrap();
     assert!(result.is_nil());
     assert!(ev.recent_input_events().is_empty());
 }
@@ -2105,7 +2105,7 @@ fn clear_this_command_keys_with_keep_record_preserves_recent_input_history() {
     ev.record_input_event(Value::fixnum(99));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(99)]);
 
-    let result = builtin_clear_this_command_keys(&mut ev, vec![Value::symbol("t")]).unwrap();
+    let result = builtin_clear_this_command_keys(&mut ev, &[Value::symbol("t")]).unwrap();
     assert!(result.is_nil());
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(99)]);
 }
@@ -2114,7 +2114,7 @@ fn clear_this_command_keys_with_keep_record_preserves_recent_input_history() {
 fn clear_this_command_keys_rejects_more_than_one_arg() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_clear_this_command_keys(&mut ev, vec![Value::fixnum(1), Value::fixnum(2)]);
+    let result = builtin_clear_this_command_keys(&mut ev, &[Value::fixnum(1), Value::fixnum(2)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2148,7 +2148,7 @@ fn key_binding_global() {
         crate::tagged::SymbolMode::Bare,
     );
 
-    let result = builtin_key_binding(&mut ev, vec![Value::string("\x06")]).unwrap();
+    let result = builtin_key_binding(&mut ev, &[Value::string("\x06")]).unwrap();
     assert_eq!(result.as_bare_symbol_name(), Some("forward-char"));
 }
 
@@ -2288,7 +2288,7 @@ fn key_binding_applies_menu_item_filter_prefix_keymap() {
 fn key_binding_unbound() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_key_binding(&mut ev, vec![Value::string("\x1a")]).unwrap();
+    let result = builtin_key_binding(&mut ev, &[Value::string("\x1a")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -2316,7 +2316,7 @@ fn key_binding_empty_vector_is_nil() {
 fn key_binding_default_plain_char_self_insert() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_key_binding(&mut ev, vec![Value::string("a")]).unwrap();
+    let result = builtin_key_binding(&mut ev, &[Value::string("a")]).unwrap();
     assert_eq!(result.as_bare_symbol_name(), Some("self-insert-command"));
 }
 
@@ -2326,7 +2326,7 @@ fn key_binding_too_many_args_errors() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_key_binding(
         &mut ev,
-        vec![
+        &[
             Value::string("\x03"),
             Value::NIL,
             Value::NIL,
@@ -2837,7 +2837,7 @@ fn define_key_sequence_preserves_gnu_prefix_symbol_bindings() {
 fn minor_mode_key_binding_returns_nil_when_no_modes_are_active() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_minor_mode_key_binding(&mut ev, vec![Value::string("\x03")]).unwrap();
+    let result = builtin_minor_mode_key_binding(&mut ev, &[Value::string("\x03")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -2949,7 +2949,7 @@ fn minor_mode_key_binding_too_many_args_errors() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_minor_mode_key_binding(
         &mut ev,
-        vec![Value::string("\x03"), Value::T, Value::symbol("extra")],
+        &[Value::string("\x03"), Value::T, Value::symbol("extra")],
     );
     assert!(result.is_err());
 }
@@ -5052,7 +5052,7 @@ fn self_insert_command_argument_validation() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let missing = builtin_self_insert_command(&mut ev, vec![])
+    let missing = builtin_self_insert_command(&mut ev, &[])
         .expect_err("self-insert-command should require one arg");
     match missing.into_kind() {
         FlowKind::Signal(sig) => {
@@ -5066,7 +5066,7 @@ fn self_insert_command_argument_validation() {
     }
 
     let too_many =
-        builtin_self_insert_command(&mut ev, vec![Value::fixnum(1), Value::NIL, Value::NIL])
+        builtin_self_insert_command(&mut ev, &[Value::fixnum(1), Value::NIL, Value::NIL])
             .expect_err("self-insert-command should reject too many args");
     match too_many.into_kind() {
         FlowKind::Signal(sig) => {
@@ -5079,7 +5079,7 @@ fn self_insert_command_argument_validation() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let wrong_type = builtin_self_insert_command(&mut ev, vec![Value::symbol("x")])
+    let wrong_type = builtin_self_insert_command(&mut ev, &[Value::symbol("x")])
         .expect_err("self-insert-command should type check arg");
     match wrong_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -5089,7 +5089,7 @@ fn self_insert_command_argument_validation() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let negative = builtin_self_insert_command(&mut ev, vec![Value::fixnum(-1)])
+    let negative = builtin_self_insert_command(&mut ev, &[Value::fixnum(-1)])
         .expect_err("self-insert-command should reject negative repetition");
     match negative.into_kind() {
         FlowKind::Signal(sig) => {
@@ -5708,11 +5708,11 @@ fn where_is_internal_active_map_collection_uses_predeclared_symbols() {
 
     let command = Value::symbol("test-predeclared-where-is-command");
     let args = vec![command, Value::NIL, Value::T];
-    let warm = builtin_where_is_internal(&mut eval, args.clone()).expect("warm where-is");
+    let warm = builtin_where_is_internal(&mut eval, &args.clone()).expect("warm where-is");
     assert_eq!(warm, Value::vector(vec![Value::fixnum(b'a'.into())]));
 
     crate::emacs_core::intern::reset_intern_calls();
-    let repeated = builtin_where_is_internal(&mut eval, args).expect("repeat where-is");
+    let repeated = builtin_where_is_internal(&mut eval, &args).expect("repeat where-is");
     assert_eq!(repeated, warm);
 
     const GNU_PREDECLARED_KEYMAP_IDENTITIES: &[&str] = &[
