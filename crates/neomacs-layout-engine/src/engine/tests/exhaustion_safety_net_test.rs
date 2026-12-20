@@ -670,8 +670,11 @@ fn controls_non_local_flow_strict_snapshot_and_ordinary_perf() {
         assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
     }
 
-    // 4. SynchronousQuery (`window-end`) stays strict: never recollects prepass
-    //    or enters ExhaustionSnapshot on an exhausting mutating fontifier.
+    // 4. SynchronousQuery (`window-end`, `window-text-pixel-size`, etc.) enters
+    //    ONE callback-inhibited ExhaustionSnapshot pass on an exhausting
+    //    mutating fontifier instead of signalling "Window layout query did not
+    //    converge" into user Lisp (issue #1144, matching GNU Emacs 31.1),
+    //    without admitting the degraded measurement into `query_cache`.
     {
         let (mut eval, frame, _buffer, window) = incr_editing_frame("query body\n", 800, 240);
         realize_test_gui_frame(&mut eval, frame);
@@ -689,20 +692,69 @@ fn controls_non_local_flow_strict_snapshot_and_ordinary_perf() {
         .expect("install exhausting fontifier for query control");
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         crate::font::metrics::test_catalog::enable_metrics(&mut engine);
-        let result = engine.query_window_layout(
-            &mut eval,
-            frame,
-            window,
-            neovm_core::window::WindowLayoutQueryScope::Viewport,
-        );
+        let query = engine
+            .query_window_layout(
+                &mut eval,
+                frame,
+                window,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+            )
+            .expect("SynchronousQuery must converge via ExhaustionSnapshot instead of signalling DidNotConverge");
         assert!(
-            matches!(
-                result,
-                Err(neovm_core::window::WindowLayoutQueryFailure::DidNotConverge)
-            ),
-            "SynchronousQuery must stay strict and return DidNotConverge: {result:?}"
+            query.geometry().is_some(),
+            "ExhaustionSnapshot query must return coherent row geometry"
         );
+        assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+
+        // Removing the mutating fontifier and re-querying must measure fresh
+        // live text cleanly (proving ExhaustionSnapshot did not poison query_cache).
+        eval.eval_str(
+            r#"(progn
+          (setq fontification-functions nil)
+          (save-excursion (goto-char (point-max)) (insert "\nclean tail\n")))"#,
+        )
+        .expect("clear mutating fontifier");
+        let clean = engine
+            .query_window_layout(
+                &mut eval,
+                frame,
+                window,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+            )
+            .expect("subsequent clean query must converge without exhaustion");
         assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
+        assert!(
+            clean.end() > query.end(),
+            "clean query must observe fresh buffer tail rather than stale exhausted cache"
+        );
+
+        // Non-local throws inside a SynchronousQuery callback (with a matching
+        // `catch`, per GNU `dsafe_call`) still abort and propagate immediately
+        // without entering ExhaustionSnapshot.
+        eval.eval_str(
+            r#"(progn
+          (setq noninteractive nil)
+          (put-text-property (point-min) (point-max) 'fontified nil)
+          (setq fontification-functions
+                (list (lambda (_pos) (throw 'q-escape 99)))))"#,
+        )
+        .expect("install throwing fontifier");
+        let exhaustion_passes = std::rc::Rc::new(std::cell::Cell::new(usize::MAX));
+        let exhaustion_passes_cb = exhaustion_passes.clone();
+        eval.install_window_layout_query(move |eval, f, w, scope| {
+            let outcome = match engine.query_window_layout(eval, f, w, scope) {
+                Ok(q) => neovm_core::window::WindowLayoutQueryOutcome::Ready(q),
+                Err(err) => neovm_core::window::WindowLayoutQueryOutcome::Failed(err),
+            };
+            exhaustion_passes_cb.set(engine.last_layout_stats().exhaustion_snapshot_passes);
+            outcome
+        })
+        .expect("install query adapter");
+        let caught = eval
+            .eval_str("(catch 'q-escape (window-end nil t) 'did-not-throw)")
+            .expect("catch must receive the thrown value");
+        assert_eq!(caught.as_fixnum(), Some(99));
+        assert_eq!(exhaustion_passes.get(), 0);
     }
 }
 

@@ -2587,11 +2587,15 @@ impl LayoutEngine {
             FrameAttemptMode::Converging => match coordinator.request_retry(request) {
                 Ok(()) => RelayoutDecision::Retry,
                 Err(error) => {
-                    if purpose == LayoutPurpose::Redisplay {
+                    if matches!(
+                        purpose,
+                        LayoutPurpose::Redisplay | LayoutPurpose::SynchronousQuery { .. }
+                    ) {
                         tracing::warn!(
                             presentation = presentation_id,
+                            ?purpose,
                             ?error,
-                            "frame layout retry budget exhausted; publishing callback-inhibited exhaustion snapshot"
+                            "layout retry budget exhausted; publishing callback-inhibited exhaustion snapshot"
                         );
                         RelayoutDecision::EnterExhaustionSnapshot
                     } else {
@@ -6522,6 +6526,14 @@ impl LayoutEngine {
                 }
                 #[cfg(not(test))]
                 let _ = witness;
+                if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
+                    // Never admit a callback-inhibited exhaustion measurement
+                    // into `query_cache` or `rows_lifetime`, so the next normal
+                    // query measures fresh live inputs (issue #1144).
+                    self.query_body_cache_state = QueryBodyCacheState::Disabled;
+                }
+                self.layout_stats.exhaustion_snapshot_passes =
+                    usize::from(attempt_mode == FrameAttemptMode::ExhaustionSnapshot);
                 return FrameLayoutInnerOutcome::Prepared(Some(
                     neovm_core::window::WindowLayoutQuery::new(end, geometry),
                 ));

@@ -133,6 +133,65 @@ impl EngineSlot {
 /// across repeated keystrokes inside a nested `recursive-edit` / debugger pass.
 const MAX_POOLED_NESTED_ENGINES: usize = 2;
 
+/// Upper bound on idle reentrant [`WindowLayoutQueryEngine`] instances kept warm
+/// for nested display queries (e.g. timers, `fontification-functions`, or
+/// mode-line `:eval` re-entering `window-end` / `pos-visible-in-window-p` /
+/// `window-text-pixel-size` during redisplay or an outer query).
+const MAX_POOLED_QUERY_ENGINES: usize = 2;
+
+/// Upper bound on concurrently active reentrant query engine leases on one
+/// `RedisplayRuntime`, matching `MAX_REENTRANT_LAYOUT_QUERY_DEPTH`.
+const MAX_ACTIVE_REENTRANT_QUERIES: usize = 16;
+
+/// One pooled disjoint query engine tagged with the seed and configuration
+/// generations it has already applied.
+struct PooledQueryEngine {
+    engine: Box<WindowLayoutQueryEngine>,
+    seed_generation: u64,
+    config_generation: u64,
+}
+
+/// RAII lease over one disjoint [`WindowLayoutQueryEngine`].
+///
+/// Moving the `Box` out of `RedisplayRuntime::reentrant_query_engines` for the
+/// duration of the query guarantees no `RefCell` borrow spans Lisp callbacks,
+/// supports arbitrary bounded nesting depth (modeling GNU's stack-local
+/// `struct it`), and recycles the engine on normal return, `Flow`, or panic.
+#[must_use]
+struct QueryEngineLease<'a> {
+    runtime: &'a RedisplayRuntime,
+    pooled: Option<PooledQueryEngine>,
+}
+
+impl QueryEngineLease<'_> {
+    fn engine_mut(&mut self) -> &mut WindowLayoutQueryEngine {
+        self.pooled
+            .as_mut()
+            .expect("query engine lease owns its engine")
+            .engine
+            .as_mut()
+    }
+}
+
+impl Drop for QueryEngineLease<'_> {
+    fn drop(&mut self) {
+        let active = self.runtime.active_reentrant_queries.get();
+        debug_assert!(
+            active > 0,
+            "query engine lease drop underflowed active_reentrant_queries"
+        );
+        self.runtime
+            .active_reentrant_queries
+            .set(active.saturating_sub(1));
+        if let Some(pooled) = self.pooled.take() {
+            let mut pool = self.runtime.reentrant_query_engines.borrow_mut();
+            if pool.len() < MAX_POOLED_QUERY_ENGINES {
+                pool.push(pooled);
+            }
+        }
+    }
+}
+
 /// Whole-pass lease. Restores the presentation engine (or recycles a nested
 /// same-thread engine) on normal return, on a `Flow` unwind, and on panic.
 /// Separating `Primary` and `Nested` as enum variants makes it impossible for
@@ -243,15 +302,24 @@ pub struct RedisplayRuntime {
     /// same-thread `recursive_edit_1` / `call_debugger` pass re-enters
     /// redisplay while the primary engine is held on the outer call stack.
     nested_engines: RefCell<Vec<Box<LayoutEngine>>>,
-    /// Reentrant, renderer-inert row producer used only while the presentation
-    /// engine is inside a GNU redisplay callback. Keeping this ownership
-    /// disjoint is what makes display queries ordinary nested operations
-    /// instead of recursive borrows of retained presentation state.
-    reentrant_query_engine: RefCell<Option<WindowLayoutQueryEngine>>,
-    /// A pass finished while another owner, parked inside a Lisp callback of
-    /// a reentrant query, held the query engine. The engine takes the new
-    /// seed on its next use instead of the commit borrowing it (R4).
-    reentrant_query_seed_stale: Cell<bool>,
+    /// Pool of reentrant, renderer-inert row producers used whenever the primary
+    /// presentation engine is inside a GNU redisplay callback or an outer
+    /// synchronous layout query. Keeping ownership disjoint and moving each
+    /// leased `Box` onto the caller's stack lets nested queries (e.g. timers,
+    /// `fontification-functions`, or mode-line `:eval`) nest cleanly up to
+    /// [`MAX_ACTIVE_REENTRANT_QUERIES`] without aliasing retained presentation
+    /// state.
+    reentrant_query_engines: RefCell<Vec<PooledQueryEngine>>,
+    /// Number of [`QueryEngineLease`] instances currently checked out on the
+    /// call stack (tracked via RAII `Drop`).
+    active_reentrant_queries: Cell<usize>,
+    /// Monotonic generation incremented on every committed `query_seed` update,
+    /// so every pooled query engine knows whether its seed is stale without a
+    /// single shared boolean that can be cleared while another lease is out.
+    query_seed_generation: Cell<u64>,
+    /// Monotonic generation incremented on display identity / font sizing /
+    /// cosmic-metrics changes so checked-out engines resync on their next lease.
+    query_config_generation: Cell<u64>,
     /// Passes refused because another holder had the presentation engine,
     /// recorded only for OS threads inside a [`BusyWatch`] (one frontend
     /// redisplay call): `(thread, watch depth, refusals)`. An entry exists only
@@ -553,19 +621,17 @@ impl RedisplayRuntime {
             EnginePublishOutcome::SeedAndStats => {
                 let seed = engine.window_layout_query_seed();
                 *self.query_seed.borrow_mut() = seed.clone();
+                let next_gen = self.query_seed_generation.get().wrapping_add(1);
+                self.query_seed_generation.set(next_gen);
                 self.primary_query_seed_stale.set(is_nested);
-                // An owner parked in a callback of a reentrant query may hold the
-                // query engine across the Baton; never borrow over it.
-                match self.reentrant_query_engine.try_borrow_mut() {
-                    Ok(mut query_engine) => {
-                        if let Some(query_engine) = query_engine.as_mut() {
-                            query_engine.synchronize(seed);
-                        }
-                        // The engine has the newest seed now; a deferred resync
-                        // from an earlier parked query is no longer owed.
-                        self.reentrant_query_seed_stale.set(false);
+                // Synchronize every idle pooled query engine now; any lease
+                // currently checked out onto a parked call stack retains its
+                // older `seed_generation` and resynchronizes on its next use.
+                if let Ok(mut pool) = self.reentrant_query_engines.try_borrow_mut() {
+                    for pooled in pool.iter_mut() {
+                        pooled.engine.synchronize(seed.clone());
+                        pooled.seed_generation = next_gen;
                     }
-                    Err(_) => self.reentrant_query_seed_stale.set(true),
                 }
                 *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
             }
@@ -716,8 +782,11 @@ impl RedisplayRuntime {
         let EngineSlot::Idle(engine) = &mut *slot else {
             return Err(DisplayAuthorityCertificateReleaseError::EngineBusy);
         };
+        if self.active_reentrant_queries.get() > 0 {
+            return Err(DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy);
+        }
         let mut reentrant = self
-            .reentrant_query_engine
+            .reentrant_query_engines
             .try_borrow_mut()
             .map_err(|_| DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)?;
         let mut nested_pool = self
@@ -726,8 +795,8 @@ impl RedisplayRuntime {
             .map_err(|_| DisplayAuthorityCertificateReleaseError::EngineBusy)?;
 
         engine.release_observation_certificates();
-        if let Some(query_engine) = reentrant.as_mut() {
-            query_engine.release_observation_certificates();
+        for pooled in reentrant.iter_mut() {
+            pooled.engine.release_observation_certificates();
         }
         for nested in nested_pool.iter_mut() {
             nested.release_observation_certificates();
@@ -744,8 +813,10 @@ impl RedisplayRuntime {
             engine: RefCell::new(EngineSlot::Idle(Box::new(engine))),
             query_owner: Cell::new(None),
             nested_engines: RefCell::new(Vec::new()),
-            reentrant_query_engine: RefCell::new(None),
-            reentrant_query_seed_stale: Cell::new(false),
+            reentrant_query_engines: RefCell::new(Vec::new()),
+            active_reentrant_queries: Cell::new(0),
+            query_seed_generation: Cell::new(0),
+            query_config_generation: Cell::new(0),
             busy_refusals: RefCell::new(Vec::new()),
             query_seed: RefCell::new(query_seed),
             primary_query_seed_stale: Cell::new(false),
@@ -772,8 +843,11 @@ impl RedisplayRuntime {
         self.shaping_metrics
             .borrow_mut()
             .set_display_identity(identity.clone());
-        if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
-            engine.set_display_identity(identity.clone());
+        let config_gen = self.query_config_generation.get().wrapping_add(1);
+        self.query_config_generation.set(config_gen);
+        for pooled in self.reentrant_query_engines.borrow_mut().iter_mut() {
+            pooled.engine.set_display_identity(identity.clone());
+            pooled.config_generation = config_gen;
         }
         for nested in self.nested_engines.borrow_mut().iter_mut() {
             nested.set_display_identity(identity.clone());
@@ -792,25 +866,41 @@ impl RedisplayRuntime {
             }
         }
         self.cosmic_metrics_enabled.set(true);
-        // Construct the disjoint query engine at GUI initialization, not from
+        let config_gen = self.query_config_generation.get().wrapping_add(1);
+        self.query_config_generation.set(config_gen);
+        let seed_gen = self.query_seed_generation.get();
+        // Construct one disjoint query engine at GUI initialization, not from
         // inside the first scroll hook that calls `window-end`. Its independent
         // font service currently performs an eager system-font scan; paying
         // that bounded startup cost here avoids a user-visible callback stall.
-        let mut query_engine = self.reentrant_query_engine.borrow_mut();
-        let engine =
-            query_engine.get_or_insert_with(WindowLayoutQueryEngine::new_without_font_metrics);
-        if let Some(identity) = self.display_identity.borrow().as_ref() {
-            engine.set_display_identity(identity.clone());
+        let mut pool = self.reentrant_query_engines.borrow_mut();
+        if pool.is_empty() {
+            pool.push(PooledQueryEngine {
+                engine: Box::new(WindowLayoutQueryEngine::new_without_font_metrics()),
+                seed_generation: seed_gen,
+                config_generation: config_gen,
+            });
         }
-        engine.enable_cosmic_metrics();
-        engine.set_font_sizing(self.font_sizing.get());
-        engine.synchronize(self.query_seed.borrow().clone());
+        let identity = self.display_identity.borrow().clone();
+        let font_sizing = self.font_sizing.get();
+        let seed = self.query_seed.borrow().clone();
+        for pooled in pool.iter_mut() {
+            if let Some(ref identity) = identity {
+                pooled.engine.set_display_identity(identity.clone());
+            }
+            pooled.engine.enable_cosmic_metrics();
+            pooled.engine.set_font_sizing(font_sizing);
+            pooled.engine.synchronize(seed.clone());
+            pooled.seed_generation = seed_gen;
+            pooled.config_generation = config_gen;
+        }
+        drop(pool);
         for nested in self.nested_engines.borrow_mut().iter_mut() {
-            if let Some(identity) = self.display_identity.borrow().as_ref() {
+            if let Some(ref identity) = identity {
                 nested.set_display_identity(identity.clone());
             }
             nested.enable_cosmic_metrics();
-            nested.set_font_sizing(self.font_sizing.get());
+            nested.set_font_sizing(font_sizing);
         }
     }
 
@@ -825,8 +915,11 @@ impl RedisplayRuntime {
             }
         }
         self.cosmic_metrics_enabled.set(false);
-        if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
-            engine.disable_cosmic_metrics();
+        let config_gen = self.query_config_generation.get().wrapping_add(1);
+        self.query_config_generation.set(config_gen);
+        for pooled in self.reentrant_query_engines.borrow_mut().iter_mut() {
+            pooled.engine.disable_cosmic_metrics();
+            pooled.config_generation = config_gen;
         }
         for nested in self.nested_engines.borrow_mut().iter_mut() {
             nested.disable_cosmic_metrics();
@@ -844,8 +937,11 @@ impl RedisplayRuntime {
             }
         }
         self.font_sizing.set(font_sizing);
-        if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
-            engine.set_font_sizing(font_sizing);
+        let config_gen = self.query_config_generation.get().wrapping_add(1);
+        self.query_config_generation.set(config_gen);
+        for pooled in self.reentrant_query_engines.borrow_mut().iter_mut() {
+            pooled.engine.set_font_sizing(font_sizing);
+            pooled.config_generation = config_gen;
         }
         for nested in self.nested_engines.borrow_mut().iter_mut() {
             nested.set_font_sizing(font_sizing);
@@ -1074,10 +1170,13 @@ impl RedisplayRuntime {
         window_id: WindowId,
         scope: neovm_core::window::WindowLayoutQueryScope,
     ) -> WindowLayoutQueryOutcome {
-        let Some(mut query_engine) = self.synced_reentrant_query_engine() else {
+        let Some(mut lease) = self.acquire_reentrant_query_engine() else {
             return WindowLayoutQueryOutcome::LayoutBusy;
         };
-        match query_engine.query_window_layout(evaluator, frame_id, window_id, scope) {
+        match lease
+            .engine_mut()
+            .query_window_layout(evaluator, frame_id, window_id, scope)
+        {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
             Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
         }
@@ -1094,8 +1193,8 @@ impl RedisplayRuntime {
         policy: &neomacs_layout_engine::RowsQueryPolicy,
     ) -> WindowLayoutQueryOutcome {
         // The common path reuses the warm presentation engine while it is
-        // idle. A nested callback, or another owner during InPass, takes the
-        // explicitly disjoint committed path below.
+        // idle. A nested callback, or another owner during InPass, takes a
+        // disjoint pooled query engine lease below.
         if let Ok(mut slot) = self.engine.try_borrow_mut() {
             if let EngineSlot::Idle(engine) = &mut *slot {
                 let _query_owner = QueryOwnerGuard::enter(self);
@@ -1111,29 +1210,37 @@ impl RedisplayRuntime {
             }
         }
 
-        // GNU's `Fwindow_end` owns a stack-local display iterator. Model that
-        // ownership directly when a redisplay callback asks the question:
-        // this engine has no renderer presentation state and therefore cannot
-        // alias the already-borrowed frame transaction. It is lazy so normal
-        // non-reentrant queries keep using the warm presentation engine.
-        let Some(mut query_engine) = self.synced_reentrant_query_engine() else {
+        // GNU's `Fwindow_end` / `pos_visible_p` / `window_text_pixel_size`
+        // each own a stack-local display iterator (`struct it`). Model that
+        // ownership directly with a pooled, RAII-leased query engine that has
+        // no renderer presentation state and cannot alias the already-borrowed
+        // frame transaction or outer query.
+        let Some(mut lease) = self.acquire_reentrant_query_engine() else {
             return WindowLayoutQueryOutcome::LayoutBusy;
         };
-        match query_engine.query_window_layout(evaluator, frame_id, window_id, scope) {
+        match lease
+            .engine_mut()
+            .query_window_layout(evaluator, frame_id, window_id, scope)
+        {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
             Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
         }
     }
 
-    /// The disjoint query engine, built lazily and brought to the newest
-    /// committed seed (including one deferred while a parked query held it).
-    /// `None` while another holder has it.
-    fn synced_reentrant_query_engine(
-        &self,
-    ) -> Option<std::cell::RefMut<'_, WindowLayoutQueryEngine>> {
-        let query_engine = self.reentrant_query_engine.try_borrow_mut().ok()?;
-        let mut query_engine = std::cell::RefMut::map(query_engine, |engine| {
-            engine.get_or_insert_with(|| {
+    /// Acquire an RAII lease over a disjoint [`WindowLayoutQueryEngine`],
+    /// popping a warm pooled instance or constructing a fresh one if all pooled
+    /// engines are already in use on outer stack frames, up to
+    /// [`MAX_ACTIVE_REENTRANT_QUERIES`].
+    fn acquire_reentrant_query_engine(&self) -> Option<QueryEngineLease<'_>> {
+        let active = self.active_reentrant_queries.get();
+        if active >= MAX_ACTIVE_REENTRANT_QUERIES {
+            return None;
+        }
+        let seed_gen = self.query_seed_generation.get();
+        let config_gen = self.query_config_generation.get();
+        let mut pooled = match self.reentrant_query_engines.borrow_mut().pop() {
+            Some(pooled) => pooled,
+            None => {
                 let mut engine = if self.cosmic_metrics_enabled.get() {
                     WindowLayoutQueryEngine::new()
                 } else {
@@ -1144,13 +1251,34 @@ impl RedisplayRuntime {
                 }
                 engine.set_font_sizing(self.font_sizing.get());
                 engine.synchronize(self.query_seed.borrow().clone());
-                engine
-            })
-        });
-        if self.reentrant_query_seed_stale.replace(false) {
-            query_engine.synchronize(self.query_seed.borrow().clone());
+                PooledQueryEngine {
+                    engine: Box::new(engine),
+                    seed_generation: seed_gen,
+                    config_generation: config_gen,
+                }
+            }
+        };
+        if pooled.config_generation != config_gen {
+            if let Some(identity) = self.display_identity.borrow().as_ref() {
+                pooled.engine.set_display_identity(identity.clone());
+            }
+            if self.cosmic_metrics_enabled.get() {
+                pooled.engine.enable_cosmic_metrics();
+            } else {
+                pooled.engine.disable_cosmic_metrics();
+            }
+            pooled.engine.set_font_sizing(self.font_sizing.get());
+            pooled.config_generation = config_gen;
         }
-        Some(query_engine)
+        if pooled.seed_generation != seed_gen {
+            pooled.engine.synchronize(self.query_seed.borrow().clone());
+            pooled.seed_generation = seed_gen;
+        }
+        self.active_reentrant_queries.set(active + 1);
+        Some(QueryEngineLease {
+            runtime: self,
+            pooled: Some(pooled),
+        })
     }
 }
 

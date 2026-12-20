@@ -468,10 +468,15 @@ impl<'run> QueryRun<'run> {
         } = self.request;
         let scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
         let chrome = match &self.prepared {
-            QueryPreparation::Pending => return None,
-            QueryPreparation::Refused(MeasurementFailure::SourceChanged)
+            QueryPreparation::Pending
             | QueryPreparation::Refused(MeasurementFailure::DeferredExit) => return None,
-            QueryPreparation::RecursiveFormatter => None,
+            // When chrome `:eval` mutated the buffer or window tree (e.g. a
+            // timer or mode-line `:eval` split/resized a sibling window),
+            // discard only the pre-measured chrome partition and fall through
+            // to the canonical single-window walk with fresh live inputs
+            // (matching GNU `pos_visible_p`, issue #1144).
+            QueryPreparation::Refused(MeasurementFailure::SourceChanged)
+            | QueryPreparation::RecursiveFormatter => None,
             QueryPreparation::Measured {
                 chrome,
                 inputs,

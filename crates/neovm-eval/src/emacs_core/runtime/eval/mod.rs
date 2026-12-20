@@ -39,9 +39,10 @@ use super::threads::ThreadManager;
 use crate::emacs_core::eval::data::face::FaceTable;
 use crate::emacs_core::eval::data::process_state::ProcessManager;
 use crate::emacs_core::eval::data::window_layout_query::{
-    LayoutQueryInstallError, LayoutQueryTake, WindowLayoutQueryAdapter, WindowLayoutQueryOutcome,
-    WindowLayoutQueryScope, install_layout_query_adapter, restore_layout_query_adapter,
-    take_layout_query_adapter,
+    LayoutQueryEntry, LayoutQueryExit, LayoutQueryInstallError, LayoutQueryTake,
+    WindowLayoutQueryAdapter, WindowLayoutQueryOutcome, WindowLayoutQueryScope,
+    enter_layout_query_adapter, finish_layout_query_adapter, install_layout_query_adapter,
+    restore_layout_query_adapter, take_layout_query_adapter,
 };
 use crate::emacs_core::eval::data::window_state::{
     BodyRedisplayRevision, BufferRedisplayRevisions, ForcedBodyRedisplay, FrameManager,

@@ -2051,12 +2051,16 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
     let original = take.take_previous();
     take.put_previous(WindowLayoutQueryAdapter::Unavailable);
     eval.restore_window_layout_query(take);
-    let WindowLayoutQueryAdapter::Ready(mut canonical_query) = original else {
+    let WindowLayoutQueryAdapter::Reentrant {
+        callback: canonical_query,
+        active_depth: 0,
+    } = original
+    else {
         panic!("the real frontend layout-query adapter must be installed");
     };
     let queries = Rc::new(Cell::new(0usize));
     let observed_queries = queries.clone();
-    eval.install_window_layout_query_handler(move |eval, frame, window, scope| {
+    eval.install_reentrant_window_layout_query_handler(move |eval, frame, window, scope| {
         observed_queries.set(observed_queries.get() + 1);
         canonical_query(eval, frame, window, scope)
     })
@@ -2136,6 +2140,149 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
         .is_truthy(),
         "message-time geometry preparation must complete during the synchronous query: {witness}"
     );
+}
+
+/// Issue #1144: nested synchronous layout queries (depth 1 inside an outer
+/// query, depth 2 inside redisplay -> mode-line `:eval` -> query -> fontifier),
+/// exhausting mutating fontifiers during `window-text-pixel-size` / `window-end`,
+/// and sibling window splits during `pos-visible-in-window-p` mode-line `:eval`
+/// must all return coherent GNU-compatible results without signalling
+/// `"Window layout query reentered an active layout callback"` or
+/// `"Window layout query did not converge"`.
+#[test]
+fn issue_1144_reentrant_and_exhausting_layout_queries_match_gnu() {
+    let (mut eval, _buffer_id, frame_id, _window_id) = initialized_redisplay_test_frame(
+        "issue-1144-repro",
+        800,
+        320,
+        "line one\nline two\nline three\n",
+        80,
+    );
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.visibility = FrameVisibility::Visible;
+        assert!(!frame.initial);
+    }
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let _ = prepared
+                    .activate(eval)
+                    .expect("activate frontend redisplay");
+            }
+        },
+    ));
+    eval.eval_str("(progn (setq inhibit-redisplay nil) (redisplay t))")
+        .expect("warm initial presentation");
+
+    // 1. Depth-1 reentrancy: outer (window-end nil t) -> fontification-functions
+    //    calls (pos-visible-in-window-p), (window-end nil t), (window-text-pixel-size).
+    let case1a = eval
+        .eval_str(
+            r#"(progn
+                 (setq i1144-inner nil)
+                 (set (make-local-variable 'fontification-functions)
+                      (list (lambda (_start)
+                              (put-text-property (point-min) (point-max) 'fontified t)
+                              (setq i1144-inner
+                                    (list
+                                     (condition-case err (list 'vis (pos-visible-in-window-p (point)))
+                                       (error (list 'vis-err (error-message-string err))))
+                                     (condition-case err (list 'end (integerp (window-end nil t)))
+                                       (error (list 'end-err (error-message-string err))))
+                                     (condition-case err
+                                         (let ((sz (window-text-pixel-size)))
+                                           (list 'sz (consp sz) (> (car sz) 0) (> (cdr sz) 0)))
+                                       (error (list 'sz-err (error-message-string err))))))
+                              nil)))
+                 (save-excursion (goto-char (point-max)) (insert "dirty\n"))
+                 (put-text-property (point-min) (point-max) 'fontified nil)
+                 (list (integerp (window-end nil t)) i1144-inner))"#,
+        )
+        .expect("depth-1 reentrant query must succeed");
+    assert_eq!(
+        print_value_with_eval(&eval, &case1a),
+        "(t ((vis t) (end t) (sz t t t)))"
+    );
+
+    // 2. Depth-2 reentrancy: outer (redisplay t) holds primary engine ->
+    //    mode-line :eval calls (window-end nil t) [pooled query engine #1] ->
+    //    fontification-functions calls (window-end nil t) & (pos-visible-in-window-p)
+    //    [pooled query engine #2].
+    let case1b = eval
+        .eval_str(
+            r#"(progn
+                 (setq i1144-ml-ran nil i1144-d2 nil)
+                 (set (make-local-variable 'fontification-functions)
+                      (list (lambda (_start)
+                              (put-text-property (point-min) (point-max) 'fontified t)
+                              (setq i1144-d2
+                                    (list
+                                     (condition-case err (list 'vis (pos-visible-in-window-p (point)))
+                                       (error (list 'vis-err (error-message-string err))))
+                                     (condition-case err (list 'end (integerp (window-end nil t)))
+                                       (error (list 'end-err (error-message-string err))))))
+                              nil)))
+                 (set (make-local-variable 'mode-line-format)
+                      (list '(:eval (progn
+                                      (if i1144-ml-ran nil
+                                        (setq i1144-ml-ran t)
+                                        (save-excursion (goto-char (point-max)) (insert "ml\n"))
+                                        (put-text-property (point-min) (point-max) 'fontified nil)
+                                        (window-end nil t))
+                                      "ML"))))
+                 (redisplay t)
+                 (list i1144-ml-ran i1144-d2))"#,
+        )
+        .expect("depth-2 reentrant query inside redisplay must succeed");
+    assert_eq!(
+        print_value_with_eval(&eval, &case1b),
+        "(t ((vis t) (end t)))"
+    );
+
+    // 3. Exhausting mutating fontifier during window-text-pixel-size & window-end.
+    let case2 = eval
+        .eval_str(
+            r#"(progn
+                 (set (make-local-variable 'mode-line-format) nil)
+                 (setq i1144-mut-calls 0)
+                 (set (make-local-variable 'fontification-functions)
+                      (list (lambda (_start)
+                              (setq i1144-mut-calls (1+ i1144-mut-calls))
+                              (if (<= i1144-mut-calls 30)
+                                  (save-excursion
+                                    (goto-char (point-max))
+                                    (insert (format "[%d]" i1144-mut-calls))))
+                              nil)))
+                 (put-text-property (point-min) (point-max) 'fontified nil)
+                 (let ((sz (window-text-pixel-size))
+                       (we (window-end nil t)))
+                   (list (consp sz) (> (car sz) 0) (> (cdr sz) 0) (integerp we))))"#,
+        )
+        .expect("exhausting fontifier must converge via ExhaustionSnapshot");
+    assert_eq!(print_value_with_eval(&eval, &case2), "(t t t t)");
+
+    // 4. Mode-line :eval splitting a sibling window during pos-visible-in-window-p.
+    let case3 = eval
+        .eval_str(
+            r#"(progn
+                 (set (make-local-variable 'fontification-functions) nil)
+                 (setq i1144-did-split nil)
+                 (set (make-local-variable 'mode-line-format)
+                      (list '(:eval (progn
+                                      (if i1144-did-split nil
+                                        (setq i1144-did-split t)
+                                        (split-window-internal (selected-window) nil nil nil))
+                                      "ML"))))
+                 (list i1144-did-split (pos-visible-in-window-p (point)) i1144-did-split))"#,
+        )
+        .expect("mode-line sibling split during pos-visible-in-window-p must succeed");
+    assert_eq!(print_value_with_eval(&eval, &case3), "(nil t t)");
 }
 
 fn test_image_catalog(

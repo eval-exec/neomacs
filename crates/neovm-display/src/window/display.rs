@@ -12,7 +12,7 @@ use neovm_edit::buffer::{
     Buffer, BufferId, BufferManager, CharRange, EmacsByteLen, EmacsByteRange, LispCharPos1,
 };
 use neovm_eval::emacs_core::eval::data::window_layout_query::{
-    LayoutQueryInstallError, WindowLayoutQueryAdapter,
+    LayoutQueryEntry, LayoutQueryExit, LayoutQueryInstallError, WindowLayoutQueryAdapter,
 };
 use neovm_eval::emacs_core::eval::data::window_state::GnuWindowAccuracy;
 use neovm_value::error::Flow;
@@ -285,9 +285,12 @@ pub trait WindowDisplayContextExt {
             ) -> crate::window::WindowLayoutQueryOutcome
             + 'static;
 
-    /// Whether a layout query is running, so a nested one would be refused
-    /// as `LayoutBusy`.
+    /// Whether a layout query is currently running on this owner.
     fn window_layout_query_running(&self) -> bool;
+
+    /// Whether a nested layout query on this owner would be refused as `LayoutBusy`
+    /// (exclusive non-reentrant callback or reentrant recursion cap reached).
+    fn window_layout_query_cannot_reenter(&self) -> bool;
 
     fn query_window_layout(
         &mut self,
@@ -655,13 +658,14 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         self.install_window_layout_query_handler(query)
     }
 
-    /// Whether a layout query is running, so a nested one would be refused
-    /// as `LayoutBusy`.
+    /// Whether a layout query is currently running on this owner.
     fn window_layout_query_running(&self) -> bool {
-        matches!(
-            self.window_layout_query_adapter(),
-            WindowLayoutQueryAdapter::Running
-        )
+        self.window_layout_query_adapter().is_running()
+    }
+
+    /// Whether a nested layout query on this owner would be refused as `LayoutBusy`.
+    fn window_layout_query_cannot_reenter(&self) -> bool {
+        self.window_layout_query_adapter().cannot_reenter()
     }
 
     /// Refresh one window through the frontend's real layout engine and return
@@ -689,20 +693,17 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         window_id: WindowId,
         scope: crate::window::WindowLayoutQueryScope,
     ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow> {
-        let mut take = self.take_window_layout_query();
-        let mut query = match take.take_previous() {
-            WindowLayoutQueryAdapter::Unavailable => {
-                take.put_previous(WindowLayoutQueryAdapter::Unavailable);
-                self.restore_window_layout_query(take);
+        let entry = self.enter_window_layout_query();
+        match entry {
+            LayoutQueryEntry::Unavailable => {
                 return Ok(crate::window::WindowLayoutQueryOutcome::Unavailable);
             }
-            WindowLayoutQueryAdapter::Running => {
+            LayoutQueryEntry::Busy => {
                 // A position query can measure chrome whose :eval asks for
-                // another position. The outer adapter owns the walk; let the
-                // nested consumer fall back to accepted geometry instead of
-                // turning an ordinary chrome expression into a layout error.
-                take.put_previous(WindowLayoutQueryAdapter::Running);
-                self.restore_window_layout_query(take);
+                // another position. If a non-reentrant test adapter owns the
+                // walk or the recursion cap is reached, let the nested consumer
+                // fall back to accepted geometry instead of turning an ordinary
+                // chrome expression into a layout error.
                 if matches!(
                     scope,
                     crate::window::WindowLayoutQueryScope::Position { .. }
@@ -712,11 +713,11 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 }
                 return Ok(crate::window::WindowLayoutQueryOutcome::LayoutBusy);
             }
-            WindowLayoutQueryAdapter::Ready(query) => query,
-        };
+            LayoutQueryEntry::Exclusive { .. } | LayoutQueryEntry::Reentrant { .. } => {}
+        }
         // Only synchronize pending resize events, markers, and the selected
         // window's point once an adapter is actually ready to run. Mutating
-        // `Window::Leaf.point` before discovering `Unavailable`/`Running` leaks
+        // `Window::Leaf.point` before discovering `Unavailable`/`Busy` leaks
         // a state change out of a query that never ran.
         self.sync_pending_resize_events();
         if let Some(buffer_id) = self
@@ -752,14 +753,25 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 | crate::window::WindowLayoutQueryScope::Position { .. }
         )
         .then(|| self.edit.buffers.reset_outermost_restrictions());
-        let record = query(self, frame_id, window_id, scope);
+        let (record, exit) = match entry {
+            LayoutQueryEntry::Exclusive { mut callback, take } => {
+                let record = callback(self, frame_id, window_id, scope);
+                (record, LayoutQueryExit::Exclusive { callback, take })
+            }
+            LayoutQueryEntry::Reentrant { callback, token } => {
+                let record = callback(self, frame_id, window_id, scope);
+                (record, LayoutQueryExit::Reentrant(token))
+            }
+            LayoutQueryEntry::Unavailable | LayoutQueryEntry::Busy => {
+                unreachable!("handled above")
+            }
+        };
         if let Some(saved_restrictions) = saved_restrictions {
             self.edit
                 .buffers
                 .restore_outermost_restrictions(saved_restrictions);
         }
-        take.put_previous(WindowLayoutQueryAdapter::Ready(query));
-        self.restore_window_layout_query(take);
+        self.finish_window_layout_query(exit);
         // Drain both deferred display flow slots unconditionally for EVERY
         // query outcome (`Ready`, `Unavailable`, `LayoutBusy`, `Failed`) so a
         // throw from fontification, display `(when ...)`, or mode-line `:eval`
