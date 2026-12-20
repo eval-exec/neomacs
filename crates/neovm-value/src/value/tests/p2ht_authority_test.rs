@@ -125,8 +125,15 @@ fn p2ht_sealed_storage_bytes_counts_memo_maps_and_index_entries_are_pod() {
     let with_index = storage.sealed_storage_bytes();
 
     // The user-hash memo maps are outside `known_storage_bytes` (a user-test
-    // table's growth source).
+    // table's growth source), while the `HashTableExtra` box itself is counted
+    // once in `known_storage_bytes` when allocated.
     storage.set_user_hash(slot, 7);
+    let known_with_extra = storage.known_storage_bytes();
+    assert_eq!(
+        known_with_extra,
+        with_index + std::mem::size_of::<HashTableExtra>(),
+        "HashTableExtra box extent must be counted once in known_storage_bytes"
+    );
     let with_memos = storage.sealed_storage_bytes();
-    assert!(with_memos > with_index);
+    assert!(with_memos > known_with_extra);
 }

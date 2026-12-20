@@ -605,3 +605,48 @@ fn hydrate_pending_preserves_deep_colliding_equal_keys() {
         "probing deep_b past deep_a in the same bucket signals equal overflow"
     );
 }
+
+#[test]
+fn unbound_value_works_as_hash_table_key() {
+    // GNU uses `INVALID_LISP_VALUE` (`HASH_UNUSED_ENTRY_KEY`) rather than
+    // `Qunbound`, so `Value::UNBOUND` (exposed by `backtrace--locals`) must be
+    // stored, updated, looked up, iterated, and removed like any other key.
+    let mut table = LispHashTable::new(HashTableTest::Eq);
+    assert_eq!(
+        table
+            .insert_value(Value::UNBOUND, Value::fixnum(1))
+            .unwrap(),
+        None
+    );
+    assert_eq!(table.data.len(), 1);
+    assert_eq!(table.get_value(Value::UNBOUND), Some(&Value::fixnum(1)));
+    assert_eq!(
+        table.next_entry_from_slot(0),
+        Some(MaphashSlotEntry {
+            next_slot: 1,
+            key: Value::UNBOUND,
+            value: Value::fixnum(1),
+        })
+    );
+
+    // Overwriting does not duplicate the entry.
+    assert_eq!(
+        table
+            .insert_value(Value::UNBOUND, Value::fixnum(2))
+            .unwrap(),
+        Some(Value::fixnum(1))
+    );
+    assert_eq!(table.data.len(), 1);
+    assert_eq!(table.get_value(Value::UNBOUND), Some(&Value::fixnum(2)));
+
+    // Removal vacates the slot cleanly.
+    assert_eq!(
+        table
+            .data
+            .remove_by_value(Value::UNBOUND, HashTableTest::Eq, false),
+        Some(Value::fixnum(2))
+    );
+    assert_eq!(table.data.len(), 0);
+    assert_eq!(table.get_value(Value::UNBOUND), None);
+    assert_eq!(table.next_entry_from_slot(0), None);
+}

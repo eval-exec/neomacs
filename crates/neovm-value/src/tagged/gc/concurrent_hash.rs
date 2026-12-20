@@ -357,7 +357,7 @@ impl HashTableReadGuard<'_> {
         // admission and the held mutex keep it alive/immutable for this slice.
         let slots = unsafe { std::slice::from_raw_parts(self.entry.slots, self.entry.slots_len) };
         for entry in slots.iter().filter_map(HashTableSlot::as_entry) {
-            // Every slot holds two initialized `Value` words (`Value::UNBOUND`
+            // Every slot holds two initialized `Value` words (`Value::HASH_UNUSED`
             // key marks vacant slots). The lease keeps this original allocation
             // immutable, so these are plain reads of occupied entries.
             push(entry.key);

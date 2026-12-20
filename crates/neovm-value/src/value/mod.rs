@@ -941,11 +941,13 @@ pub struct HashTableEntry {
 
 /// Compact 16-byte hash-table slot (matching GNU's `key_and_value` pair).
 ///
-/// Vacant slots store `key = Value::UNBOUND, value = Value::NIL` (matching GNU
-/// `HASH_UNUSED_ENTRY_KEY`). Because `TaggedValue` is an 8-byte `usize` with no
-/// Rust niche, `Option<HashTableEntry>` was 24 bytes per slot; using the
-/// internal `UNBOUND` sentinel keeps every slot 16 bytes with zero padding and
-/// fully initialized `Value` words for concurrent GC snapshot scans.
+/// Vacant slots store `key = Value::HASH_UNUSED, value = Value::NIL` (matching
+/// GNU `HASH_UNUSED_ENTRY_KEY = INVALID_LISP_VALUE`, `src/lisp.h:2651-2654`).
+/// Because `TaggedValue` is an 8-byte `usize` with no Rust niche,
+/// `Option<HashTableEntry>` was 24 bytes per slot; using the crate-private
+/// non-Lisp `HASH_UNUSED` sentinel keeps every slot 16 bytes with zero padding,
+/// admits every valid Lisp value (including `Value::UNBOUND`) as a key, and
+/// keeps both words initialized for concurrent GC snapshot scans.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct HashTableSlot {
@@ -960,7 +962,7 @@ const _: () = {
 impl HashTableSlot {
     pub const VACANT: Self = Self {
         entry: HashTableEntry {
-            key: Value::UNBOUND,
+            key: Value::HASH_UNUSED,
             value: Value::NIL,
         },
     };
@@ -968,8 +970,8 @@ impl HashTableSlot {
     #[inline(always)]
     pub fn occupied(key: Value, value: Value) -> Self {
         debug_assert!(
-            !key.is_unbound(),
-            "HashTableSlot reserves Value::UNBOUND as vacant sentinel"
+            !key.is_hash_unused(),
+            "HashTableSlot reserves crate-private Value::HASH_UNUSED as vacant sentinel"
         );
         Self {
             entry: HashTableEntry { key, value },
@@ -978,12 +980,12 @@ impl HashTableSlot {
 
     #[inline(always)]
     pub fn is_occupied(&self) -> bool {
-        !self.entry.key.is_unbound()
+        !self.entry.key.is_hash_unused()
     }
 
     #[inline(always)]
     pub fn is_vacant(&self) -> bool {
-        self.entry.key.is_unbound()
+        self.entry.key.is_hash_unused()
     }
 
     #[inline(always)]
@@ -1887,7 +1889,7 @@ impl HashTableStorage {
     /// retire it through `clone_slots_for_concurrent_mark`, until an admitted
     /// reader completes its lease. After DONE or DEFERRED, the collector must
     /// never dereference this pointer again. Every [`HashTableSlot`] holds two
-    /// initialized `Value` words (`Value::UNBOUND` key marks a vacant slot).
+    /// initialized `Value` words (`Value::HASH_UNUSED` key marks a vacant slot).
     #[inline]
     pub(crate) fn concurrent_slots_snapshot(&self) -> (*const HashTableSlot, usize) {
         (self.slots.as_ptr(), self.slots.len())
@@ -1974,12 +1976,11 @@ impl HashTableStorage {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn known_storage_bytes(&self) -> usize {
-        self.materialized_storage_bytes().saturating_add(
-            self.extra
-                .as_deref()
-                .and_then(|extra| extra.pending.as_ref())
-                .map_or(0, vec_storage_bytes),
-        )
+        self.materialized_storage_bytes()
+            .saturating_add(self.extra.as_deref().map_or(0, |extra| {
+                size_of::<HashTableExtra>()
+                    .saturating_add(extra.pending.as_ref().map_or(0, vec_storage_bytes))
+            }))
     }
 
     /// Runtime backing, excluding parked decoded image entries. GNU thaws
