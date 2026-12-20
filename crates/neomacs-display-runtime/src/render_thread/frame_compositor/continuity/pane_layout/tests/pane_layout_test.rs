@@ -665,6 +665,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
         bounds: rect(0.0, 300.0, 800.0, 300.0),
         axis: StripAxis::Vertical,
         edge: VacatedEdge::Trailing,
+        destination_edge: 300.0,
     };
     place(entering, at_progress(0.0), &[full_gap], &mut born);
     assert!(born.is_empty(), "a zero-height gap draws nothing");
@@ -688,6 +689,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
         bounds: rect(0.0, 300.0, 800.0, 240.0),
         axis: StripAxis::Vertical,
         edge: VacatedEdge::Trailing,
+        destination_edge: 300.0,
     };
     let mut gap = Vec::new();
     place(entering, at_progress(0.2), &[strip], &mut gap);
@@ -1497,6 +1499,117 @@ fn an_orthogonal_split_of_the_top_window_keeps_the_opening_card() {
         "the bottom card must stay {:?}, not vanish into a zero gap: {:?}",
         card.bounds,
         carried.bounds
+    );
+}
+
+#[test]
+fn a_growing_pane_that_has_not_reached_its_slot_stays_visible_across_a_splice() {
+    // The pane grows and slides toward a slot it does not yet touch. Its
+    // placement is the rect it occupies, which misses the destination, so
+    // recording only placements drops it. The splice then starts it as a
+    // fresh pop-in at mix 0, and that frame draws nothing.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 100.0, 600.0))];
+    let after = [window(1, rect(400.0, 0.0, 400.0, 600.0))];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    morph.retarget(
+        &after,
+        linear_100ms(),
+        origin.plus(Duration::from_millis(20)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 20))
+        .expect("the pane has not reached its slot");
+    assert!(
+        spliced.changes().any(|change| matches!(
+            change,
+            PaneChange::Persisted { window, .. } if window == live(1)
+        )),
+        "a pane already on screen stays a move, it does not pop in again"
+    );
+    let sample = spliced.sample(frame_at(origin, 20), grid());
+    let panes: Vec<_> = sample
+        .panes
+        .iter()
+        .filter(|pane| {
+            pane.window == live(1) && pane.bounds.width > 1.0 && pane.bounds.height > 1.0
+        })
+        .collect();
+    assert!(
+        !panes.is_empty(),
+        "the splice frame must still draw the pane"
+    );
+    let left = panes
+        .iter()
+        .map(|pane| pane.bounds.x)
+        .fold(f32::MAX, f32::min);
+    let right = panes
+        .iter()
+        .map(|pane| pane.bounds.x + pane.bounds.width)
+        .fold(0.0, f32::max);
+    assert!(
+        (left - 80.0).abs() < 1.0 && (right - 240.0).abs() < 1.0,
+        "at one fifth the pane is x=80 width 160, not a vanished pop-in: {left}..{right}"
+    );
+}
+
+#[test]
+fn a_sliding_pane_keeps_the_opening_card_on_the_ground_it_has_left() {
+    // B slides from the right half toward the left while it shrinks. At one
+    // fifth it still covers x=320..680, but the strip of ground it publishes
+    // is clipped to that current rect, so the strip's left edge is 320 rather
+    // than the destination edge at 200. The new window's slot starts at 200.
+    // Classifying the strip by the clipped edge rejects it, and the card then
+    // scales across B.
+    let origin = origin();
+    let before = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [
+        window(2, rect(0.0, 0.0, 200.0, 600.0)),
+        window(3, rect(200.0, 0.0, 600.0, 600.0)),
+    ];
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let sample = morph.sample(frame_at(origin, 20), grid());
+    let cover = sample
+        .panes
+        .iter()
+        .filter(|pane| pane.window == live(2))
+        .map(|pane| pane.bounds.x + pane.bounds.width)
+        .fold(0.0, f32::max);
+    let card = placed(&sample, 3);
+    assert!(
+        card.bounds.x + 1.0 >= cover && card.bounds.width > 1.0,
+        "the card {:?} must stay to the right of the moving pane at {cover}",
+        card.bounds
+    );
+}
+
+#[test]
+fn a_pane_sliding_the_other_way_keeps_the_opening_card_beside_it() {
+    // The mirror. B's left edge retreats toward x=600 while B itself is still
+    // at x=120. The new window on the left must stop at that moving edge.
+    let origin = origin();
+    let before = [window(2, rect(0.0, 0.0, 400.0, 600.0))];
+    let after = [
+        window(3, rect(0.0, 0.0, 600.0, 600.0)),
+        window(2, rect(600.0, 0.0, 200.0, 600.0)),
+    ];
+    let morph = PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let sample = morph.sample(frame_at(origin, 20), grid());
+    let cover = sample
+        .panes
+        .iter()
+        .filter(|pane| pane.window == live(2))
+        .map(|pane| pane.bounds.x)
+        .fold(f32::MAX, f32::min);
+    let card = placed(&sample, 3);
+    assert!(
+        card.bounds.x + card.bounds.width <= cover + 1.0 && card.bounds.width > 1.0,
+        "the card {:?} must stay to the left of the moving pane at {cover}",
+        card.bounds
     );
 }
 

@@ -458,8 +458,21 @@ impl PaneLayoutMorph {
         // the source picture, and the scale lives in the mix.
         let placed: std::collections::HashMap<LiveDisplayWindowId, Rect> = self
             .changes()
-            .filter_map(|change| PanePlacement::at(change, sample, &vacated))
-            .map(|placement| (placement.window, placement.bounds))
+            .filter_map(|change| match PanePlacement::at(change, sample, &vacated) {
+                Some(placement) => Some((placement.window, placement.bounds)),
+                // A growing pane whose rect has not yet met its slot has no
+                // placement: the reveal is a clip of the destination, and
+                // there is nothing to clip. The pane is still on screen, at
+                // `placed_bounds`. Dropping it here restarts it as a pop-in
+                // at mix 0, which draws nothing, and a morph of only that
+                // pop-in is not a morph at all, so the pane snaps to its slot.
+                None => match change {
+                    PaneChange::Persisted { window, .. } => {
+                        Some((window, placed_bounds(change, sample)))
+                    }
+                    PaneChange::Entered { .. } | PaneChange::Exited { .. } => None,
+                },
+            })
             .collect();
 
         // The insets travel with the window across a splice. A retarget does
@@ -1087,23 +1100,28 @@ fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
 /// ground before a retreating left or top edge, so the new window's slot
 /// ends on that strip. A strip beside the slot overlaps a corner of `to`
 /// and is not one of its seams.
+///
+/// The comparison is the edge the neighbour is retreating toward, not the
+/// clipped strip. A pane that is also sliding can still cover ground past
+/// its destination, and the strip is then clipped to the pane's current
+/// rect. That clipped edge is not the seam: the slot on the far side of the
+/// destination still grows out of this strip, and the moving edge of
+/// `bounds` is what [`entered_bounds`] clamps to.
 fn strip_opens_into(strip: &VacatedStrip, to: Rect) -> bool {
-    let strip_right = strip.bounds.x + strip.bounds.width;
-    let strip_bottom = strip.bounds.y + strip.bounds.height;
     let to_right = to.x + to.width;
     let to_bottom = to.y + to.height;
     match (strip.axis, strip.edge) {
         (StripAxis::Horizontal, VacatedEdge::Trailing) => {
-            to.x + REFLOW_WIDTH_EPSILON >= strip.bounds.x
+            to.x + REFLOW_WIDTH_EPSILON >= strip.destination_edge
         }
         (StripAxis::Horizontal, VacatedEdge::Leading) => {
-            to_right <= strip_right + REFLOW_WIDTH_EPSILON
+            to_right <= strip.destination_edge + REFLOW_WIDTH_EPSILON
         }
         (StripAxis::Vertical, VacatedEdge::Trailing) => {
-            to.y + REFLOW_WIDTH_EPSILON >= strip.bounds.y
+            to.y + REFLOW_WIDTH_EPSILON >= strip.destination_edge
         }
         (StripAxis::Vertical, VacatedEdge::Leading) => {
-            to_bottom <= strip_bottom + REFLOW_WIDTH_EPSILON
+            to_bottom <= strip.destination_edge + REFLOW_WIDTH_EPSILON
         }
     }
 }
@@ -1403,6 +1421,10 @@ struct VacatedStrip {
     bounds: Rect,
     axis: StripAxis,
     edge: VacatedEdge,
+    /// The edge the pane is retreating toward, before `bounds` is clipped to
+    /// the pane's current rect. [`strip_opens_into`] classifies with this.
+    /// The clamp uses the moving edge of `bounds`.
+    destination_edge: f32,
 }
 
 /// Which way a pane gave ground up.
@@ -1435,6 +1457,7 @@ fn vacated_strips(from: Rect, to: Rect, bounds: Rect) -> impl Iterator<Item = Va
                 bounds: Rect::new(bounds.x, bounds.y, width, bounds.height),
                 axis: StripAxis::Horizontal,
                 edge: VacatedEdge::Leading,
+                destination_edge: to.x,
             })
         })
         .flatten();
@@ -1446,6 +1469,7 @@ fn vacated_strips(from: Rect, to: Rect, bounds: Rect) -> impl Iterator<Item = Va
                 bounds: Rect::new(start, bounds.y, width, bounds.height),
                 axis: StripAxis::Horizontal,
                 edge: VacatedEdge::Trailing,
+                destination_edge: to_right,
             })
         })
         .flatten();
@@ -1457,6 +1481,7 @@ fn vacated_strips(from: Rect, to: Rect, bounds: Rect) -> impl Iterator<Item = Va
                 bounds: Rect::new(bounds.x, bounds.y, bounds.width, height),
                 axis: StripAxis::Vertical,
                 edge: VacatedEdge::Leading,
+                destination_edge: to.y,
             })
         })
         .flatten();
@@ -1468,6 +1493,7 @@ fn vacated_strips(from: Rect, to: Rect, bounds: Rect) -> impl Iterator<Item = Va
                 bounds: Rect::new(bounds.x, start, bounds.width, height),
                 axis: StripAxis::Vertical,
                 edge: VacatedEdge::Trailing,
+                destination_edge: to_bottom,
             })
         })
         .flatten();
