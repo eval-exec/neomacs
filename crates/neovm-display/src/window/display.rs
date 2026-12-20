@@ -2038,38 +2038,10 @@ fn snapshot_prefix_source_char_range(
     if pt.buffer_pos != target || pt.role == crate::window::DisplayPointRole::OverlaidMarker {
         return PrefixFontificationRange::FallbackEntireSnapshot;
     }
-    let mut min_pos: Option<LispCharPos1> = None;
-    let mut max_pos: Option<LispCharPos1> = None;
-    let mut target_row = None;
-    let mut next_sourced_row: Option<(i64, LispCharPos1)> = None;
-    for row in &snapshot.rows {
-        if row.row > pt.row {
-            if let Some(start) = row.start_buffer_pos
-                && next_sourced_row.is_none_or(|(cur_row, _)| row.row < cur_row)
-            {
-                next_sourced_row = Some((row.row, start));
-            }
-            continue;
-        }
-        if row.row == pt.row {
-            target_row = Some(row);
-        }
-        for pos in [
-            row.start_buffer_pos,
-            row.end_buffer_pos,
-            row.truncated_end_buffer_pos,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            min_pos = Some(min_pos.map_or(pos, |cur| cur.min(pos)));
-            max_pos = Some(max_pos.map_or(pos, |cur| cur.max(pos)));
-        }
-    }
-    let Some(target_row) = target_row else {
+    let Some(entry) = snapshot.prefix_row_span(pt.row) else {
         return PrefixFontificationRange::FallbackEntireSnapshot;
     };
-    let (Some(min_lisp), Some(mut max_lisp)) = (min_pos, max_pos) else {
+    let (Some(min_lisp), Some(mut max_lisp)) = (entry.prefix_min, entry.prefix_max) else {
         return PrefixFontificationRange::FallbackEntireSnapshot;
     };
     // GNU `line_bottom_y` (`src/xdisp.c:1824`):
@@ -2083,12 +2055,12 @@ fn snapshot_prefix_source_char_range(
     //   before the end of the accessible walk (`ZV`, or `ZV + 1` when narrowed
     //   with `ZV < Z`), fail closed rather than skipping an unverified
     //   wrap-boundary character.
-    let ends_at_rendered_buffer_newline = target_row.end_source
+    let ends_at_rendered_buffer_newline = entry.end_source
         == crate::window::DisplayRowEndSource::BufferNewline
-        && target_row.truncated_end_buffer_pos.is_none()
-        && target_row.end_buffer_pos == Some(max_lisp);
+        && !entry.truncated
+        && entry.row_end == Some(max_lisp);
     if !ends_at_rendered_buffer_newline {
-        if let Some((_, next_start)) = next_sourced_row {
+        if let Some(next_start) = entry.next_sourced_row_start {
             max_lisp = max_lisp.max(next_start);
         } else {
             let max_end_char = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize);

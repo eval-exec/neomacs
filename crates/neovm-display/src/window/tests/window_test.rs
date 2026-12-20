@@ -6226,4 +6226,83 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
         .is_some(),
         "non-newline final row reaching EOB has no continuation char and must allow reuse"
     );
+
+    // 12. Lazy $O(\log R)$ `WindowDisplaySnapshot::prefix_row_span` index:
+    //     covers tall sorted snapshots, unsorted/duplicate synthetic rows,
+    //     sourceless intermediate rows, `truncated_end_buffer_pos`, and clean
+    //     cache reset on `Clone`.
+    let tall_sorted = WindowDisplaySnapshot {
+        rows: (0..100i64)
+            .map(|r| {
+                make_row(
+                    r,
+                    r * 10 + 1,
+                    (r + 1) * 10,
+                    DisplayRowEndSource::BufferNewline,
+                )
+            })
+            .collect(),
+        ..WindowDisplaySnapshot::default()
+    };
+    let mid = tall_sorted.prefix_row_span(49).expect("row 49");
+    assert_eq!(mid.prefix_min, Some(LispCharPos1::new(1)));
+    assert_eq!(mid.prefix_max, Some(LispCharPos1::new(500)));
+    assert_eq!(mid.next_sourced_row_start, Some(LispCharPos1::new(501)));
+    assert_eq!(mid.end_source, DisplayRowEndSource::BufferNewline);
+    assert!(!mid.truncated);
+    assert_eq!(
+        tall_sorted
+            .prefix_row_span(99)
+            .unwrap()
+            .next_sourced_row_start,
+        None
+    );
+    assert!(tall_sorted.prefix_row_span(100).is_none());
+    assert_eq!(tall_sorted.fontified_span_memo.get(), None);
+
+    let mut dup_row1_second = make_row(1, 7, 10, DisplayRowEndSource::Buffer);
+    dup_row1_second.truncated_end_buffer_pos = Some(LispCharPos1::new(12));
+    let complex_snap = WindowDisplaySnapshot {
+        rows: vec![
+            make_row(3, 15, 20, DisplayRowEndSource::BufferNewline),
+            make_row(0, 1, 5, DisplayRowEndSource::BufferNewline),
+            make_row(1, 6, 8, DisplayRowEndSource::BufferNewline),
+            dup_row1_second,
+            DisplayRowSnapshot {
+                row: 2,
+                y: 32,
+                height: 16,
+                start_buffer_pos: None,
+                end_buffer_pos: None,
+                end_source: DisplayRowEndSource::DisplayStringWrap,
+                ..DisplayRowSnapshot::default()
+            },
+        ],
+        ..WindowDisplaySnapshot::default()
+    };
+    let row0 = complex_snap.prefix_row_span(0).expect("row 0");
+    assert_eq!(row0.prefix_min, Some(LispCharPos1::new(1)));
+    assert_eq!(row0.prefix_max, Some(LispCharPos1::new(5)));
+    assert_eq!(row0.next_sourced_row_start, Some(LispCharPos1::new(6)));
+
+    let row1 = complex_snap.prefix_row_span(1).expect("row 1");
+    assert_eq!(row1.prefix_max, Some(LispCharPos1::new(12)));
+    assert!(row1.truncated);
+    assert_eq!(row1.end_source, DisplayRowEndSource::Buffer);
+    // Row 2 is sourceless, so `next_sourced_row_start` skips to row 3 (pos 15).
+    assert_eq!(row1.next_sourced_row_start, Some(LispCharPos1::new(15)));
+
+    let row3 = complex_snap.prefix_row_span(3).expect("row 3");
+    assert_eq!(row3.prefix_max, Some(LispCharPos1::new(20)));
+    assert_eq!(row3.next_sourced_row_start, None);
+    assert_eq!(complex_snap.fontified_span_memo.get(), None);
+
+    // Cloning resets `prefix_row_spans`, so mutating `cloned.rows` recomputes cleanly.
+    let mut cloned = complex_snap.clone();
+    cloned.rows = vec![make_row(0, 50, 60, DisplayRowEndSource::BufferNewline)];
+    let cloned_row0 = cloned.prefix_row_span(0).expect("cloned row 0");
+    assert_eq!(cloned_row0.prefix_min, Some(LispCharPos1::new(50)));
+    assert_eq!(cloned_row0.prefix_max, Some(LispCharPos1::new(60)));
+    assert_eq!(cloned_row0.next_sourced_row_start, None);
+    assert!(cloned.prefix_row_span(1).is_none());
 }

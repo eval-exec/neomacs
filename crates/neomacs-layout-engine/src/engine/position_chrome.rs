@@ -76,20 +76,33 @@ enum FaceSyncState {
     Changed,
 }
 
+struct ChromeMeasureContext<'a> {
+    resolver: &'a super::super::neovm_bridge::FaceResolver,
+    font_metrics: FrameFonts<'a>,
+    geometry: WindowFrameGeometry,
+    face_arena: Option<&'a FrameFaceArena>,
+    builder: &'a mut DisplayOutputBuilder,
+    pass_records: &'a mut crate::pass_records::PassRecords,
+    captured_chrome: &'a mut crate::display_status_line::CapturedChromeOutputs,
+}
+
 impl MeasuredPositionChrome {
-    #[allow(clippy::too_many_arguments)]
     fn measure(
         evaluator: &mut neovm_core::emacs_core::Context,
         frame: neovm_core::window::FrameId,
         params: &WindowParams,
         layout_box: WindowLayoutBox,
-        resolver: &super::super::neovm_bridge::FaceResolver,
-        font_metrics: FrameFonts<'_>,
-        geometry: WindowFrameGeometry,
-        builder: &mut DisplayOutputBuilder,
-        pass_records: &mut crate::pass_records::PassRecords,
-        captured_chrome: &mut crate::display_status_line::CapturedChromeOutputs,
+        ctx: ChromeMeasureContext<'_>,
     ) -> Result<MeasuredChromeOutcome, MeasurementFailure> {
+        let ChromeMeasureContext {
+            resolver,
+            font_metrics,
+            geometry,
+            face_arena,
+            builder,
+            pass_records,
+            captured_chrome,
+        } = ctx;
         let window = neovm_core::window::WindowId(params.window_id as u64);
         let buffer = neovm_core::buffer::BufferId(params.buffer_id);
         let before = evaluator
@@ -132,7 +145,10 @@ impl MeasuredPositionChrome {
             )
         };
         builder.reset();
-        let mut face_ids = FrameFaceArena::default().begin_attempt();
+        let mut face_ids = match face_arena {
+            Some(arena) => arena.begin_attempt(),
+            None => FrameFaceArena::default().begin_attempt(),
+        };
         builder.set_face_attempt(face_ids.clone());
         let mut output = TextWindowOutputTarget::from_builder(builder);
         begin_text_window_output(
@@ -517,17 +533,26 @@ impl<'run> UnmeasuredQueryRun<'run> {
             WindowChromeMetrics::from_params(&inputs.window),
             WindowDividerLayout::resolve(&inputs.window, &inputs.frame, geometry),
         );
+        let face_epoch = FaceEpoch::new(self.evaluator.face_change_count());
+        let face_arena = self
+            .engine
+            .frame_face_arenas
+            .get(&frame)
+            .filter(|arena| arena.face_epoch() == face_epoch);
         let measured = MeasuredPositionChrome::measure(
             self.evaluator,
             frame,
             &inputs.window,
             layout,
-            &fonts.resolver,
-            self.engine.fonts.frame_fonts(),
-            geometry,
-            &mut self.engine.chrome_measure_builder,
-            &mut self.engine.pass_records,
-            &mut self.lisp_ledger.captured_chrome_outputs,
+            ChromeMeasureContext {
+                resolver: &fonts.resolver,
+                font_metrics: self.engine.fonts.frame_fonts(),
+                geometry,
+                face_arena,
+                builder: &mut self.engine.chrome_measure_builder,
+                pass_records: &mut self.engine.pass_records,
+                captured_chrome: &mut self.lisp_ledger.captured_chrome_outputs,
+            },
         );
         // An invalid-face diagnostic from an earlier row survives a later
         // deferred exit or source refusal, just as in the canonical renderer.
