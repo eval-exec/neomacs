@@ -355,10 +355,33 @@ fn oracle_buffer_local_defvar_lisp_builtin_readers() {
            (insert "abcdef")
            (put-text-property 3 5 'my-field 'f1)
            (setq-local char-property-alias-alist '((field my-field)))
-           (constrain-to-field 1 4))))
-    (list r-iro r-dired r-home r-load r-suffixes r-prefix r-field)))"#;
+           (constrain-to-field 1 4)))
+        (r-alias
+         (progn
+           (defvar bl-alias-hist-target '("global"))
+           (defvaralias 'bl-alias-hist 'bl-alias-hist-target)
+           (defvaralias 'bl-alias-cfs 'case-fold-search)
+           (let ((b1 (generate-new-buffer "bl-alias-1"))
+                 (b2 (generate-new-buffer "bl-alias-2")))
+             (unwind-protect
+                 (let ((in-b1
+                        (with-current-buffer b1
+                          (setq-local bl-alias-hist-target '("local"))
+                          (setq case-fold-search nil)
+                          (add-to-history 'bl-alias-hist "one")
+                          (add-to-history 'bl-alias-hist "two")
+                          (list bl-alias-hist
+                                (default-value 'bl-alias-hist-target)
+                                bl-alias-cfs)))
+                       (in-b2
+                        (with-current-buffer b2
+                          (list bl-alias-hist bl-alias-cfs))))
+                   (list in-b1 in-b2))
+               (kill-buffer b1)
+               (kill-buffer b2))))))
+    (list r-iro r-dired r-home r-load r-suffixes r-prefix r-field r-alias)))"#;
     let expect = expect_test::expect![[
-        r#""OK (blocked (\"keep.\" \"keep.txt\") \"/tmp/neomacs-local-home/foo\" yes (\".custom-el\" \".custom-el.custom-gz\") (16) 3)""#
+        r#""OK (blocked (\"keep.\" \"keep.txt\") \"/tmp/neomacs-local-home/foo\" yes (\".custom-el\" \".custom-el.custom-gz\") (16) 3 (((\"two\" \"one\" \"local\") (\"global\") nil) ((\"global\") t)))""#
     ]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
 }

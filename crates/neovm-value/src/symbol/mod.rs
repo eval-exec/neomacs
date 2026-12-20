@@ -2710,70 +2710,81 @@ impl Obarray {
     }
 
     /// [`Self::unslotted_value_with`]'s alias arm: follow the alias chain to
-    /// its target symbol and consult BUF's slot/local binding before falling
-    /// back to the target's default or projected value.
+    /// its target symbol (using Floyd's cycle detection so arbitrarily long
+    /// acyclic chains succeed and cycles return `None`) and consult BUF's
+    /// slot/local binding before falling back to the target's default or
+    /// projected value.
     #[cold]
     #[inline(never)]
     fn alias_value_in_buffer_with<B: BufferLocalView>(
         &self,
         buf: Option<&B>,
-        mut current: SymId,
+        target: SymId,
         projected: impl FnOnce(
             &Self,
             SymId,
             &'static crate::forward::ThreadProjectionDescriptor,
         ) -> Option<Value>,
     ) -> Option<Value> {
-        let mut remaining = 49usize;
-        while remaining > 0 {
-            remaining -= 1;
-            let Some(sym) = self.symbols.get(Self::slot_index(current)) else {
-                return buf
-                    .and_then(|buf| buf.local_binding(current, false))
-                    .and_then(crate::value::RuntimeBindingValue::as_value);
+        let mut slow = target;
+        let mut fast = target;
+        let current = loop {
+            let Some(next1) = self.slot(fast).and_then(LispSymbol::alias_target) else {
+                break fast;
             };
-            if let ValueCell::Alias(target) = sym.value_cell() {
-                current = target;
-                continue;
-            }
-            if let Some(value) = buf.and_then(|buf| Self::buffer_slot_value(buf, current)) {
-                return Some(value);
-            }
-            return match sym.value_cell() {
-                ValueCell::Alias(_) => unreachable!("handled above"),
-                ValueCell::Localized(_) => {
-                    if let Some(buf) = buf
-                        && let Some(binding) = buf.local_binding(current, true)
-                    {
-                        return binding.as_value();
-                    }
-                    let value = self.blv(current)?.defcell.get().cons_cdr();
-                    (!value.is_unbound()).then_some(value)
-                }
-                ValueCell::Plain(value) => {
-                    if let Some(buf) = buf
-                        && let Some(binding) = buf.local_binding(current, false)
-                    {
-                        return binding.as_value();
-                    }
-                    (!value.is_unbound()).then_some(value)
-                }
-                ValueCell::Forwarded(fwd) => {
-                    if let Some(buf) = buf
-                        && let Some(binding) = buf.local_binding(current, false)
-                    {
-                        return binding.as_value();
-                    }
-                    match fwd.load() {
-                        Some(value) => Some(value),
-                        None => fwd
-                            .thread_projection()
-                            .and_then(|projection| projected(self, current, projection)),
-                    }
-                }
+            let Some(next2) = self.slot(next1).and_then(LispSymbol::alias_target) else {
+                break next1;
             };
+            fast = next2;
+            slow = self
+                .slot(slow)
+                .and_then(LispSymbol::alias_target)
+                .expect("tortoise stays behind hare on alias chain");
+            if slow == fast {
+                return None;
+            }
+        };
+        let Some(sym) = self.symbols.get(Self::slot_index(current)) else {
+            return buf
+                .and_then(|buf| buf.local_binding(current, false))
+                .and_then(crate::value::RuntimeBindingValue::as_value);
+        };
+        if let Some(value) = buf.and_then(|buf| Self::buffer_slot_value(buf, current)) {
+            return Some(value);
         }
-        None
+        match sym.value_cell() {
+            ValueCell::Alias(_) => unreachable!("loop stops at non-alias terminal"),
+            ValueCell::Localized(_) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, true)
+                {
+                    return binding.as_value();
+                }
+                let value = self.blv(current)?.defcell.get().cons_cdr();
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Plain(value) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, false)
+                {
+                    return binding.as_value();
+                }
+                (!value.is_unbound()).then_some(value)
+            }
+            ValueCell::Forwarded(fwd) => {
+                if let Some(buf) = buf
+                    && let Some(binding) = buf.local_binding(current, false)
+                {
+                    return binding.as_value();
+                }
+                match fwd.load() {
+                    Some(value) => Some(value),
+                    None => fwd
+                        .thread_projection()
+                        .and_then(|projection| projected(self, current, projection)),
+                }
+            }
+        }
     }
 
     /// BUF's `struct buffer` slot of ID, when ID names one.

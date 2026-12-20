@@ -299,4 +299,20 @@ fn value_in_buffer_and_history_fallback_follow_defvaralias_to_buffer_locals() {
         eval(&mut ev, "(default-value 'tva-alias-target)"),
         r#"("global")"#
     );
+
+    // Acyclic alias chains longer than 50 links still resolve to the target's
+    // buffer-local binding without hitting an arbitrary hop cap.
+    let mut prev = "tva-alias-target".to_owned();
+    for i in 0..55 {
+        let next = format!("tva-alias-chain-{i}");
+        eval(&mut ev, &format!("(defvaralias '{next} '{prev})"));
+        prev = next;
+    }
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(local_buf), intern(&prev))
+        ),
+        r#"("two" "one" "local")"#
+    );
 }
