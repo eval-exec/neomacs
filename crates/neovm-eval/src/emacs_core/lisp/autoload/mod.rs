@@ -626,7 +626,7 @@ fn execute_autoload_load(
 
 pub(crate) fn builtin_autoload_do_load(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let original_fundef = args.first().copied();
     match plan_autoload_do_load_in_state(eval.variables(), &args, eval.symbol_mode())? {

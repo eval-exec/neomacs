@@ -14,7 +14,7 @@ fn copy_alist_basic() {
         Value::cons(Value::symbol("a"), Value::fixnum(1)),
         Value::cons(Value::symbol("b"), Value::fixnum(2)),
     ]);
-    let result = builtin_copy_alist(vec![alist]).unwrap();
+    let result = builtin_copy_alist(&[alist]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
     // Original and copy should have equal structure (`equal`).
@@ -34,7 +34,7 @@ fn copy_alist_basic() {
 #[test]
 fn copy_alist_empty() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_copy_alist(vec![Value::NIL]).unwrap();
+    let result = builtin_copy_alist(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -44,7 +44,7 @@ fn copy_alist_circular_top_level_signals_like_gnu() {
     let alist = Value::list(vec![Value::cons(Value::symbol("a"), Value::fixnum(1))]);
     alist.set_cdr(alist);
 
-    match builtin_copy_alist(vec![alist]).kinded() {
+    match builtin_copy_alist(&[alist]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "circular-list"),
         other => panic!("expected circular-list signal, got {other:?}"),
     }
@@ -60,7 +60,7 @@ fn rassoc_found() {
         Value::cons(Value::symbol("b"), Value::fixnum(2)),
         Value::cons(Value::symbol("c"), Value::fixnum(3)),
     ]);
-    let result = builtin_rassoc(vec![Value::fixnum(2), alist]).unwrap();
+    let result = builtin_rassoc(&[Value::fixnum(2), alist]).unwrap();
     // Should return (b . 2)
     if result.is_cons() {
         let pair_car = result.cons_car();
@@ -75,7 +75,7 @@ fn rassoc_found() {
 fn rassoc_not_found() {
     crate::test_utils::init_test_tracing();
     let alist = Value::list(vec![Value::cons(Value::symbol("a"), Value::fixnum(1))]);
-    let result = builtin_rassoc(vec![Value::fixnum(99), alist]).unwrap();
+    let result = builtin_rassoc(&[Value::fixnum(99), alist]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -86,7 +86,7 @@ fn rassq_found() {
         Value::cons(Value::symbol("x"), Value::symbol("yes")),
         Value::cons(Value::symbol("y"), Value::symbol("no")),
     ]);
-    let result = builtin_rassq(vec![Value::symbol("yes"), alist]).unwrap();
+    let result = builtin_rassq(&[Value::symbol("yes"), alist]).unwrap();
     if result.is_cons() {
         let pair_car = result.cons_car();
         let _pair_cdr = result.cons_cdr();
@@ -100,7 +100,7 @@ fn rassq_found() {
 fn rassq_not_found() {
     crate::test_utils::init_test_tracing();
     let alist = Value::list(vec![Value::cons(Value::symbol("a"), Value::fixnum(1))]);
-    let result = builtin_rassq(vec![Value::fixnum(99), alist]).unwrap();
+    let result = builtin_rassq(&[Value::fixnum(99), alist]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -111,7 +111,7 @@ fn rassq_improper_alist_signals_listp() {
         Value::cons(Value::symbol("a"), Value::fixnum(1)),
         Value::fixnum(4),
     );
-    match builtin_rassq(vec![Value::fixnum(99), alist]).kinded() {
+    match builtin_rassq(&[Value::fixnum(99), alist]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
         }
@@ -124,7 +124,7 @@ fn rassq_circular_alist_signals_circular_list() {
     crate::test_utils::init_test_tracing();
     let alist = Value::list(vec![Value::cons(Value::symbol("a"), Value::fixnum(1))]);
     alist.set_cdr(alist);
-    match builtin_rassq(vec![Value::fixnum(99), alist]).kinded() {
+    match builtin_rassq(&[Value::fixnum(99), alist]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "circular-list");
         }
@@ -182,24 +182,24 @@ fn make_list_validates_wholenump_length() {
 #[test]
 fn string_repeat_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_repeat(vec![Value::string("ab"), Value::fixnum(3)]).unwrap();
+    let result = builtin_string_repeat(&[Value::string("ab"), Value::fixnum(3)]).unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "ababab");
 }
 
 #[test]
 fn string_repeat_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_repeat(vec![Value::string("ab"), Value::fixnum(0)]).unwrap();
+    let result = builtin_string_repeat(&[Value::string("ab"), Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "");
 }
 
 #[test]
 fn string_repeat_errors() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_string_repeat(vec![]).is_err());
-    assert!(builtin_string_repeat(vec![Value::string("ab")]).is_err());
-    assert!(builtin_string_repeat(vec![Value::string("ab"), Value::fixnum(-1)]).is_err());
-    assert!(builtin_string_repeat(vec![Value::fixnum(1), Value::fixnum(2)]).is_err());
+    assert!(builtin_string_repeat(&[]).is_err());
+    assert!(builtin_string_repeat(&[Value::string("ab")]).is_err());
+    assert!(builtin_string_repeat(&[Value::string("ab"), Value::fixnum(-1)]).is_err());
+    assert!(builtin_string_repeat(&[Value::fixnum(1), Value::fixnum(2)]).is_err());
 }
 
 // ----- safe-length -----
@@ -208,21 +208,21 @@ fn string_repeat_errors() {
 fn safe_length_proper_list() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = builtin_safe_length(vec![list]).unwrap();
+    let result = builtin_safe_length(&[list]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(3)));
 }
 
 #[test]
 fn safe_length_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_safe_length(vec![Value::NIL]).unwrap();
+    let result = builtin_safe_length(&[Value::NIL]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(0)));
 }
 
 #[test]
 fn safe_length_non_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_safe_length(vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_safe_length(&[Value::fixnum(42)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(0)));
 }
 
@@ -232,13 +232,13 @@ fn safe_length_circular_lists_match_gnu_detection_count() {
 
     let one = Value::cons(Value::symbol("a"), Value::NIL);
     one.set_cdr(one);
-    let result = builtin_safe_length(vec![one]).unwrap();
+    let result = builtin_safe_length(&[one]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(1)));
 
     let three = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
     let tail = three.cons_cdr().cons_cdr();
     tail.set_cdr(three);
-    let result = builtin_safe_length(vec![three]).unwrap();
+    let result = builtin_safe_length(&[three]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(5)));
 
     let offset = Value::list(vec![
@@ -250,7 +250,7 @@ fn safe_length_circular_lists_match_gnu_detection_count() {
     let cycle_start = offset.cons_cdr();
     let offset_tail = cycle_start.cons_cdr().cons_cdr();
     offset_tail.set_cdr(cycle_start);
-    let result = builtin_safe_length(vec![offset]).unwrap();
+    let result = builtin_safe_length(&[offset]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(5)));
 }
 
@@ -264,12 +264,9 @@ fn subst_char_in_string_preserves_nonunicode_character_codes() {
     let value = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
         buf[..len].to_vec(),
     ));
-    let result = builtin_subst_char_in_string(vec![
-        Value::fixnum(0x3F_FFFF),
-        Value::fixnum(0x3F_FFFE),
-        value,
-    ])
-    .unwrap();
+    let result =
+        builtin_subst_char_in_string(&[Value::fixnum(0x3F_FFFF), Value::fixnum(0x3F_FFFE), value])
+            .unwrap();
     let ls = result
         .as_lisp_string()
         .expect("subst-char-in-string result");
@@ -282,24 +279,18 @@ fn subst_char_in_string_preserves_nonunicode_character_codes() {
 #[test]
 fn subst_char_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subst_char_in_string(vec![
-        Value::char('.'),
-        Value::char('/'),
-        Value::string("a.b.c"),
-    ])
-    .unwrap();
+    let result =
+        builtin_subst_char_in_string(&[Value::char('.'), Value::char('/'), Value::string("a.b.c")])
+            .unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "a/b/c");
 }
 
 #[test]
 fn subst_char_no_match() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subst_char_in_string(vec![
-        Value::char('z'),
-        Value::char('!'),
-        Value::string("hello"),
-    ])
-    .unwrap();
+    let result =
+        builtin_subst_char_in_string(&[Value::char('z'), Value::char('!'), Value::string("hello")])
+            .unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "hello");
 }
 
@@ -557,14 +548,14 @@ fn locale_info_unknown_or_non_symbol_items_return_nil() {
 #[test]
 fn display_line_numbers_update_width_is_noop() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_display_line_numbers_update_width(vec![]).unwrap();
+    let result = builtin_display_line_numbers_update_width(&[]).unwrap();
     assert_eq!(result, Value::NIL);
 }
 
 #[test]
 fn display_line_numbers_update_width_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_display_line_numbers_update_width(vec![Value::NIL]).is_err());
+    assert!(builtin_display_line_numbers_update_width(&[Value::NIL]).is_err());
 }
 
 // ----- eval-dependent builtins (need Context) -----

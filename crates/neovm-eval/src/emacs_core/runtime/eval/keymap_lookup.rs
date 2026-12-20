@@ -4669,7 +4669,7 @@ pub fn get_keymap_in_runtime(
                     eval.push_specpdl_root(original);
                     let loaded = crate::emacs_core::autoload::builtin_autoload_do_load(
                         eval,
-                        vec![function, original, Value::NIL],
+                        &[function, original, Value::NIL],
                     )?;
                     // Retry the original symbol after a definition changes: the
                     // file may install another keymap autoload or an alias. An

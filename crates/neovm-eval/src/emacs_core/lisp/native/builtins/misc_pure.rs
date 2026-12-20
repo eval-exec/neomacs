@@ -50,7 +50,7 @@ pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec =
     ));
 
 #[doc(hidden)]
-pub fn builtin_identity(args: Vec<Value>) -> EvalResult {
+pub fn builtin_identity(args: &[Value]) -> EvalResult {
     expect_args("identity", &args, 1)?;
     Ok(args[0])
 }
@@ -825,7 +825,7 @@ pub fn builtin_invocation_directory(
 ) -> EvalResult {
     expect_args("invocation-directory", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-directory"))?;
-    builtin_copy_sequence(vec![value])
+    builtin_copy_sequence(&[value])
 }
 
 #[doc(hidden)]
@@ -835,7 +835,7 @@ pub fn builtin_invocation_name(
 ) -> EvalResult {
     expect_args("invocation-name", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-name"))?;
-    builtin_copy_sequence(vec![value])
+    builtin_copy_sequence(&[value])
 }
 
 #[doc(hidden)]

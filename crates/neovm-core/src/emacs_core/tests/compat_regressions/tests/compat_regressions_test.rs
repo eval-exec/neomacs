@@ -83,7 +83,7 @@ fn reverse_unibyte_raw_string_preserves_bytes() {
     let input = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![
         0xFF, b'A', 0x80,
     ]));
-    let out = crate::emacs_core::builtins::builtin_reverse(vec![input]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_reverse(&[input]).unwrap();
     let ls = out.as_lisp_string().expect("string result");
     assert!(!ls.is_multibyte());
     assert_eq!(ls.as_bytes(), &[0x80, b'A', 0xFF]);
@@ -96,7 +96,7 @@ fn reverse_multibyte_raw_string_preserves_emacs_chars() {
         crate::heap_types::LispString::from_unibyte(vec![0xFF, b'A']),
     ))
     .unwrap();
-    let out = crate::emacs_core::builtins::builtin_reverse(vec![input]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_reverse(&[input]).unwrap();
     let ls = out.as_lisp_string().expect("string result");
     assert!(ls.is_multibyte());
     assert_eq!(
@@ -118,7 +118,7 @@ fn reverse_bool_vector_preserves_layout_and_reverses_bits() {
         Value::NIL,
     ])
     .unwrap();
-    let out = crate::emacs_core::builtins::builtin_reverse(vec![bv]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_reverse(&[bv]).unwrap();
     assert_eq!(
         crate::emacs_core::chartable::builtin_bool_vector_p(out).unwrap(),
         Value::T
@@ -147,7 +147,7 @@ fn reverse_char_table_signals_sequencep() {
         Value::symbol("syntax-table"),
         Value::fixnum(0),
     );
-    let err = crate::emacs_core::builtins::builtin_reverse(vec![table]).unwrap_err();
+    let err = crate::emacs_core::builtins::builtin_reverse(&[table]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -246,7 +246,7 @@ fn reverse_circular_list_reports_gnu_for_each_tail_cycle_cell() {
     list.set_cdr(second);
     second.set_cdr(third);
 
-    let err = crate::emacs_core::builtins::builtin_reverse(vec![list]).unwrap_err();
+    let err = crate::emacs_core::builtins::builtin_reverse(&[list]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "circular-list");
@@ -265,8 +265,8 @@ fn length_predicate_circular_list_reports_gnu_for_each_tail_cycle_cell() {
     list.set_cdr(second);
     second.set_cdr(third);
 
-    let err = crate::emacs_core::builtins::builtin_length_lt(vec![list, Value::fixnum(65535)])
-        .unwrap_err();
+    let err =
+        crate::emacs_core::builtins::builtin_length_lt(&[list, Value::fixnum(65535)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "circular-list");
@@ -409,7 +409,7 @@ fn define_hash_table_test_requires_symbol_name() {
     let mut eval = crate::test_utils::new_context();
     let err = crate::emacs_core::builtins::builtin_define_hash_table_test_in_state(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("eq"),
             Value::symbol("sxhash-eq"),

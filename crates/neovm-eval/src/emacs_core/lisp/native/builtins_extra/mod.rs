@@ -169,7 +169,7 @@ fn assoc_string_downcase(codes: &[u32]) -> Vec<u32> {
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn remove_list_equal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn remove_list_equal(args: &[Value]) -> EvalResult {
     expect_args("remove", &args, 2)?;
     let target = &args[0];
     let list_val = &args[1];
@@ -201,7 +201,7 @@ pub(crate) fn remove_list_equal(args: Vec<Value>) -> EvalResult {
 
 /// `(take N LIST)` — first N elements.
 #[doc(hidden)]
-pub fn builtin_take(args: Vec<Value>) -> EvalResult {
+pub fn builtin_take(args: &[Value]) -> EvalResult {
     expect_args("take", &args, 2)?;
     builtin_take_2(args[0], args[1])
 }
@@ -373,7 +373,7 @@ pub fn builtin_proper_list_p_1(obj: Value) -> EvalResult {
 
 /// `(proper-list-p OBJ)` -> length if OBJ is a proper list, nil otherwise.
 #[doc(hidden)]
-pub fn builtin_proper_list_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_proper_list_p(args: &[Value]) -> EvalResult {
     expect_args("proper-list-p", &args, 1)?;
     builtin_proper_list_p_1(args[0])
 }
@@ -387,7 +387,7 @@ pub fn builtin_subrp(args: &[Value]) -> EvalResult {
 
 /// `(bare-symbol SYMBOL-OR-SYMBOL-WITH-POS)` -> symbol.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_bare_symbol(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_bare_symbol(args: &[Value]) -> EvalResult {
     expect_args("bare-symbol", &args, 1)?;
     bare_symbol_value(args[0])
 }
@@ -425,7 +425,7 @@ pub fn builtin_bare_symbol_p_1(obj: Value) -> EvalResult {
 
 /// `(bare-symbol-p OBJECT)` -> t if symbol (including keyword/nil/t).
 #[doc(hidden)]
-pub fn builtin_bare_symbol_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_bare_symbol_p(args: &[Value]) -> EvalResult {
     expect_args("bare-symbol-p", &args, 1)?;
     builtin_bare_symbol_p_1(args[0])
 }
@@ -444,7 +444,7 @@ pub fn builtin_byteorder_0() -> EvalResult {
 
 /// `(byteorder)` -> `?l` on little-endian, `?B` on big-endian.
 #[doc(hidden)]
-pub fn builtin_byteorder(args: Vec<Value>) -> EvalResult {
+pub fn builtin_byteorder(args: &[Value]) -> EvalResult {
     expect_args("byteorder", &args, 0)?;
     builtin_byteorder_0()
 }
@@ -553,7 +553,7 @@ pub fn builtin_car_less_than_car_2(a: Value, b: Value) -> EvalResult {
 
 /// `(car-less-than-car A B)` -> t if `(car A) < (car B)`.
 #[doc(hidden)]
-pub fn builtin_car_less_than_car(args: Vec<Value>) -> EvalResult {
+pub fn builtin_car_less_than_car(args: &[Value]) -> EvalResult {
     expect_args("car-less-than-car", &args, 2)?;
     builtin_car_less_than_car_2(args[0], args[1])
 }
@@ -567,7 +567,7 @@ pub fn builtin_byte_code_function_p_1(obj: Value) -> EvalResult {
 
 /// `(byte-code-function-p OBJ)` -> t if compiled.
 #[doc(hidden)]
-pub fn builtin_byte_code_function_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_byte_code_function_p(args: &[Value]) -> EvalResult {
     expect_args("byte-code-function-p", &args, 1)?;
     builtin_byte_code_function_p_1(args[0])
 }
@@ -575,7 +575,7 @@ pub fn builtin_byte_code_function_p(args: Vec<Value>) -> EvalResult {
 /// `(compiled-function-p OBJ)` -> t if compiled function.
 /// `(closurep OBJ)` -> t if closure.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_closurep(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_closurep(args: &[Value]) -> EvalResult {
     expect_args("closurep", &args, 1)?;
     Ok(Value::bool_val(
         args[0].is_lambda() || args[0].is_bytecode(),
@@ -603,14 +603,14 @@ pub fn builtin_natnump_1(obj: Value) -> EvalResult {
 
 /// `(natnump OBJ)` -> t if natural number (>= 0).
 #[doc(hidden)]
-pub fn builtin_natnump(args: Vec<Value>) -> EvalResult {
+pub fn builtin_natnump(args: &[Value]) -> EvalResult {
     expect_args("natnump", &args, 1)?;
     builtin_natnump_1(args[0])
 }
 
 /// `(zerop OBJ)` -> t if zero.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_zerop(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_zerop(args: &[Value]) -> EvalResult {
     expect_args("zerop", &args, 1)?;
     let is_zero = match args[0].kind() {
         ValueKind::Fixnum(0) => true,
@@ -755,7 +755,7 @@ fn gnu_system_configuration() -> String {
 
 /// `(emacs-version)` -> string.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_emacs_version(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_emacs_version(args: &[Value]) -> EvalResult {
     expect_max_args("emacs-version", &args, 1)?;
     if args.first().is_some_and(|arg| !arg.is_nil()) {
         return Ok(Value::NIL);

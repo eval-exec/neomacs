@@ -1498,12 +1498,11 @@ fn process_type_and_contact_use_stored_lisp_fields() {
     let full = builtin_process_contact_impl(&pm, &[Value::make_process(network), Value::T])
         .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![full, Value::keyword(":name")]).expect("plist-get :name"),
+        builtins::builtin_plist_get(&[full, Value::keyword(":name")]).expect("plist-get :name"),
         pm.get(network).unwrap().name
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![full, Value::keyword(":server")])
-            .expect("plist-get :server"),
+        builtins::builtin_plist_get(&[full, Value::keyword(":server")]).expect("plist-get :server"),
         Value::T
     );
     assert_eq!(
@@ -1578,17 +1577,17 @@ fn connection_process_mutators_keep_childp_plist_in_sync() {
     let contact = builtin_process_contact_impl(&pm, &[Value::make_process(id), Value::T])
         .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":buffer")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":buffer")])
             .expect("plist-get :buffer"),
         Value::NIL
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":filter")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":filter")])
             .expect("plist-get :filter"),
         Value::from_sym_id(intern(DEFAULT_PROCESS_FILTER_SYMBOL))
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":sentinel")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":sentinel")])
             .expect("plist-get :sentinel"),
         Value::from_sym_id(intern(DEFAULT_PROCESS_SENTINEL_SYMBOL))
     );
@@ -1626,7 +1625,7 @@ fn make_network_process_server_stores_log_as_lisp_value() {
         builtin_process_contact_impl(&eval.processes(), &[Value::make_process(id), Value::T])
             .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":log")]).expect("plist-get :log"),
+        builtins::builtin_plist_get(&[contact, Value::keyword(":log")]).expect("plist-get :log"),
         Value::symbol("ignore")
     );
 }

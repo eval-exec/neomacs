@@ -378,10 +378,10 @@ fn print_hash_table_uses_live_slots_after_remhash_reinsert() {
     let _harness = crate::test_utils::unit_harness();
     let table = Value::hash_table(HashTableTest::Eq);
 
-    builtin_puthash(vec![Value::fixnum(1), Value::fixnum(10), table]).unwrap();
-    builtin_puthash(vec![Value::fixnum(2), Value::fixnum(20), table]).unwrap();
-    builtin_remhash(vec![Value::fixnum(1), table]).unwrap();
-    builtin_puthash(vec![Value::fixnum(1), Value::fixnum(10), table]).unwrap();
+    builtin_puthash(&[Value::fixnum(1), Value::fixnum(10), table]).unwrap();
+    builtin_puthash(&[Value::fixnum(2), Value::fixnum(20), table]).unwrap();
+    builtin_remhash(&[Value::fixnum(1), table]).unwrap();
+    builtin_puthash(&[Value::fixnum(1), Value::fixnum(10), table]).unwrap();
 
     let rendered = print_value(&table);
     assert_eq!(rendered.matches("1 10").count(), 1);

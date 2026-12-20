@@ -6271,7 +6271,7 @@ fn apply_alternative_font_registry_alist(raw: Value) -> EvalResult {
         let mut converted = Vec::with_capacity(members.len());
         let mut names = Vec::with_capacity(members.len());
         for member in members {
-            let downcased = neovm_eval::emacs_core::builtins::builtin_downcase(vec![member])?;
+            let downcased = neovm_eval::emacs_core::builtins::builtin_downcase(&[member])?;
             if let Some(text) = downcased.as_lisp_string() {
                 // This static registry consumes bytes only. Retaining cloned
                 // text-property Values would keep unrooted heap pointers.

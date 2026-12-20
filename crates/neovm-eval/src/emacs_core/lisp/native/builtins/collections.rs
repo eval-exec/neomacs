@@ -300,7 +300,7 @@ pub fn builtin_vector_slice(_eval: &mut super::eval::Context, args: &[Value]) ->
 }
 
 #[cfg(test)]
-pub(crate) fn builtin_aref(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_aref(args: &[Value]) -> EvalResult {
     expect_args("aref", &args, 2)?;
     builtin_aref_values(ArraySymbolSource::Bare, args[0], args[1])
 }
@@ -506,7 +506,7 @@ fn aset_string_replacement_in_vm_string_arm(
 /// (`dhrystone`: 370,708 clones and 305,131 `Vec::from_iter` calls).
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_aset(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_aset(args: &[Value]) -> EvalResult {
     builtin_aset_args(ArraySymbolSource::Bare, &args)
 }
 
@@ -744,7 +744,7 @@ pub fn builtin_define_hash_table_test_3(
 #[doc(hidden)]
 pub fn builtin_define_hash_table_test_in_state(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("define-hash-table-test", &args, 3)?;
     builtin_define_hash_table_test_3(eval, args[0], args[1], args[2])
@@ -877,13 +877,13 @@ fn make_hash_table_impl(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_gethash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_gethash(args: &[Value]) -> EvalResult {
     builtin_gethash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_gethash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_min_args("gethash", &args, 2)?;
@@ -1162,13 +1162,13 @@ pub(crate) fn builtin_gethash_values(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_puthash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_puthash(args: &[Value]) -> EvalResult {
     builtin_puthash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_puthash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_args("puthash", &args, 3)?;
@@ -1366,13 +1366,13 @@ fn builtin_puthash_values_concurrent(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[doc(hidden)]
-pub fn builtin_remhash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_remhash(args: &[Value]) -> EvalResult {
     builtin_remhash_with_symbols(args, false)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_remhash_with_symbols(
-    args: Vec<Value>,
+    args: &[Value],
     symbols_with_pos_enabled: bool,
 ) -> EvalResult {
     expect_args("remhash", &args, 2)?;
@@ -1576,7 +1576,7 @@ fn builtin_clrhash_1_concurrent(table: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_clrhash(args: Vec<Value>) -> EvalResult {
+pub fn builtin_clrhash(args: &[Value]) -> EvalResult {
     expect_args("clrhash", &args, 1)?;
     builtin_clrhash_1(args[0])
 }
@@ -1597,7 +1597,7 @@ pub fn builtin_hash_table_count_1(table: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_hash_table_count(args: Vec<Value>) -> EvalResult {
+pub fn builtin_hash_table_count(args: &[Value]) -> EvalResult {
     expect_args("hash-table-count", &args, 1)?;
     builtin_hash_table_count_1(args[0])
 }
@@ -1625,7 +1625,7 @@ pub fn builtin_char_to_string_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_char_to_string(args: &[Value]) -> EvalResult {
     expect_args("char-to-string", &args, 1)?;
     builtin_char_to_string_1(args[0])
 }
@@ -1646,7 +1646,7 @@ pub fn builtin_string_to_char_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
+pub fn builtin_string_to_char(args: &[Value]) -> EvalResult {
     expect_args("string-to-char", &args, 1)?;
     builtin_string_to_char_1(args[0])
 }
@@ -1656,7 +1656,7 @@ pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
 // ===========================================================================
 
 #[doc(hidden)]
-pub fn builtin_plist_get(args: Vec<Value>) -> EvalResult {
+pub fn builtin_plist_get(args: &[Value]) -> EvalResult {
     builtin_plist_get_eq_swp(args, false)
 }
 
@@ -1693,12 +1693,12 @@ pub fn builtin_plist_get_3(
                 .unwrap_or(Value::NIL),
         );
     }
-    builtin_plist_get_with_ctx(eval, vec![plist, prop, predicate])
+    builtin_plist_get_with_ctx(eval, &[plist, prop, predicate])
 }
 
 pub(crate) fn builtin_plist_get_with_ctx(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("plist-get", &args, 2)?;
     expect_max_args("plist-get", &args, 3)?;
@@ -1761,7 +1761,7 @@ pub(crate) fn builtin_plist_get_with_ctx(
     plist_result
 }
 
-fn builtin_plist_get_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_plist_get_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_min_args("plist-get", &args, 2)?;
     expect_max_args("plist-get", &args, 3)?;
     if args.get(2).is_some_and(|value| !value.is_nil()) {
@@ -1777,7 +1777,7 @@ fn builtin_plist_get_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) ->
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_put(args: Vec<Value>) -> EvalResult {
+pub fn builtin_plist_put(args: &[Value]) -> EvalResult {
     builtin_plist_put_eq_swp(&args, false)
 }
 

@@ -338,7 +338,7 @@ pub struct CommandSeamHooks {
     run_redisplay_window_change_hooks: fn(&mut Context) -> EvalResult,
     unwind_minibuffer_session: fn(&mut Context, MinibufferSessionUnwind) -> EvalResult,
     unwind_minibuffer_buffer: fn(&mut Context, MinibufferBufferUnwind) -> EvalResult,
-    get_char_property: fn(&mut Context, Vec<Value>) -> EvalResult,
+    get_char_property: fn(&mut Context, &[Value]) -> EvalResult,
     try_completion: fn(&mut Context, &[Value]) -> EvalResult,
     all_completions: fn(&mut Context, &[Value]) -> EvalResult,
     test_completion: fn(&mut Context, &[Value]) -> EvalResult,
@@ -360,7 +360,7 @@ impl CommandSeamHooks {
         run_redisplay_window_change_hooks: fn(&mut Context) -> EvalResult,
         unwind_minibuffer_session: fn(&mut Context, MinibufferSessionUnwind) -> EvalResult,
         unwind_minibuffer_buffer: fn(&mut Context, MinibufferBufferUnwind) -> EvalResult,
-        get_char_property: fn(&mut Context, Vec<Value>) -> EvalResult,
+        get_char_property: fn(&mut Context, &[Value]) -> EvalResult,
         try_completion: fn(&mut Context, &[Value]) -> EvalResult,
         all_completions: fn(&mut Context, &[Value]) -> EvalResult,
         test_completion: fn(&mut Context, &[Value]) -> EvalResult,
@@ -877,7 +877,7 @@ impl CommandSeamHooks {
     }
 
     #[doc(hidden)]
-    pub fn get_char_property(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn get_char_property(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.get_char_property
     }
 
@@ -1290,7 +1290,7 @@ pub fn unwind_minibuffer_buffer(ctx: &mut Context, state: MinibufferBufferUnwind
 }
 
 /// The `get-char-property` entry used by `adjust_point_for_property`.
-pub fn get_char_property(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn get_char_property(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().get_char_property())(ctx, args)
 }
 

@@ -50,14 +50,14 @@ macro_rules! call_fns_builtin {
 #[test]
 fn base64_encode_empty() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_base64_encode_string(vec![Value::string(""), Value::T]).unwrap();
+    let r = builtin_base64_encode_string(&[Value::string(""), Value::T]).unwrap();
     assert_eq!(r.as_utf8_str(), Some(""));
 }
 
 #[test]
 fn base64_encode_hello() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_base64_encode_string(vec![Value::string("Hello"), Value::T]).unwrap();
+    let r = builtin_base64_encode_string(&[Value::string("Hello"), Value::T]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("SGVsbG8="));
 }
 
@@ -65,7 +65,7 @@ fn base64_encode_hello() {
 fn base64_encode_padding_1() {
     crate::test_utils::init_test_tracing();
     // "a" -> "YQ=="
-    let r = builtin_base64_encode_string(vec![Value::string("a"), Value::T]).unwrap();
+    let r = builtin_base64_encode_string(&[Value::string("a"), Value::T]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("YQ=="));
 }
 
@@ -73,7 +73,7 @@ fn base64_encode_padding_1() {
 fn base64_encode_padding_2() {
     crate::test_utils::init_test_tracing();
     // "ab" -> "YWI="
-    let r = builtin_base64_encode_string(vec![Value::string("ab"), Value::T]).unwrap();
+    let r = builtin_base64_encode_string(&[Value::string("ab"), Value::T]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("YWI="));
 }
 
@@ -81,7 +81,7 @@ fn base64_encode_padding_2() {
 fn base64_encode_no_padding_3() {
     crate::test_utils::init_test_tracing();
     // "abc" -> "YWJj" (no padding needed)
-    let r = builtin_base64_encode_string(vec![Value::string("abc"), Value::T]).unwrap();
+    let r = builtin_base64_encode_string(&[Value::string("abc"), Value::T]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("YWJj"));
 }
 
@@ -89,7 +89,7 @@ fn base64_encode_no_padding_3() {
 fn base64_roundtrip() {
     crate::test_utils::init_test_tracing();
     let original = "The quick brown fox jumps over the lazy dog";
-    let encoded = builtin_base64_encode_string(vec![Value::string(original), Value::T]).unwrap();
+    let encoded = builtin_base64_encode_string(&[Value::string(original), Value::T]).unwrap();
     let decoded = builtin_base64_decode_string(&[encoded]).unwrap();
     assert_eq!(decoded.as_utf8_str(), Some(original));
 }
@@ -124,7 +124,7 @@ fn base64_decode_string_rejects_malformed_padding_like_gnu() {
 #[test]
 fn base64_encode_string_rejects_multibyte_non_ascii_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let encoded = builtin_base64_encode_string(vec![Value::string("é"), Value::T]);
+    let encoded = builtin_base64_encode_string(&[Value::string("é"), Value::T]);
     match encoded.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -145,7 +145,7 @@ fn base64_encode_string_preserves_unibyte_raw_bytes_like_gnu() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xE9,
     ]));
-    let encoded = builtin_base64_encode_string(vec![input, Value::T]).unwrap();
+    let encoded = builtin_base64_encode_string(&[input, Value::T]).unwrap();
     assert_eq!(encoded.as_utf8_str(), Some("6Q=="));
 }
 
@@ -178,21 +178,21 @@ fn base64url_roundtrip() {
 #[test]
 fn base64url_decode_basic() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_base64url_decode_string(vec![Value::string("YQ")]).unwrap();
+    let decoded = builtin_base64url_decode_string(&[Value::string("YQ")]).unwrap();
     assert_eq!(decoded.as_utf8_str(), Some("a"));
 }
 
 #[test]
 fn base64url_decode_invalid() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_base64url_decode_string(vec![Value::string("!!!!")]).unwrap();
+    let decoded = builtin_base64url_decode_string(&[Value::string("!!!!")]).unwrap();
     assert!(decoded.is_nil());
 }
 
 #[test]
 fn base64url_decode_ignore_invalid() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_base64url_decode_string(vec![Value::string("!!!!"), Value::T]).unwrap();
+    let decoded = builtin_base64url_decode_string(&[Value::string("!!!!"), Value::T]).unwrap();
     let decoded = decoded.as_lisp_string().unwrap();
     assert_eq!(decoded.as_bytes(), b"");
     assert!(!decoded.is_multibyte());
@@ -204,7 +204,7 @@ fn base64url_uses_dash_underscore() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let std_enc = builtin_base64_encode_string(vec![input, Value::T]).unwrap();
+    let std_enc = builtin_base64_encode_string(&[input, Value::T]).unwrap();
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
@@ -599,7 +599,7 @@ fn base64_encode_string_multibyte_eight_bit_like_gnu() {
         internal,
     ));
     assert!(input.as_lisp_string().unwrap().is_multibyte());
-    let encoded = builtin_base64_encode_string(vec![input, Value::T]).unwrap();
+    let encoded = builtin_base64_encode_string(&[input, Value::T]).unwrap();
     assert_eq!(encoded.as_utf8_str(), Some("yMk="));
 }
 
@@ -615,7 +615,7 @@ fn base64_encode_string_no_trailing_newline_on_full_line_like_gnu() {
         b'A';
         57
     ]));
-    let encoded = builtin_base64_encode_string(vec![input]).unwrap();
+    let encoded = builtin_base64_encode_string(&[input]).unwrap();
     let s = encoded.as_utf8_str().expect("string result");
     assert_eq!(s.len(), 76, "exactly one full line, no trailing newline");
     assert!(
@@ -628,7 +628,7 @@ fn base64_encode_string_no_trailing_newline_on_full_line_like_gnu() {
         b'A';
         58
     ]));
-    let encoded2 = builtin_base64_encode_string(vec![input2]).unwrap();
+    let encoded2 = builtin_base64_encode_string(&[input2]).unwrap();
     let s2 = encoded2.as_utf8_str().expect("string result");
     assert_eq!(s2.len(), 81);
     assert_eq!(s2.matches('\n').count(), 1);
@@ -1480,9 +1480,8 @@ fn buffer_hash_eval_missing_name_errors() {
 #[test]
 fn equal_including_properties_strings() {
     crate::test_utils::init_test_tracing();
-    let r =
-        builtin_equal_including_properties(vec![Value::string("hello"), Value::string("hello")])
-            .unwrap();
+    let r = builtin_equal_including_properties(&[Value::string("hello"), Value::string("hello")])
+        .unwrap();
     assert!(r.is_truthy());
 }
 
@@ -1502,7 +1501,7 @@ fn equal_including_properties_distinguishes_string_text_properties() {
 
     assert!(neovm_value::value::equal_value(&with_props, &plain, 0));
 
-    let equal_props = builtin_equal_including_properties(vec![with_props, plain])
+    let equal_props = builtin_equal_including_properties(&[with_props, plain])
         .expect("equal-including-properties");
     assert!(equal_props.is_nil());
 }
@@ -1525,7 +1524,7 @@ fn equal_including_properties_recurses_into_cons_string_text_properties() {
     assert!(neovm_value::value::equal_value(&left, &right, 0));
 
     let equal_props =
-        builtin_equal_including_properties(vec![left, right]).expect("equal-including-properties");
+        builtin_equal_including_properties(&[left, right]).expect("equal-including-properties");
     assert!(equal_props.is_nil());
 }
 
@@ -2142,7 +2141,7 @@ fn widget_get_found() {
         Value::keyword("value"),
         Value::fixnum(42),
     ]);
-    let r = builtin_widget_get(vec![widget, Value::keyword("value")]).unwrap();
+    let r = builtin_widget_get(&[widget, Value::keyword("value")]).unwrap();
     assert!(r.is_fixnum());
 }
 
@@ -2154,7 +2153,7 @@ fn widget_get_not_found() {
         Value::keyword("tag"),
         Value::string("OK"),
     ]);
-    let r = builtin_widget_get(vec![widget, Value::keyword("missing")]).unwrap();
+    let r = builtin_widget_get(&[widget, Value::keyword("missing")]).unwrap();
     assert!(r.is_nil());
 }
 
@@ -2166,11 +2165,11 @@ fn widget_put_existing() {
         Value::keyword("value"),
         Value::fixnum(1),
     ]);
-    let r = builtin_widget_put(vec![widget, Value::keyword("value"), Value::fixnum(99)]).unwrap();
+    let r = builtin_widget_put(&[widget, Value::keyword("value"), Value::fixnum(99)]).unwrap();
     assert!(r.is_fixnum());
 
     // Verify it was modified
-    let got = builtin_widget_get(vec![widget, Value::keyword("value")]).unwrap();
+    let got = builtin_widget_get(&[widget, Value::keyword("value")]).unwrap();
     assert!(got.is_fixnum());
 }
 
@@ -2178,11 +2177,10 @@ fn widget_put_existing() {
 fn widget_put_new_property() {
     crate::test_utils::init_test_tracing();
     let widget = Value::list(vec![Value::symbol("button")]);
-    let r =
-        builtin_widget_put(vec![widget, Value::keyword("tag"), Value::string("Hello")]).unwrap();
+    let r = builtin_widget_put(&[widget, Value::keyword("tag"), Value::string("Hello")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("Hello"));
 
-    let got = builtin_widget_get(vec![widget, Value::keyword("tag")]).unwrap();
+    let got = builtin_widget_get(&[widget, Value::keyword("tag")]).unwrap();
     assert_eq!(got.as_utf8_str(), Some("Hello"));
 }
 
@@ -2191,7 +2189,7 @@ fn widget_apply_missing_property_signals_void_function_nil() {
     crate::test_utils::init_test_tracing();
     let widget = Value::list(vec![Value::symbol("button")]);
     let mut ctx = test_eval_ctx();
-    let err = builtin_widget_apply(&mut ctx, vec![widget, Value::keyword("action")])
+    let err = builtin_widget_apply(&mut ctx, &[widget, Value::keyword("action")])
         .expect_err("widget-apply should signal void-function for missing property");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2211,7 +2209,7 @@ fn widget_apply_calls_symbol_property_with_widget_as_first_arg() {
         Value::symbol("car"),
     ]);
     let mut ctx = test_eval_ctx();
-    let r = builtin_widget_apply(&mut ctx, vec![widget, Value::keyword("action")]).unwrap();
+    let r = builtin_widget_apply(&mut ctx, &[widget, Value::keyword("action")]).unwrap();
     assert_eq!(r, Value::symbol("button"));
 }
 
@@ -2226,7 +2224,7 @@ fn widget_apply_passes_rest_arguments() {
     let mut ctx = test_eval_ctx();
     let r = builtin_widget_apply(
         &mut ctx,
-        vec![
+        &[
             widget,
             Value::keyword("action"),
             Value::fixnum(1),
@@ -2249,7 +2247,7 @@ fn widget_apply_non_callable_property_signals_invalid_function() {
         Value::fixnum(7),
     ]);
     let mut ctx = test_eval_ctx();
-    let err = builtin_widget_apply(&mut ctx, vec![widget, Value::keyword("action")])
+    let err = builtin_widget_apply(&mut ctx, &[widget, Value::keyword("action")])
         .expect_err("widget-apply should reject non-callable property values");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -2267,12 +2265,12 @@ fn base64_encode_line_break() {
     crate::test_utils::init_test_tracing();
     // A string long enough to trigger line breaks at column 76
     let long = "a".repeat(100);
-    let encoded = builtin_base64_encode_string(vec![Value::string(long.clone())]).unwrap();
+    let encoded = builtin_base64_encode_string(&[Value::string(long.clone())]).unwrap();
     let s = encoded.as_utf8_str().unwrap();
     assert!(s.contains('\n'));
 
     // No line break variant
-    let encoded_no_lb = builtin_base64_encode_string(vec![Value::string(long), Value::T]).unwrap();
+    let encoded_no_lb = builtin_base64_encode_string(&[Value::string(long), Value::T]).unwrap();
     let s2 = encoded_no_lb.as_utf8_str().unwrap();
     assert!(!s2.contains('\n'));
 }

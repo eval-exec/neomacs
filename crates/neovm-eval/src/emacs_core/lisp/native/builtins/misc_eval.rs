@@ -344,7 +344,7 @@ pub fn builtin_sleep_for(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_get_pos_property(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("get-pos-property", &args, 2, 3)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -565,7 +565,7 @@ pub(crate) fn builtin_previous_char_property_change_in_buffers(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_next_single_char_property_change(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     neovm_value::error::expect_args_range("next-single-char-property-change", &args, 2, 4)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
@@ -684,7 +684,7 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: &[Value]) -> Eval
     if let Some(docstring) = docstring {
         super::symbols::builtin_put(
             eval,
-            vec![result, Value::symbol("function-documentation"), docstring],
+            &[result, Value::symbol("function-documentation"), docstring],
         )?;
     }
     Ok(result)
@@ -840,7 +840,7 @@ pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: &[Value]) -> E
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_eval(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_eval(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("eval", &args, 1)?;
     expect_max_args("eval", &args, 2)?;
     eval.eval_value_with_lexical_arg(args[0], args.get(1).copied())

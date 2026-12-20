@@ -566,7 +566,7 @@ fn generated_defalias(eval: &mut super::eval::Context, args: &[Value]) -> Result
     if let Some(doc) = values.get(2).copied().filter(|value| !value.is_nil()) {
         super::builtins::builtin_put(
             eval,
-            vec![values[0], Value::symbol("function-documentation"), doc],
+            &[values[0], Value::symbol("function-documentation"), doc],
         )
         .map_err(map_flow)?;
     }
@@ -606,7 +606,7 @@ fn try_eval_generated_loaddefs_form(
         "put" | "function-put" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_put(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_put(eval, &values).map_err(map_flow)?,
             ))
         }
         "defalias" => Ok(Some(generated_defalias(eval, tail)?)),
@@ -733,7 +733,7 @@ impl LoadSuffixPlan {
                 // modules when the representation comes from jka-compr.
                 if !representation.is_empty()
                     && module_suffixes.matches(suffix)
-                    && super::builtins::builtin_member(vec![
+                    && super::builtins::builtin_member(&[
                         Value::heap_string(LispString::from_unibyte(representation.clone())),
                         compressed_representations,
                     ])?
@@ -5414,7 +5414,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
     // loadup path return nil.
     let face = Value::symbol("blink-matching-paren-offscreen");
     let prop = Value::symbol("face-documentation");
-    let Ok(current) = super::builtins::builtin_get(eval, vec![face, prop]) else {
+    let Ok(current) = super::builtins::builtin_get(eval, &[face, prop]) else {
         return;
     };
     if !current.is_cons() {
@@ -5431,7 +5431,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
         return;
     };
     let normalized_ref = Value::cons(Value::string("simple.elc"), Value::fixnum(position));
-    let _ = super::builtins::builtin_put(eval, vec![face, prop, normalized_ref]);
+    let _ = super::builtins::builtin_put(eval, &[face, prop, normalized_ref]);
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -5587,7 +5587,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5600,7 +5600,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5615,7 +5615,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5632,7 +5632,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5676,7 +5676,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,
@@ -5818,7 +5818,7 @@ pub fn normalize_final_dump_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5831,7 +5831,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5846,7 +5846,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5863,7 +5863,7 @@ pub fn normalize_final_dump_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5884,7 +5884,7 @@ pub fn normalize_final_dump_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,

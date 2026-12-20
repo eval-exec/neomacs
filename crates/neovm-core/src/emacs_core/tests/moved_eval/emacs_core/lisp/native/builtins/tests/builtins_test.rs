@@ -1954,7 +1954,7 @@ fn eval_builtin_rejects_too_many_args() {
     let mut eval = crate::test_utils::new_context();
     let err = builtin_eval(
         &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::symbol("ignored")],
+        &[Value::fixnum(1), Value::NIL, Value::symbol("ignored")],
     )
     .expect_err("eval should reject more than two arguments");
     match err.into_kind() {
@@ -4671,21 +4671,21 @@ fn barf_bury_char_equal_cl_type_and_cancel_semantics() {
     let mut eval = crate::test_utils::new_context();
 
     assert!(
-        builtin_char_equal(&mut eval, vec![Value::fixnum(97), Value::fixnum(65)])
+        builtin_char_equal(&mut eval, &[Value::fixnum(97), Value::fixnum(65)])
             .unwrap()
             .is_truthy()
     );
     eval.obarray_mut()
         .set_symbol_value("case-fold-search", Value::NIL);
     assert!(
-        builtin_char_equal(&mut eval, vec![Value::fixnum(97), Value::fixnum(65)])
+        builtin_char_equal(&mut eval, &[Value::fixnum(97), Value::fixnum(65)])
             .unwrap()
             .is_nil()
     );
     eval.obarray_mut()
         .set_symbol_value("case-fold-search", Value::T);
 
-    let char_type = builtin_char_equal(&mut eval, vec![Value::fixnum(1), Value::string("a")])
+    let char_type = builtin_char_equal(&mut eval, &[Value::fixnum(1), Value::string("a")])
         .expect_err("char-equal should reject non-character args");
     match char_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -6312,7 +6312,7 @@ fn define_hash_table_test_alias_is_thread_local() {
         let mut ctx = crate::test_utils::new_context();
         let _ = builtin_define_hash_table_test_in_state(
             &mut ctx,
-            vec![
+            &[
                 Value::from_sym_id(intern(alias_name)),
                 Value::symbol("eq"),
                 Value::symbol("sxhash-eq"),
@@ -6489,7 +6489,7 @@ fn make_symbol_keeps_exact_name_string_object() {
         .expect("builtin symbol-name should evaluate");
     assert_eq!(first_name, name);
 
-    crate::emacs_core::builtins::collections::builtin_aset(vec![
+    crate::emacs_core::builtins::collections::builtin_aset(&[
         name,
         Value::fixnum(1),
         Value::fixnum('Z' as i64),
@@ -8282,7 +8282,7 @@ fn interactive_form_eval_uses_symbol_properties_and_builtin_subr_specs() {
     );
     builtin_put(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-interactive-form-property-alias"),
             Value::symbol("interactive-form"),
             Value::list(vec![Value::symbol("interactive"), Value::string("P")]),
@@ -8981,7 +8981,7 @@ fn defconst_1_sets_value_and_risky_local_property_without_constant_trap() {
     );
     builtin_set(
         &mut eval,
-        vec![Value::symbol("vm-defconst-1"), Value::fixnum(12)],
+        &[Value::symbol("vm-defconst-1"), Value::fixnum(12)],
     )
     .expect("GNU allows setting a defconst variable");
     assert_eq!(
@@ -9713,7 +9713,7 @@ fn match_data_round_trip_with_nil_groups() {
 
     builtin_set_match_data(
         &mut eval,
-        vec![Value::list(vec![
+        &[Value::list(vec![
             Value::fixnum(0),
             Value::fixnum(2),
             Value::NIL,
@@ -9724,7 +9724,7 @@ fn match_data_round_trip_with_nil_groups() {
     )
     .expect("set-match-data should succeed");
 
-    let md = builtin_match_data(&mut eval, vec![]).expect("match-data should succeed");
+    let md = builtin_match_data(&mut eval, &[]).expect("match-data should succeed");
     assert_eq!(
         md,
         Value::list(vec![
@@ -9809,11 +9809,10 @@ fn replace_match_after_set_match_data_uses_gnu_buffer_char_positions() {
         buffer.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    builtin_search_forward(&mut eval, vec![Value::string("alpha")])
-        .expect("seed buffer match data");
-    let saved = builtin_match_data(&mut eval, vec![Value::T])
-        .expect("read match data with integer positions");
-    builtin_set_match_data(&mut eval, vec![saved]).expect("restore GNU-style buffer positions");
+    builtin_search_forward(&mut eval, &[Value::string("alpha")]).expect("seed buffer match data");
+    let saved =
+        builtin_match_data(&mut eval, &[Value::T]).expect("read match data with integer positions");
+    builtin_set_match_data(&mut eval, &[saved]).expect("restore GNU-style buffer positions");
     let restored = eval.match_data.as_ref().expect("restored match data");
     assert_eq!(
         restored.buffer_group(0),
@@ -9861,12 +9860,12 @@ fn replace_match_after_set_match_data_uses_gnu_buffer_char_positions() {
 fn match_beginning_end_return_nil_without_match_data() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_set_match_data(&mut eval, vec![Value::NIL]).expect("set-match-data nil");
+    builtin_set_match_data(&mut eval, &[Value::NIL]).expect("set-match-data nil");
 
-    let beg = builtin_match_beginning(&mut eval, vec![Value::fixnum(0)])
+    let beg = builtin_match_beginning(&mut eval, &[Value::fixnum(0)])
         .expect("match-beginning should not error");
     let end =
-        builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end should not error");
+        builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end should not error");
     assert!(beg.is_nil());
     assert!(end.is_nil());
 }
@@ -9876,7 +9875,7 @@ fn negative_match_group_signals_args_out_of_range() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let match_string_err = builtin_match_string(&mut eval, vec![Value::fixnum(-1)])
+    let match_string_err = builtin_match_string(&mut eval, &[Value::fixnum(-1)])
         .expect_err("negative subgroup should signal");
     match match_string_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -9886,7 +9885,7 @@ fn negative_match_group_signals_args_out_of_range() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let match_beginning_err = builtin_match_beginning(&mut eval, vec![Value::fixnum(-1)])
+    let match_beginning_err = builtin_match_beginning(&mut eval, &[Value::fixnum(-1)])
         .expect_err("negative subgroup should signal");
     match match_beginning_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -9896,7 +9895,7 @@ fn negative_match_group_signals_args_out_of_range() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let match_end_err = builtin_match_end(&mut eval, vec![Value::fixnum(-1)])
+    let match_end_err = builtin_match_end(&mut eval, &[Value::fixnum(-1)])
         .expect_err("negative subgroup should signal");
     match match_end_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -10211,7 +10210,7 @@ fn string_match_handles_raw_unibyte_pattern_without_panicking() {
     let result = builtin_string_match(&mut eval, &[raw, raw]).expect("raw string-match");
     assert_eq!(result, Value::fixnum(0));
 
-    let matched = builtin_match_string(&mut eval, vec![Value::fixnum(0)]).expect("match-string");
+    let matched = builtin_match_string(&mut eval, &[Value::fixnum(0)]).expect("match-string");
     let matched = matched.as_lisp_string().expect("matched string");
     assert!(!matched.is_multibyte());
     assert_eq!(matched.as_bytes(), &[0xFF]);
@@ -10322,7 +10321,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
 
     let search_over_arity = builtin_search_forward(
         &mut eval,
-        vec![
+        &[
             Value::string("a"),
             Value::NIL,
             Value::NIL,
@@ -10342,7 +10341,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
 
     let regex_over_arity = builtin_re_search_forward(
         &mut eval,
-        vec![
+        &[
             Value::string("a"),
             Value::NIL,
             Value::NIL,
@@ -10360,12 +10359,11 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
         false
     });
 
-    let looking_at_optional_second =
-        builtin_looking_at(&mut eval, vec![Value::string("a"), Value::T]);
+    let looking_at_optional_second = builtin_looking_at(&mut eval, &[Value::string("a"), Value::T]);
     assert!(looking_at_optional_second.is_ok());
 
     let looking_at_over_arity =
-        builtin_looking_at(&mut eval, vec![Value::string("a"), Value::NIL, Value::NIL]);
+        builtin_looking_at(&mut eval, &[Value::string("a"), Value::NIL, Value::NIL]);
     assert!(if matches!(
         looking_at_over_arity.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -10377,7 +10375,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
     });
 
     let looking_at_p_over_arity =
-        builtin_looking_at_p(&mut eval, vec![Value::string("a"), Value::NIL]);
+        builtin_looking_at_p(&mut eval, &[Value::string("a"), Value::NIL]);
     assert!(if matches!(
         looking_at_p_over_arity.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -10388,7 +10386,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
         false
     });
 
-    let looking_at_p_bad_type = builtin_looking_at_p(&mut eval, vec![Value::fixnum(1)]);
+    let looking_at_p_bad_type = builtin_looking_at_p(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         looking_at_p_bad_type.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -10401,7 +10399,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
 
     let match_string_over_arity = builtin_match_string(
         &mut eval,
-        vec![Value::fixnum(0), Value::string("a"), Value::NIL],
+        &[Value::fixnum(0), Value::string("a"), Value::NIL],
     );
     assert!(if matches!(
         match_string_over_arity.kinded_ref(),
@@ -10459,7 +10457,7 @@ fn search_match_runtime_arity_edges_match_oracle_contracts() {
 fn set_match_data_rejects_non_list() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_set_match_data(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_set_match_data(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -10479,11 +10477,11 @@ fn looking_at_inhibit_modify_preserves_match_data() {
     }
 
     let baseline = Value::list(vec![Value::fixnum(10), Value::fixnum(11)]);
-    builtin_set_match_data(&mut eval, vec![baseline]).expect("setting baseline match-data");
-    let result = builtin_looking_at(&mut eval, vec![Value::string("a"), Value::T]);
+    builtin_set_match_data(&mut eval, &[baseline]).expect("setting baseline match-data");
+    let result = builtin_looking_at(&mut eval, &[Value::string("a"), Value::T]);
     assert!(result.is_ok());
 
-    let observed = builtin_match_data(&mut eval, vec![]).expect("read match-data");
+    let observed = builtin_match_data(&mut eval, &[]).expect("read match-data");
     assert_eq!(observed, baseline);
 }
 
@@ -10502,11 +10500,11 @@ fn looking_at_updates_match_data_when_allowed() {
         buffer.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    builtin_set_match_data(&mut eval, vec![Value::NIL]).expect("clear match-data");
-    let result = builtin_looking_at(&mut eval, vec![Value::string("a"), Value::NIL]);
+    builtin_set_match_data(&mut eval, &[Value::NIL]).expect("clear match-data");
+    let result = builtin_looking_at(&mut eval, &[Value::string("a"), Value::NIL]);
     assert!(result.is_ok());
 
-    let observed = builtin_match_data(&mut eval, vec![]).expect("read match-data");
+    let observed = builtin_match_data(&mut eval, &[]).expect("read match-data");
     // GNU returns markers for buffer matches. Verify match-data is non-nil
     // and contains correct position information.
     assert!(
@@ -10514,7 +10512,7 @@ fn looking_at_updates_match_data_when_allowed() {
         "match-data should return a non-nil list"
     );
     // Check with INTEGERS flag to get integer positions.
-    let int_md = builtin_match_data(&mut eval, vec![Value::T]).expect("read match-data integers");
+    let int_md = builtin_match_data(&mut eval, &[Value::T]).expect("read match-data integers");
     // Compare structurally: extract the integer values
     let items =
         neovm_value::value::list_to_vec(&int_md).expect("match-data should be a proper list");
@@ -10549,10 +10547,10 @@ fn looking_at_p_preserves_match_data() {
     }
 
     let baseline = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
-    builtin_set_match_data(&mut eval, vec![baseline]).expect("seed baseline");
-    let _ = builtin_looking_at_p(&mut eval, vec![Value::string("z")])
+    builtin_set_match_data(&mut eval, &[baseline]).expect("seed baseline");
+    let _ = builtin_looking_at_p(&mut eval, &[Value::string("z")])
         .expect("looking-at-p handles non-match");
-    let observed = builtin_match_data(&mut eval, vec![]).expect("read match-data");
+    let observed = builtin_match_data(&mut eval, &[]).expect("read match-data");
     assert_eq!(observed, baseline);
 }
 
@@ -10574,7 +10572,7 @@ fn looking_at_handles_raw_unibyte_pattern_without_panicking() {
     let pattern = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let _ = builtin_looking_at(&mut eval, vec![pattern]);
+    let _ = builtin_looking_at(&mut eval, &[pattern]);
 }
 
 #[test]
@@ -10601,7 +10599,7 @@ fn reverse_handles_raw_unibyte_strings_without_panicking() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b'A', 0x80,
     ]));
-    let result = builtin_reverse(vec![raw]).expect("reverse should handle raw unibyte strings");
+    let result = builtin_reverse(&[raw]).expect("reverse should handle raw unibyte strings");
     let reversed = result
         .as_lisp_string()
         .expect("reverse should return a string");
@@ -10628,7 +10626,7 @@ fn copy_sequence_handles_raw_unibyte_strings_and_preserves_text_properties() {
     neovm_value::value::set_string_text_properties_table_for_value(raw, table);
 
     let result =
-        builtin_copy_sequence(vec![raw]).expect("copy-sequence should handle raw unibyte strings");
+        builtin_copy_sequence(&[raw]).expect("copy-sequence should handle raw unibyte strings");
     let copied = result
         .as_lisp_string()
         .expect("copy-sequence should return a string");
@@ -10668,19 +10666,19 @@ fn list_copy_length_and_delq_signal_circular_list_like_gnu() {
 
     let copy_input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     copy_input.cons_cdr().set_cdr(copy_input);
-    assert_circular(builtin_copy_sequence(vec![copy_input]));
+    assert_circular(builtin_copy_sequence(&[copy_input]));
 
     let length_input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     length_input.cons_cdr().set_cdr(length_input);
-    assert_circular(builtin_length(vec![length_input]));
+    assert_circular(builtin_length(&[length_input]));
 
     let delq_input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     delq_input.cons_cdr().set_cdr(delq_input);
-    assert_circular(builtin_delq(vec![Value::fixnum(9), delq_input]));
+    assert_circular(builtin_delq(&[Value::fixnum(9), delq_input]));
 
     let reverse_input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     reverse_input.cons_cdr().set_cdr(reverse_input);
-    assert_circular(builtin_reverse(vec![reverse_input]));
+    assert_circular(builtin_reverse(&[reverse_input]));
 }
 
 #[test]
@@ -10697,13 +10695,13 @@ fn large_length_predicates_signal_circular_list_like_gnu() {
     }
 
     for predicate in [
-        builtin_length_lt as fn(Vec<Value>) -> EvalResult,
+        builtin_length_lt as fn(&[Value]) -> EvalResult,
         builtin_length_gt,
         builtin_length_eq,
     ] {
         let input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
         input.cons_cdr().set_cdr(input);
-        assert_circular(predicate(vec![input, Value::fixnum(100_000)]));
+        assert_circular(predicate(&[input, Value::fixnum(100_000)]));
     }
 }
 
@@ -10756,7 +10754,7 @@ fn plist_get_circular_list_safe_tail_matches_gnu() {
     ]);
     missing.cons_cdr().cons_cdr().cons_cdr().set_cdr(missing);
     assert_eq!(
-        builtin_plist_get(vec![missing, Value::keyword(":z")]).unwrap(),
+        builtin_plist_get(&[missing, Value::keyword(":z")]).unwrap(),
         Value::NIL
     );
 
@@ -10768,7 +10766,7 @@ fn plist_get_circular_list_safe_tail_matches_gnu() {
     ]);
     found.cons_cdr().cons_cdr().cons_cdr().set_cdr(found);
     assert_eq!(
-        builtin_plist_get(vec![found, Value::keyword(":b")]).unwrap(),
+        builtin_plist_get(&[found, Value::keyword(":b")]).unwrap(),
         Value::fixnum(2)
     );
 }
@@ -10779,7 +10777,7 @@ fn equal_circular_list_behavior_matches_gnu() {
 
     let same = Value::list(vec![Value::fixnum(1)]);
     same.set_cdr(same);
-    assert_eq!(builtin_equal(vec![same, same]).unwrap(), Value::T);
+    assert_eq!(builtin_equal(&[same, same]).unwrap(), Value::T);
 
     // GNU 31.0.90 (internal_equal_1 / internal_equal_cycle): two separate
     // self-circular lists with equal cars are `equal' (t), not a circular-list
@@ -10788,13 +10786,13 @@ fn equal_circular_list_behavior_matches_gnu() {
     left.set_cdr(left);
     let right = Value::list(vec![Value::fixnum(1)]);
     right.set_cdr(right);
-    assert_eq!(builtin_equal(vec![left, right]).unwrap(), Value::T);
+    assert_eq!(builtin_equal(&[left, right]).unwrap(), Value::T);
 
     let left = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     left.cons_cdr().set_cdr(left);
     let right = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
     right.cons_cdr().set_cdr(right.cons_cdr());
-    assert_eq!(builtin_equal(vec![left, right]).unwrap(), Value::NIL);
+    assert_eq!(builtin_equal(&[left, right]).unwrap(), Value::NIL);
 }
 
 #[test]
@@ -10803,7 +10801,7 @@ fn string_match_inhibit_modify_preserves_match_data() {
 
     let mut eval = crate::test_utils::new_context();
     let baseline = Value::list(vec![Value::fixnum(10), Value::fixnum(11)]);
-    builtin_set_match_data(&mut eval, vec![baseline]).expect("seed baseline");
+    builtin_set_match_data(&mut eval, &[baseline]).expect("seed baseline");
 
     let result = builtin_string_match(
         &mut eval,
@@ -10817,7 +10815,7 @@ fn string_match_inhibit_modify_preserves_match_data() {
     .expect("string-match with inhibit-modify");
     assert_eq!(result, Value::fixnum(0));
 
-    let observed = builtin_match_data(&mut eval, vec![]).expect("read match-data");
+    let observed = builtin_match_data(&mut eval, &[]).expect("read match-data");
     assert_eq!(observed, baseline);
 }
 
@@ -10827,7 +10825,7 @@ fn string_match_honors_inhibit_changing_match_data() {
 
     let mut eval = crate::test_utils::new_context();
     let baseline = Value::list(vec![Value::fixnum(10), Value::fixnum(11)]);
-    builtin_set_match_data(&mut eval, vec![baseline]).expect("seed baseline");
+    builtin_set_match_data(&mut eval, &[baseline]).expect("seed baseline");
     eval.set_variable("inhibit-changing-match-data", Value::T);
 
     let result = builtin_string_match(
@@ -10837,7 +10835,7 @@ fn string_match_honors_inhibit_changing_match_data() {
     .expect("string-match with inhibited publication");
     assert_eq!(result, Value::fixnum(0));
 
-    let observed = builtin_match_data(&mut eval, vec![]).expect("read match-data");
+    let observed = builtin_match_data(&mut eval, &[]).expect("read match-data");
     assert_eq!(observed, baseline);
 }
 
@@ -10928,7 +10926,7 @@ fn posix_string_match_returns_longest_alternative_like_gnu() {
     )
     .expect("string-match should succeed");
     assert_eq!(result, Value::fixnum(0));
-    let observed = builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end 0");
+    let observed = builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end 0");
     assert_eq!(observed, Value::fixnum(1), "non-POSIX matches 1 char 'a'");
 
     // POSIX: `posix-string-match` explores every alternative and
@@ -10939,7 +10937,7 @@ fn posix_string_match_returns_longest_alternative_like_gnu() {
     )
     .expect("posix-string-match should succeed");
     assert_eq!(result, Value::fixnum(0));
-    let observed = builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end 0");
+    let observed = builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end 0");
     assert_eq!(
         observed,
         Value::fixnum(3),
@@ -10960,7 +10958,7 @@ fn posix_string_match_grouped_alternation_picks_longest_like_gnu() {
     )
     .expect("string-match should succeed");
     assert_eq!(result, Value::fixnum(0));
-    let end0 = builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end 0");
+    let end0 = builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end 0");
     assert_eq!(end0, Value::fixnum(1));
 
     // POSIX: m0="abc", m1="abc"
@@ -10970,9 +10968,9 @@ fn posix_string_match_grouped_alternation_picks_longest_like_gnu() {
     )
     .expect("posix-string-match should succeed");
     assert_eq!(result, Value::fixnum(0));
-    let end0 = builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end 0");
+    let end0 = builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end 0");
     assert_eq!(end0, Value::fixnum(3));
-    let end1 = builtin_match_end(&mut eval, vec![Value::fixnum(1)]).expect("match-end 1");
+    let end1 = builtin_match_end(&mut eval, &[Value::fixnum(1)]).expect("match-end 1");
     assert_eq!(end1, Value::fixnum(3));
 }
 
@@ -11110,7 +11108,7 @@ fn replace_match_without_active_match_data_signals_missing_subexp_like_gnu() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
-    builtin_set_match_data(&mut eval, vec![Value::NIL]).expect("clear match data");
+    builtin_set_match_data(&mut eval, &[Value::NIL]).expect("clear match data");
 
     let result = builtin_replace_match(&mut eval, &[Value::string("bar")]);
     assert!(if matches!(
@@ -11145,7 +11143,7 @@ fn replace_match_buffer_updates_live_match_data_like_gnu() {
         buffer.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    builtin_re_search_forward(&mut eval, vec![Value::string("\\([a-z]+\\)-\\([0-9]+\\)")])
+    builtin_re_search_forward(&mut eval, &[Value::string("\\([a-z]+\\)-\\([0-9]+\\)")])
         .expect("seed buffer match data");
     builtin_replace_match(&mut eval, &[Value::string("\\2-\\1")])
         .expect("replace-match should succeed");
@@ -11160,27 +11158,27 @@ fn replace_match_buffer_updates_live_match_data_like_gnu() {
     );
 
     assert_eq!(
-        builtin_match_beginning(&mut eval, vec![Value::fixnum(0)]).expect("match-beginning 0"),
+        builtin_match_beginning(&mut eval, &[Value::fixnum(0)]).expect("match-beginning 0"),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_match_end(&mut eval, vec![Value::fixnum(0)]).expect("match-end 0"),
+        builtin_match_end(&mut eval, &[Value::fixnum(0)]).expect("match-end 0"),
         Value::fixnum(7)
     );
     assert_eq!(
-        builtin_match_beginning(&mut eval, vec![Value::fixnum(1)]).expect("match-beginning 1"),
+        builtin_match_beginning(&mut eval, &[Value::fixnum(1)]).expect("match-beginning 1"),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_match_end(&mut eval, vec![Value::fixnum(1)]).expect("match-end 1"),
+        builtin_match_end(&mut eval, &[Value::fixnum(1)]).expect("match-end 1"),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_match_beginning(&mut eval, vec![Value::fixnum(2)]).expect("match-beginning 2"),
+        builtin_match_beginning(&mut eval, &[Value::fixnum(2)]).expect("match-beginning 2"),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_match_end(&mut eval, vec![Value::fixnum(2)]).expect("match-end 2"),
+        builtin_match_end(&mut eval, &[Value::fixnum(2)]).expect("match-end 2"),
         Value::fixnum(7)
     );
 }
@@ -11192,7 +11190,7 @@ fn match_data_translate_shifts_groups_in_shared_eval_state() {
     let mut eval = crate::test_utils::new_context();
     builtin_set_match_data(
         &mut eval,
-        vec![Value::list(vec![
+        &[Value::list(vec![
             Value::fixnum(1),
             Value::fixnum(4),
             Value::fixnum(2),
@@ -11204,7 +11202,7 @@ fn match_data_translate_shifts_groups_in_shared_eval_state() {
     builtin_match_data_translate(&mut eval, &[Value::fixnum(5)]).expect("translate match data");
 
     assert_eq!(
-        builtin_match_data(&mut eval, vec![]).expect("read translated match data"),
+        builtin_match_data(&mut eval, &[]).expect("read translated match data"),
         Value::list(vec![
             Value::fixnum(6),
             Value::fixnum(9),
@@ -11230,17 +11228,17 @@ fn looking_at_p_respects_case_fold_search() {
     }
 
     eval.set_variable("case-fold-search", Value::NIL);
-    let sensitive = builtin_looking_at(&mut eval, vec![Value::string("a"), Value::NIL])
+    let sensitive = builtin_looking_at(&mut eval, &[Value::string("a"), Value::NIL])
         .expect("looking-at with case-fold-search=nil");
-    let sensitive_p = builtin_looking_at_p(&mut eval, vec![Value::string("a")])
+    let sensitive_p = builtin_looking_at_p(&mut eval, &[Value::string("a")])
         .expect("looking-at-p with case-fold-search=nil");
     assert!(sensitive.is_nil());
     assert!(sensitive_p.is_nil());
 
     eval.set_variable("case-fold-search", Value::T);
-    let insensitive = builtin_looking_at(&mut eval, vec![Value::string("a"), Value::NIL])
+    let insensitive = builtin_looking_at(&mut eval, &[Value::string("a"), Value::NIL])
         .expect("looking-at with case-fold-search=t");
-    let insensitive_p = builtin_looking_at_p(&mut eval, vec![Value::string("a")])
+    let insensitive_p = builtin_looking_at_p(&mut eval, &[Value::string("a")])
         .expect("looking-at-p with case-fold-search=t");
     assert!(insensitive.is_truthy());
     assert!(insensitive_p.is_truthy());
@@ -11306,7 +11304,7 @@ fn looking_at_honors_per_buffer_case_fold_search() {
 
     // With the per-buffer binding in place, looking-at "a" against
     // "A" must fail (case-sensitive match, no hit).
-    let result = builtin_looking_at(&mut eval, vec![Value::string("a"), Value::NIL])
+    let result = builtin_looking_at(&mut eval, &[Value::string("a"), Value::NIL])
         .expect("looking-at after setq-local");
     assert!(
         result.is_nil(),
@@ -11376,7 +11374,7 @@ fn re_search_forward_honors_inhibit_changing_match_data() {
     // numeric form of `match_data.buffer_group(0)` is a 1-based buffer
     // span; we only need a reference snapshot to compare against after
     // the second search.
-    let first = builtin_re_search_forward(&mut eval, vec![Value::string("a")])
+    let first = builtin_re_search_forward(&mut eval, &[Value::string("a")])
         .expect("first re-search-forward 'a'");
     // Marker positions are 1-based in our match_data layout, so the
     // char position after the "a" match at buffer head is 2.
@@ -11398,7 +11396,7 @@ fn re_search_forward_honors_inhibit_changing_match_data() {
     // must NOT update. The return value of re-search-forward is
     // still the character position of the match (GNU `search.c:422`
     // documents the return being independent of match-data update).
-    let second = builtin_re_search_forward(&mut eval, vec![Value::string("b")])
+    let second = builtin_re_search_forward(&mut eval, &[Value::string("b")])
         .expect("second re-search-forward 'b' with inhibit set");
     assert_eq!(second.as_fixnum(), Some(7), "search still returns position");
 
@@ -11610,28 +11608,28 @@ fn treesit_query_expand_and_pattern_expand_follow_gnu_sexp_forms() {
     ]);
 
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(vec![Value::keyword(
+        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(&[Value::keyword(
             ":anchor",
         )])
         .unwrap(),
         Value::string(".")
     );
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(vec![Value::list(
-            vec![Value::symbol("identifier"),]
-        )])
+        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(&[Value::list(vec![
+            Value::symbol("identifier"),
+        ])])
         .unwrap(),
         Value::string("(identifier)")
     );
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(vec![Value::keyword(
+        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(&[Value::keyword(
             ":equal",
         )])
         .unwrap(),
         Value::string("#eq?")
     );
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(vec![query]).unwrap(),
+        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(&[query]).unwrap(),
         Value::string("(identifier) @id . \"return\" @ret #eq? @lhs @rhs")
     );
 }
@@ -11704,14 +11702,15 @@ fn treesit_query_expand_preserves_nil_as_the_anonymous_node_marker() {
     // node pattern with no type name and matches nothing.
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(vec![Value::list(
-            vec![Value::list(vec![Value::NIL]), Value::symbol("@f"),],
-        )])
+        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(&[Value::list(vec![
+            Value::list(vec![Value::NIL]),
+            Value::symbol("@f"),
+        ],)])
         .unwrap(),
         Value::string("(nil) @f"),
     );
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(vec![Value::NIL])
+        crate::emacs_core::builtins::treesit::builtin_treesit_pattern_expand(&[Value::NIL])
             .unwrap(),
         Value::string("nil"),
     );
@@ -11797,7 +11796,7 @@ fn treesit_query_compile_and_capture_accept_sexp_queries() {
     .unwrap();
 
     assert_eq!(
-        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(vec![compiled]).unwrap(),
+        crate::emacs_core::builtins::treesit::builtin_treesit_query_expand(&[compiled]).unwrap(),
         Value::string("(object) @obj")
     );
 
@@ -11986,7 +11985,7 @@ fn treesit_linecol_cache_invalidates_when_edit_moves_before_cached_point() {
 
     let cache = crate::emacs_core::builtins::builtin_treesit_linecol_cache(&mut eval, &[]).unwrap();
     assert_eq!(
-        crate::emacs_core::builtins::builtin_plist_get(vec![cache, Value::keyword(":bytepos")],)
+        crate::emacs_core::builtins::builtin_plist_get(&[cache, Value::keyword(":bytepos")],)
             .unwrap(),
         Value::fixnum(0)
     );
@@ -16825,7 +16824,7 @@ fn functionp_eval_matches_symbol_and_lambda_form_semantics() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let builtin_symbol = builtin_functionp(&mut eval, vec![Value::symbol("message")])
+    let builtin_symbol = builtin_functionp(&mut eval, &[Value::symbol("message")])
         .expect("functionp should accept builtin symbol");
     assert!(builtin_symbol.is_truthy());
 
@@ -16834,21 +16833,21 @@ fn functionp_eval_matches_symbol_and_lambda_form_semantics() {
         Value::list(vec![Value::symbol("x")]),
         Value::symbol("x"),
     ]);
-    let lambda_result = builtin_functionp(&mut eval, vec![quoted_lambda])
+    let lambda_result = builtin_functionp(&mut eval, &[quoted_lambda])
         .expect("functionp should accept quoted lambda list");
     assert!(lambda_result.is_truthy());
 
     builtin_fset(
         &mut eval,
-        vec![Value::symbol("vm-functionp-alias"), quoted_lambda],
+        &[Value::symbol("vm-functionp-alias"), quoted_lambda],
     )
     .expect("fset should accept lambda definition");
-    let alias_result = builtin_functionp(&mut eval, vec![Value::symbol("vm-functionp-alias")])
+    let alias_result = builtin_functionp(&mut eval, &[Value::symbol("vm-functionp-alias")])
         .expect("functionp should resolve symbol alias to lambda list");
     assert!(alias_result.is_truthy());
 
     let improper_lambda = Value::cons(Value::symbol("lambda"), Value::fixnum(1));
-    let improper_result = builtin_functionp(&mut eval, vec![improper_lambda])
+    let improper_result = builtin_functionp(&mut eval, &[improper_lambda])
         .expect("functionp should accept improper lambda forms");
     assert!(improper_result.is_truthy());
 
@@ -16859,98 +16858,94 @@ fn functionp_eval_matches_symbol_and_lambda_form_semantics() {
         Value::list(vec![Value::symbol("x")]),
         Value::symbol("x"),
     ]);
-    let closure_result = builtin_functionp(&mut eval, vec![quoted_closure])
+    let closure_result = builtin_functionp(&mut eval, &[quoted_closure])
         .expect("functionp should reject quoted closure lists");
     assert!(closure_result.is_nil());
 
-    let special_symbol = builtin_functionp(&mut eval, vec![Value::symbol("if")])
+    let special_symbol = builtin_functionp(&mut eval, &[Value::symbol("if")])
         .expect("functionp should reject special-form symbols");
     assert!(special_symbol.is_nil());
 
-    let macro_symbol = builtin_functionp(&mut eval, vec![Value::symbol("when")])
+    let macro_symbol = builtin_functionp(&mut eval, &[Value::symbol("when")])
         .expect("functionp should reject macro symbols");
     assert!(macro_symbol.is_nil());
-    let save_match_data_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("save-match-data")])
-            .expect("functionp should reject save-match-data macro symbol");
+    let save_match_data_symbol = builtin_functionp(&mut eval, &[Value::symbol("save-match-data")])
+        .expect("functionp should reject save-match-data macro symbol");
     assert!(save_match_data_symbol.is_nil());
     let save_mark_and_excursion_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("save-mark-and-excursion")])
+        builtin_functionp(&mut eval, &[Value::symbol("save-mark-and-excursion")])
             .expect("functionp should reject save-mark-and-excursion macro symbol");
     assert!(save_mark_and_excursion_symbol.is_nil());
     let save_window_excursion_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("save-window-excursion")])
+        builtin_functionp(&mut eval, &[Value::symbol("save-window-excursion")])
             .expect("functionp should reject save-window-excursion macro symbol");
     assert!(save_window_excursion_symbol.is_nil());
     let save_selected_window_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("save-selected-window")])
+        builtin_functionp(&mut eval, &[Value::symbol("save-selected-window")])
             .expect("functionp should reject save-selected-window macro symbol");
     assert!(save_selected_window_symbol.is_nil());
-    let with_local_quit_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("with-local-quit")])
-            .expect("functionp should reject with-local-quit macro symbol");
+    let with_local_quit_symbol = builtin_functionp(&mut eval, &[Value::symbol("with-local-quit")])
+        .expect("functionp should reject with-local-quit macro symbol");
     assert!(with_local_quit_symbol.is_nil());
     let with_temp_message_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("with-temp-message")])
+        builtin_functionp(&mut eval, &[Value::symbol("with-temp-message")])
             .expect("functionp should reject with-temp-message macro symbol");
     assert!(with_temp_message_symbol.is_nil());
     let with_demoted_errors_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("with-demoted-errors")])
+        builtin_functionp(&mut eval, &[Value::symbol("with-demoted-errors")])
             .expect("functionp should reject with-demoted-errors macro symbol");
     assert!(with_demoted_errors_symbol.is_nil());
     let bound_and_true_p_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("bound-and-true-p")])
+        builtin_functionp(&mut eval, &[Value::symbol("bound-and-true-p")])
             .expect("functionp should reject bound-and-true-p macro symbol");
     assert!(bound_and_true_p_symbol.is_nil());
-    let declare_symbol = builtin_functionp(&mut eval, vec![Value::symbol("declare")])
+    let declare_symbol = builtin_functionp(&mut eval, &[Value::symbol("declare")])
         .expect("functionp should reject declare symbol");
     assert!(declare_symbol.is_nil());
-    let inline_symbol = builtin_functionp(&mut eval, vec![Value::symbol("inline")])
+    let inline_symbol = builtin_functionp(&mut eval, &[Value::symbol("inline")])
         .expect("functionp should reject inline symbol");
     assert!(inline_symbol.is_nil());
-    let throw_symbol = builtin_functionp(&mut eval, vec![Value::symbol("throw")])
+    let throw_symbol = builtin_functionp(&mut eval, &[Value::symbol("throw")])
         .expect("functionp should accept throw symbol");
     assert!(throw_symbol.is_truthy());
     for name in ["funcall", "defalias", "provide", "require"] {
-        let result = builtin_functionp(&mut eval, vec![Value::from_sym_id(intern(name))])
+        let result = builtin_functionp(&mut eval, &[Value::from_sym_id(intern(name))])
             .unwrap_or_else(|_| panic!("functionp should accept {name} symbol"));
         assert!(result.is_truthy(), "expected {name} to satisfy functionp");
     }
-    let macro_marker_cons = builtin_functionp(
-        &mut eval,
-        vec![Value::cons(Value::symbol("macro"), Value::T)],
-    )
-    .expect("functionp should reject dotted macro marker cons");
+    let macro_marker_cons =
+        builtin_functionp(&mut eval, &[Value::cons(Value::symbol("macro"), Value::T)])
+            .expect("functionp should reject dotted macro marker cons");
     assert!(macro_marker_cons.is_nil());
     let macro_marker_list = builtin_functionp(
         &mut eval,
-        vec![Value::list(vec![Value::symbol("macro"), Value::T])],
+        &[Value::list(vec![Value::symbol("macro"), Value::T])],
     )
     .expect("functionp should reject macro marker lists");
     assert!(macro_marker_list.is_nil());
 
-    let special_subr = builtin_functionp(&mut eval, vec![Value::subr(intern("if"))])
+    let special_subr = builtin_functionp(&mut eval, &[Value::subr(intern("if"))])
         .expect("functionp should reject special-form subr objects");
     assert!(special_subr.is_nil());
 
     eval.eval_str(r#"(autoload 'vm-test-auto-fn "vm-test-file" nil t)"#)
         .expect("autoload function should register");
     let autoload_function_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("vm-test-auto-fn")])
+        builtin_functionp(&mut eval, &[Value::symbol("vm-test-auto-fn")])
             .expect("functionp should recognize autoload function symbol");
     assert!(autoload_function_symbol.is_truthy());
     let autoload_function_cell = eval
         .obarray()
         .symbol_function("vm-test-auto-fn")
         .expect("autoload function cell exists");
-    let autoload_function_cell = builtin_functionp(&mut eval, vec![autoload_function_cell])
+    let autoload_function_cell = builtin_functionp(&mut eval, &[autoload_function_cell])
         .expect("functionp should reject raw autoload function cell object");
     assert!(autoload_function_cell.is_nil());
 
     eval.eval_str(r#"(autoload 'vm-test-auto-macro "vm-test-file" nil nil 'macro)"#)
         .expect("autoload macro should register");
     let autoload_macro_symbol =
-        builtin_functionp(&mut eval, vec![Value::symbol("vm-test-auto-macro")])
+        builtin_functionp(&mut eval, &[Value::symbol("vm-test-auto-macro")])
             .expect("functionp should reject autoload macro symbol");
     assert!(autoload_macro_symbol.is_nil());
 }
@@ -16963,12 +16958,12 @@ fn functionp_accepts_symbol_with_pos_when_enabled() {
         .alloc_symbol_with_pos(Value::symbol("message"), Value::fixnum(42));
 
     eval.set_variable("symbols-with-pos-enabled", Value::T);
-    let enabled = builtin_functionp(&mut eval, vec![positioned_message])
+    let enabled = builtin_functionp(&mut eval, &[positioned_message])
         .expect("functionp should accept symbol-with-pos when enabled");
     assert!(enabled.is_truthy());
 
     eval.set_variable("symbols-with-pos-enabled", Value::NIL);
-    let disabled = builtin_functionp(&mut eval, vec![positioned_message])
+    let disabled = builtin_functionp(&mut eval, &[positioned_message])
         .expect("functionp should reject symbol-with-pos when disabled");
     assert!(disabled.is_nil());
 }
@@ -16986,12 +16981,12 @@ fn functionp_accepts_lambda_form_with_positioned_head_when_enabled() {
     ]);
 
     eval.set_variable("symbols-with-pos-enabled", Value::T);
-    let enabled = builtin_functionp(&mut eval, vec![lambda_form])
+    let enabled = builtin_functionp(&mut eval, &[lambda_form])
         .expect("functionp should accept positioned lambda head when enabled");
     assert!(enabled.is_truthy());
 
     eval.set_variable("symbols-with-pos-enabled", Value::NIL);
-    let disabled = builtin_functionp(&mut eval, vec![lambda_form])
+    let disabled = builtin_functionp(&mut eval, &[lambda_form])
         .expect("functionp should reject positioned lambda head when disabled");
     assert!(disabled.is_nil());
 }
@@ -17002,24 +16997,24 @@ fn functionp_eval_resolves_t_and_keyword_symbol_designators() {
     let mut eval = crate::test_utils::new_context();
 
     let keyword = Value::keyword(":vm-functionp-keyword");
-    let orig_t = builtin_symbol_function(&mut eval, vec![Value::T])
+    let orig_t = builtin_symbol_function(&mut eval, &[Value::T])
         .expect("symbol-function should read t cell");
-    let orig_keyword = builtin_symbol_function(&mut eval, vec![keyword])
+    let orig_keyword = builtin_symbol_function(&mut eval, &[keyword])
         .expect("symbol-function should read keyword cell");
 
-    builtin_fset(&mut eval, vec![Value::T, Value::symbol("car")])
+    builtin_fset(&mut eval, &[Value::T, Value::symbol("car")])
         .expect("fset should bind t function cell");
-    builtin_fset(&mut eval, vec![keyword, Value::symbol("car")])
+    builtin_fset(&mut eval, &[keyword, Value::symbol("car")])
         .expect("fset should bind keyword function cell");
 
-    let t_result = builtin_functionp(&mut eval, vec![Value::T]).expect("functionp should accept t");
+    let t_result = builtin_functionp(&mut eval, &[Value::T]).expect("functionp should accept t");
     assert!(t_result.is_truthy());
-    let keyword_result = builtin_functionp(&mut eval, vec![keyword])
+    let keyword_result = builtin_functionp(&mut eval, &[keyword])
         .expect("functionp should accept keyword designator");
     assert!(keyword_result.is_truthy());
 
-    builtin_fset(&mut eval, vec![Value::T, orig_t]).expect("restore t function cell");
-    builtin_fset(&mut eval, vec![keyword, orig_keyword]).expect("restore keyword function cell");
+    builtin_fset(&mut eval, &[Value::T, orig_t]).expect("restore t function cell");
+    builtin_fset(&mut eval, &[keyword, orig_keyword]).expect("restore keyword function cell");
 }
 
 #[test]
@@ -17027,54 +17022,54 @@ fn fmakunbound_masks_builtin_special_and_evaluator_callables() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    builtin_fmakunbound(&mut eval, vec![Value::symbol("car")])
+    builtin_fmakunbound(&mut eval, &[Value::symbol("car")])
         .expect("fmakunbound should accept builtin name");
-    let car_bound = builtin_fboundp(&mut eval, vec![Value::symbol("car")])
+    let car_bound = builtin_fboundp(&mut eval, &[Value::symbol("car")])
         .expect("fboundp should accept builtin name");
     assert!(car_bound.is_nil());
-    let car_fn = builtin_symbol_function(&mut eval, vec![Value::symbol("car")])
+    let car_fn = builtin_symbol_function(&mut eval, &[Value::symbol("car")])
         .expect("symbol-function should return nil after fmakunbound");
     assert!(car_fn.is_nil());
-    let car_functionp = builtin_functionp(&mut eval, vec![Value::symbol("car")])
+    let car_functionp = builtin_functionp(&mut eval, &[Value::symbol("car")])
         .expect("functionp should accept symbol");
     assert!(car_functionp.is_nil());
 
-    builtin_fmakunbound(&mut eval, vec![Value::symbol("if")])
+    builtin_fmakunbound(&mut eval, &[Value::symbol("if")])
         .expect("fmakunbound should accept special form name");
-    let if_bound = builtin_fboundp(&mut eval, vec![Value::symbol("if")])
+    let if_bound = builtin_fboundp(&mut eval, &[Value::symbol("if")])
         .expect("fboundp should accept special form name");
     assert!(if_bound.is_nil());
-    let if_fn = builtin_symbol_function(&mut eval, vec![Value::symbol("if")])
+    let if_fn = builtin_symbol_function(&mut eval, &[Value::symbol("if")])
         .expect("symbol-function should return nil after fmakunbound special form");
     assert!(if_fn.is_nil());
 
-    builtin_fmakunbound(&mut eval, vec![Value::symbol("throw")])
+    builtin_fmakunbound(&mut eval, &[Value::symbol("throw")])
         .expect("fmakunbound should accept evaluator callable name");
-    let throw_bound = builtin_fboundp(&mut eval, vec![Value::symbol("throw")])
+    let throw_bound = builtin_fboundp(&mut eval, &[Value::symbol("throw")])
         .expect("fboundp should accept evaluator callable name");
     assert!(throw_bound.is_nil());
-    let throw_fn = builtin_symbol_function(&mut eval, vec![Value::symbol("throw")])
+    let throw_fn = builtin_symbol_function(&mut eval, &[Value::symbol("throw")])
         .expect("symbol-function should return nil after fmakunbound evaluator callable");
     assert!(throw_fn.is_nil());
-    let throw_functionp = builtin_functionp(&mut eval, vec![Value::symbol("throw")])
+    let throw_functionp = builtin_functionp(&mut eval, &[Value::symbol("throw")])
         .expect("functionp should accept symbol");
     assert!(throw_functionp.is_nil());
     for name in ["funcall", "defalias", "provide", "require"] {
-        builtin_fmakunbound(&mut eval, vec![Value::from_sym_id(intern(name))])
+        builtin_fmakunbound(&mut eval, &[Value::from_sym_id(intern(name))])
             .unwrap_or_else(|_| panic!("fmakunbound should accept {name}"));
-        let bound = builtin_fboundp(&mut eval, vec![Value::from_sym_id(intern(name))])
+        let bound = builtin_fboundp(&mut eval, &[Value::from_sym_id(intern(name))])
             .unwrap_or_else(|_| panic!("fboundp should accept {name}"));
         assert!(
             bound.is_nil(),
             "expected {name} to be unbound after fmakunbound"
         );
-        let fn_cell = builtin_symbol_function(&mut eval, vec![Value::from_sym_id(intern(name))])
+        let fn_cell = builtin_symbol_function(&mut eval, &[Value::from_sym_id(intern(name))])
             .unwrap_or_else(|_| panic!("symbol-function should accept {name}"));
         assert!(
             fn_cell.is_nil(),
             "expected symbol-function {name} to be nil"
         );
-        let functionp = builtin_functionp(&mut eval, vec![Value::from_sym_id(intern(name))])
+        let functionp = builtin_functionp(&mut eval, &[Value::from_sym_id(intern(name))])
             .unwrap_or_else(|_| panic!("functionp should accept {name}"));
         assert!(
             functionp.is_nil(),
@@ -17088,20 +17083,20 @@ fn fset_nil_clears_fboundp_for_regular_and_fallback_names() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let regular = builtin_fset(&mut eval, vec![Value::symbol("vm-fsetnil"), Value::NIL])
+    let regular = builtin_fset(&mut eval, &[Value::symbol("vm-fsetnil"), Value::NIL])
         .expect("fset should accept nil definition payload");
     assert!(regular.is_nil());
-    let regular_bound = builtin_fboundp(&mut eval, vec![Value::symbol("vm-fsetnil")])
+    let regular_bound = builtin_fboundp(&mut eval, &[Value::symbol("vm-fsetnil")])
         .expect("fboundp should accept symbol");
     assert!(regular_bound.is_nil());
-    let regular_fn = builtin_symbol_function(&mut eval, vec![Value::symbol("vm-fsetnil")])
+    let regular_fn = builtin_symbol_function(&mut eval, &[Value::symbol("vm-fsetnil")])
         .expect("symbol-function should accept symbol");
     assert!(regular_fn.is_nil());
 
-    let fallback = builtin_fset(&mut eval, vec![Value::symbol("length"), Value::NIL])
+    let fallback = builtin_fset(&mut eval, &[Value::symbol("length"), Value::NIL])
         .expect("fset should accept nil for fallback builtin name");
     assert!(fallback.is_nil());
-    let fallback_bound = builtin_fboundp(&mut eval, vec![Value::symbol("length")])
+    let fallback_bound = builtin_fboundp(&mut eval, &[Value::symbol("length")])
         .expect("fboundp should honor explicit nil function cell");
     assert!(fallback_bound.is_nil());
 }
@@ -17111,15 +17106,15 @@ fn fset_nil_nil_is_allowed_and_fmakunbound_rejects_constants() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let fset_nil = builtin_fset(&mut eval, vec![Value::NIL, Value::NIL])
-        .expect("fset nil nil should match GNU");
+    let fset_nil =
+        builtin_fset(&mut eval, &[Value::NIL, Value::NIL]).expect("fset nil nil should match GNU");
     assert!(fset_nil.is_nil());
-    let nil_fn = builtin_symbol_function(&mut eval, vec![Value::NIL])
+    let nil_fn = builtin_symbol_function(&mut eval, &[Value::NIL])
         .expect("symbol-function should read nil function cell");
     assert!(nil_fn.is_nil());
 
     for constant in [Value::NIL, Value::T] {
-        let err = builtin_fmakunbound(&mut eval, vec![constant])
+        let err = builtin_fmakunbound(&mut eval, &[constant])
             .expect_err("fmakunbound should reject constants");
         match err.into_kind() {
             FlowKind::Signal(sig) => {
@@ -17138,22 +17133,22 @@ fn func_arity_eval_resolves_symbol_designators_and_nil_cells() {
 
     let keyword = Value::keyword(":vm-func-arity-keyword");
     let vm_nil = Value::symbol("vm-func-arity-nil-cell");
-    let orig_t = builtin_symbol_function(&mut eval, vec![Value::T])
+    let orig_t = builtin_symbol_function(&mut eval, &[Value::T])
         .expect("symbol-function should read t function cell");
-    let orig_keyword = builtin_symbol_function(&mut eval, vec![keyword])
+    let orig_keyword = builtin_symbol_function(&mut eval, &[keyword])
         .expect("symbol-function should read keyword function cell");
-    let orig_vm_nil = builtin_symbol_function(&mut eval, vec![vm_nil])
+    let orig_vm_nil = builtin_symbol_function(&mut eval, &[vm_nil])
         .expect("symbol-function should read symbol function cell");
 
-    builtin_fset(&mut eval, vec![Value::T, Value::symbol("car")])
+    builtin_fset(&mut eval, &[Value::T, Value::symbol("car")])
         .expect("fset should bind t function cell");
-    builtin_fset(&mut eval, vec![keyword, Value::symbol("car")])
+    builtin_fset(&mut eval, &[keyword, Value::symbol("car")])
         .expect("fset should bind keyword function cell");
-    builtin_fset(&mut eval, vec![vm_nil, Value::NIL])
+    builtin_fset(&mut eval, &[vm_nil, Value::NIL])
         .expect("fset should bind explicit nil function cell");
 
-    let t_arity = builtin_func_arity(&mut eval, vec![Value::T])
-        .expect("func-arity should resolve t designator");
+    let t_arity =
+        builtin_func_arity(&mut eval, &[Value::T]).expect("func-arity should resolve t designator");
     match t_arity.kind() {
         ValueKind::Cons => {
             let pair_car = t_arity.cons_car();
@@ -17164,7 +17159,7 @@ fn func_arity_eval_resolves_symbol_designators_and_nil_cells() {
         other => panic!("expected cons arity pair, got {other:?}"),
     }
 
-    let keyword_arity = builtin_func_arity(&mut eval, vec![keyword])
+    let keyword_arity = builtin_func_arity(&mut eval, &[keyword])
         .expect("func-arity should resolve keyword designator");
     match keyword_arity.kind() {
         ValueKind::Cons => {
@@ -17176,7 +17171,7 @@ fn func_arity_eval_resolves_symbol_designators_and_nil_cells() {
         other => panic!("expected cons arity pair, got {other:?}"),
     }
 
-    let nil_cell_err = builtin_func_arity(&mut eval, vec![vm_nil])
+    let nil_cell_err = builtin_func_arity(&mut eval, &[vm_nil])
         .expect_err("func-arity should signal void-function for nil function cell");
     match nil_cell_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -17186,9 +17181,9 @@ fn func_arity_eval_resolves_symbol_designators_and_nil_cells() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    builtin_fset(&mut eval, vec![Value::T, orig_t]).expect("restore t function cell");
-    builtin_fset(&mut eval, vec![keyword, orig_keyword]).expect("restore keyword function cell");
-    builtin_fset(&mut eval, vec![vm_nil, orig_vm_nil]).expect("restore symbol function cell");
+    builtin_fset(&mut eval, &[Value::T, orig_t]).expect("restore t function cell");
+    builtin_fset(&mut eval, &[keyword, orig_keyword]).expect("restore keyword function cell");
+    builtin_fset(&mut eval, &[vm_nil, orig_vm_nil]).expect("restore symbol function cell");
 }
 
 #[test]
@@ -17199,35 +17194,35 @@ fn indirect_function_follows_t_and_keyword_alias_values() {
     let keyword = Value::keyword(":vm-indirect-keyword-alias");
     let t_alias = Value::symbol("vm-indirect-through-t");
     let keyword_alias = Value::symbol("vm-indirect-through-keyword");
-    let orig_t = builtin_symbol_function(&mut eval, vec![Value::T])
+    let orig_t = builtin_symbol_function(&mut eval, &[Value::T])
         .expect("symbol-function should read t function cell");
-    let orig_keyword = builtin_symbol_function(&mut eval, vec![keyword])
+    let orig_keyword = builtin_symbol_function(&mut eval, &[keyword])
         .expect("symbol-function should read keyword function cell");
-    let orig_t_alias = builtin_symbol_function(&mut eval, vec![t_alias])
+    let orig_t_alias = builtin_symbol_function(&mut eval, &[t_alias])
         .expect("symbol-function should read alias function cell");
-    let orig_keyword_alias = builtin_symbol_function(&mut eval, vec![keyword_alias])
+    let orig_keyword_alias = builtin_symbol_function(&mut eval, &[keyword_alias])
         .expect("symbol-function should read alias function cell");
 
-    builtin_fset(&mut eval, vec![Value::T, Value::symbol("car")])
+    builtin_fset(&mut eval, &[Value::T, Value::symbol("car")])
         .expect("fset should bind t function cell");
-    builtin_fset(&mut eval, vec![keyword, Value::symbol("car")])
+    builtin_fset(&mut eval, &[keyword, Value::symbol("car")])
         .expect("fset should bind keyword function cell");
-    builtin_fset(&mut eval, vec![t_alias, Value::T])
+    builtin_fset(&mut eval, &[t_alias, Value::T])
         .expect("fset should bind alias to t symbol designator");
-    builtin_fset(&mut eval, vec![keyword_alias, keyword])
+    builtin_fset(&mut eval, &[keyword_alias, keyword])
         .expect("fset should bind alias to keyword designator");
 
-    let resolved_t_alias = builtin_indirect_function(&mut eval, vec![t_alias])
+    let resolved_t_alias = builtin_indirect_function(&mut eval, &[t_alias])
         .expect("indirect-function should resolve alias through t");
     assert_eq!(resolved_t_alias, Value::subr(intern("car")));
-    let resolved_keyword_alias = builtin_indirect_function(&mut eval, vec![keyword_alias])
+    let resolved_keyword_alias = builtin_indirect_function(&mut eval, &[keyword_alias])
         .expect("indirect-function should resolve alias through keyword");
     assert_eq!(resolved_keyword_alias, Value::subr(intern("car")));
 
-    builtin_fset(&mut eval, vec![Value::T, orig_t]).expect("restore t function cell");
-    builtin_fset(&mut eval, vec![keyword, orig_keyword]).expect("restore keyword function cell");
-    builtin_fset(&mut eval, vec![t_alias, orig_t_alias]).expect("restore alias function cell");
-    builtin_fset(&mut eval, vec![keyword_alias, orig_keyword_alias])
+    builtin_fset(&mut eval, &[Value::T, orig_t]).expect("restore t function cell");
+    builtin_fset(&mut eval, &[keyword, orig_keyword]).expect("restore keyword function cell");
+    builtin_fset(&mut eval, &[t_alias, orig_t_alias]).expect("restore alias function cell");
+    builtin_fset(&mut eval, &[keyword_alias, orig_keyword_alias])
         .expect("restore alias function cell");
 }
 
@@ -17488,30 +17483,30 @@ fn indirect_function_nil_and_non_symbol_behavior() {
 
     let noerror = builtin_indirect_function(
         &mut eval,
-        vec![Value::symbol("definitely-not-a-function"), Value::T],
+        &[Value::symbol("definitely-not-a-function"), Value::T],
     )
     .expect("indirect-function should return nil when noerror is non-nil");
     assert!(noerror.is_nil());
 
     let unresolved =
-        builtin_indirect_function(&mut eval, vec![Value::symbol("definitely-not-a-function")])
+        builtin_indirect_function(&mut eval, &[Value::symbol("definitely-not-a-function")])
             .expect("indirect-function should return nil for unresolved function");
     assert!(unresolved.is_nil());
 
-    let nil_input = builtin_indirect_function(&mut eval, vec![Value::NIL])
+    let nil_input = builtin_indirect_function(&mut eval, &[Value::NIL])
         .expect("indirect-function should return nil for nil input");
     assert!(nil_input.is_nil());
 
-    let true_input = builtin_indirect_function(&mut eval, vec![Value::T])
+    let true_input = builtin_indirect_function(&mut eval, &[Value::T])
         .expect("indirect-function should treat t as a symbol and return nil");
     assert!(true_input.is_nil());
 
     let keyword_input =
-        builtin_indirect_function(&mut eval, vec![Value::keyword(":vm-indirect-keyword")])
+        builtin_indirect_function(&mut eval, &[Value::keyword(":vm-indirect-keyword")])
             .expect("indirect-function should treat keywords as symbols and return nil");
     assert!(keyword_input.is_nil());
 
-    let passthrough = builtin_indirect_function(&mut eval, vec![Value::fixnum(42)])
+    let passthrough = builtin_indirect_function(&mut eval, &[Value::fixnum(42)])
         .expect("non-symbol should be returned as-is");
     assert_eq!(passthrough, Value::fixnum(42));
 }
@@ -17523,12 +17518,12 @@ fn indirect_function_symbol_with_pos_follows_gnu_toggle() {
     let positioned = unsafe { eval.tagged_heap_mut() }
         .alloc_symbol_with_pos(Value::symbol("file-exists-p"), Value::fixnum(11));
 
-    let disabled = builtin_indirect_function(&mut eval, vec![positioned])
+    let disabled = builtin_indirect_function(&mut eval, &[positioned])
         .expect("disabled symbol-with-pos should be returned unchanged");
     assert_eq!(disabled, positioned);
 
     eval.set_variable("symbols-with-pos-enabled", Value::T);
-    let enabled = builtin_indirect_function(&mut eval, vec![positioned])
+    let enabled = builtin_indirect_function(&mut eval, &[positioned])
         .expect("enabled symbol-with-pos should resolve like GNU SYMBOLP");
     assert_eq!(enabled, Value::subr(intern("file-exists-p")));
 }
@@ -17539,7 +17534,7 @@ fn indirect_function_rejects_overflow_arity() {
     let mut eval = crate::test_utils::new_context();
     let err = builtin_indirect_function(
         &mut eval,
-        vec![Value::symbol("ignore"), Value::NIL, Value::NIL],
+        &[Value::symbol("ignore"), Value::NIL, Value::NIL],
     )
     .expect_err("indirect-function should reject more than two arguments");
     match err.into_kind() {
@@ -17564,9 +17559,8 @@ fn indirect_function_resolves_deep_alias_chain_without_depth_cutoff() {
         eval.obarray_mut().set_symbol_function(&name, target);
     }
 
-    let resolved =
-        builtin_indirect_function(&mut eval, vec![Value::symbol("vm-test-deep-alias-0")])
-            .expect("indirect-function should resolve deep alias chains");
+    let resolved = builtin_indirect_function(&mut eval, &[Value::symbol("vm-test-deep-alias-0")])
+        .expect("indirect-function should resolve deep alias chains");
     assert_eq!(resolved, Value::subr(intern("car")));
 }
 
@@ -17577,7 +17571,7 @@ fn fset_rejects_self_alias_cycle() {
 
     let err = builtin_fset(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-test-fset-cycle-self"),
             Value::symbol("vm-test-fset-cycle-self"),
         ],
@@ -17592,7 +17586,7 @@ fn fset_rejects_self_alias_cycle() {
     }
 
     let unresolved =
-        builtin_indirect_function(&mut eval, vec![Value::symbol("vm-test-fset-cycle-self")])
+        builtin_indirect_function(&mut eval, &[Value::symbol("vm-test-fset-cycle-self")])
             .expect("indirect-function should still resolve");
     assert!(unresolved.is_nil());
 }
@@ -17604,7 +17598,7 @@ fn fset_rejects_two_node_alias_cycle() {
 
     let first = builtin_fset(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-test-fset-cycle-a"),
             Value::symbol("vm-test-fset-cycle-b"),
         ],
@@ -17614,7 +17608,7 @@ fn fset_rejects_two_node_alias_cycle() {
 
     let err = builtin_fset(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-test-fset-cycle-b"),
             Value::symbol("vm-test-fset-cycle-a"),
         ],
@@ -17636,14 +17630,14 @@ fn fset_rejects_keyword_and_t_alias_cycles() {
 
     let first = builtin_fset(
         &mut eval,
-        vec![Value::keyword(":vmk2"), Value::keyword(":vmk3")],
+        &[Value::keyword(":vmk2"), Value::keyword(":vmk3")],
     )
     .expect("first keyword alias should be accepted");
     assert_eq!(first, Value::keyword(":vmk3"));
 
     let keyword_cycle = builtin_fset(
         &mut eval,
-        vec![Value::keyword(":vmk3"), Value::keyword(":vmk2")],
+        &[Value::keyword(":vmk3"), Value::keyword(":vmk2")],
     )
     .expect_err("second keyword edge should close cycle");
     match keyword_cycle.into_kind() {
@@ -17654,10 +17648,10 @@ fn fset_rejects_keyword_and_t_alias_cycles() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    builtin_fset(&mut eval, vec![Value::T, Value::keyword(":vmk")])
+    builtin_fset(&mut eval, &[Value::T, Value::keyword(":vmk")])
         .expect("fset should allow binding t to keyword alias");
 
-    let t_cycle = builtin_fset(&mut eval, vec![Value::keyword(":vmk"), Value::T])
+    let t_cycle = builtin_fset(&mut eval, &[Value::keyword(":vmk"), Value::T])
         .expect_err("keyword->t edge should be rejected when t->keyword exists");
     match t_cycle.into_kind() {
         FlowKind::Signal(sig) => {
@@ -17673,7 +17667,7 @@ fn fset_nil_signals_setting_constant() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let err = builtin_fset(&mut eval, vec![Value::NIL, Value::symbol("car")])
+    let err = builtin_fset(&mut eval, &[Value::NIL, Value::symbol("car")])
         .expect_err("fset should reject writing nil's function cell");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -17689,11 +17683,11 @@ fn fset_t_accepts_symbol_cell_updates() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    let result = builtin_fset(&mut eval, vec![Value::T, Value::symbol("car")])
+    let result = builtin_fset(&mut eval, &[Value::T, Value::symbol("car")])
         .expect("fset should allow writing t's function cell");
     assert_eq!(result, Value::symbol("car"));
 
-    let resolved = builtin_indirect_function(&mut eval, vec![Value::T])
+    let resolved = builtin_indirect_function(&mut eval, &[Value::T])
         .expect("indirect-function should resolve t after fset");
     assert_eq!(resolved, Value::subr(intern("car")));
 }
@@ -17704,14 +17698,14 @@ fn keyword_symbols_are_bound_and_special_constants() {
     let mut eval = crate::test_utils::new_context();
     let keyword = Value::keyword(":vm-bound-keyword");
 
-    let bound = builtin_boundp(&mut eval, vec![keyword]).expect("boundp should accept keyword");
+    let bound = builtin_boundp(&mut eval, &[keyword]).expect("boundp should accept keyword");
     assert!(bound.is_truthy());
 
     let default_bound = super::super::data::default_boundp(&mut eval, vec![keyword])
         .expect("default-boundp should accept keyword");
     assert!(default_bound.is_truthy());
 
-    let special = builtin_special_variable_p(&mut eval, vec![keyword])
+    let special = builtin_special_variable_p(&mut eval, &[keyword])
         .expect("special-variable-p should accept keyword");
     assert!(special.is_truthy());
 }
@@ -17733,25 +17727,25 @@ fn boundp_and_symbol_value_see_dynamic_and_current_buffer_local_bindings() {
     eval.set_buffer_local_binding_by_id(current, intern("vm-bound-buf"), Value::fixnum(7))
         .expect("buffer-local binding");
 
-    let dyn_bound = builtin_boundp(&mut eval, vec![Value::symbol("vm-bound-dyn")])
+    let dyn_bound = builtin_boundp(&mut eval, &[Value::symbol("vm-bound-dyn")])
         .expect("boundp should see dynamic binding");
     assert!(dyn_bound.is_truthy());
     let dyn_default =
         super::super::data::default_boundp(&mut eval, vec![Value::symbol("vm-bound-dyn")])
             .expect("default-boundp should see specbind binding in obarray");
     assert!(dyn_default.is_truthy());
-    let dyn_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-bound-dyn")])
+    let dyn_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-bound-dyn")])
         .expect("symbol-value should see dynamic binding");
     assert_eq!(dyn_value, Value::fixnum(9));
 
-    let buf_bound = builtin_boundp(&mut eval, vec![Value::symbol("vm-bound-buf")])
+    let buf_bound = builtin_boundp(&mut eval, &[Value::symbol("vm-bound-buf")])
         .expect("boundp should see current buffer-local binding");
     assert!(buf_bound.is_truthy());
     let buf_default =
         super::super::data::default_boundp(&mut eval, vec![Value::symbol("vm-bound-buf")])
             .expect("default-boundp should ignore current buffer-local binding");
     assert!(buf_default.is_nil());
-    let buf_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-bound-buf")])
+    let buf_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-bound-buf")])
         .expect("symbol-value should read current buffer-local binding");
     assert_eq!(buf_value, Value::fixnum(7));
 }
@@ -17774,11 +17768,11 @@ fn boundp_buffer_local_lookup_uses_symbol_identity() {
     eval.set_buffer_local_binding_by_id(current, interned, Value::fixnum(22))
         .expect("interned buffer-local binding");
 
-    let bound = builtin_boundp(&mut eval, vec![Value::from_sym_id(uninterned)])
+    let bound = builtin_boundp(&mut eval, &[Value::from_sym_id(uninterned)])
         .expect("boundp should accept uninterned symbol");
     assert!(bound.is_truthy());
 
-    let value = builtin_symbol_value(&mut eval, vec![Value::from_sym_id(uninterned)])
+    let value = builtin_symbol_value(&mut eval, &[Value::from_sym_id(uninterned)])
         .expect("symbol-value should read uninterned value cell");
     assert_eq!(value, Value::fixnum(11));
 }
@@ -17801,7 +17795,7 @@ fn defvaralias_and_indirect_variable_follow_runtime_aliases() {
 
     let doc = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-defvaralias-new"),
             Value::symbol("variable-documentation"),
         ],
@@ -17813,22 +17807,20 @@ fn defvaralias_and_indirect_variable_follow_runtime_aliases() {
         .expect("indirect-variable should resolve aliases");
     assert_eq!(direct, Value::symbol("vm-defvaralias-old"));
 
-    let special_new =
-        builtin_special_variable_p(&mut eval, vec![Value::symbol("vm-defvaralias-new")])
-            .expect("special-variable-p should accept alias");
+    let special_new = builtin_special_variable_p(&mut eval, &[Value::symbol("vm-defvaralias-new")])
+        .expect("special-variable-p should accept alias");
     assert!(special_new.is_truthy());
-    let special_old =
-        builtin_special_variable_p(&mut eval, vec![Value::symbol("vm-defvaralias-old")])
-            .expect("special-variable-p should mark target special");
+    let special_old = builtin_special_variable_p(&mut eval, &[Value::symbol("vm-defvaralias-old")])
+        .expect("special-variable-p should mark target special");
     assert!(special_old.is_truthy());
 
     let set_value = builtin_set(
         &mut eval,
-        vec![Value::symbol("vm-defvaralias-new"), Value::fixnum(7)],
+        &[Value::symbol("vm-defvaralias-new"), Value::fixnum(7)],
     )
     .expect("set should assign through aliases");
     assert_eq!(set_value, Value::fixnum(7));
-    let old_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-defvaralias-old")])
+    let old_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-defvaralias-old")])
         .expect("symbol-value should read aliased target");
     assert_eq!(old_value, Value::fixnum(7));
 
@@ -17842,7 +17834,7 @@ fn defvaralias_and_indirect_variable_follow_runtime_aliases() {
     .expect("defvaralias without doc should clear variable-documentation");
     let cleared_doc = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-defvaralias-new"),
             Value::symbol("variable-documentation"),
         ],
@@ -17853,16 +17845,16 @@ fn defvaralias_and_indirect_variable_follow_runtime_aliases() {
     // GNU `Fmakunbound` undoes an alias instead of voiding its target
     // (`src/data.c:779-783`); GNU 31.1 answers `t`, 7, nil and the alias
     // itself for the four reads below.
-    let unbound = builtin_makunbound(&mut eval, vec![Value::symbol("vm-defvaralias-new")])
+    let unbound = builtin_makunbound(&mut eval, &[Value::symbol("vm-defvaralias-new")])
         .expect("makunbound should undo the alias");
     assert_eq!(unbound, Value::symbol("vm-defvaralias-new"));
-    let bound_old = builtin_boundp(&mut eval, vec![Value::symbol("vm-defvaralias-old")])
+    let bound_old = builtin_boundp(&mut eval, &[Value::symbol("vm-defvaralias-old")])
         .expect("boundp should read the former target");
     assert!(bound_old.is_truthy());
-    let old_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-defvaralias-old")])
+    let old_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-defvaralias-old")])
         .expect("the former target keeps its value");
     assert_eq!(old_value, Value::fixnum(7));
-    let bound_new = builtin_boundp(&mut eval, vec![Value::symbol("vm-defvaralias-new")])
+    let bound_new = builtin_boundp(&mut eval, &[Value::symbol("vm-defvaralias-new")])
         .expect("boundp should read the former alias");
     assert!(bound_new.is_nil());
     let unaliased = builtin_indirect_variable(&mut eval, &[Value::symbol("vm-defvaralias-new")])
@@ -17887,30 +17879,30 @@ fn variable_watchers_observe_set_setq_and_makunbound() {
 
     builtin_set(
         &mut eval,
-        vec![Value::symbol("vm-watcher-target"), Value::fixnum(7)],
+        &[Value::symbol("vm-watcher-target"), Value::fixnum(7)],
     )
     .expect("set should trigger watcher");
-    let set_op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let set_op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record operation");
-    let set_val = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let set_val = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record value");
     assert_eq!(set_op, Value::symbol("set"));
     assert_eq!(set_val, Value::fixnum(7));
 
     eval.eval_str("(setq vm-watcher-target 11)")
         .expect("setq should trigger watcher");
-    let setq_op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let setq_op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record setq operation");
-    let setq_val = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let setq_val = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record setq value");
     assert_eq!(setq_op, Value::symbol("set"));
     assert_eq!(setq_val, Value::fixnum(11));
 
-    builtin_makunbound(&mut eval, vec![Value::symbol("vm-watcher-target")])
+    builtin_makunbound(&mut eval, &[Value::symbol("vm-watcher-target")])
         .expect("makunbound should trigger watcher");
-    let unbind_op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let unbind_op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record makunbound operation");
-    let unbind_val = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let unbind_val = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record makunbound value");
     assert_eq!(unbind_op, Value::symbol("makunbound"));
     assert!(unbind_val.is_nil());
@@ -17939,9 +17931,9 @@ fn variable_watchers_observe_set_default_toplevel_value() {
         ],
     )
     .expect("set-default-toplevel-value should trigger watcher");
-    let op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record operation");
-    let val = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let val = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record value");
     assert_eq!(op, Value::symbol("set"));
     assert_eq!(val, Value::fixnum(23));
@@ -17971,11 +17963,11 @@ fn defvaralias_triggers_variable_watchers_and_clears_alias_entry() {
     )
     .expect("defvaralias should trigger watcher callback");
 
-    let symbol = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-symbol")])
+    let symbol = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-symbol")])
         .expect("watcher should record watched symbol");
-    let op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record defvaralias operation");
-    let value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record aliased target");
     assert_eq!(symbol, Value::symbol("vm-defvaralias-watch-new"));
     assert_eq!(op, Value::symbol("defvaralias"));
@@ -18006,7 +17998,7 @@ fn defvaralias_raw_plist_error_preserves_gnu_watcher_order() {
 
     builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-defvaralias-watch-bad"), Value::fixnum(1)],
+        &[Value::symbol("vm-defvaralias-watch-bad"), Value::fixnum(1)],
     )
     .expect("setplist should install malformed raw plist");
 
@@ -18026,9 +18018,9 @@ fn defvaralias_raw_plist_error_preserves_gnu_watcher_order() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should run before variable-documentation put");
-    let value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record target before plistp error");
     assert_eq!(op, Value::symbol("defvaralias"));
     assert_eq!(value, Value::symbol("vm-defvaralias-watch-target"));
@@ -18071,11 +18063,11 @@ fn defvaralias_repoint_notifies_previous_alias_target_watchers() {
     )
     .expect("second defvaralias should trigger previous-target watcher");
 
-    let symbol = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-symbol")])
+    let symbol = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-symbol")])
         .expect("watcher should record previous alias target");
-    let op = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-op")])
+    let op = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-op")])
         .expect("watcher should record operation");
-    let value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-watcher-last-value")])
+    let value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-watcher-last-value")])
         .expect("watcher should record new alias target");
     assert_eq!(symbol, Value::symbol("vm-defvaralias-repoint-old"));
     assert_eq!(op, Value::symbol("defvaralias"));
@@ -18152,11 +18144,11 @@ fn setplist_runtime_controls_get_put_and_symbol_plist_edges() {
         Value::symbol("b"),
         Value::fixnum(2),
     ]);
-    let stored = builtin_setplist(&mut eval, vec![Value::symbol("vm-setplist"), initial_plist])
+    let stored = builtin_setplist(&mut eval, &[Value::symbol("vm-setplist"), initial_plist])
         .expect("setplist should store plist values");
     assert_eq!(stored, initial_plist);
 
-    let read_plist = builtin_symbol_plist_fn(&mut eval, vec![Value::symbol("vm-setplist")])
+    let read_plist = builtin_symbol_plist_fn(&mut eval, &[Value::symbol("vm-setplist")])
         .expect("symbol-plist should return stored raw plist");
     assert_eq!(
         read_plist,
@@ -18170,14 +18162,14 @@ fn setplist_runtime_controls_get_put_and_symbol_plist_edges() {
 
     let lookup = builtin_get(
         &mut eval,
-        vec![Value::symbol("vm-setplist"), Value::symbol("a")],
+        &[Value::symbol("vm-setplist"), Value::symbol("a")],
     )
     .expect("get should read entries from raw plist");
     assert_eq!(lookup, Value::fixnum(1));
 
     let put = builtin_put(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-setplist"),
             Value::symbol("a"),
             Value::fixnum(5),
@@ -18185,7 +18177,7 @@ fn setplist_runtime_controls_get_put_and_symbol_plist_edges() {
     )
     .expect("put should update raw plist entries");
     assert_eq!(put, Value::fixnum(5));
-    let updated = builtin_symbol_plist_fn(&mut eval, vec![Value::symbol("vm-setplist")])
+    let updated = builtin_symbol_plist_fn(&mut eval, &[Value::symbol("vm-setplist")])
         .expect("symbol-plist should reflect updated plist values");
     assert_eq!(
         updated,
@@ -18197,25 +18189,22 @@ fn setplist_runtime_controls_get_put_and_symbol_plist_edges() {
         ])
     );
 
-    builtin_setplist(
-        &mut eval,
-        vec![Value::symbol("vm-setplist"), Value::fixnum(1)],
-    )
-    .expect("setplist should accept non-list plist values");
-    let non_list = builtin_symbol_plist_fn(&mut eval, vec![Value::symbol("vm-setplist")])
+    builtin_setplist(&mut eval, &[Value::symbol("vm-setplist"), Value::fixnum(1)])
+        .expect("setplist should accept non-list plist values");
+    let non_list = builtin_symbol_plist_fn(&mut eval, &[Value::symbol("vm-setplist")])
         .expect("symbol-plist should return raw non-list values");
     assert_eq!(non_list, Value::fixnum(1));
 
     let missing = builtin_get(
         &mut eval,
-        vec![Value::symbol("vm-setplist"), Value::symbol("a")],
+        &[Value::symbol("vm-setplist"), Value::symbol("a")],
     )
     .expect("get should treat non-list plist as missing keys");
     assert!(missing.is_nil());
 
     let put_err = builtin_put(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-setplist"),
             Value::symbol("a"),
             Value::fixnum(8),
@@ -18239,21 +18228,21 @@ fn put_promotes_symbol_properties_to_live_raw_plists() {
 
     builtin_put(
         &mut eval,
-        vec![sym, Value::symbol("type"), Value::symbol("float")],
+        &[sym, Value::symbol("type"), Value::symbol("float")],
     )
     .expect("first put should succeed");
     builtin_put(
         &mut eval,
-        vec![sym, Value::symbol("doc"), Value::string("A z value")],
+        &[sym, Value::symbol("doc"), Value::string("A z value")],
     )
     .expect("second put should succeed");
 
-    let plist = builtin_symbol_plist_fn(&mut eval, vec![sym])
+    let plist = builtin_symbol_plist_fn(&mut eval, &[sym])
         .expect("symbol-plist should return a live plist object");
 
-    builtin_put(&mut eval, vec![sym, Value::symbol("type"), Value::NIL])
+    builtin_put(&mut eval, &[sym, Value::symbol("type"), Value::NIL])
         .expect("put should mutate the live plist in place");
-    builtin_put(&mut eval, vec![sym, Value::symbol("doc"), Value::NIL])
+    builtin_put(&mut eval, &[sym, Value::symbol("doc"), Value::NIL])
         .expect("put should mutate the live plist in place");
 
     assert_eq!(
@@ -18304,7 +18293,7 @@ fn register_code_conversion_map_publishes_symbol_properties() {
 
     let published_map = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-map-prop"),
             Value::symbol("code-conversion-map"),
         ],
@@ -18314,7 +18303,7 @@ fn register_code_conversion_map_publishes_symbol_properties() {
 
     let published_id = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-map-prop"),
             Value::symbol("code-conversion-map-id"),
         ],
@@ -18322,7 +18311,7 @@ fn register_code_conversion_map_publishes_symbol_properties() {
     .expect("get should read published conversion map id");
     assert_eq!(published_id, map_id_value);
 
-    let sym_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-ccl-map-prop")])
+    let sym_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-ccl-map-prop")])
         .expect_err("register-code-conversion-map should not bind symbol value");
     match sym_value.into_kind() {
         FlowKind::Signal(sig) => {
@@ -18356,7 +18345,7 @@ fn register_ccl_program_publishes_symbol_properties() {
 
     let published_id = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-program-prop"),
             Value::symbol("ccl-program-idx"),
         ],
@@ -18366,7 +18355,7 @@ fn register_ccl_program_publishes_symbol_properties() {
 
     let unpublished_program = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-program-prop"),
             Value::symbol("ccl-program"),
         ],
@@ -18374,7 +18363,7 @@ fn register_ccl_program_publishes_symbol_properties() {
     .expect("get should return nil for ccl-program property");
     assert_eq!(unpublished_program, Value::NIL);
 
-    let sym_value = builtin_symbol_value(&mut eval, vec![Value::symbol("vm-ccl-program-prop")])
+    let sym_value = builtin_symbol_value(&mut eval, &[Value::symbol("vm-ccl-program-prop")])
         .expect_err("register-ccl-program should not bind symbol value");
     match sym_value.into_kind() {
         FlowKind::Signal(sig) => {
@@ -18392,7 +18381,7 @@ fn ccl_symbol_designators_follow_plist_idx_gates() {
 
     let _ = builtin_put(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-manual-programp"),
             Value::symbol("ccl-program-idx"),
             Value::fixnum(1),
@@ -18419,11 +18408,8 @@ fn ccl_symbol_designators_follow_plist_idx_gates() {
     .expect("initial register-ccl-program should dispatch")
     .expect("initial register-ccl-program should succeed");
 
-    let _ = builtin_setplist(
-        &mut eval,
-        vec![Value::symbol("vm-ccl-plist-gate"), Value::NIL],
-    )
-    .expect("setplist should clear symbol plist");
+    let _ = builtin_setplist(&mut eval, &[Value::symbol("vm-ccl-plist-gate"), Value::NIL])
+        .expect("setplist should clear symbol plist");
     let second_id = dispatch_builtin(
         &mut eval,
         "register-ccl-program",
@@ -18443,7 +18429,7 @@ fn ccl_symbol_designators_follow_plist_idx_gates() {
 
     let missing_idx = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-ccl-plist-gate"),
             Value::symbol("ccl-program-idx"),
         ],
@@ -18518,7 +18504,7 @@ fn ccl_symbol_designators_follow_plist_idx_gates() {
 
     let _ = builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-ccl-plist-gate"), Value::fixnum(1)],
+        &[Value::symbol("vm-ccl-plist-gate"), Value::fixnum(1)],
     )
     .expect("setplist should allow malformed plist");
     let malformed_reregister = dispatch_builtin(
@@ -18556,11 +18542,8 @@ fn register_code_conversion_map_existing_symbol_plist_edges() {
     .expect("initial register-code-conversion-map should succeed");
     assert_eq!(first_id, Value::fixnum(0));
 
-    let _ = builtin_setplist(
-        &mut eval,
-        vec![Value::symbol("vm-map-plist-edge"), Value::NIL],
-    )
-    .expect("setplist should clear plist");
+    let _ = builtin_setplist(&mut eval, &[Value::symbol("vm-map-plist-edge"), Value::NIL])
+        .expect("setplist should clear plist");
 
     let second_id = dispatch_builtin(
         &mut eval,
@@ -18576,7 +18559,7 @@ fn register_code_conversion_map_existing_symbol_plist_edges() {
 
     let republished_map = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-map-plist-edge"),
             Value::symbol("code-conversion-map"),
         ],
@@ -18588,7 +18571,7 @@ fn register_code_conversion_map_existing_symbol_plist_edges() {
     );
     let republished_id = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-map-plist-edge"),
             Value::symbol("code-conversion-map-id"),
         ],
@@ -18598,7 +18581,7 @@ fn register_code_conversion_map_existing_symbol_plist_edges() {
 
     let _ = builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-map-plist-edge"), Value::fixnum(1)],
+        &[Value::symbol("vm-map-plist-edge"), Value::fixnum(1)],
     )
     .expect("setplist should seed malformed plist");
     let malformed = dispatch_builtin(
@@ -18621,7 +18604,7 @@ fn register_code_conversion_map_existing_symbol_plist_edges() {
 
     let hidden_id = builtin_get(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-map-plist-edge"),
             Value::symbol("code-conversion-map-id"),
         ],
@@ -18662,7 +18645,7 @@ fn ccl_registration_plist_errors_preserve_oracle_id_side_effects() {
 
     builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-ccl-program-id-bad"), Value::fixnum(1)],
+        &[Value::symbol("vm-ccl-program-id-bad"), Value::fixnum(1)],
     )
     .expect("setplist should seed malformed plist");
     let program_err = dispatch_builtin(
@@ -18720,7 +18703,7 @@ fn ccl_registration_plist_errors_preserve_oracle_id_side_effects() {
 
     builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-ccl-map-id-bad"), Value::fixnum(1)],
+        &[Value::symbol("vm-ccl-map-id-bad"), Value::fixnum(1)],
     )
     .expect("setplist should seed malformed plist");
     let map_err = dispatch_builtin(
@@ -18772,7 +18755,7 @@ fn variable_alias_to_constant_reports_alias_in_setting_constant_errors() {
 
     let set_err = builtin_set(
         &mut eval,
-        vec![Value::symbol("vm-alias-constant"), Value::fixnum(1)],
+        &[Value::symbol("vm-alias-constant"), Value::fixnum(1)],
     )
     .expect_err("set should reject writes through nil aliases");
     match set_err.into_kind() {
@@ -18796,7 +18779,7 @@ fn variable_alias_to_constant_reports_alias_in_setting_constant_errors() {
         other => panic!("unexpected flow: {other:?}"),
     }
 
-    let unbind_err = builtin_makunbound(&mut eval, vec![Value::symbol("vm-alias-constant")])
+    let unbind_err = builtin_makunbound(&mut eval, &[Value::symbol("vm-alias-constant")])
         .expect_err("makunbound should reject nil aliases");
     match unbind_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -18813,7 +18796,7 @@ fn set_allows_keyword_self_assignment_like_gnu_emacs() {
     let mut eval = crate::test_utils::new_context();
     let keyword = Value::keyword(":vm-set-keyword");
 
-    let direct = builtin_set(&mut eval, vec![keyword, keyword])
+    let direct = builtin_set(&mut eval, &[keyword, keyword])
         .expect("set should allow keyword self-assignment");
     assert_eq!(direct, keyword);
 
@@ -18823,11 +18806,8 @@ fn set_allows_keyword_self_assignment_like_gnu_emacs() {
     )
     .expect("defvaralias should allow keyword targets");
 
-    let aliased = builtin_set(
-        &mut eval,
-        vec![Value::symbol("vm-set-keyword-alias"), keyword],
-    )
-    .expect("set should allow alias-to-keyword self-assignment");
+    let aliased = builtin_set(&mut eval, &[Value::symbol("vm-set-keyword-alias"), keyword])
+        .expect("set should allow alias-to-keyword self-assignment");
     assert_eq!(aliased, keyword);
 
     let default_direct = crate::emacs_core::data::set_default(&mut eval, vec![keyword, keyword])
@@ -18870,7 +18850,7 @@ fn defvaralias_raises_plistp_errors_when_symbol_plist_is_non_list() {
     let mut eval = crate::test_utils::new_context();
     builtin_setplist(
         &mut eval,
-        vec![Value::symbol("vm-defvaralias-bad-plist"), Value::fixnum(1)],
+        &[Value::symbol("vm-defvaralias-bad-plist"), Value::fixnum(1)],
     )
     .expect("setplist should seed malformed symbol plist value");
 

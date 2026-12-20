@@ -152,7 +152,7 @@ impl ElementAttribution {
     pub(super) fn apply_to_inherited(self, properties: Value) -> super::EvalResult {
         match self.property() {
             ElementProperty::Generated { name, value } => {
-                neovm_eval::emacs_core::builtins::builtin_plist_put(vec![properties, name, value])
+                neovm_eval::emacs_core::builtins::builtin_plist_put(&[properties, name, value])
             }
             // Numeric padding stores no property and does not change the
             // inherited context for a later real element.

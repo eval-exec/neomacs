@@ -397,7 +397,7 @@ pub fn set_charset_info_plist(info: &mut CharsetInfo, value: CharsetPlist) {
 /// FENCE (oracleb worker re-home): the Context-free JSON parse builtin used
 /// by the re-homed Tier-H cold-mutation test. The original stays pub(crate).
 pub fn builtin_json_parse_string_for_test(
-    args: Vec<neovm_value::value::Value>,
+    args: &[neovm_value::value::Value],
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::json::builtin_json_parse_string(&args)
+    crate::emacs_core::json::builtin_json_parse_string(args)
 }

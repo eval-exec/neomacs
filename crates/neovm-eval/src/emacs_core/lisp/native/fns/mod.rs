@@ -268,7 +268,7 @@ pub fn builtin_base64_encode_string_2(string: Value, no_line_break: Value) -> Ev
 }
 
 #[doc(hidden)]
-pub fn builtin_base64_encode_string(args: Vec<Value>) -> EvalResult {
+pub fn builtin_base64_encode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64-encode-string", &args, 1, 2)?;
     builtin_base64_encode_string_2(args[0], args.get(1).copied().unwrap_or(Value::NIL))
 }
@@ -320,7 +320,7 @@ pub fn builtin_base64url_encode_string(args: &[Value]) -> EvalResult {
 
 /// (base64url-decode-string STRING &optional IGNORE-INVALID)
 #[cfg(test)]
-pub(crate) fn builtin_base64url_decode_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_base64url_decode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64url-decode-string", &args, 1, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -971,7 +971,7 @@ pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: &[Value]) -> E
 /// (equal-including-properties O1 O2)
 /// Like `equal`, but also compares text properties of strings.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_equal_including_properties(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_equal_including_properties(args: &[Value]) -> EvalResult {
     expect_args("equal-including-properties", &args, 2)?;
     Ok(Value::bool_val(try_equal_value_including_properties(
         &args[0], &args[1], 0,
@@ -1000,7 +1000,7 @@ pub fn builtin_equal_including_properties_2(
 /// WIDGET is a list (plist-like).  Extract PROPERTY from the widget's plist
 /// tail (skip car which is the widget type).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_get(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_widget_get(args: &[Value]) -> EvalResult {
     expect_args("widget-get", &args, 2)?;
     let widget = &args[0];
     let property = &args[1];
@@ -1024,7 +1024,7 @@ pub(crate) fn builtin_widget_get(args: Vec<Value>) -> EvalResult {
 /// Set PROPERTY to VALUE in the widget plist. Returns VALUE.
 /// Since widgets are mutable lists, we modify in-place by walking cons cells.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_put(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_widget_put(args: &[Value]) -> EvalResult {
     expect_args("widget-put", &args, 3)?;
     let widget = &args[0];
     let property = &args[1];
@@ -1078,15 +1078,12 @@ pub(crate) fn builtin_widget_put(args: Vec<Value>) -> EvalResult {
 /// (widget-apply WIDGET PROPERTY &rest ARGS)
 /// Apply WIDGET's PROPERTY function to WIDGET and ARGS.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_widget_apply(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_widget_apply(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("widget-apply", &args, 2)?;
     let widget = args[0];
     let property = args[1];
 
-    let function = builtin_widget_get(vec![widget, property])?;
+    let function = builtin_widget_get(&[widget, property])?;
     if function.is_nil() {
         return Err(signal(LispCondition::VoidFunction, vec![Value::NIL]));
     }
