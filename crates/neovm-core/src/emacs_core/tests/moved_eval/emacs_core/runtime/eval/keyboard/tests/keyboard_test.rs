@@ -2078,25 +2078,48 @@ fn keyboard_runtime_reports_pending_input_across_parked_kboards() {
     );
 }
 
+/// GNU `store_kbd_macro_char` (`src/macros.c:180-199`) records only while
+/// the current keyboard's `defining-kbd-macro` slot is non-nil, so a Lisp
+/// binding of the slot suspends recording; `end_kbd_macro` makes the
+/// finalized events the slot `last-kbd-macro`.
 #[test]
 fn keyboard_macro_recording() {
     crate::test_utils::init_test_tracing();
-    let _ctx = crate::test_utils::new_context();
-    let mut cl = CommandLoop::new();
-    cl.start_kbd_macro();
+    let mut ev = crate::test_utils::new_context();
+    ev.start_kbd_macro_runtime(&[]).expect("start recording");
+    assert!(ev.defining_kbd_macro());
 
-    cl.enqueue_event(InputEvent::key_press(KeyEvent::char('h')));
-    cl.enqueue_event(InputEvent::key_press(KeyEvent::char('i')));
+    ev.store_kbd_macro_runtime_event(Value::fixnum('h' as i64));
+    let kb = ev.current_kboard();
+    ev.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::DefiningKbdMacro,
+        Value::NIL,
+    );
+    ev.store_kbd_macro_runtime_event(Value::fixnum('x' as i64));
+    ev.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::DefiningKbdMacro,
+        Value::T,
+    );
+    ev.store_kbd_macro_runtime_event(Value::fixnum('i' as i64));
 
-    cl.read_key_event(); // 'h' — recorded
-    cl.read_key_event(); // 'i' — recorded
-
-    cl.finalize_kbd_macro_chars();
-    let recorded = cl.end_kbd_macro();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(cl.keyboard.kboard.kbd_macro_end, 2);
+    ev.finalize_kbd_macro_runtime_chars();
+    let recorded = ev.end_kbd_macro_runtime().expect("end recording");
+    assert_eq!(
+        recorded,
+        vec![Value::fixnum('h' as i64), Value::fixnum('i' as i64)]
+    );
+    assert!(!ev.defining_kbd_macro());
+    assert_eq!(
+        ev.last_kbd_macro()
+            .as_vector_data()
+            .map(|events| events.to_vec()),
+        Some(recorded.clone())
+    );
 
     // Replay.
+    let cl = ev.command_loop_mut();
     cl.begin_executing_kbd_macro(recorded);
     let e1 = cl.read_key_event().unwrap();
     assert_eq!(e1, Value::fixnum('h' as i64));

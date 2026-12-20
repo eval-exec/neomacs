@@ -19,6 +19,13 @@ fn kmacro_string(text: &str) -> crate::heap_types::LispString {
 // Kmacro metadata / keyboard runtime tests
 // -----------------------------------------------------------------------
 
+/// The current keyboard's `last-kbd-macro` slot as events, when a vector.
+fn last_macro_events(eval: &Context) -> Option<Vec<Value>> {
+    eval.last_kbd_macro()
+        .as_vector_data()
+        .map(|events| events.to_vec())
+}
+
 #[test]
 fn kmacro_copied_properties_have_only_manager_roots() {
     use crate::buffer::{CharPos0, CharRange};
@@ -141,7 +148,7 @@ fn keyboard_runtime_finalize_and_cancel_match_gnu_macro_boundary_shape() {
     let mut eval = crate::test_utils::new_context();
 
     builtin_start_kbd_macro(&mut eval, vec![]).expect("start");
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(eval.defining_kbd_macro());
     assert_eq!(
         eval.eval_symbol("defining-kbd-macro")
             .expect("defining-kbd-macro"),
@@ -155,10 +162,7 @@ fn keyboard_runtime_finalize_and_cancel_match_gnu_macro_boundary_shape() {
         .expect("cancel current command events");
     builtin_end_kbd_macro(&mut eval, vec![]).expect("end");
 
-    assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
     assert_eq!(
         builtin_last_kbd_macro(&mut eval, vec![]).expect("last-kbd-macro"),
         Value::vector(vec![Value::char('a')])
@@ -290,7 +294,7 @@ fn test_start_and_end_macro() {
     // Start recording
     let result = builtin_start_kbd_macro(&mut eval, vec![]);
     assert!(result.is_ok());
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(eval.defining_kbd_macro());
 
     // Double-start should error
     let result = builtin_start_kbd_macro(&mut eval, vec![]);
@@ -304,10 +308,10 @@ fn test_start_and_end_macro() {
     // End recording
     let result = builtin_end_kbd_macro(&mut eval, vec![]);
     assert!(result.is_ok());
-    assert!(!eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(!eval.defining_kbd_macro());
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('h'), Value::char('i')].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::char('h'), Value::char('i')])
     );
 
     // Double-end should error
@@ -347,7 +351,7 @@ fn test_start_kbd_macro_builtin_contract() {
         builtin_start_kbd_macro(&mut eval, vec![Value::NIL]).unwrap(),
         Value::NIL
     );
-    assert!(eval.command_loop().keyboard.kboard.defining_kbd_macro);
+    assert!(eval.defining_kbd_macro());
 
     // Re-entry while recording should signal `error`.
     let already = builtin_start_kbd_macro(&mut eval, vec![Value::NIL, Value::T]);
@@ -357,10 +361,7 @@ fn test_start_kbd_macro_builtin_contract() {
     let _ = builtin_store_kbd_macro_event(&mut eval, vec![Value::char('a')]);
     eval.finalize_kbd_macro_runtime_chars();
     let _ = builtin_end_kbd_macro(&mut eval, vec![]);
-    assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
     assert_eq!(
         builtin_start_kbd_macro(&mut eval, vec![Value::T, Value::T]).unwrap(),
         Value::NIL
@@ -391,8 +392,8 @@ fn test_start_with_append() {
     let _ = builtin_end_kbd_macro(&mut eval, vec![]);
 
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a'), Value::char('b')].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::char('a'), Value::char('b')])
     );
 }
 
@@ -447,13 +448,13 @@ fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
     );
     builtin_end_kbd_macro(&mut eval, vec![]).expect("end append");
     assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::symbol("ignore")].as_slice())
+        last_macro_events(&eval),
+        Some(vec![Value::symbol("ignore")])
     );
 }
 
 #[test]
-fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_append() {
+fn test_start_with_append_real_key_macro_reexecutes_via_command_loop() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
@@ -486,10 +487,12 @@ fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_a
             .expect("kmacro-append-real-count"),
         Value::fixnum(1)
     );
+    // GNU `start-kbd-macro` sets the slot to `t` when appending too
+    // (`src/macros.c:118`); `kmacro.el` stores `append` itself.
     assert_eq!(
         eval.eval_symbol("defining-kbd-macro")
             .expect("defining-kbd-macro"),
-        Value::symbol("append")
+        Value::T
     );
     builtin_end_kbd_macro(&mut eval, vec![]).expect("end append");
 }
@@ -1019,10 +1022,7 @@ fn test_end_kbd_macro_repeat_executes_remaining_iterations() {
             .expect("kmacro-end-repeat-count"),
         Value::fixnum(2)
     );
-    assert_eq!(
-        eval.command_loop().last_kbd_macro(),
-        Some([Value::char('a')].as_slice())
-    );
+    assert_eq!(last_macro_events(&eval), Some(vec![Value::char('a')]));
 }
 
 #[test]
@@ -1142,8 +1142,12 @@ fn test_last_kbd_macro_builtin() {
         Value::NIL
     );
 
-    eval.command_loop_mut().keyboard.kboard.last_kbd_macro =
-        Some(vec![Value::char('x'), Value::char('y')]);
+    let kb = eval.current_kboard();
+    eval.kset(
+        kb,
+        crate::emacs_core::forward::KeyboardVariable::LastKbdMacro,
+        Value::vector(vec![Value::char('x'), Value::char('y')]),
+    );
     let value = builtin_last_kbd_macro(&mut eval, vec![]).unwrap();
     match value.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
