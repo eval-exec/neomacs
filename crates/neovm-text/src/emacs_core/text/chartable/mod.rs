@@ -198,7 +198,13 @@ pub fn fill_char_table_from_fillarray(table: &Value, item: Value) -> Result<(), 
 }
 /// `(char-table-p OBJ)` -- return t if OBJ is a char-table.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_table_p(args: Vec<Value>) -> EvalResult {
+    builtin_char_table_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_table_p_slice(args: &[Value]) -> EvalResult {
     expect_args("char-table-p", &args, 1)?;
     Ok(Value::bool_val(is_char_table(&args[0])))
 }
@@ -327,15 +333,33 @@ pub(crate) fn builtin_char_table_range(
     builtin_char_table_range_with_style(args, style, SymbolMode::Bare)
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_table_range_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_char_table_range_with_symbols(args, Some(eval.variables()), eval.symbol_mode())
+    builtin_char_table_range_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_table_range_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_char_table_range_with_symbols_slice(args, Some(eval.variables()), eval.symbol_mode())
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_table_range_with_symbols<'a, V: EditVariableRead<'a>>(
     args: Vec<Value>,
+    obarray: Option<V>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_char_table_range_with_symbols_slice(&args, obarray, mode)
+}
+
+pub fn builtin_char_table_range_with_symbols_slice<'a, V: EditVariableRead<'a>>(
+    args: &[Value],
     obarray: Option<V>,
     mode: SymbolMode,
 ) -> EvalResult {
@@ -353,17 +377,17 @@ pub fn builtin_char_table_range_with_style(
     mode: SymbolMode,
 ) -> EvalResult {
     char_table_range_impl(
-        args,
+        &args,
         |name| invalid_range_error(name, style.unwrap_or(TextQuotingStyle::Curve)),
         mode,
     )
 }
 fn char_table_range_impl<E: Fn(&str) -> Flow>(
-    args: Vec<Value>,
+    args: &[Value],
     invalid_range: E,
     mode: SymbolMode,
 ) -> EvalResult {
-    expect_args("char-table-range", &args, 2)?;
+    expect_args("char-table-range", args, 2)?;
     let table = &args[0];
     let range = &args[1];
 
@@ -415,7 +439,13 @@ pub(crate) fn maybe_unify_char(c: i64, val: &Value) -> i64 {
 }
 /// `(char-table-parent CHAR-TABLE)` -- return the parent table (or nil).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_table_parent(args: Vec<Value>) -> EvalResult {
+    builtin_char_table_parent_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_table_parent_slice(args: &[Value]) -> EvalResult {
     expect_args("char-table-parent", &args, 1)?;
     let table = &args[0];
     if !is_char_table(table) {
@@ -425,7 +455,13 @@ pub fn builtin_char_table_parent(args: Vec<Value>) -> EvalResult {
 }
 /// `(set-char-table-parent CHAR-TABLE PARENT)` -- set the parent table.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_char_table_parent(args: Vec<Value>) -> EvalResult {
+    builtin_set_char_table_parent_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_char_table_parent_slice(args: &[Value]) -> EvalResult {
     expect_args("set-char-table-parent", &args, 2)?;
     bump_char_table_write_tick();
     let table = &args[0];
@@ -475,7 +511,13 @@ pub(crate) fn for_each_char_table_mapping(
     for_each_char_table_mapping_with_symbols(table, f, SymbolMode::Bare)
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_map_char_table<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_map_char_table_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_map_char_table_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     expect_args("map-char-table", &args, 2)?;
     let func = args[0];
     let table = args[1];
@@ -497,7 +539,13 @@ pub(crate) fn optimize_char_table(table: &Value, test: OptimizeCharTableTest) ->
 }
 /// `(char-table-extra-slot TABLE N)` -- get extra slot N (0-based).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_table_extra_slot(args: Vec<Value>) -> EvalResult {
+    builtin_char_table_extra_slot_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_table_extra_slot_slice(args: &[Value]) -> EvalResult {
     expect_args("char-table-extra-slot", &args, 2)?;
     let table = &args[0];
     let n = expect_fixnump(&args[1])?;
@@ -516,7 +564,13 @@ pub fn builtin_char_table_extra_slot(args: Vec<Value>) -> EvalResult {
 }
 /// `(set-char-table-extra-slot TABLE N VALUE)` -- set extra slot N.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_char_table_extra_slot(args: Vec<Value>) -> EvalResult {
+    builtin_set_char_table_extra_slot_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_char_table_extra_slot_slice(args: &[Value]) -> EvalResult {
     expect_args("set-char-table-extra-slot", &args, 3)?;
     bump_char_table_write_tick();
     let table = &args[0];
@@ -560,18 +614,36 @@ fn invalid_unicode_property_table() -> Flow {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_get_unicode_property_internal(args: Vec<Value>) -> EvalResult {
-    builtin_get_unicode_property_internal_with_symbols(args, SymbolMode::Bare)
+    builtin_get_unicode_property_internal_with_symbols_slice(&args, SymbolMode::Bare)
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_unicode_property_internal_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_get_unicode_property_internal_with_symbols(args, eval.symbol_mode())
+    builtin_get_unicode_property_internal_in_state_slice(eval, &args)
 }
+
+#[doc(hidden)]
+pub fn builtin_get_unicode_property_internal_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_get_unicode_property_internal_with_symbols_slice(args, eval.symbol_mode())
+}
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn builtin_get_unicode_property_internal_with_symbols(
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_get_unicode_property_internal_with_symbols_slice(&args, mode)
+}
+
+pub(crate) fn builtin_get_unicode_property_internal_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("get-unicode-property-internal", &args, 2)?;
@@ -675,17 +747,26 @@ fn encode_uniprop_value_numeric(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_put_unicode_property_internal(args: Vec<Value>) -> EvalResult {
-    builtin_put_unicode_property_internal_with_symbols(args, SymbolMode::Bare)
+    builtin_put_unicode_property_internal_with_symbols_slice(&args, SymbolMode::Bare)
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_put_unicode_property_internal_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_put_unicode_property_internal_with_symbols(args, eval.symbol_mode())
+    builtin_put_unicode_property_internal_in_state_slice(eval, &args)
 }
-pub(crate) fn builtin_put_unicode_property_internal_with_symbols(
-    args: Vec<Value>,
+
+#[doc(hidden)]
+pub fn builtin_put_unicode_property_internal_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_put_unicode_property_internal_with_symbols_slice(args, eval.symbol_mode())
+}
+pub(crate) fn builtin_put_unicode_property_internal_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("put-unicode-property-internal", &args, 3)?;
@@ -719,10 +800,14 @@ pub(crate) fn builtin_put_unicode_property_internal_with_symbols(
 #[doc(hidden)]
 pub use neovm_value::boolvec::{
     builtin_bool_vector, builtin_bool_vector_count_consecutive,
-    builtin_bool_vector_count_population, builtin_bool_vector_exclusive_or,
-    builtin_bool_vector_intersection, builtin_bool_vector_not, builtin_bool_vector_p,
-    builtin_bool_vector_set_difference, builtin_bool_vector_subsetp, builtin_bool_vector_union,
-    builtin_make_bool_vector,
+    builtin_bool_vector_count_consecutive_slice, builtin_bool_vector_count_population,
+    builtin_bool_vector_count_population_slice, builtin_bool_vector_exclusive_or,
+    builtin_bool_vector_exclusive_or_slice, builtin_bool_vector_intersection,
+    builtin_bool_vector_intersection_slice, builtin_bool_vector_not, builtin_bool_vector_not_slice,
+    builtin_bool_vector_p, builtin_bool_vector_set_difference,
+    builtin_bool_vector_set_difference_slice, builtin_bool_vector_slice,
+    builtin_bool_vector_subsetp, builtin_bool_vector_subsetp_slice, builtin_bool_vector_union,
+    builtin_bool_vector_union_slice, builtin_make_bool_vector,
 };
 // ---------------------------------------------------------------------------
 // Tests

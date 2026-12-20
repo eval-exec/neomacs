@@ -606,11 +606,11 @@ fn set_category_set_member(
 
 #[cfg(test)]
 pub(crate) fn builtin_category_table_p(args: Vec<Value>) -> EvalResult {
-    builtin_category_table_p_with_symbols(args, SymbolMode::Bare)
+    builtin_category_table_p_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
-pub(crate) fn builtin_category_table_p_with_symbols(
-    args: Vec<Value>,
+pub(crate) fn builtin_category_table_p_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("category-table-p", &args, 1)?;
@@ -620,7 +620,13 @@ pub(crate) fn builtin_category_table_p_with_symbols(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_category_table(args: Vec<Value>) -> EvalResult {
+    builtin_make_category_table_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_category_table_slice(args: &[Value]) -> EvalResult {
     expect_max_args("make-category-table", &args, 0)?;
     make_category_table_object()
 }
@@ -628,11 +634,11 @@ pub fn builtin_make_category_table(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_copy_category_table(args: Vec<Value>) -> EvalResult {
-    builtin_copy_category_table_with_symbols(args, SymbolMode::Bare)
+    builtin_copy_category_table_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
-pub(crate) fn builtin_copy_category_table_with_symbols(
-    args: Vec<Value>,
+pub(crate) fn builtin_copy_category_table_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_max_args("copy-category-table", &args, 1)?;
@@ -655,7 +661,13 @@ pub(crate) fn builtin_copy_category_table_with_symbols(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_category_set(args: Vec<Value>) -> EvalResult {
+    builtin_make_category_set_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_category_set_slice(args: &[Value]) -> EvalResult {
     expect_args("make-category-set", &args, 1)?;
 
     let Some(string) = args[0].as_lisp_string() else {
@@ -683,7 +695,13 @@ pub fn builtin_make_category_set(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_category_set_mnemonics(args: Vec<Value>) -> EvalResult {
+    builtin_category_set_mnemonics_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_category_set_mnemonics_slice(args: &[Value]) -> EvalResult {
     expect_args("category-set-mnemonics", &args, 1)?;
 
     // GNU `CHECK_CATEGORY_SET`: a bool-vector of exactly 128 bits.
@@ -705,7 +723,16 @@ pub fn builtin_category_set_mnemonics(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_modify_category_entry_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_modify_category_entry_slice<H: TextHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_min_args("modify-category-entry", &args, 2)?;
     expect_max_args("modify-category-entry", &args, 4)?;
 
@@ -781,7 +808,13 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: Vec<Value>
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_define_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_define_category_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_define_category_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("define-category", &args, 2)?;
     expect_max_args("define-category", &args, 3)?;
 
@@ -812,7 +845,13 @@ pub fn builtin_define_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_category_docstring_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_category_docstring_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("category-docstring", &args, 1)?;
     expect_max_args("category-docstring", &args, 2)?;
 
@@ -822,7 +861,13 @@ pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: Vec<Value>) -
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_unused_category<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_get_unused_category_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_unused_category_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("get-unused-category", &args, 1)?;
 
     let table = check_category_table(host, args.first().copied())?;
@@ -836,7 +881,13 @@ pub fn builtin_get_unused_category<H: TextHost>(host: &mut H, args: Vec<Value>) 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_category_set<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_char_category_set_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_category_set_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("char-category-set", &args, 1)?;
     let _ = extract_char_code(&args[0], "char-category-set")?;
     let table = current_buffer_category_table_in_buffers(host.buffers_view_mut())?;
@@ -848,33 +899,54 @@ pub fn builtin_char_category_set<H: TextHost>(host: &mut H, args: Vec<Value>) ->
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_category_table<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_category_table_in_buffers(host.buffers_view_mut(), args)
+    builtin_category_table_slice(host, &args)
 }
 
-pub(crate) fn builtin_category_table_in_buffers(
+#[doc(hidden)]
+pub fn builtin_category_table_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    builtin_category_table_in_buffers_slice(host.buffers_view_mut(), args)
+}
+
+pub(crate) fn builtin_category_table_in_buffers_slice(
     buffers: neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("category-table", &args, 0)?;
     current_buffer_category_table_in_buffers(buffers)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_standard_category_table<H: TextHost>(_host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_standard_category_table_slice(_host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_standard_category_table_slice<H: TextHost>(
+    _host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_max_args("standard-category-table", &args, 0)?;
     ensure_standard_category_table_object()
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_category_table<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    let mode = host.symbol_mode();
-    builtin_set_category_table_in_buffers_with_symbols(host.buffers_view_mut(), args, mode)
+    builtin_set_category_table_slice(host, &args)
 }
 
-pub(crate) fn builtin_set_category_table_in_buffers_with_symbols(
+#[doc(hidden)]
+pub fn builtin_set_category_table_slice<H: TextHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    let mode = host.symbol_mode();
+    builtin_set_category_table_in_buffers_with_symbols_slice(host.buffers_view_mut(), args, mode)
+}
+
+pub(crate) fn builtin_set_category_table_in_buffers_with_symbols_slice(
     mut buffers: neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("set-category-table", &args, 1)?;
@@ -889,19 +961,37 @@ pub(crate) fn builtin_set_category_table_in_buffers_with_symbols(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_category_table_p_in_state<H: TextHost>(
     host: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_category_table_p_with_symbols(args, host.symbol_mode())
+    builtin_category_table_p_in_state_slice(host, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_category_table_p_in_state_slice<H: TextHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_category_table_p_with_symbols_slice(args, host.symbol_mode())
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_copy_category_table_in_state<H: TextHost>(
     host: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_copy_category_table_with_symbols(args, host.symbol_mode())
+    builtin_copy_category_table_in_state_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_copy_category_table_in_state_slice<H: TextHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_copy_category_table_with_symbols_slice(args, host.symbol_mode())
 }
 
 pub(crate) fn char_has_category_in_table_with_symbols(

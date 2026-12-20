@@ -295,26 +295,6 @@ pub use data::bool_vector_set;
 #[doc(hidden)]
 pub use data::bool_vector_u128;
 #[doc(hidden)]
-pub use data::builtin_bool_vector;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_count_consecutive;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_count_population;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_exclusive_or;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_intersection;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_not;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_p;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_set_difference;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_subsetp;
-#[doc(hidden)]
-pub use data::builtin_bool_vector_union;
-#[doc(hidden)]
 pub use data::builtin_make_bool_vector;
 #[doc(hidden)]
 pub use data::copy_bool_vector;
@@ -326,6 +306,18 @@ pub use data::make_bool_vector;
 pub use data::nreverse_bool_vector;
 #[doc(hidden)]
 pub use data::reverse_bool_vector;
+#[doc(hidden)]
+pub use data::{
+    builtin_bool_vector, builtin_bool_vector_count_consecutive,
+    builtin_bool_vector_count_consecutive_slice, builtin_bool_vector_count_population,
+    builtin_bool_vector_count_population_slice, builtin_bool_vector_exclusive_or,
+    builtin_bool_vector_exclusive_or_slice, builtin_bool_vector_intersection,
+    builtin_bool_vector_intersection_slice, builtin_bool_vector_not, builtin_bool_vector_not_slice,
+    builtin_bool_vector_p, builtin_bool_vector_set_difference,
+    builtin_bool_vector_set_difference_slice, builtin_bool_vector_slice,
+    builtin_bool_vector_subsetp, builtin_bool_vector_subsetp_slice, builtin_bool_vector_union,
+    builtin_bool_vector_union_slice,
+};
 
 #[cfg(test)]
 #[path = "tests/zeroed_storage_test.rs"]

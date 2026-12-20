@@ -1412,15 +1412,24 @@ impl<'a> JsonParser<'a> {
 /// - `:false-object VALUE` — Lisp value to serialize as JSON false (default: :false)
 #[cfg(test)]
 pub(crate) fn builtin_json_serialize(args: Vec<Value>) -> EvalResult {
-    json_serialize_with_symbols(args, SymbolMode::Bare)
+    json_serialize_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_json_serialize_in_state<H: TextHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    json_serialize_with_symbols(args, host.symbol_mode())
+    builtin_json_serialize_in_state_slice(host, &args)
 }
 
-fn json_serialize_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_json_serialize_in_state_slice<H: TextHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    json_serialize_with_symbols_slice(args, host.symbol_mode())
+}
+
+fn json_serialize_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("json-serialize", &args, 1)?;
     let opts = parse_serialize_kwargs(&args, 1, mode)?;
     let json = serialize_to_json(&args[0], &opts, 0)?;
@@ -1443,18 +1452,27 @@ fn json_serialize_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult
 /// - `:false-object VALUE` — Lisp value for JSON false (default: :false)
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn builtin_json_parse_string(args: Vec<Value>) -> EvalResult {
-    json_parse_string_with_symbols(args, SymbolMode::Bare)
+    json_parse_string_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_json_parse_string_in_state<H: TextHost>(
     host: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    json_parse_string_with_symbols(args, host.symbol_mode())
+    builtin_json_parse_string_in_state_slice(host, &args)
 }
 
-fn json_parse_string_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_json_parse_string_in_state_slice<H: TextHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    json_parse_string_with_symbols_slice(args, host.symbol_mode())
+}
+
+fn json_parse_string_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("json-parse-string", &args, 1)?;
     let input = match args[0].kind() {
         ValueKind::String => args[0]
@@ -1488,7 +1506,13 @@ fn json_parse_string_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalRes
 /// current point (after leading whitespace), leaves trailing buffer content
 /// untouched, and advances point to just after the parsed value.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_json_parse_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_json_parse_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_json_parse_buffer_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let opts = parse_parse_kwargs(&args, 0, host.symbol_mode())?;
     let (input, point_base) = {
         let (edit, _vars) = host.edit_and_vars();
@@ -1545,7 +1569,13 @@ fn json_insertion_at_point(
 ///
 /// Keyword arguments mirror `json-serialize` (`:null-object`, `:false-object`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_json_insert_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_json_insert_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("json-insert", &args, 1)?;
     let opts = parse_serialize_kwargs(&args, 1, host.symbol_mode())?;
     let json = serialize_to_json(&args[0], &opts, 0)?;

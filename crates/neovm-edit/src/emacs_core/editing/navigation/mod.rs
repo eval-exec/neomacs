@@ -699,7 +699,13 @@ impl LineNumberScope {
 
 /// (line-number-at-pos &optional POS ABSOLUTE)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_line_number_at_pos(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
+    builtin_line_number_at_pos_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_line_number_at_pos_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let current_buffer_id = buf.id;
     let byte_pos = if args.is_empty() || args[0].is_nil() {
@@ -1024,7 +1030,13 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
 
 /// (backward-char &optional N)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_backward_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_backward_char_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_backward_char_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args_range("backward-char", &args, 0, 1)?;
     move_characters(
         host,
@@ -1443,7 +1455,13 @@ pub fn builtin_skip_chars_backward_2(
 
 /// (region-beginning) -> integer
 #[doc(hidden)]
+#[inline]
 pub fn builtin_region_beginning(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
+    builtin_region_beginning_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_region_beginning_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
     expect_args("region-beginning", &args, 0)?;
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let mark = buf.mark_emacs_byte_pos().ok_or_else(|| {
@@ -1462,7 +1480,13 @@ pub fn builtin_region_beginning(buffers: &BufferManager, args: Vec<Value>) -> Ev
 
 /// (region-end) -> integer
 #[doc(hidden)]
+#[inline]
 pub fn builtin_region_end(buffers: &BufferManager, args: Vec<Value>) -> EvalResult {
+    builtin_region_end_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_region_end_slice(buffers: &BufferManager, args: &[Value]) -> EvalResult {
     expect_args("region-end", &args, 0)?;
     let buf = buffers.current_buffer().ok_or_else(no_buffer)?;
     let mark = buf.mark_emacs_byte_pos().ok_or_else(|| {

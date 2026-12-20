@@ -2,8 +2,16 @@
 use super::*;
 use neovm_value::tagged::SymbolMode;
 
+#[inline]
 pub(crate) fn builtin_syntax_table_p_with_symbols(
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_syntax_table_p_with_symbols_slice(&args, mode)
+}
+
+pub(crate) fn builtin_syntax_table_p_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     if args.len() != 1 {
@@ -147,7 +155,7 @@ pub(crate) fn builtin_set_syntax_table_in_buffers_with_symbols(
             ],
         ));
     }
-    if builtin_syntax_table_p_with_symbols(vec![args[0]], mode)?.is_nil() {
+    if builtin_syntax_table_p_with_symbols_slice(&[args[0]], mode)?.is_nil() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("syntax-table-p"), args[0]],
@@ -319,8 +327,17 @@ pub(crate) fn regexp_syntax_class_at_string_byte_with_symbols(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_syntax_table_p_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_syntax_table_p_with_symbols(args, eval.symbol_mode())
+    builtin_syntax_table_p_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_syntax_table_p_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_syntax_table_p_with_symbols_slice(args, eval.symbol_mode())
 }
 
 #[doc(hidden)]

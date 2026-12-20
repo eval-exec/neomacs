@@ -3345,7 +3345,13 @@ fn insert_inheriting_indentation<H: EditHost>(
 ///
 /// Return indentation columns for the current line.
 #[doc(hidden)]
+#[inline]
 pub fn current_indentation<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    current_indentation_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn current_indentation_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("current-indentation", &args, 0)?;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
@@ -3408,7 +3414,13 @@ pub fn current_indentation<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 ///
 /// Return the display column at point on the current line.
 #[doc(hidden)]
+#[inline]
 pub fn current_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    current_column_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn current_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("current-column", &args, 0)?;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
@@ -3563,7 +3575,13 @@ fn goto_current_buffer_char_pos(buffers: &mut BufferManager, char_pos: crate::bu
 ///
 /// Move point on the current line according to display columns.
 #[doc(hidden)]
+#[inline]
 pub fn move_to_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    move_to_column_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn move_to_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("move-to-column", &args, 1)?;
     expect_max_args("move-to-column", &args, 2)?;
     let target = expect_wholenump(&args[0])?;
@@ -3666,7 +3684,13 @@ pub fn move_to_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult
 ///
 /// GNU Emacs `Findent_to` primitive from `src/indent.c`.
 #[doc(hidden)]
+#[inline]
 pub fn indent_to<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    indent_to_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn indent_to_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("indent-to", &args, 1)?;
     expect_max_args("indent-to", &args, 2)?;
     let column = expect_fixnump(&args[0])?.max(0) as usize;
@@ -3807,7 +3831,13 @@ pub fn init_indent_vars(obarray: &mut neovm_value::symbol::Obarray) {
 // ---------------------------------------------------------------------------
 
 #[doc(hidden)]
+#[inline]
 pub fn compute_motion<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    compute_motion_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn compute_motion_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("compute-motion", &args, 7)?;
 
     let from = crate::emacs_core::position::fix_position_with_buffers(

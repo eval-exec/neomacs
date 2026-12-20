@@ -3294,15 +3294,21 @@ fn parse_superset_spec(value: &Value, mode: SymbolMode) -> Option<Vec<(SymId, i6
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_charsetp(args: Vec<Value>) -> EvalResult {
-    builtin_charsetp_with_symbols(args, SymbolMode::Bare)
+    builtin_charsetp_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_charsetp_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_charsetp_with_symbols(args, eval.symbol_mode())
+    builtin_charsetp_in_state_slice(eval, &args)
 }
 
-fn builtin_charsetp_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_charsetp_in_state_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_charsetp_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_charsetp_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("charsetp", &args, 1)?;
     let Some(name) = args[0].as_symbol_id(mode) else {
         return Ok(Value::NIL);
@@ -3338,7 +3344,13 @@ pub(crate) fn builtin_unibyte_charset(args: Vec<Value>) -> EvalResult {
 /// in priority order.  If HIGHESTP is non-nil, return only the highest
 /// priority charset.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_charset_priority_list(args: Vec<Value>) -> EvalResult {
+    builtin_charset_priority_list_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_charset_priority_list_slice(args: &[Value]) -> EvalResult {
     expect_max_args("charset-priority-list", &args, 1)?;
     let highestp = args.first().map(|v| v.is_truthy()).unwrap_or(false);
     CHARSET_REGISTRY.with(|slot| {
@@ -3363,22 +3375,31 @@ pub fn builtin_charset_priority_list(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_set_charset_priority(args: Vec<Value>) -> EvalResult {
-    builtin_set_charset_priority_with_symbols(args, SymbolMode::Bare)
+    builtin_set_charset_priority_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_charset_priority_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_set_charset_priority_with_symbols(args, eval.symbol_mode())
+    builtin_set_charset_priority_in_state_slice(eval, &args)
 }
 
-fn builtin_set_charset_priority_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
-    expect_min_args("set-charset-priority", &args, 1)?;
+#[doc(hidden)]
+pub fn builtin_set_charset_priority_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_set_charset_priority_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_set_charset_priority_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
+    expect_min_args("set-charset-priority", args, 1)?;
 
     let mut requested = Vec::with_capacity(args.len());
-    for arg in &args {
+    for arg in args {
         let name = arg.as_symbol_id(mode).ok_or_else(|| {
             signal(
                 LispCondition::WrongTypeArgument,
@@ -3409,7 +3430,16 @@ fn builtin_set_charset_priority_with_symbols(args: Vec<Value>, mode: SymbolMode)
 /// an alias ranks with its target. The sorted elements are stored back into
 /// the conses of CHARSETS.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_sort_charsets_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_sort_charsets_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_sort_charsets_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_args("sort-charsets", &args, 1)?;
     let charsets = args[0];
     let mode = eval.symbol_mode();
@@ -3490,15 +3520,24 @@ pub fn char_charset_name(ch: i64) -> &'static str {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_char_charset(args: Vec<Value>) -> EvalResult {
-    builtin_char_charset_with_symbols(args, SymbolMode::Bare)
+    builtin_char_charset_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_charset_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_char_charset_with_symbols(args, eval.symbol_mode())
+    builtin_char_charset_in_state_slice(eval, &args)
 }
 
-fn builtin_char_charset_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_char_charset_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_char_charset_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_char_charset_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("char-charset", &args, 1)?;
     expect_max_args("char-charset", &args, 2)?;
     let ch = encode_char_input(&args[0])?;
@@ -3541,7 +3580,13 @@ fn builtin_char_charset_with_symbols(args: Vec<Value>, mode: SymbolMode) -> Eval
 /// yield four-element lists.  Examples (UTF-8 language environment):
 /// `(split-char ?A)` => `(ascii 65)`, `(split-char ?中)` => `(unicode 0 78 45)`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_split_char(args: Vec<Value>) -> EvalResult {
+    builtin_split_char_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_split_char_slice(args: &[Value]) -> EvalResult {
     expect_args("split-char", &args, 1)?;
     // CHECK_CHARACTER: reject non-characters like GNU (encode_char_input
     // enforces the 0..=0x3FFFFF character range and signals otherwise).
@@ -3569,15 +3614,24 @@ pub fn builtin_split_char(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_charset_plist(args: Vec<Value>) -> EvalResult {
-    builtin_charset_plist_with_symbols(args, SymbolMode::Bare)
+    builtin_charset_plist_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_charset_plist_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_charset_plist_with_symbols(args, eval.symbol_mode())
+    builtin_charset_plist_in_state_slice(eval, &args)
 }
 
-fn builtin_charset_plist_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_charset_plist_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_charset_plist_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_charset_plist_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("charset-plist", &args, 1)?;
     let name = require_known_charset(&args[0], mode)?;
     CHARSET_REGISTRY.with(|slot| {
@@ -3595,18 +3649,27 @@ fn builtin_charset_plist_with_symbols(args: Vec<Value>, mode: SymbolMode) -> Eva
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_charset_id_internal(args: Vec<Value>) -> EvalResult {
-    builtin_charset_id_internal_with_symbols(args, SymbolMode::Bare)
+    builtin_charset_id_internal_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_charset_id_internal_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_charset_id_internal_with_symbols(args, eval.symbol_mode())
+    builtin_charset_id_internal_in_state_slice(eval, &args)
 }
 
-fn builtin_charset_id_internal_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_charset_id_internal_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_charset_id_internal_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_charset_id_internal_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_max_args("charset-id-internal", &args, 1)?;
     let arg = args.first().cloned().unwrap_or(Value::NIL);
     let name = arg.as_symbol_id(mode).ok_or_else(|| {
@@ -3866,18 +3929,30 @@ fn builtin_make_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalRes
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_define_charset_internal(args: Vec<Value>) -> EvalResult {
-    builtin_define_charset_internal_with_symbols(args, SymbolMode::Bare)
+    builtin_define_charset_internal_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_define_charset_internal_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_define_charset_internal_with_symbols(args, eval.symbol_mode())
+    builtin_define_charset_internal_in_state_slice(eval, &args)
 }
 
-fn builtin_define_charset_internal_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_define_charset_internal_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_define_charset_internal_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_define_charset_internal_with_symbols_slice(
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_args("define-charset-internal", &args, 17)?;
 
     // arg[0]: name (symbol)
@@ -4057,7 +4132,13 @@ fn builtin_define_charset_internal_with_symbols(args: Vec<Value>, mode: SymbolMo
 /// Returns charset symbols present in the region `[BEG, END)` where BEG/END are
 /// Emacs 1-based character positions inside the accessible region.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_find_charset_region<H: TextHost>(h: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_find_charset_region_slice(h, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_find_charset_region_slice<H: TextHost>(h: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("find-charset-region", &args, 2)?;
     expect_max_args("find-charset-region", &args, 3)?;
     let region = neovm_edit::emacs_core::position::LispRegionArgs::from_values(
@@ -4248,9 +4329,18 @@ fn encode_big5_char_with_spec(ch: i64, ascii_compat: bool, charsets: &[SymId]) -
 /// `(encode-big5-char CH)` -- encode character CH in BIG5 space using the
 /// active `Vbig5_coding_system` (`src/coding.c:10659-10683`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_encode_big5_char_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_encode_big5_char_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_encode_big5_char_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("encode-big5-char", &args, 1)?;
     let ch = encode_char_input(&args[0])?;
@@ -4269,9 +4359,18 @@ pub fn builtin_encode_big5_char_in_state<H: TextHost>(
 /// `(decode-big5-char CODE)` -- decode BIG5 code to Emacs character code
 /// using the active `Vbig5_coding_system` (`src/coding.c:10615-10657`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_decode_big5_char_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_decode_big5_char_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_decode_big5_char_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("decode-big5-char", &args, 1)?;
     let code = expect_wholenump(&args[0])?;
@@ -4290,9 +4389,18 @@ pub fn builtin_decode_big5_char_in_state<H: TextHost>(
 /// `(encode-sjis-char CH)` -- encode character CH in Shift-JIS space using
 /// the active `Vsjis_coding_system` (`src/coding.c:10587-10613`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_encode_sjis_char_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_encode_sjis_char_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_encode_sjis_char_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("encode-sjis-char", &args, 1)?;
     let ch = encode_char_input(&args[0])?;
@@ -4311,9 +4419,18 @@ pub fn builtin_encode_sjis_char_in_state<H: TextHost>(
 /// `(decode-sjis-char CODE)` -- decode Shift-JIS code to Emacs character code
 /// using the active `Vsjis_coding_system` (`src/coding.c:10534-10584`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_decode_sjis_char_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_decode_sjis_char_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_decode_sjis_char_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("decode-sjis-char", &args, 1)?;
     let code = expect_wholenump(&args[0])?;
@@ -4385,7 +4502,13 @@ pub fn builtin_decode_sjis_char(args: Vec<Value>) -> EvalResult {
 /// the same `iso_charset_table` that `iso-charset` reads, so definitions and
 /// `declare-equiv-charset` both occupy a final char.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_unused_iso_final_char(args: Vec<Value>) -> EvalResult {
+    builtin_get_unused_iso_final_char_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_unused_iso_final_char_slice(args: &[Value]) -> EvalResult {
     expect_args("get-unused-iso-final-char", &args, 2)?;
     let (dimension, chars_96, _) = check_iso_charset_parameter(&args[0], &args[1], None)?;
     Ok(CHARSET_REGISTRY
@@ -4494,7 +4617,13 @@ fn check_iso_dimension_and_chars(dimension: i64, chars: i64) -> Result<bool, Flo
 /// so a later definition wins when two charsets share a designation (e.g.
 /// `thai-tis620` over `thai-iso8859-11`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_iso_charset(args: Vec<Value>) -> EvalResult {
+    builtin_iso_charset_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_iso_charset_slice(args: &[Value]) -> EvalResult {
     expect_args("iso-charset", &args, 3)?;
     let (dimension, chars_96, final_char) =
         check_iso_charset_parameter(&args[0], &args[1], Some(&args[2]))?;
@@ -4517,18 +4646,30 @@ pub fn builtin_iso_charset(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_declare_equiv_charset(args: Vec<Value>) -> EvalResult {
-    builtin_declare_equiv_charset_with_symbols(args, SymbolMode::Bare)
+    builtin_declare_equiv_charset_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_declare_equiv_charset_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_declare_equiv_charset_with_symbols(args, eval.symbol_mode())
+    builtin_declare_equiv_charset_in_state_slice(eval, &args)
 }
 
-fn builtin_declare_equiv_charset_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_declare_equiv_charset_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_declare_equiv_charset_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_declare_equiv_charset_with_symbols_slice(
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_args("declare-equiv-charset", &args, 4)?;
     let charset = require_known_charset(&args[3], mode)?;
     let key = check_iso_charset_parameter(&args[0], &args[1], Some(&args[2]))?;
@@ -4540,18 +4681,27 @@ fn builtin_declare_equiv_charset_with_symbols(args: Vec<Value>, mode: SymbolMode
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_define_charset_alias(args: Vec<Value>) -> EvalResult {
-    builtin_define_charset_alias_with_symbols(args, SymbolMode::Bare)
+    builtin_define_charset_alias_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_define_charset_alias_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_define_charset_alias_with_symbols(args, eval.symbol_mode())
+    builtin_define_charset_alias_in_state_slice(eval, &args)
 }
 
-fn builtin_define_charset_alias_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_define_charset_alias_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_define_charset_alias_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_define_charset_alias_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("define-charset-alias", &args, 2)?;
     let target = require_known_charset(&args[1], mode)?;
     if let Some(id) = args[0].as_symbol_id(mode) {
@@ -4563,7 +4713,13 @@ fn builtin_define_charset_alias_with_symbols(args: Vec<Value>, mode: SymbolMode)
 /// `(find-charset-string STR &optional TABLE)` -- returns a list of charsets
 /// present in STR.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_find_charset_string(args: Vec<Value>) -> EvalResult {
+    builtin_find_charset_string_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_find_charset_string_slice(args: &[Value]) -> EvalResult {
     expect_min_args("find-charset-string", &args, 1)?;
     expect_max_args("find-charset-string", &args, 2)?;
     if !args[0].is_string() {
@@ -4596,15 +4752,21 @@ pub fn builtin_find_charset_string(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_decode_char(args: Vec<Value>) -> EvalResult {
-    builtin_decode_char_with_symbols(args, SymbolMode::Bare)
+    builtin_decode_char_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_decode_char_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_decode_char_with_symbols(args, eval.symbol_mode())
+    builtin_decode_char_in_state_slice(eval, &args)
 }
 
-fn builtin_decode_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_decode_char_in_state_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_decode_char_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_decode_char_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("decode-char", &args, 2)?;
     let name = require_known_charset(&args[0], mode)?;
     let code_point = decode_char_codepoint_arg(&args[1])?;
@@ -4621,15 +4783,21 @@ fn builtin_decode_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalR
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_encode_char(args: Vec<Value>) -> EvalResult {
-    builtin_encode_char_with_symbols(args, SymbolMode::Bare)
+    builtin_encode_char_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_encode_char_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_encode_char_with_symbols(args, eval.symbol_mode())
+    builtin_encode_char_in_state_slice(eval, &args)
 }
 
-fn builtin_encode_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_encode_char_in_state_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_encode_char_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_encode_char_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("encode-char", &args, 2)?;
     let ch = encode_char_input(&args[0])?;
     let name = require_known_charset(&args[1], mode)?;
@@ -4644,15 +4812,24 @@ fn builtin_encode_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalR
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_unify_charset(args: Vec<Value>) -> EvalResult {
-    builtin_unify_charset_with_symbols(args, SymbolMode::Bare)
+    builtin_unify_charset_with_symbols_slice(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_unify_charset_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_unify_charset_with_symbols(args, eval.symbol_mode())
+    builtin_unify_charset_in_state_slice(eval, &args)
 }
 
-fn builtin_unify_charset_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_unify_charset_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_unify_charset_with_symbols_slice(args, eval.symbol_mode())
+}
+
+fn builtin_unify_charset_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_min_args("unify-charset", &args, 1)?;
     expect_max_args("unify-charset", &args, 3)?;
     let name = require_known_charset(&args[0], mode)?;
@@ -4696,7 +4873,13 @@ fn builtin_unify_charset_with_symbols(args: Vec<Value>, mode: SymbolMode) -> Eva
 
 /// `(clear-charset-maps)` -- clear charset-related caches and return nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_clear_charset_maps(args: Vec<Value>) -> EvalResult {
+    builtin_clear_charset_maps_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_clear_charset_maps_slice(args: &[Value]) -> EvalResult {
     expect_max_args("clear-charset-maps", &args, 0)?;
     if let Ok(mut cache) = charset_map_cache().write() {
         cache.clear();
@@ -4710,7 +4893,13 @@ pub fn builtin_clear_charset_maps(args: Vec<Value>) -> EvalResult {
 /// after point when POS is omitted or nil. Returns nil at end-of-buffer or for
 /// out-of-range numeric positions.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_charset_after<H: TextHost>(h: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_charset_after_slice(h, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_charset_after_slice<H: TextHost>(h: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("charset-after", &args, 1)?;
     let buf = h
         .buffers()
