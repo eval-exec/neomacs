@@ -168,9 +168,16 @@ fn e7p2_d1_command_loop_baseline_witness_refuses_absent_nested_and_minibuf() {
         .prepare_entry(RecursiveMinibufferPolicy::Allow)
         .expect("minibuffer entry permit");
     let prompt = neovm_value::heap_types::LispString::from_utf8("M-x ");
-    let _ = ctx
-        .minibuffers_mut()
-        .enter_with_permit(permit, buf_id, &prompt, None, None);
+    let _ = ctx.minibuffers_mut().enter_with_permit(
+        permit,
+        neovm_edit::buffer::PooledMinibuffer::for_test(
+            neovm_edit::buffer::MinibufferDepth::new(1),
+            buf_id,
+        ),
+        &prompt,
+        None,
+        None,
+    );
     assert_eq!(ctx.minibuffers().depth(), 1);
     ctx.parallel_between_commands_boundary().unwrap();
     assert!(

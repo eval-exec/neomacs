@@ -165,13 +165,6 @@ fn default_minibuffer_frame(
     Ok(frame)
 }
 
-/// A buffer of GNU's minibuffer pool, ` *Minibuf-N*`.
-fn is_minibuffer_pool_name(name: &str) -> bool {
-    name.strip_prefix(" *Minibuf-")
-        .and_then(|rest| rest.strip_suffix('*'))
-        .is_some_and(|depth| !depth.is_empty() && depth.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// GNU `make_frame_without_minibuffer`'s last step (`src/frame.c:1350-1358`):
 /// the chosen minibuffer window shows a minibuffer unless it already does.
 fn ensure_window_shows_a_minibuffer(
@@ -186,17 +179,11 @@ fn ensure_window_shows_a_minibuffer(
         .get(owner)
         .and_then(|frame| frame.find_window(window))
         .and_then(|leaf| leaf.buffer_id());
-    let shows_minibuffer = shown
-        .and_then(|buffer| eval.edit.buffers.get(buffer))
-        .is_some_and(|buffer| is_minibuffer_pool_name(&buffer.name_runtime_string_owned()));
-    if shows_minibuffer {
+    // `Fmemq (XWINDOW (mini_window)->contents, Vminibuffer_list)`.
+    if shown.is_some_and(|buffer| eval.edit.buffers.pooled_minibuffer(buffer).is_some()) {
         return;
     }
-    let minibuffer = eval
-        .edit
-        .buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .unwrap_or_else(|| eval.edit.buffers.create_buffer(" *Minibuf-0*"));
+    let minibuffer = eval.edit.buffers.inactive_minibuffer().buffer();
     let display = eval
         .edit
         .buffers

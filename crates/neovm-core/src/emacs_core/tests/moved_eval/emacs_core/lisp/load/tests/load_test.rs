@@ -3802,9 +3802,13 @@ fn bootstrap_minibuffer_complete_and_exit_accepts_exact_must_match_input() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
         .read_from_minibuffer(
-            minibuf_id,
+            pooled_minibuffer,
             "Insert buffer: ",
             Some("insert-buffer-source"),
             None,

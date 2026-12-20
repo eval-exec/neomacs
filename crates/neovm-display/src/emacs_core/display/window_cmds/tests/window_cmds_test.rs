@@ -286,8 +286,12 @@ fn active_minibuffer_window_tracks_live_minibuffer_state() {
             .and_then(|window| window.buffer_id())
             .expect("minibuffer buffer")
     };
+    let pooled_minibuffer = ev.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(ev.minibuffers().depth() + 1),
+        minibuffer_buffer_id,
+    );
     ev.minibuffers_mut()
-        .read_from_minibuffer(minibuffer_buffer_id, "M-x ", None, None)
+        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
         .expect("active minibuffer state");
 
     let minibuffer_window = super::builtin_minibuffer_window(&mut ev, vec![]).unwrap();
@@ -1495,8 +1499,12 @@ fn get_buffer_window_list_includes_active_minibuffer_by_default() {
             .and_then(|window| window.buffer_id())
             .expect("minibuffer buffer")
     };
+    let pooled_minibuffer = ev.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(ev.minibuffers().depth() + 1),
+        minibuffer_buffer,
+    );
     ev.minibuffers_mut()
-        .read_from_minibuffer(minibuffer_buffer, "M-x ", None, None)
+        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
         .expect("active minibuffer state");
     ev.edit.buffers.set_current(minibuffer_buffer);
 

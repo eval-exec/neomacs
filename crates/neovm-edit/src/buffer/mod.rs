@@ -25,6 +25,7 @@ pub(crate) mod gap_buffer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod gap_buffer;
 mod marker_data;
+pub mod minibuffer_pool;
 pub mod overlay;
 mod overlay_bplus;
 pub(crate) mod overlay_index;
@@ -62,6 +63,7 @@ pub use edit_transaction::TranspositionAnchorPolicy;
 #[doc(hidden)]
 pub use edit_transaction::{PreparedBufferEdit, TextMeasurement};
 pub use manager_view::{BufferManagerMut, EditRuntimeMut};
+pub use minibuffer_pool::{MinibufferAcquisition, MinibufferDepth, PooledMinibuffer};
 pub use overlay::{LiveOverlayView, Overlay, OverlayList, OverlayRead};
 pub use permit::ModificationPermit;
 #[cfg(not(any(test, feature = "test-support")))]

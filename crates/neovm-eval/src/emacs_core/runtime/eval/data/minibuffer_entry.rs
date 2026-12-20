@@ -8,7 +8,7 @@ use super::minibuffer::{
     CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager, MinibufferState,
 };
 use crate::emacs_core::eval::VariableView;
-use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsByteLen};
+use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsByteLen, PooledMinibuffer};
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal,
 };
@@ -203,6 +203,12 @@ impl MinibufferEntryPermit {
         self.depth.get()
     }
 
+    /// The pool depth this entry's minibuffer serves (GNU `get_minibuffer
+    /// (minibuf_level + 1)`, `src/minibuf.c:663`).
+    pub fn minibuffer_depth(&self) -> neovm_edit::buffer::MinibufferDepth {
+        neovm_edit::buffer::MinibufferDepth::new(self.depth.get())
+    }
+
     #[doc(hidden)]
     pub fn level(&self) -> MinibufferEntryLevel {
         MinibufferEntryLevel::from_depth(self.depth)
@@ -220,7 +226,7 @@ pub trait MinibufferManagerExt {
     fn enter_with_permit(
         &mut self,
         permit: MinibufferEntryPermit,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
@@ -228,7 +234,7 @@ pub trait MinibufferManagerExt {
 
     fn read_from_minibuffer_lisp(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&LispString>,
         history_name: Option<SymId>,
@@ -236,7 +242,7 @@ pub trait MinibufferManagerExt {
 
     fn read_from_minibuffer(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &str,
         initial: Option<&str>,
         history_name: Option<SymId>,
@@ -324,7 +330,7 @@ impl MinibufferManagerExt for MinibufferManager {
     fn enter_with_permit(
         &mut self,
         permit: MinibufferEntryPermit,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
@@ -334,8 +340,20 @@ impl MinibufferManagerExt for MinibufferManager {
             permit.parent_depth,
             "minibuffer stack changed after entry was admitted"
         );
-        let mut state =
-            MinibufferState::new(buffer_id, prompt.clone(), initial, permit.depth.get());
+        // GNU `read_minibuf` takes `get_minibuffer (minibuf_level + 1)`
+        // (`src/minibuf.c:663`): the session at depth N edits the pool's
+        // buffer for depth N.
+        assert_eq!(
+            minibuffer.depth(),
+            permit.minibuffer_depth(),
+            "a minibuffer session must edit the pool buffer of its own depth"
+        );
+        let mut state = MinibufferState::new(
+            minibuffer.buffer(),
+            prompt.clone(),
+            initial,
+            permit.depth.get(),
+        );
 
         if let Some(name) = history_name {
             state.history = self.history.get(name).to_vec();
@@ -353,7 +371,7 @@ impl MinibufferManagerExt for MinibufferManager {
     /// The caller can further configure it (completion table, require-match, default).
     fn read_from_minibuffer_lisp(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &LispString,
         initial: Option<&LispString>,
         history_name: Option<SymId>,
@@ -362,20 +380,20 @@ impl MinibufferManagerExt for MinibufferManager {
             .prepare_entry(RecursiveMinibufferPolicy::Allow)
             .map_err(MinibufferEntryRejection::into_flow)?;
         let initial = initial.cloned().map(MinibufferInitialContents::at_end);
-        Ok(self.enter_with_permit(permit, buffer_id, prompt, initial.as_ref(), history_name))
+        Ok(self.enter_with_permit(permit, minibuffer, prompt, initial.as_ref(), history_name))
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     fn read_from_minibuffer(
         &mut self,
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
         prompt: &str,
         initial: Option<&str>,
         history_name: Option<SymId>,
     ) -> Result<&mut MinibufferState, Flow> {
         let prompt = LispString::from_utf8(prompt);
         let initial = initial.map(LispString::from_utf8);
-        self.read_from_minibuffer_lisp(buffer_id, &prompt, initial.as_ref(), history_name)
+        self.read_from_minibuffer_lisp(minibuffer, &prompt, initial.as_ref(), history_name)
     }
 
     /// Attempt to complete the current minibuffer content.
@@ -724,12 +742,18 @@ mod depth_limit_tests {
         crate::test_utils::init_test_tracing();
         let mut mgr = MinibufferManager::new();
         mgr.max_depth = 2;
+        let mut buffers = BufferManager::new();
+        let mut pooled = |depth| {
+            buffers
+                .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(depth))
+                .minibuffer()
+        };
 
-        mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
+        mgr.read_from_minibuffer(pooled(1), "1: ", None, None)
             .unwrap();
-        mgr.read_from_minibuffer(BufferId(2), "2: ", None, None)
+        mgr.read_from_minibuffer(pooled(2), "2: ", None, None)
             .unwrap();
-        let result = mgr.read_from_minibuffer(BufferId(3), "3: ", None, None);
+        let result = mgr.read_from_minibuffer(pooled(3), "3: ", None, None);
         assert!(result.is_err());
     }
 }

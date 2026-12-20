@@ -8384,7 +8384,11 @@ fn bootstrap_buffers_with_font(
         neovm_core::emacs_core::eval::BufferRecording::Recorded,
     );
 
-    let mini_id = find_or_create_buffer(eval, " *Minibuf-0*");
+    // GNU `get_minibuffer (0)`: the pool's inactive minibuffer.
+    let mini_id = eval
+        .buffer_manager_view_mut()
+        .inactive_minibuffer()
+        .buffer();
     let _ = eval
         .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(mini_id);

@@ -20,7 +20,7 @@ use std::io::Write;
 use strum::{EnumString, IntoStaticStr};
 
 use super::window_state::{
-    activate_minibuffer_window, find_or_create_minibuffer_buffer_in_state,
+    acquire_minibuffer_in_state, activate_minibuffer_window,
     install_minibuffer_ambient_directory_in_state, minibuffer_ambient_directory_in_state,
     record_active_minibuffer_selection, run_minibuffer_mode_if_bound,
 };
@@ -1012,10 +1012,9 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     let ambient_directory = minibuffer_ambient_directory_in_state(&shared.edit.buffers);
 
     let minibuf_depth = entry_permit.depth();
-    if let Some(existing) = shared.edit.buffers.find_buffer_by_name(&format!(" *Minibuf-{minibuf_depth}*")) {
-        super::redisplay::publish_expired_buffer(shared, existing);
-    }
-    let minibuf_id = find_or_create_minibuffer_buffer_in_state(shared, minibuf_depth);
+    let minibuffer =
+        acquire_minibuffer_in_state(shared, entry_permit.minibuffer_depth());
+    let minibuf_id = minibuffer.buffer();
 
     let active_window_state = activate_minibuffer_window(shared, minibuf_id, entry_permit.level());
     match shared.native_unwind_action_mut(buffer_unwind) {
@@ -1093,7 +1092,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     {
         let state = shared.minibuffers_mut().enter_with_permit(
             entry_permit,
-            minibuf_id,
+            minibuffer,
             &prompt,
             initial_input.as_ref(),
             history_spec.history_name,
@@ -1150,7 +1149,6 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                 super::minibuffer_contents_lisp_string_in_state(
                     shared.variables(),
                     &shared.edit.buffers,
-                    &shared.minibuffers(),
                     preserve_text_properties,
                 )?,
             ))

@@ -1,5 +1,5 @@
 use super::*;
-use crate::buffer::BufferId;
+use crate::buffer::{BufferId, MinibufferDepth, PooledMinibuffer};
 use crate::emacs_core::error::{FlowRef, FlowResultExt as _};
 use crate::emacs_core::eval::data::minibuffer::MinibufferState;
 use crate::emacs_core::eval::data::minibuffer_entry::{
@@ -71,7 +71,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
             .expect("current buffer");
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &text(&mut probes, key), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), buffer),
+                &text(&mut probes, key),
+                None,
+                None,
+            )
             .expect("outer minibuffer");
         // Distinct payloads prevent one copied field from hiding another's
         // missing visitor. No buffer or Lisp variable gets these properties.
@@ -84,7 +89,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
 
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &text(&mut probes, key), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(2), buffer),
+                &text(&mut probes, key),
+                None,
+                None,
+            )
             .expect("inner minibuffer");
         state.completion_table = Some(CompletionTable::Alist(vec![(
             text(&mut probes, key),
@@ -93,7 +103,12 @@ fn minibuffer_copied_properties_have_only_manager_roots() {
 
         let state: &mut MinibufferState = eval
             .minibuffers_mut()
-            .read_from_minibuffer_lisp(buffer, &ls("Files: "), None, None)
+            .read_from_minibuffer_lisp(
+                PooledMinibuffer::for_test(MinibufferDepth::new(3), buffer),
+                &ls("Files: "),
+                None,
+                None,
+            )
             .expect("directory minibuffer");
         let discarded = Value::vector(vec![Value::fixnum(999)]);
         let mut directory = ls("/tmp");
@@ -554,8 +569,13 @@ fn history_navigation() {
     mgr.add_to_history(intern("test-history"), "third", 100);
 
     // Enter minibuffer with history.
-    mgr.read_from_minibuffer(BufferId(1), "prompt: ", None, Some(intern("test-history")))
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "prompt: ",
+        None,
+        Some(intern("test-history")),
+    )
+    .unwrap();
 
     // Go back in history: should get "third" (most recent).
     let prev = mgr.history_previous();
@@ -617,13 +637,23 @@ fn recursive_depth() {
     assert_eq!(mgr.depth(), 0);
     assert!(!mgr.is_active());
 
-    mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "1: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 1);
     assert!(mgr.is_active());
 
-    mgr.read_from_minibuffer(BufferId(2), "2: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(2), BufferId(2)),
+        "2: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 2);
 
     mgr.exit_minibuffer();
@@ -677,8 +707,13 @@ fn recursive_disabled() {
     crate::test_utils::init_test_tracing();
     let mut mgr = MinibufferManager::new();
 
-    mgr.read_from_minibuffer(BufferId(1), "1: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "1: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         mgr.prepare_entry(RecursiveMinibufferPolicy::Reject)
             .expect_err("nested entry should be rejected"),
@@ -695,7 +730,12 @@ fn enter_exit_lifecycle() {
 
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "Enter: ", Some("init"), None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "Enter: ",
+                Some("init"),
+                None,
+            )
             .unwrap();
         assert_eq!(
             state.prompt,
@@ -726,7 +766,12 @@ fn exit_with_default() {
     let mut mgr = MinibufferManager::new();
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "Enter: ", None, None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "Enter: ",
+                None,
+                None,
+            )
             .unwrap();
         state.default_value = Some(crate::heap_types::LispString::from_utf8("fallback"));
         // Content is empty, so default should be used.
@@ -739,8 +784,13 @@ fn exit_with_default() {
 fn abort_minibuffer_clears_state() {
     crate::test_utils::init_test_tracing();
     let mut mgr = MinibufferManager::new();
-    mgr.read_from_minibuffer(BufferId(1), "Enter: ", None, None)
-        .unwrap();
+    mgr.read_from_minibuffer(
+        PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+        "Enter: ",
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(mgr.depth(), 1);
     mgr.abort_minibuffer();
     assert_eq!(mgr.depth(), 0);
@@ -762,7 +812,12 @@ fn try_complete_with_table() {
     let mut mgr = MinibufferManager::new();
     {
         let state = mgr
-            .read_from_minibuffer(BufferId(1), "M-x ", Some("find"), None)
+            .read_from_minibuffer(
+                PooledMinibuffer::for_test(MinibufferDepth::new(1), BufferId(1)),
+                "M-x ",
+                Some("find"),
+                None,
+            )
             .unwrap();
         state.completion_table = Some(CompletionTable::List(vec![
             ls("find-file"),
@@ -1215,8 +1270,12 @@ fn eval_minibuffer_runtime_state_tracks_active_prompt_and_contents() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
-        .read_from_minibuffer(minibuf_id, "Prompt: ", Some("value"), None)
+        .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("value"), None)
         .expect("enter minibuffer");
 
     assert_eq!(
@@ -1271,9 +1330,13 @@ fn eval_minibuffer_runtime_state_preserves_raw_unibyte_prompt_and_contents() {
         crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
     );
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
         .read_from_minibuffer_lisp(
-            minibuf_id,
+            pooled_minibuffer,
             &raw_prompt,
             Some(&crate::heap_types::LispString::from_utf8("value")),
             None,
@@ -1374,8 +1437,12 @@ fn builtin_minibuffer_prompt_end_falls_back_to_point_min_without_prompt_field() 
         );
     }
     eval.edit.buffers.set_current(minibuf_id);
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        minibuf_id,
+    );
     eval.minibuffers_mut()
-        .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+        .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
         .expect("enter minibuffer");
 
     assert_eq!(

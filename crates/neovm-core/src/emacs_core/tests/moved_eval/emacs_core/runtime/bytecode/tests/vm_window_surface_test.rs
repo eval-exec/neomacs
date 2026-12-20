@@ -112,8 +112,12 @@ fn vm_interactive_minibuffer_query_builtins_use_shared_runtime_state() {
                         .and_then(|window| window.buffer_id())
                         .expect("minibuffer buffer")
                 };
+                let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+                    neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+                    minibuffer_buffer_id,
+                );
                 eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuffer_buffer_id, "M-x ", None, None)
+                    .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
                     .expect("active minibuffer state");
                 eval.record_input_event(Value::fixnum(97));
                 eval.set_read_command_keys(vec![Value::fixnum(97)]);
@@ -365,8 +369,12 @@ fn vm_minibuffer_builtins_use_shared_runtime_state() {
                     crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
                 );
                 eval.buffer_manager_mut().set_current(minibuf_id);
+                let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+                    neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+                    minibuf_id,
+                );
                 eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+                    .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
                     .expect("enter minibuffer");
             },
         ),
@@ -411,8 +419,12 @@ fn vm_abort_minibuffers_throws_a_minibuffer_quit_thunk_to_exit() {
                     crate::emacs_core::minibuffer::default_minibuffer_prompt_properties(),
                 );
                 eval.buffer_manager_mut().set_current(minibuf_id);
+                let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+                    neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+                    minibuf_id,
+                );
                 eval.minibuffers_mut()
-                    .read_from_minibuffer(minibuf_id, "Prompt: ", Some("vm-mini"), None)
+                    .read_from_minibuffer(pooled_minibuffer, "Prompt: ", Some("vm-mini"), None)
                     .expect("enter minibuffer");
             },
         ),

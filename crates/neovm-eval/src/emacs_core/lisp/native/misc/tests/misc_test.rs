@@ -596,8 +596,13 @@ fn recursion_depth_includes_active_minibuffers_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     eval.command_loop.recursive_depth = 2;
+    let minibuffer = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer();
     eval.minibuffers
-        .read_from_minibuffer(neovm_edit::buffer::BufferId(1), "Prompt: ", None, None)
+        .read_from_minibuffer(minibuffer, "Prompt: ", None, None)
         .unwrap();
 
     let result = builtin_recursion_depth(&mut eval, vec![]).unwrap();
