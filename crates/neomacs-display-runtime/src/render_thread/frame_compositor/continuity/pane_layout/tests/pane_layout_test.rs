@@ -429,7 +429,7 @@ fn a_shrinking_panes_mode_line_travels_to_its_new_edge_instead_of_being_clipped(
     let change = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 1200.0, 600.0),
-        source: rect(0.0, 0.0, 1200.0, 600.0),
+        source: Some(rect(0.0, 0.0, 1200.0, 600.0)),
         to: rect(0.0, 0.0, 1200.0, 300.0),
         insets,
     };
@@ -486,7 +486,7 @@ fn a_narrowing_panes_right_edge_chrome_travels_with_the_divider() {
     let change = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 1200.0, 600.0),
-        source: rect(0.0, 0.0, 1200.0, 600.0),
+        source: Some(rect(0.0, 0.0, 1200.0, 600.0)),
         to: rect(0.0, 0.0, 600.0, 600.0),
         insets: ChromeInsets::for_test(0.0, 0.0, 8.0, 24.0),
     };
@@ -634,7 +634,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
     let shrinking = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 800.0, 600.0),
-        source: rect(0.0, 0.0, 800.0, 600.0),
+        source: Some(rect(0.0, 0.0, 800.0, 600.0)),
         to: rect(0.0, 0.0, 800.0, 300.0),
         insets,
     };
@@ -951,7 +951,7 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
         PaneChange::Persisted {
             window: live(1),
             from: rect(0.0, 0.0, 400.0, 600.0),
-            source: rect(0.0, 0.0, 400.0, 600.0),
+            source: Some(rect(0.0, 0.0, 400.0, 600.0)),
             to: rect(0.0, 0.0, 800.0, 600.0),
             insets: ChromeInsets::default(),
         },
@@ -982,7 +982,7 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
         PaneChange::Persisted {
             window: live(1),
             from: rect(0.0, 0.0, 600.0, 600.0),
-            source: rect(0.0, 0.0, 600.0, 600.0),
+            source: Some(rect(0.0, 0.0, 600.0, 600.0)),
             to: rect(0.0, 0.0, 20.0, 600.0),
             insets: ChromeInsets::default(),
         },
@@ -1370,6 +1370,82 @@ fn a_window_the_new_layout_drops_keeps_the_position_it_had_reached() {
     let leaving = departing(&spliced.sample(frame_at(origin, 50), grid()), 2);
     assert_eq!(leaving.content_origin, (400.0, 0.0));
     assert_eq!(leaving.sample_size, Some((400.0, 600.0)));
+    assert!(
+        (leaving.bounds.width - 400.0).abs() < 1.0,
+        "the close keeps the fitted width, not the grown box: {:?}",
+        leaving.bounds
+    );
+}
+
+#[test]
+fn a_dropped_opening_card_does_not_sample_its_neighbour() {
+    // The new window is not in the pinned picture. Closing it from the gap
+    // would fade in the neighbour's old pixels.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    morph.retarget(
+        &[window(1, rect(0.0, 0.0, 800.0, 600.0))],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the survivor is still travelling");
+    assert!(
+        spliced.changes().all(
+            |change| !matches!(change, PaneChange::Exited { window, .. } if window == live(2))
+        ),
+        "an opening card that is dropped does not become a close"
+    );
+    assert!(
+        spliced
+            .sample(frame_at(origin, 50), grid())
+            .panes
+            .iter()
+            .all(|pane| pane.window != live(2)),
+        "the dropped card draws nothing from the pinned picture"
+    );
+}
+
+#[test]
+fn a_resizing_pane_closes_from_the_picture_already_fitted() {
+    // Halfway, A is 600px wide and shows 600px of its original 800px picture
+    // at natural scale. Deleting it must not squash all 800px into that box
+    // on the first close frame.
+    let origin = origin();
+    let before = [
+        window(1, rect(0.0, 0.0, 800.0, 600.0)),
+        window(2, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 800.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    morph.retarget(
+        &[window(2, rect(0.0, 0.0, 1200.0, 600.0))],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the survivor is still travelling");
+    let leaving = departing(&spliced.sample(frame_at(origin, 50), grid()), 1);
+    assert!(
+        (leaving.bounds.width - 600.0).abs() < 1.0
+            && leaving.content_origin.0.abs() < 1.0
+            && leaving.sample_size == Some((600.0, 600.0)),
+        "the close starts from the fitted 600px, not the original 800: {:?} sample {:?}",
+        leaving.bounds,
+        leaving.sample_size
+    );
 }
 
 #[test]
@@ -1543,7 +1619,12 @@ fn a_growing_pane_that_has_not_reached_its_slot_stays_visible_across_a_splice() 
     assert!(
         spliced.changes().any(|change| matches!(
             change,
-            PaneChange::Persisted { window, from, source, .. }
+            PaneChange::Persisted {
+                window,
+                from,
+                source: Some(source),
+                ..
+            }
                 if window == live(1)
                     && (from.x - 80.0).abs() < 1.0
                     && (from.width - 160.0).abs() < 1.0
