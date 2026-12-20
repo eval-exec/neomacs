@@ -402,25 +402,28 @@ pub(crate) fn unwind_minibuffer_session(
     Ok(Value::NIL)
 }
 
-pub(crate) fn find_or_create_minibuffer_buffer_in_state(
+pub(crate) fn acquire_minibuffer_in_state(
     eval: &mut crate::emacs_core::eval::Context,
-    depth: usize,
-) -> crate::buffer::BufferId {
-    let minibuf_name = format!(" *Minibuf-{depth}*");
-    let minibuf_id = match eval.edit.buffers.find_buffer_by_name(&minibuf_name) {
-        Some(existing) => {
-            // GNU `get_minibuffer` (minibuf.c:1062-1063) resets every reused
-            // minibuffer pool buffer with `delete_all_overlays + reset_buffer`
+    depth: crate::buffer::MinibufferDepth,
+) -> crate::buffer::PooledMinibuffer {
+    let minibuffer = match eval.edit.buffers.acquire_minibuffer(depth) {
+        crate::buffer::MinibufferAcquisition::Reused(minibuffer) => {
+            // GNU `get_minibuffer` (minibuf.c:1062-1063) resets a buffer it
+            // reuses from the pool with `delete_all_overlays + reset_buffer`,
             // so a new activation never inherits stale overlays or text from a
-            // prior (possibly aborted) session. Mirror that defense-in-depth
-            // here on the reuse branch: even if a teardown was skipped, the
-            // buffer starts clean.
+            // prior (possibly aborted) session, even if a teardown was
+            // skipped. Publish the erasure before the shared text changes.
+            let existing = minibuffer.buffer();
+            super::redisplay::publish_expired_buffer(eval, existing);
             let _ = eval.edit.buffers.delete_all_buffer_overlays(existing);
             let _ = eval.edit.buffers.clear_minibuffer_contents(existing);
-            existing
+            minibuffer
         }
-        None => eval.edit.buffers.create_buffer(&minibuf_name),
+        // A buffer the slot did not hold: created, or adopted by name through
+        // `Fget_buffer_create`, which GNU does not reset.
+        crate::buffer::MinibufferAcquisition::Installed(minibuffer) => minibuffer,
     };
+    let minibuf_id = minibuffer.buffer();
     let _ = eval
         .edit
         .buffers
@@ -437,7 +440,7 @@ pub(crate) fn find_or_create_minibuffer_buffer_in_state(
         minibuf_id,
         neovm_value::intern::WellKnown::TruncateLines.id(),
     );
-    minibuf_id
+    minibuffer
 }
 
 pub(crate) fn minibuffer_ambient_directory_in_state(

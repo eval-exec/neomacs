@@ -572,8 +572,12 @@ fn force_window_update_buffer_shown_only_in_active_minibuffer_marks_nothing() {
     let frame = eval.frame_manager().get(frame_id).unwrap();
     let window = frame.minibuffer_window.expect("minibuffer window");
     let buffer = frame.find_window(window).unwrap().buffer_id().unwrap();
+    let pooled_minibuffer = eval.edit.buffers.install_minibuffer_for_test(
+        neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth() + 1),
+        buffer,
+    );
     eval.minibuffers_mut()
-        .read_from_minibuffer(buffer, "M-x ", None, None)
+        .read_from_minibuffer(pooled_minibuffer, "M-x ", None, None)
         .expect("activate the minibuffer");
     let before = eval.body_redisplay_revision(window, buffer);
     let result = crate::emacs_core::window_cmds::builtin_force_window_update(

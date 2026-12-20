@@ -19,7 +19,9 @@ pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
 };
 use crate::emacs_core::keyboard::CommandLoopHost;
 
-use crate::buffer::{BufferId, BufferManager, EmacsBytePos, EmacsByteRange, LispCharPos1};
+use crate::buffer::{
+    BufferId, BufferManager, EmacsBytePos, EmacsByteRange, LispCharPos1, MinibufferDepth,
+};
 use crate::heap_types::LispString;
 
 pub(crate) mod read_entries;
@@ -578,15 +580,13 @@ pub(crate) fn builtin_minibuffer_prompt_end_ctx(
     expect_args("minibuffer-prompt-end", &args, 0)?;
 
     Ok(Value::fixnum(
-        minibuffer_prompt_end_in_state(eval.variables(), &eval.edit.buffers, &eval.minibuffers())?
-            .as_i64(),
+        minibuffer_prompt_end_in_state(eval.variables(), &eval.edit.buffers)?.as_i64(),
     ))
 }
 
 fn minibuffer_prompt_end_in_state(
     vars: VariableView<'_>,
     buffers: &BufferManager,
-    minibuffers: &MinibufferManager,
 ) -> Result<LispCharPos1, Flow> {
     let Some((current_id, point_min, point_max)) = buffers.current_buffer().map(|buffer| {
         (
@@ -598,10 +598,9 @@ fn minibuffer_prompt_end_in_state(
         return Ok(LispCharPos1::new(1));
     };
 
-    let Some(state) = minibuffers.current() else {
-        return Ok(LispCharPos1::new(point_min));
-    };
-    if state.buffer_id != current_id {
+    // GNU `Fminibuffer_prompt_end` (`src/minibuf.c:515-517`): any member of
+    // `Vminibuffer_list`, active or not, has its prompt measured.
+    if buffers.pooled_minibuffer(current_id).is_none() {
         return Ok(LispCharPos1::new(point_min));
     }
 
@@ -686,6 +685,15 @@ pub(crate) fn builtin_minibufferp(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
+/// GNU `live_minibuffer_p` (`src/minibuf.c:387-400`): BUFFER serves an
+/// active depth, `1..=minibuf_level`. ` *Minibuf-0*` is never active.
+fn is_live_minibuffer(buffers: &BufferManager, minibuf_level: usize, buffer: BufferId) -> bool {
+    buffers.pooled_minibuffer(buffer).is_some_and(|minibuffer| {
+        let depth = minibuffer.depth();
+        depth != MinibufferDepth::INACTIVE && depth.get() <= minibuf_level
+    })
+}
+
 pub(crate) fn builtin_minibufferp_ctx(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
@@ -695,16 +703,13 @@ pub(crate) fn builtin_minibufferp_ctx(
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
-    let is_live = eval.minibuffers().has_buffer(buffer_id);
-    let is_minibuffer =
-        is_live
-            || eval.edit.buffers.get(buffer_id).is_some_and(|buffer| {
-                is_minibuffer_buffer_name(&buffer.name_runtime_string_owned())
-            });
+    // GNU `Fminibufferp` (`src/minibuf.c:418-421`): membership in
+    // `Vminibuffer_list` by identity, never by name.
+    let buffers = &eval.edit.buffers;
     Ok(Value::bool_val(if live_only {
-        is_live
+        is_live_minibuffer(buffers, eval.minibuffers().depth(), buffer_id)
     } else {
-        is_minibuffer
+        buffers.pooled_minibuffer(buffer_id).is_some()
     }))
 }
 
@@ -736,10 +741,14 @@ pub(crate) fn builtin_innermost_minibuffer_p_ctx(
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
+    // GNU `Finnermost_minibuffer_p` (`src/minibuf.c:432-433`): `(nth
+    // minibuf_level Vminibuffer_list)`, which at level 0 is ` *Minibuf-0*`.
+    let level = MinibufferDepth::new(eval.minibuffers().depth());
     Ok(Value::bool_val(
-        eval.minibuffers()
-            .current()
-            .is_some_and(|state| state.buffer_id == buffer_id),
+        eval.edit
+            .buffers
+            .minibuffer_at(level)
+            .is_some_and(|minibuffer| minibuffer.buffer() == buffer_id),
     ))
 }
 
@@ -944,7 +953,6 @@ pub(crate) fn builtin_abort_minibuffers_ctx(
 pub(crate) fn minibuffer_contents_lisp_string_in_state(
     vars: VariableView<'_>,
     buffers: &BufferManager,
-    minibuffers: &MinibufferManager,
     preserve_properties: bool,
 ) -> Result<LispString, Flow> {
     let Some((point_max, current_id)) = buffers
@@ -953,7 +961,7 @@ pub(crate) fn minibuffer_contents_lisp_string_in_state(
     else {
         return Ok(LispString::from_utf8(""));
     };
-    let prompt_end = minibuffer_prompt_end_in_state(vars, buffers, minibuffers)?;
+    let prompt_end = minibuffer_prompt_end_in_state(vars, buffers)?;
     let buffer = buffers
         .get(current_id)
         .expect("current buffer must remain available");
@@ -973,7 +981,6 @@ fn minibuffer_contents_lisp_string(
     minibuffer_contents_lisp_string_in_state(
         eval.variables(),
         &eval.edit.buffers,
-        &eval.minibuffers(),
         preserve_properties,
     )
 }
@@ -996,10 +1003,6 @@ fn resolve_minibuffer_buffer_arg(
             vec![Value::symbol("bufferp"), *val],
         )),
     }
-}
-
-fn is_minibuffer_buffer_name(name: &str) -> bool {
-    name.starts_with(" *Minibuf-") && name.ends_with('*')
 }
 
 /// `(abort-recursive-edit)` — abort the innermost recursive edit.

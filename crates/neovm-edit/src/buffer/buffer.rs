@@ -27,6 +27,9 @@ use super::buffer_text::{
 };
 use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
+use super::minibuffer_pool::{
+    MinibufferAcquisition, MinibufferDepth, MinibufferPool, PooledMinibuffer,
+};
 use super::position::{
     AccessibleCharRange, AccessibleEmacsByteRange, BufferLispPos, CharLen, CharPos0, CharRange,
     EmacsByteLen, EmacsBytePos, EmacsByteRange, FullBufferLispCharRange, LispCharPos1,
@@ -7202,6 +7205,12 @@ pub struct BufferStorage {
     /// `QSFundamental` mode name (`buffer.c:1146`). GC-rooted with
     /// `buffer_defaults`.
     slot_seeds: [neovm_value::value::Value; BUFFER_SLOT_COUNT],
+    /// GNU `Vminibuffer_list` (`src/minibuf.c:47`): the buffer serving each
+    /// minibuffer depth, by identity. Not dumped: GNU clears the list after
+    /// a pdump load (`init_minibuf_once_for_pdumper`, `src/minibuf.c:2275`),
+    /// and the next `get_minibuffer` adopts the dumped ` *Minibuf-N*` by
+    /// name.
+    minibuffer_pool: MinibufferPool,
 }
 
 /// Cold ownership is separate from the common hot storage pointer.
@@ -7481,6 +7490,7 @@ impl BufferStorage {
             buffer_defaults: self.buffer_defaults,
             saved_point_before_command: self.saved_point_before_command.clone(),
             slot_seeds: self.slot_seeds,
+            minibuffer_pool: self.minibuffer_pool.clone(),
         }
     }
 }
@@ -7815,6 +7825,7 @@ impl BufferManager {
             buffer_defaults: materialize_slot_defaults(),
             saved_point_before_command: SavedPointBeforeCommand::new_editor_global(),
             slot_seeds,
+            minibuffer_pool: MinibufferPool::default(),
         };
         let scratch = storage.create_buffer(None, "*scratch*", BufferCreationHooks::Enabled);
         if let Some(buf) = storage.buffers.get_mut(&scratch) {
@@ -7833,6 +7844,73 @@ impl BufferManager {
     /// Allocate a new buffer with the given name and return its id.
     pub fn create_buffer(&mut self, name: &str) -> BufferId {
         self.create_buffer_with_hook_inhibition(name, false)
+    }
+
+    /// GNU `get_minibuffer (DEPTH)` (`src/minibuf.c:1031-1066`): the buffer
+    /// serving DEPTH. A live buffer already in the slot is reused; otherwise
+    /// the buffer named ` *Minibuf-DEPTH*` is looked up or created
+    /// (`Fget_buffer_create`) and installed in the slot.
+    pub fn acquire_minibuffer(&mut self, depth: MinibufferDepth) -> MinibufferAcquisition {
+        if let Some(buffer) = self
+            .minibuffer_pool
+            .slot(depth)
+            .filter(|buffer| self.buffers.contains_key(buffer))
+        {
+            return MinibufferAcquisition::Reused(PooledMinibuffer::new(depth, buffer));
+        }
+        let name = depth.buffer_name();
+        let buffer = self
+            .find_buffer_by_name(&name)
+            .unwrap_or_else(|| self.create_buffer(&name));
+        MinibufferAcquisition::Installed(self.storage_mut().minibuffer_pool.install(depth, buffer))
+    }
+
+    /// The minibuffer a new mini-window shows: GNU `make_frame` and
+    /// `make_minibuffer_frame`'s `NILP (Vminibuffer_list) ? get_minibuffer
+    /// (0) : Fcar (Vminibuffer_list)` (`src/frame.c:1293-1298, 1395-1399`).
+    /// An existing ` *Minibuf-0*` is taken as is, without the reset a reuse
+    /// through `get_minibuffer` performs. Where GNU would take a killed
+    /// ` *Minibuf-0*` from the list, a live replacement is installed instead,
+    /// so a window never shows a dead buffer.
+    pub fn inactive_minibuffer(&mut self) -> PooledMinibuffer {
+        let depth = MinibufferDepth::INACTIVE;
+        match self
+            .minibuffer_pool
+            .slot(depth)
+            .filter(|buffer| self.buffers.contains_key(buffer))
+        {
+            Some(buffer) => PooledMinibuffer::new(depth, buffer),
+            None => self.acquire_minibuffer(depth).minibuffer(),
+        }
+    }
+
+    /// Install BUFFER as DEPTH's minibuffer: a test fixture standing in for
+    /// `get_minibuffer` on a buffer the test built itself.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn install_minibuffer_for_test(
+        &mut self,
+        depth: MinibufferDepth,
+        buffer: BufferId,
+    ) -> PooledMinibuffer {
+        self.storage_mut().minibuffer_pool.install(depth, buffer)
+    }
+
+    /// `(nth DEPTH Vminibuffer_list)`: the buffer in DEPTH's slot, live or
+    /// killed, if the pool has reached that depth.
+    pub fn minibuffer_at(&self, depth: MinibufferDepth) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .slot(depth)
+            .map(|buffer| PooledMinibuffer::new(depth, buffer))
+    }
+
+    /// `(memq BUFFER Vminibuffer_list)`: the depth BUFFER serves, if it is a
+    /// minibuffer. Membership is by identity, so a renamed minibuffer stays
+    /// one and a buffer merely named ` *Minibuf-N*` is not.
+    pub fn pooled_minibuffer(&self, buffer: BufferId) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .depth_of(buffer)
+            .map(|depth| PooledMinibuffer::new(depth, buffer))
     }
 
     /// Allocate a new buffer with the given name and hook-inhibition state.
@@ -10301,6 +10379,7 @@ impl BufferManager {
             buffer_defaults,
             saved_point_before_command,
             slot_seeds,
+            minibuffer_pool: MinibufferPool::default(),
         });
         manager.set_current_id(current);
         if let Some(dumped_order) = dumped_buffer_order {

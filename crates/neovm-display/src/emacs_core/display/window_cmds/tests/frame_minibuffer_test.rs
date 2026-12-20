@@ -55,20 +55,67 @@ fn a_new_frame_stores_gnus_minibuffer_parameter() {
     );
 }
 
+/// GNU `make_frame_without_minibuffer` (`src/frame.c:1350-1358`) leaves the
+/// chosen minibuffer window alone only when it already shows a member of
+/// `Vminibuffer_list`. Membership is identity: a renamed pool buffer stays,
+/// and a buffer merely named like one is replaced by ` *Minibuf-0*`.
 #[test]
-fn only_minibuffer_pool_buffers_count_as_minibuffers() {
-    for name in [" *Minibuf-0*", " *Minibuf-12*"] {
-        assert!(is_minibuffer_pool_name(name), "{name}");
-    }
-    for name in [
-        "*Minibuf-0*",
-        " *Minibuf-*",
-        " *Minibuf-x*",
-        " *Minibuf-0",
-        "*scratch*",
-    ] {
-        assert!(!is_minibuffer_pool_name(name), "{name}");
-    }
+fn a_minibuffer_window_keeps_only_a_pooled_minibuffer() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("gui", 800, 600, scratch);
+    let terminal = eval.frame_manager().get(frame).unwrap().terminal_id;
+    let mini = eval
+        .frame_manager()
+        .get(frame)
+        .and_then(|frame| frame.minibuffer_window)
+        .expect("minibuffer window");
+    let show = |eval: &mut Context, buffer| {
+        let display = FreshWindowDisplay::of_buffer(eval.edit.buffers.get(buffer).unwrap());
+        eval.frame_manager_mut()
+            .get_mut(frame)
+            .and_then(|frame| frame.find_window_mut(mini))
+            .expect("minibuffer leaf")
+            .show_fresh(display);
+    };
+    let shown = |eval: &Context| {
+        eval.frame_manager()
+            .get(frame)
+            .and_then(|frame| frame.find_window(mini))
+            .and_then(|leaf| leaf.buffer_id())
+    };
+    let resolve = |eval: &mut Context| {
+        outcome(resolve_gui_frame_minibuffer(
+            eval,
+            Some(Value::make_window(mini.0)),
+            Value::NIL,
+            terminal,
+        ))
+    };
+
+    let lookalike = eval.edit.buffers.create_buffer(" *Minibuf-5*");
+    show(&mut eval, lookalike);
+    assert_eq!(resolve(&mut eval), Ok(FrameMinibuffer::Surrogate(mini)));
+    let inactive = eval.edit.buffers.inactive_minibuffer().buffer();
+    assert_ne!(inactive, lookalike);
+    assert_eq!(shown(&eval), Some(inactive), "the lookalike is replaced");
+
+    let renamed = eval
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    eval.edit
+        .buffers
+        .rename_buffer(renamed, Value::string("renamed-minibuffer"))
+        .expect("rename");
+    show(&mut eval, renamed);
+    assert_eq!(resolve(&mut eval), Ok(FrameMinibuffer::Surrogate(mini)));
+    assert_eq!(shown(&eval), Some(renamed), "a pooled minibuffer stays");
 }
 
 /// RESULT with a signalled error reduced to its message.  Any other non-local

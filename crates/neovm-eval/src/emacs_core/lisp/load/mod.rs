@@ -6232,14 +6232,19 @@ fn finish_cached_bootstrap_eval_env(
     if let Ok(cwd) = std::env::current_dir() {
         let cwd_val = Value::unibyte_string(lisp_directory_name_from_host_path(&cwd));
         let original_buf = eval.buffer_manager().current_buffer_id();
-        for name in ["*scratch*", " *Minibuf-0*", "*Messages*"] {
-            if let Some(buf_id) = eval.buffer_manager().find_buffer_by_name(name) {
-                let _ = eval.select_current_buffer(
-                    buf_id,
-                    crate::emacs_core::eval::BufferRecording::Unrecorded,
-                );
-                eval.set_variable("default-directory", cwd_val);
-            }
+        // `temp = get_minibuffer (0)` (`src/buffer.c:4983`).
+        let minibuffer = eval.edit.buffers.inactive_minibuffer().buffer();
+        let startup_buffers = [
+            eval.buffer_manager().find_buffer_by_name("*scratch*"),
+            Some(minibuffer),
+            eval.buffer_manager().find_buffer_by_name("*Messages*"),
+        ];
+        for buf_id in startup_buffers.into_iter().flatten() {
+            let _ = eval.select_current_buffer(
+                buf_id,
+                crate::emacs_core::eval::BufferRecording::Unrecorded,
+            );
+            eval.set_variable("default-directory", cwd_val);
         }
         if let Some(orig) = original_buf {
             let _ = eval
@@ -6532,11 +6537,9 @@ pub(crate) fn sync_runtime_interpreted_closure_filter(eval: &mut super::eval::Co
 /// the `*scratch*` buffer.
 pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<(), EvalError> {
     let project_root = runtime_project_root();
-    let minibuf_id = eval
-        .edit
-        .buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .unwrap_or_else(|| eval.edit.buffers.create_buffer(" *Minibuf-0*"));
+    // GNU `init_buffer`'s `get_minibuffer (0)` (`src/buffer.c:4983`): after a
+    // pdump load the pool is empty, so this adopts the dumped ` *Minibuf-0*`.
+    let minibuf_id = eval.edit.buffers.inactive_minibuffer().buffer();
     eval.ensure_startup_messages_buffer();
     if let Some(messages_id) = eval.edit.buffers.find_buffer_by_name("*Messages*") {
         eval.edit

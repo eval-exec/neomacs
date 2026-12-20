@@ -99,9 +99,15 @@ impl Context {
         prompt: neovm_value::heap_types::LispString,
         initial_input: Option<neovm_value::heap_types::LispString>,
     ) -> Result<Option<WindowId>, Flow> {
+        // The fixture's buffer serves the depth this entry opens, as
+        // `get_minibuffer (minibuf_level + 1)` would.
+        let minibuffer = self.edit.buffers.install_minibuffer_for_test(
+            neovm_edit::buffer::MinibufferDepth::new(self.minibuffers.depth() + 1),
+            minibuf_id,
+        );
         let entry_level = {
             let state = self.minibuffers.read_from_minibuffer_lisp(
-                minibuf_id,
+                minibuffer,
                 &prompt,
                 initial_input.as_ref(),
                 None,

@@ -1649,9 +1649,7 @@ fn ensure_selected_frame_id_in_state_with_policy(
     // so that `recalculate_minibuffer_bounds()` correctly computes
     // max_root_h = 25 - 1 = 24 instead of clamping the root to 23.
     let fid = frames.create_frame("F1", 80, 25, buf_id);
-    let minibuffer_buf_id = buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*"));
+    let minibuffer_buf_id = buffers.inactive_minibuffer().buffer();
     if let Some(frame) = frames.get_mut(fid) {
         frame.initial = true;
         frame.char_width = 1.0;
@@ -8720,11 +8718,7 @@ pub(crate) fn make_frame_plain_on_terminal(
             // (GNU `make_minibuffer_frame`); any other shows the current
             // buffer.
             let root_buffer = match child_minibuffer {
-                FrameMinibuffer::Only => Some(
-                    buffers
-                        .find_buffer_by_name(" *Minibuf-0*")
-                        .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
-                ),
+                FrameMinibuffer::Only => Some(buffers.inactive_minibuffer().buffer()),
                 FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => Some(root.id()),
             };
             let display = root_buffer
@@ -8815,10 +8809,11 @@ pub(crate) fn make_frame_plain_on_terminal(
         .get(root.id())
         .map(FreshWindowDisplay::of_buffer)
         .unwrap_or(FreshWindowDisplay::at_buffer_start(root.id()));
+    let minibuffer_buffer = buffers.inactive_minibuffer().buffer();
     let minibuffer_display = buffers
-        .find_buffer_by_name(" *Minibuf-0*")
-        .and_then(|id| buffers.get(id))
-        .map(FreshWindowDisplay::of_buffer);
+        .get(minibuffer_buffer)
+        .map(FreshWindowDisplay::of_buffer)
+        .unwrap_or(FreshWindowDisplay::at_buffer_start(minibuffer_buffer));
     let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, display);
     if let Some(frame) = frames.get_mut(fid) {
         // This constructor is exclusively for termcap frames.  Their geometry
@@ -8834,9 +8829,7 @@ pub(crate) fn make_frame_plain_on_terminal(
             // mini-window to ` *Minibuf-0*` rather than leaving it on the
             // root window's current buffer (which would double-count `buf_id`
             // in `buffer_window_count`).
-            if let Some(minibuffer_display) = minibuffer_display {
-                minibuffer.show_fresh(minibuffer_display);
-            }
+            minibuffer.show_fresh(minibuffer_display);
             let bounds = *minibuffer.bounds();
             minibuffer.set_bounds(crate::window::Rect::new(
                 bounds.x,
@@ -9901,20 +9894,14 @@ fn x_create_frame_impl_prepared(
     // (GNU `x-create-frame', `src/xfns.c:4980-4992').
     let child_minibuffer = minibuffer;
     let z_order = parent_id.map(|parent_id| 1 + frames.max_child_z_order(parent_id));
-    let minibuffer_buffer_id = if matches!(child_minibuffer, FrameMinibuffer::Only) {
-        Some(
-            buffers
-                .find_buffer_by_name(" *Minibuf-0*")
-                .unwrap_or_else(|| buffers.create_buffer(" *Minibuf-0*")),
-        )
-    } else {
-        buffers.find_buffer_by_name(" *Minibuf-0*")
-    };
+    // GNU `make_frame` and `make_minibuffer_frame` both take the pool's
+    // ` *Minibuf-0*`, creating it when the pool is empty.
+    let minibuffer_buffer_id = buffers.inactive_minibuffer().buffer();
     // GNU `make_minibuffer_frame` shows the minibuffer in the root window;
     // `make_frame` shows the current buffer there and the minibuffer in the
     // mini-window.  Each goes through `set_window_buffer`.
     let root_buffer_id = match child_minibuffer {
-        FrameMinibuffer::Only => minibuffer_buffer_id.unwrap_or(root.id()),
+        FrameMinibuffer::Only => minibuffer_buffer_id,
         FrameMinibuffer::Own | FrameMinibuffer::Surrogate(_) => root.id(),
     };
     let fresh = |id: BufferId| {
@@ -9923,7 +9910,7 @@ fn x_create_frame_impl_prepared(
             .map(FreshWindowDisplay::of_buffer)
             .unwrap_or(FreshWindowDisplay::at_buffer_start(id))
     };
-    let minibuffer_display = minibuffer_buffer_id.map(fresh);
+    let minibuffer_display = fresh(minibuffer_buffer_id);
     let fid = frames.create_frame_value_on_terminal(
         name,
         WINDOW_SYSTEM_FRAME_TERMINAL_ID,
@@ -10030,9 +10017,7 @@ fn x_create_frame_impl_prepared(
             FrameMinibuffer::Own => {}
         }
         if let Some(minibuffer_leaf) = frame.minibuffer_leaf.as_mut() {
-            if let Some(minibuffer_display) = minibuffer_display {
-                minibuffer_leaf.show_fresh(minibuffer_display);
-            }
+            minibuffer_leaf.show_fresh(minibuffer_display);
             minibuffer_leaf.set_bounds(Rect::new(
                 0.0,
                 0.0,
