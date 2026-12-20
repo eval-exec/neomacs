@@ -1044,7 +1044,7 @@ impl CommandLoopHost for Context {
             // GNU's clear at the bottom of command_loop_1).
             self.assign_by_id(CommandLoopSymbol::ThisOriginalCommand.id(), Value::NIL);
 
-            if self.command_loop().keyboard.kboard.defining_kbd_macro
+            if self.defining_kbd_macro()
                 && self
                     .kvar(self.current_kboard(), KeyboardVariable::PrefixArg)
                     .unwrap_or(Value::NIL)

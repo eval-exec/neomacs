@@ -1390,6 +1390,16 @@ pub(crate) enum LockedOutNotice {
     Silent,
 }
 
+/// Proof that the current keyboard's `defining-kbd-macro` slot is non-nil,
+/// GNU's `!NILP (KVAR (current_kboard, defining_kbd_macro))`.  Only
+/// [`crate::emacs_core::eval::Context::kbd_macro_recording`] makes one, so
+/// an event reaches a macro buffer only while Lisp's view of the slot says
+/// a macro is being defined.
+#[derive(Debug)]
+pub struct KbdMacroRecording {
+    _checked: (),
+}
+
 /// Typed input the keyboard lock can refuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LockableInput {
@@ -6677,7 +6687,7 @@ impl crate::emacs_core::eval::Context {
                             self.request_quit_from_keyboard_input();
                         }
                         let emacs_event = self.translate_fresh_character_event(raw_event);
-                        self.command_loop.store_kbd_macro_event(emacs_event);
+                        self.store_kbd_macro_char(emacs_event);
                         Ok(ReadCharInputOutcome::Event(emacs_event))
                     }
                     TtyInputDecoding::KeyboardCodingSystem => {
@@ -6731,7 +6741,7 @@ impl crate::emacs_core::eval::Context {
                     self.request_quit_from_keyboard_input();
                 }
                 let emacs_event = self.translate_fresh_character_event(raw_event);
-                self.command_loop.store_kbd_macro_event(emacs_event);
+                self.store_kbd_macro_char(emacs_event);
                 Ok(ReadCharInputOutcome::Event(emacs_event))
             }
             InputEvent::WindowClose { emacs_frame_id } => {
@@ -7027,7 +7037,7 @@ impl crate::emacs_core::eval::Context {
                     );
                 }
                 let prefix = Value::list(vec![Value::symbol("menu-bar")]);
-                self.command_loop.store_kbd_macro_event(prefix);
+                self.store_kbd_macro_char(prefix);
                 Ok(ReadCharInputOutcome::Event(prefix))
             }
             InputEvent::NativeMenuBarEvent {
@@ -7040,7 +7050,7 @@ impl crate::emacs_core::eval::Context {
                     self.route_keyboard_input_to_frame(emacs_frame_id);
                 }
                 let event = key.to_value();
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::NativeToolBarSelection {
@@ -7095,7 +7105,7 @@ impl crate::emacs_core::eval::Context {
                     head,
                     Value::list(vec![frame, Value::symbol("tool-bar")]),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::SelectWindow { window_id } => {
@@ -7137,7 +7147,7 @@ impl crate::emacs_core::eval::Context {
                     self.assign_by_id(intern("ns-input-file"), files);
                 }
                 let event = kind.to_emacs_event_value();
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::KeyPress {
@@ -7168,7 +7178,7 @@ impl crate::emacs_core::eval::Context {
                     self.request_quit_from_keyboard_input();
                 }
                 let emacs_event = self.translate_fresh_character_event(raw_event);
-                self.command_loop.store_kbd_macro_event(emacs_event);
+                self.store_kbd_macro_char(emacs_event);
                 Ok(ReadCharInputOutcome::Event(emacs_event))
             }
             InputEvent::MousePress {
@@ -7216,7 +7226,7 @@ impl crate::emacs_core::eval::Context {
                     MouseEventPayload::Position(position)
                 };
                 let event = Self::make_mouse_event(self, &button, &modifiers, &prefix, payload);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseRelease {
@@ -7264,7 +7274,7 @@ impl crate::emacs_core::eval::Context {
                 };
                 let event =
                     Self::make_mouse_event(self, &button, &Modifiers::none(), &prefix, payload);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseScroll {
@@ -7309,7 +7319,7 @@ impl crate::emacs_core::eval::Context {
                     Value::fixnum(1),
                     Value::fixnum(count),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PixelScroll {
@@ -7358,7 +7368,7 @@ impl crate::emacs_core::eval::Context {
                         Value::make_float(delta_y as f64),
                     ),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::Pinch {
@@ -7408,7 +7418,7 @@ impl crate::emacs_core::eval::Context {
                     Value::make_float(scale),
                     Value::make_float(angle),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::TouchEnd {
@@ -7433,7 +7443,7 @@ impl crate::emacs_core::eval::Context {
                 // GNU keyboard.c:6865-6879 (`case TOUCH_END_EVENT:`):
                 // `(touch-end POSITION)` with no modifiers and `event-kind` nil.
                 let event = Value::list(vec![Value::from_sym_id(intern("touch-end")), position]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentedRegion { .. }
@@ -7499,7 +7509,7 @@ impl crate::emacs_core::eval::Context {
                     key,
                     Value::list(vec![frame, Value::symbol("tool-bar")]),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentedPointer {
@@ -7552,7 +7562,7 @@ impl crate::emacs_core::eval::Context {
                     Value::from_sym_id(intern((&symbol).as_ref())),
                     Value::list(position_parts),
                 ]);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::PresentationActivated { .. }
@@ -7603,7 +7613,7 @@ impl crate::emacs_core::eval::Context {
                 ) else {
                     return Ok(ReadCharInputOutcome::Consumed);
                 };
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseMove {
@@ -7623,7 +7633,7 @@ impl crate::emacs_core::eval::Context {
                 }
                 self.clear_current_message_for_keyboard_input()?;
                 let event = self.make_lispy_movement(x, y, target_frame_id);
-                self.command_loop.store_kbd_macro_event(event);
+                self.store_kbd_macro_char(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }
         }
@@ -7658,7 +7668,7 @@ impl crate::emacs_core::eval::Context {
     ///   when `inhibit-quit` is nil, leaves `Vquit_flag` non-nil so callers
     ///   like `read-event` still observe the pending quit while
     ///   `read_key_sequence` clears it (`keyboard.c:11349`).
-    /// - Runs `keyboard-translate-table` and `store_kbd_macro_event`, returning
+    /// - Runs `keyboard-translate-table` and `store_kbd_macro_char`, returning
     ///   a fresh `ReadCharEvent` so `recent-keys`, `this-command-keys`, and
     ///   `last-input-event` follow GNU's `non_reread:` path identically.
     fn try_synthesize_quit_char_for_read_char(
@@ -7703,7 +7713,7 @@ impl crate::emacs_core::eval::Context {
         }
         let raw_event = Value::fixnum(self.quit_char());
         let emacs_event = self.translate_fresh_character_event(raw_event);
-        self.command_loop.store_kbd_macro_event(emacs_event);
+        self.store_kbd_macro_char(emacs_event);
         Ok(Some(ReadCharEvent::fresh_input_method_candidate(
             emacs_event,
         )))
@@ -10272,35 +10282,45 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.read_raw_command_keys()
     }
 
+    /// GNU `!NILP (KVAR (current_kboard, defining_kbd_macro))`: the
+    /// current keyboard's slot, as Lisp last set or bound it.
+    pub fn kbd_macro_recording(&self) -> Option<KbdMacroRecording> {
+        self.kvar(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::DefiningKbdMacro,
+        )
+        .is_some_and(|value| !value.is_nil())
+        .then_some(KbdMacroRecording { _checked: () })
+    }
+
+    /// Whether the current keyboard is defining a keyboard macro.
+    pub fn defining_kbd_macro(&self) -> bool {
+        self.kbd_macro_recording().is_some()
+    }
+
+    /// GNU `KVAR (current_kboard, Vlast_kbd_macro)`.
+    pub fn last_kbd_macro(&self) -> Value {
+        self.kvar(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::LastKbdMacro,
+        )
+        .unwrap_or(Value::NIL)
+    }
+
+    /// GNU `store_kbd_macro_char` (`src/macros.c:180-199`): EVENT joins the
+    /// current keyboard's macro buffer while its `defining-kbd-macro` slot
+    /// is non-nil.
+    pub(crate) fn store_kbd_macro_char(&mut self, event: Value) {
+        if let Some(recording) = self.kbd_macro_recording() {
+            self.command_loop
+                .keyboard
+                .kboard
+                .record_kbd_macro_event(&recording, event);
+        }
+    }
+
     #[doc(hidden)]
     pub fn sync_keyboard_macro_runtime_vars(&mut self) {
-        use neovm_value::forward::KeyboardVariable;
-        // The board below is the current keyboard's, so its Lisp slots are
-        // too: GNU's macros.c sets `KVAR (current_kboard, ...)` with
-        // `kset_defining_kbd_macro` and `kset_last_kbd_macro`.
-        let kb = self.current_kboard();
-        self.kset(
-            kb,
-            KeyboardVariable::DefiningKbdMacro,
-            if self.command_loop.keyboard.kboard.defining_kbd_macro {
-                if self.command_loop.keyboard.kboard.appending_kbd_macro {
-                    Value::symbol("append")
-                } else {
-                    Value::T
-                }
-            } else {
-                Value::NIL
-            },
-        );
-        // GNU stores the recorded macro directly in the variable cell
-        // (KVAR(current_kboard, Vlast_kbd_macro) IS `last-kbd-macro'). Only
-        // publish when a macro was actually recorded; otherwise leave the
-        // variable alone so a user `(setq last-kbd-macro ...)' is preserved
-        // (running a macro must not reset it to nil).
-        if let Some(events) = self.command_loop.last_kbd_macro() {
-            let last_kbd_macro = Value::vector(events.to_vec());
-            self.kset(kb, KeyboardVariable::LastKbdMacro, last_kbd_macro);
-        }
         let executing_kbd_macro = self
             .command_loop
             .keyboard
@@ -10316,21 +10336,30 @@ impl crate::emacs_core::eval::Context {
         );
     }
 
+    /// GNU `Fstart_kbd_macro`'s state change (`src/macros.c:53-120`): the
+    /// buffer starts empty or with the macro being appended to, and the
+    /// current keyboard's `defining-kbd-macro` slot becomes `t`, appending
+    /// or not (`kmacro.el` sets `append` itself).
     #[doc(hidden)]
     pub fn start_kbd_macro_runtime(
         &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
+        initial_events: &[Value],
     ) -> Result<(), neovm_value::error::Flow> {
-        if self.command_loop.keyboard.kboard.defining_kbd_macro {
+        if self.defining_kbd_macro() {
             return Err(neovm_value::error::signal(
                 "error",
-                vec![Value::string("Already defining a keyboard macro")],
+                vec![Value::string("Already defining kbd macro")],
             ));
         }
         self.command_loop
-            .start_kbd_macro_with_initial(initial_events, append);
-        self.sync_keyboard_macro_runtime_vars();
+            .keyboard
+            .kboard
+            .reset_kbd_macro_buffer(initial_events);
+        self.kset(
+            self.current_kboard(),
+            neovm_value::forward::KeyboardVariable::DefiningKbdMacro,
+            Value::T,
+        );
         // GNU macros.c raises update_mode_lines at successful recording entry.
         self.request_mode_line_update(crate::emacs_core::eval::ModeLineUpdateTarget::AllBuffers);
         Ok(())
@@ -10338,7 +10367,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn store_kbd_macro_runtime_event(&mut self, event: Value) {
-        self.command_loop.store_kbd_macro_event(event);
+        self.store_kbd_macro_char(event);
     }
 
     #[doc(hidden)]
@@ -10351,23 +10380,37 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.cancel_kbd_macro_events();
     }
 
+    /// GNU `end_kbd_macro` (`src/macros.c:125-133`): the current keyboard
+    /// stops defining, and its `last-kbd-macro` slot becomes a vector of the
+    /// finalized events.  The macro it replaces joins the macro ring.
     #[doc(hidden)]
     pub fn end_kbd_macro_runtime(&mut self) -> Result<Vec<Value>, neovm_value::error::Flow> {
-        if !self.command_loop.keyboard.kboard.defining_kbd_macro {
+        use neovm_value::forward::KeyboardVariable;
+
+        if !self.defining_kbd_macro() {
             return Err(neovm_value::error::signal(
                 "error",
-                vec![Value::string("Not defining a keyboard macro")],
+                vec![Value::string("Not defining kbd macro")],
             ));
         }
-        let previous = self
+        let previous = self.last_kbd_macro();
+        let previous = previous.as_vector_data().map(|events| events.to_vec());
+        let recorded = self
             .command_loop
-            .last_kbd_macro()
-            .map(|events| events.to_vec());
-        let recorded = self.command_loop.end_kbd_macro();
+            .keyboard
+            .kboard
+            .finalized_kbd_macro_events()
+            .to_vec();
+        let kb = self.current_kboard();
+        self.kset(kb, KeyboardVariable::DefiningKbdMacro, Value::NIL);
+        self.kset(
+            kb,
+            KeyboardVariable::LastKbdMacro,
+            Value::vector(recorded.clone()),
+        );
         if let Some(previous) = previous {
             self.kmacro.macro_ring.push(previous);
         }
-        self.sync_keyboard_macro_runtime_vars();
         // GNU end_kbd_macro removes the recording indicator on the next display.
         self.request_mode_line_update(crate::emacs_core::eval::ModeLineUpdateTarget::AllBuffers);
         Ok(recorded)

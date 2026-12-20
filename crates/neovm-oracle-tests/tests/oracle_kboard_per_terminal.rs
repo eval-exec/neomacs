@@ -233,3 +233,60 @@ fn kboard_input_lock_refuses_another_terminals_frame() {
     );
     terminal.finish();
 }
+
+/// GNU's keyboard-macro state is the keyboard's Lisp slots themselves:
+/// `start-kbd-macro`, `end-kbd-macro` and `call-last-kbd-macro` read
+/// `KVAR (current_kboard, defining_kbd_macro)` and `Vlast_kbd_macro`
+/// (`src/macros.c:54-252`), so a `setq` or `let` of either variable is the
+/// state the C code acts on.  `start-kbd-macro` sets the slot to `t` even
+/// when appending (`src/macros.c:118`); `kmacro.el` sets `append` itself.
+#[test]
+fn kbd_macro_state_is_the_keyboard_variables() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        r#"(let (r)
+  (setq last-kbd-macro [?a])
+  (start-kbd-macro t t)
+  (push (list :append-flag defining-kbd-macro) r)
+  (push (list :let-nil-end
+              (let ((defining-kbd-macro nil))
+                (condition-case err (end-kbd-macro) (error err))))
+        r)
+  (push (list :after-let defining-kbd-macro) r)
+  (setq defining-kbd-macro nil)
+  (push (list :setq-nil-end (condition-case err (end-kbd-macro) (error err))) r)
+  (push (list :restart (condition-case err (start-kbd-macro nil) (error err))) r)
+  (end-kbd-macro)
+  (push (list :recorded last-kbd-macro) r)
+  (setq last-kbd-macro "xy")
+  (push (list :call (with-temp-buffer (call-last-kbd-macro) (buffer-string))) r)
+  (execute-kbd-macro "")
+  (push (list :after-exec last-kbd-macro) r)
+  (setq defining-kbd-macro t)
+  (push (list :setq-t-call (condition-case err (call-last-kbd-macro) (error err))) r)
+  (push (list :setq-t-start (condition-case err (start-kbd-macro nil) (error err))) r)
+  (setq defining-kbd-macro nil last-kbd-macro nil)
+  (push (list :none (condition-case err (call-last-kbd-macro) (error err))) r)
+  ;; Commands run by a macro may store events; the command loop finalizes
+  ;; them while the slot says a macro is being defined.
+  (defalias 'neo-km-store (lambda () (interactive) (store-kbd-macro-event ?q)))
+  (defalias 'neo-km-store-unbound
+    (lambda () (interactive)
+      (let ((defining-kbd-macro nil)) (store-kbd-macro-event ?w))))
+  (defalias 'neo-km-stop (lambda () (interactive) (setq defining-kbd-macro nil)))
+  (defalias 'neo-km-resume (lambda () (interactive) (setq defining-kbd-macro t)))
+  (global-set-key (kbd "C-c q") 'neo-km-store)
+  (global-set-key (kbd "C-c w") 'neo-km-store-unbound)
+  (global-set-key (kbd "C-c s") 'neo-km-stop)
+  (global-set-key (kbd "C-c r") 'neo-km-resume)
+  (start-kbd-macro nil)
+  (execute-kbd-macro (kbd "C-c q C-c w C-c s C-c q C-c r C-c q"))
+  (push (list :defining defining-kbd-macro) r)
+  (end-kbd-macro)
+  (push (list :stored last-kbd-macro) r)
+  (nreverse r))"#,
+        expect_test::expect![[
+            r#""OK ((:append-flag t) (:let-nil-end (error \"Not defining kbd macro\")) (:after-let t) (:setq-nil-end (error \"Not defining kbd macro\")) (:restart nil) (:recorded []) (:call \"xy\") (:after-exec \"xy\") (:setq-t-call (error \"Can’t execute anonymous macro while defining one\")) (:setq-t-start (error \"Already defining kbd macro\")) (:none (error \"No kbd macro has been defined\")) (:defining t) (:stored [113 113]))""#
+        ]],
+    );
+}

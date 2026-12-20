@@ -586,16 +586,15 @@ pub struct KBoard {
     input_decode_map: Value,
     /// Terminal-local `local-function-key-map`.
     local_function_key_map: Value,
-    /// Defining keyboard macro (if any).
-    pub defining_kbd_macro: bool,
-    /// Whether the current definition is appending to the prior macro.
-    pub(crate) appending_kbd_macro: bool,
-    /// Keyboard macro buffer being defined, as Lisp-visible Emacs events.
+    /// GNU `kbd_macro_buffer` up to `kbd_macro_ptr`: the events of the
+    /// keyboard macro being defined.  Whether one is being defined, and the
+    /// last one defined, are the keyboard's `defining-kbd-macro` and
+    /// `last-kbd-macro` slots themselves (`src/macros.c`), which Lisp may
+    /// set or bind; only the buffer is private to the keyboard.
     pub kbd_macro_events: Vec<Value>,
-    /// Finalized prefix of `kbd_macro_events` that belongs to completed commands.
+    /// GNU `kbd_macro_end`: the prefix of `kbd_macro_events` that belongs to
+    /// completed commands.
     pub kbd_macro_end: usize,
-    /// The last completed keyboard macro, matching GNU `last-kbd-macro`.
-    pub last_kbd_macro: Option<Vec<Value>>,
     /// Keyboard macro being executed, as Lisp-visible Emacs events.
     pub executing_kbd_macro: Option<Vec<Value>>,
     /// Index into executing keyboard macro.
@@ -735,11 +734,8 @@ impl KBoard {
             key_echo_state: KeyEchoState::Inactive,
             input_decode_map: Value::NIL,
             local_function_key_map: Value::NIL,
-            defining_kbd_macro: false,
-            appending_kbd_macro: false,
             kbd_macro_events: Vec::new(),
             kbd_macro_end: 0,
-            last_kbd_macro: None,
             executing_kbd_macro: None,
             kbd_macro_index: 0,
             executing_kbd_macro_iterations: 0,
@@ -966,30 +962,23 @@ impl KBoard {
         &self.recent_input_events
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.start_kbd_macro_with_initial(None, false);
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.defining_kbd_macro = true;
-        self.appending_kbd_macro = append;
+    /// `start-kbd-macro`'s buffer reset (`src/macros.c:64-110`): empty, or
+    /// holding the macro being appended to.
+    pub(crate) fn reset_kbd_macro_buffer(&mut self, initial_events: &[Value]) {
         self.kbd_macro_events.clear();
-        if let Some(initial_events) = initial_events {
-            self.kbd_macro_events.extend_from_slice(initial_events);
-        }
+        self.kbd_macro_events.extend_from_slice(initial_events);
         self.kbd_macro_end = self.kbd_macro_events.len();
     }
 
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        if self.defining_kbd_macro {
-            self.kbd_macro_events.push(event);
-        }
+    /// The store half of GNU `store_kbd_macro_char` (`src/macros.c:180-199`).
+    /// The witness proves the keyboard's `defining-kbd-macro` slot is
+    /// non-nil, which only [`crate::emacs_core::eval::Context`] can check.
+    pub(crate) fn record_kbd_macro_event(
+        &mut self,
+        _recording: &crate::emacs_core::eval::keyboard::KbdMacroRecording,
+        event: Value,
+    ) {
+        self.kbd_macro_events.push(event);
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1001,17 +990,9 @@ impl KBoard {
         self.kbd_macro_events.truncate(self.kbd_macro_end);
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.defining_kbd_macro = false;
-        self.appending_kbd_macro = false;
-        let finalized = self.kbd_macro_events[..self.kbd_macro_end].to_vec();
-        self.last_kbd_macro = Some(finalized.clone());
-        finalized
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.last_kbd_macro.as_deref()
+    /// The events `end_kbd_macro` makes the macro (`src/macros.c:125-133`).
+    pub(crate) fn finalized_kbd_macro_events(&self) -> &[Value] {
+        &self.kbd_macro_events[..self.kbd_macro_end]
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1092,9 +1073,6 @@ impl neovm_value::gc_trace::GcTrace for KBoard {
         roots.push(self.input_decode_map);
         roots.push(self.local_function_key_map);
         roots.extend(self.kbd_macro_events.iter().copied());
-        if let Some(events) = &self.last_kbd_macro {
-            roots.extend(events.iter().copied());
-        }
         if let Some(events) = &self.executing_kbd_macro {
             roots.extend(events.iter().copied());
         }
@@ -1662,7 +1640,6 @@ impl KeyboardRuntime {
                 InputEvent::NativeNonKey { kind, .. } => kind.to_emacs_event_value(),
                 _ => continue,
             };
-            self.kboard.store_kbd_macro_event(emacs_event);
             return Some(emacs_event);
         }
 
@@ -1755,25 +1732,6 @@ impl KeyboardRuntime {
         self.kboard.recent_input_events.clear();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.kboard.start_kbd_macro();
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.kboard
-            .start_kbd_macro_with_initial(initial_events, append);
-    }
-
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        self.kboard.store_kbd_macro_event(event);
-    }
-
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn finalize_kbd_macro_chars(&mut self) {
         self.kboard.finalize_kbd_macro_chars();
@@ -1781,15 +1739,6 @@ impl KeyboardRuntime {
 
     pub(crate) fn cancel_kbd_macro_events(&mut self) {
         self.kboard.cancel_kbd_macro_events();
-    }
-
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.kboard.end_kbd_macro()
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.kboard.last_kbd_macro()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -2063,26 +2012,6 @@ impl CommandLoop {
         self.keyboard.clear_recent_input_events();
     }
 
-    /// Start recording a keyboard macro.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn start_kbd_macro(&mut self) {
-        self.keyboard.start_kbd_macro();
-    }
-
-    pub(crate) fn start_kbd_macro_with_initial(
-        &mut self,
-        initial_events: Option<&[Value]>,
-        append: bool,
-    ) {
-        self.keyboard
-            .start_kbd_macro_with_initial(initial_events, append);
-    }
-
-    pub(crate) fn store_kbd_macro_event(&mut self, event: Value) {
-        self.keyboard.store_kbd_macro_event(event);
-    }
-
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn finalize_kbd_macro_chars(&mut self) {
         self.keyboard.finalize_kbd_macro_chars();
@@ -2090,16 +2019,6 @@ impl CommandLoop {
 
     pub(crate) fn cancel_kbd_macro_events(&mut self) {
         self.keyboard.cancel_kbd_macro_events();
-    }
-
-    /// Stop recording a keyboard macro.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn end_kbd_macro(&mut self) -> Vec<Value> {
-        self.keyboard.end_kbd_macro()
-    }
-
-    pub fn last_kbd_macro(&self) -> Option<&[Value]> {
-        self.keyboard.last_kbd_macro()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

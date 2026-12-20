@@ -1697,7 +1697,9 @@ const _: () = {
 // shift from moving `require_stack`/`loads_in_progress` to World
 // `GlobalState` slots in r7 B9, and the +64 shift from GNU's single-kboard
 // state inside the inline `command_loop` slot: `KeyboardRuntime`'s input lock
-// and kboard stack, +32, and each `KBoard`'s locked-out input queue, +32).
+// and kboard stack, +32, and each `KBoard`'s locked-out input queue, +32;
+// and the -24 shift from dropping `KBoard`'s copies of the
+// `defining-kbd-macro` and `last-kbd-macro` slots).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1705,8 +1707,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4824);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6520);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4800);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6496);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.

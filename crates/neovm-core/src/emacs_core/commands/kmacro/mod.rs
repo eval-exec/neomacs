@@ -55,16 +55,19 @@ pub use neovm_value::kmacro::KmacroManager;
 // Builtins (evaluator-dependent)
 // ===========================================================================
 
+/// `start-kbd-macro`'s copy of the macro it appends to: GNU checks the
+/// current keyboard's `last-kbd-macro` is an array (`CHECK_VECTOR_OR_STRING`,
+/// `src/macros.c:84-85`) and copies its events, a string's with the Meta
+/// conversion (`src/macros.c:96-104`).
 fn last_kbd_macro_or_array_error(eval: &super::eval::Context) -> Result<Vec<Value>, Flow> {
-    eval.command_loop()
-        .last_kbd_macro()
-        .map(|events| events.to_vec())
-        .ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("arrayp"), Value::NIL],
-            )
-        })
+    let last = eval.last_kbd_macro();
+    if !last.is_vector() && !last.is_string() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), last],
+        ));
+    }
+    resolve_macro_events(eval, &last)
 }
 
 fn execute_kbd_macro_iteration(eval: &mut super::eval::Context) -> EvalResult {
@@ -124,7 +127,7 @@ fn start_kbd_macro_impl(
     append: bool,
     no_exec: bool,
 ) -> EvalResult {
-    if eval.command_loop().keyboard.kboard.defining_kbd_macro {
+    if eval.defining_kbd_macro() {
         return Err(signal(
             "error",
             vec![Value::string("Already defining kbd macro")],
@@ -150,7 +153,7 @@ fn start_kbd_macro_impl(
             "Defining kbd macro..."
         },
     )?;
-    eval.start_kbd_macro_runtime(initial_events.as_deref(), append)?;
+    eval.start_kbd_macro_runtime(initial_events.as_deref().unwrap_or_default())?;
     Ok(Value::NIL)
 }
 
@@ -214,11 +217,14 @@ pub(crate) fn builtin_call_last_kbd_macro(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("call-last-kbd-macro", &args, 2)?;
-    if eval.command_loop().keyboard.kboard.defining_kbd_macro {
+    if eval.defining_kbd_macro() {
         return Err(signal(
             "error",
+            // GNU's `error' formats through `doprnt', which curves the
+            // apostrophe of `src/macros.c:248' under the default
+            // `text-quoting-style'.
             vec![Value::string(
-                "Can't execute anonymous macro while defining one",
+                "Can\u{2019}t execute anonymous macro while defining one",
             )],
         ));
     }
@@ -302,15 +308,13 @@ fn name_last_kbd_macro_impl(
         }
     };
 
-    let macro_val = match eval.command_loop().last_kbd_macro() {
-        Some(keys) => Value::vector(keys.to_vec()),
-        None => {
-            return Err(signal(
-                "error",
-                vec![Value::string("No keyboard macro has been defined")],
-            ));
-        }
-    };
+    let macro_val = eval.last_kbd_macro();
+    if macro_val.is_nil() {
+        return Err(signal(
+            "error",
+            vec![Value::string("No keyboard macro has been defined")],
+        ));
+    }
 
     eval.obarray_view_mut()
         .set_symbol_function(&name, macro_val);
@@ -336,10 +340,7 @@ pub(crate) fn builtin_last_kbd_macro(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("last-kbd-macro", &args, 0)?;
-    match eval.command_loop().last_kbd_macro() {
-        Some(keys) => Ok(Value::vector(keys.to_vec())),
-        None => Ok(Value::NIL),
-    }
+    Ok(eval.last_kbd_macro())
 }
 
 /// (kmacro-p OBJECT) -> non-nil when OBJECT is a keyboard macro value.
