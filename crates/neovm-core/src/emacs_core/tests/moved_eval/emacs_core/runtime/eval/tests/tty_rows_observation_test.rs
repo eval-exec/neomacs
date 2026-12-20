@@ -368,9 +368,7 @@ fn tty_rows_observation_terminal_output_or_identity_change_refuses() {
     pure::ensure_terminal_runtime_owner(27, "other-real-tty", tty_config());
     context
         .frame_manager_mut()
-        .get_mut(frame)
-        .unwrap()
-        .terminal_id = 27;
+        .move_frame_to_terminal(frame, 27);
     assert_eq!(
         context.static_rows_observation_current(&epoch),
         Err(RowsObservationRefusal::TerminalChanged)

@@ -1,6 +1,6 @@
 use super::*;
 use crate::emacs_core::display_host::InitialGuiFrameDefaults;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameDisplayIdentity, FrameId, FrameVisibility};
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
 
@@ -70,10 +70,7 @@ fn window_system_variable_follows_initial_frame_selection_and_dynamic_binding() 
         "initial_terminal",
         crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
     );
-    eval.frame_manager_mut()
-        .get_mut(terminal)
-        .unwrap()
-        .terminal_id = 1;
+    eval.frame_manager_mut().move_frame_to_terminal(terminal, 1);
     eval.set_variable("window-system", Value::NIL);
     eval.set_variable("initial-window-system", Value::symbol("neo"));
     eval.set_variable("issue417-terminal", Value::make_frame(terminal.0));
@@ -148,10 +145,7 @@ fn graphical_terminal_initialization_replaces_cached_tty_keyboard_lifetime() {
         "initial_terminal",
         crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
     );
-    eval.frame_manager_mut()
-        .get_mut(terminal)
-        .unwrap()
-        .terminal_id = 1;
+    eval.frame_manager_mut().move_frame_to_terminal(terminal, 1);
     // The host reassigned this frame in place. Lisp's same-frame selection
     // is a no-op, so explicitly publish the new terminal ownership.
     eval.sync_keyboard_terminal_owner();
@@ -406,9 +400,7 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
         crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
     );
     eval.frame_manager_mut()
-        .get_mut(initial_frame)
-        .unwrap()
-        .terminal_id = 1;
+        .move_frame_to_terminal(initial_frame, 1);
     crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut eval)
         .expect("daemon startup retires unattached terminal 0");
 

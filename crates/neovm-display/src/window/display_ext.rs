@@ -2280,7 +2280,7 @@ impl DisplayFrameManagerExt for FrameManager {
             init(&mut frame);
         }
         let selected_wid = frame.selected_window;
-        self.frames.insert(frame_id, frame);
+        self.adopt_frame(frame);
         self.terminal_top_frames
             .entry(terminal_id)
             .or_insert(frame_id);

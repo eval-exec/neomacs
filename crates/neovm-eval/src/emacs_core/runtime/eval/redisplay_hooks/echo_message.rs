@@ -50,7 +50,7 @@ impl Context {
         // terminal's displayed root. Reuse the existing typed frame-tree API.
         if frame.effective_window_system().is_none()
             && (self.frames.root_frame_id(request.frame)
-                != self.frames.top_frame_on_terminal(frame.terminal_id)
+                != self.frames.top_frame_on_terminal(frame.terminal_id())
                 || !self
                     .frames
                     .frames_in_reverse_z_order(

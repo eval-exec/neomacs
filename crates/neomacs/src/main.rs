@@ -8819,9 +8819,7 @@ fn bootstrap_gui_startup_terminal(eval: &mut Context) -> FrameId {
             .create_frame_on_terminal("F1", INITIAL_TERMINAL, 80, 25, buffer)
     };
     eval.frame_manager_mut()
-        .get_mut(frame_id)
-        .expect("initial frame")
-        .terminal_id = INITIAL_TERMINAL;
+        .move_frame_to_terminal(frame_id, INITIAL_TERMINAL);
     bootstrap_buffers_with_font(
         eval,
         80,

@@ -188,7 +188,7 @@ fn install_display_liveness_standins(ctx: &mut Context) {
     }
     fn frame_terminal(ctx: &mut Context, _args: &[Value]) -> EvalResult {
         Ok(match ctx.frame_manager().selected_frame() {
-            Some(frame) => Value::make_terminal(frame.terminal_id),
+            Some(frame) => Value::make_terminal(frame.terminal_id()),
             None => Value::NIL,
         })
     }

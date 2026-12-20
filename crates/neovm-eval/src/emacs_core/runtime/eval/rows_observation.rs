@@ -215,7 +215,7 @@ impl Context {
         self.capture_rows_epoch(
             frame,
             RowsFrameAuthority::Tty {
-                terminal: owner.terminal_id,
+                terminal: owner.terminal_id(),
                 realization,
                 table: table.rows_snapshot_identity(),
                 host,
@@ -303,7 +303,7 @@ impl Context {
                     .frames
                     .get(epoch.frame)
                     .ok_or(RowsObservationRefusal::TerminalChanged)?;
-                if owner.terminal_id != *terminal
+                if owner.terminal_id() != *terminal
                     || !display_query_hooks::frame_is_tty_target(owner)
                         .map_err(|_| RowsObservationRefusal::DisplayQueryHooksUninstalled)?
                 {

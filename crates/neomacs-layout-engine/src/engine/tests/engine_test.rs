@@ -33547,7 +33547,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
         .frame_list()
         .into_iter()
         .filter_map(|id| eval.frame_manager().get(id))
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .max()
         .unwrap_or(0)
         .checked_add(1)

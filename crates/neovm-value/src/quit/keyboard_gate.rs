@@ -1,40 +1,46 @@
 //! GNU's store-time quit check for input producers.
 //!
 //! GNU decides what a typed quit character does when the event is stored
-//! (`kbd_buffer_store_buffered_event`, `src/keyboard.c:3790-3812`): while
+//! (`kbd_buffer_store_buffered_event`, `src/keyboard.c:3786-3811`): while
 //! input is locked to one keyboard (`single_kboard`), a quit character typed
 //! on another keyboard does not interrupt the running command; it replaces
 //! that keyboard's queued input and is read once the lock is released.
 //! Neomacs stores events on its input threads, which cannot see the
 //! evaluator's keyboard state, so the evaluator publishes the part of it
 //! that decides this, and each producer asks before raising a quit.
+//!
+//! Two pieces decide it, published separately because they change at
+//! different times:
+//!
+//! - the lock, [`KeyboardQuitOwner`], which the evaluator publishes on every
+//!   change of its input lock (every command takes the lock);
+//! - which terminal each frame is on (GNU `FRAME_KBOARD`), a
+//!   [`FrameTerminals`] table the frame manager keeps current as frames are
+//!   made, moved to a terminal and deleted.
 
 use std::collections::HashMap;
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+use crate::display_vocab::{DisplayTerminalId, FrameId};
 
 /// Where a typed quit character came from, as its producer knows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuitInputSource {
-    /// A text terminal's own input, by terminal id.
-    Terminal(u64),
-    /// A frame, by frame id; GNU's `event->frame_or_window`.
-    Frame(u64),
+    /// A text terminal's own input; its reader knows the terminal.
+    Terminal(DisplayTerminalId),
+    /// An event naming a frame, GNU's `event->frame_or_window`.
+    Frame(FrameId),
 }
 
 /// Whose quit character interrupts the running command.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyboardQuitOwner {
     /// GNU's any-kboard state: every keyboard's.
     #[default]
     AnyKeyboard,
-    /// GNU's single-kboard state: only the keyboard of `terminal`.
-    /// `frames` maps every frame that existed when the lock was published
-    /// to its terminal (GNU `FRAME_KBOARD`).
-    Keyboard {
-        terminal: u64,
-        frames: HashMap<u64, u64>,
-    },
+    /// GNU's single-kboard state: only this terminal's keyboard's.
+    Keyboard(DisplayTerminalId),
 }
 
 /// What a producer does with a typed quit character.
@@ -47,32 +53,57 @@ pub enum QuitDisposition {
     QueueForKeyboard,
 }
 
-impl KeyboardQuitOwner {
-    fn disposition(&self, source: QuitInputSource) -> QuitDisposition {
-        let Self::Keyboard { terminal, frames } = self else {
-            return QuitDisposition::Interrupt;
-        };
-        let source_terminal = match source {
-            QuitInputSource::Terminal(source_terminal) => Some(source_terminal),
-            QuitInputSource::Frame(frame) => frames.get(&frame).copied(),
-        };
-        match source_terminal {
-            // A frame made after the lock was published, or the selected
-            // frame named by id zero, has no entry; interrupting keeps C-g
-            // able to stop the command, as it could before the lock.
-            None => QuitDisposition::Interrupt,
-            Some(source_terminal) if source_terminal == *terminal => QuitDisposition::Interrupt,
-            Some(_) => QuitDisposition::QueueForKeyboard,
-        }
+/// Which terminal each live frame is on, shared between the frame manager,
+/// which writes it, and the input producers, which read it.
+///
+/// Cloning shares the table.  A frame manager made on its own (tests,
+/// tools) has a table no producer reads.
+#[derive(Clone, Debug, Default)]
+pub struct FrameTerminals(Arc<RwLock<HashMap<FrameId, DisplayTerminalId>>>);
+
+impl FrameTerminals {
+    /// Record that FRAME is on TERMINAL: a new frame, or one moved to the
+    /// terminal opened for it.
+    pub fn assign(&self, frame: FrameId, terminal: DisplayTerminalId) {
+        self.0
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(frame, terminal);
+    }
+
+    /// Forget a deleted frame.
+    pub fn forget(&self, frame: FrameId) {
+        self.0
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&frame);
+    }
+
+    /// The terminal FRAME is on, if it is a live frame.
+    pub fn terminal_of(&self, frame: FrameId) -> Option<DisplayTerminalId> {
+        self.0
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&frame)
+            .copied()
+    }
+
+    fn same_table(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-/// The published owner.  `locked` lets the any-kboard state, which is the
-/// state of every single-terminal session, answer with one load.
+/// The published lock and the frame table it is read against.
+///
+/// `locked` is raised only after `terminal` holds the locked keyboard's
+/// terminal, so a reader that sees it raised reads a terminal some lock
+/// published; any terminal it reads was the owner at some moment of the
+/// race, as if the quit had been stored just before or after.
 #[derive(Debug, Default)]
 pub(super) struct KeyboardQuitGate {
     locked: AtomicBool,
-    owner: RwLock<KeyboardQuitOwner>,
+    terminal: AtomicU64,
+    frames: RwLock<FrameTerminals>,
 }
 
 impl KeyboardQuitGate {
@@ -80,34 +111,51 @@ impl KeyboardQuitGate {
         if !self.locked.load(Ordering::Acquire) {
             return QuitDisposition::Interrupt;
         }
-        self.owner
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .disposition(source)
+        let owner = DisplayTerminalId::new(self.terminal.load(Ordering::Relaxed));
+        let source = match source {
+            QuitInputSource::Terminal(terminal) => Some(terminal),
+            QuitInputSource::Frame(frame) => self
+                .frames
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .terminal_of(frame),
+        };
+        match source {
+            // A frame id that names no live frame (a GUI window before its
+            // frame is adopted) has no keyboard to queue on; interrupting
+            // keeps C-g able to stop the command.
+            None => QuitDisposition::Interrupt,
+            Some(terminal) if terminal == owner => QuitDisposition::Interrupt,
+            Some(_) => QuitDisposition::QueueForKeyboard,
+        }
     }
 
-    /// Readers consult `owner` only after seeing `locked`, so a lock is
-    /// written before the flag is raised, and an unlock lowers the flag
-    /// first.  Publishing the any-kboard state while unlocked, which every
-    /// command in a single-terminal session does, is one atomic swap.
+    /// Every command publishes, so this costs atomic stores only.
     pub(super) fn publish(&self, owner: KeyboardQuitOwner) {
         match owner {
-            KeyboardQuitOwner::AnyKeyboard => {
-                if self.locked.swap(false, Ordering::AcqRel) {
-                    *self.write_owner() = KeyboardQuitOwner::AnyKeyboard;
-                }
-            }
-            owner @ KeyboardQuitOwner::Keyboard { .. } => {
-                *self.write_owner() = owner;
+            KeyboardQuitOwner::AnyKeyboard => self.locked.store(false, Ordering::Release),
+            KeyboardQuitOwner::Keyboard(terminal) => {
+                self.terminal.store(terminal.get(), Ordering::Relaxed);
                 self.locked.store(true, Ordering::Release);
             }
         }
     }
 
-    fn write_owner(&self) -> std::sync::RwLockWriteGuard<'_, KeyboardQuitOwner> {
-        self.owner
-            .write()
+    /// Read frames' terminals from FRAMES from now on.  The evaluator shares
+    /// its frame manager's table, again whenever it replaces the manager.
+    pub(super) fn share_frame_terminals(&self, frames: &FrameTerminals) {
+        if self
+            .frames
+            .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .same_table(frames)
+        {
+            return;
+        }
+        *self
+            .frames
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = frames.clone();
     }
 }
 
@@ -115,78 +163,112 @@ impl KeyboardQuitGate {
 mod tests {
     use super::*;
 
-    fn locked_to(terminal: u64) -> KeyboardQuitGate {
+    const PRIMARY: DisplayTerminalId = DisplayTerminalId::new(0);
+    const AUXILIARY: DisplayTerminalId = DisplayTerminalId::new(7);
+    const PRIMARY_FRAME: FrameId = FrameId(10);
+    const AUXILIARY_FRAME: FrameId = FrameId(20);
+
+    fn gate_with_frames() -> (KeyboardQuitGate, FrameTerminals) {
         let gate = KeyboardQuitGate::default();
-        gate.publish(KeyboardQuitOwner::Keyboard {
-            terminal,
-            frames: HashMap::from([(10, 0), (20, 7)]),
-        });
-        gate
+        let frames = FrameTerminals::default();
+        frames.assign(PRIMARY_FRAME, PRIMARY);
+        frames.assign(AUXILIARY_FRAME, AUXILIARY);
+        gate.share_frame_terminals(&frames);
+        (gate, frames)
+    }
+
+    fn all_sources() -> [QuitInputSource; 4] {
+        [
+            QuitInputSource::Terminal(PRIMARY),
+            QuitInputSource::Terminal(AUXILIARY),
+            QuitInputSource::Frame(PRIMARY_FRAME),
+            QuitInputSource::Frame(AUXILIARY_FRAME),
+        ]
     }
 
     #[test]
     fn any_keyboard_lets_every_quit_interrupt() {
-        let gate = KeyboardQuitGate::default();
-        for source in [QuitInputSource::Terminal(7), QuitInputSource::Frame(20)] {
+        let (gate, _frames) = gate_with_frames();
+        for source in all_sources() {
             assert_eq!(gate.disposition(source), QuitDisposition::Interrupt);
         }
     }
 
     #[test]
     fn a_locked_out_keyboards_quit_is_queued() {
-        let gate = locked_to(0);
+        let (gate, _frames) = gate_with_frames();
+        gate.publish(KeyboardQuitOwner::Keyboard(PRIMARY));
+        let dispositions = all_sources().map(|source| gate.disposition(source));
         assert_eq!(
-            gate.disposition(QuitInputSource::Terminal(0)),
-            QuitDisposition::Interrupt
+            dispositions,
+            [
+                QuitDisposition::Interrupt,
+                QuitDisposition::QueueForKeyboard,
+                QuitDisposition::Interrupt,
+                QuitDisposition::QueueForKeyboard,
+            ]
         );
         assert_eq!(
-            gate.disposition(QuitInputSource::Frame(10)),
-            QuitDisposition::Interrupt
-        );
-        assert_eq!(
-            gate.disposition(QuitInputSource::Terminal(7)),
-            QuitDisposition::QueueForKeyboard
-        );
-        assert_eq!(
-            gate.disposition(QuitInputSource::Frame(20)),
-            QuitDisposition::QueueForKeyboard
-        );
-        assert_eq!(
-            gate.disposition(QuitInputSource::Frame(30)),
+            gate.disposition(QuitInputSource::Frame(FrameId(30))),
             QuitDisposition::Interrupt,
-            "a frame the lock did not know interrupts"
+            "a frame id naming no live frame interrupts"
         );
     }
 
     #[test]
-    fn unlocking_restores_interrupts() {
-        let gate = locked_to(0);
-        gate.publish(KeyboardQuitOwner::AnyKeyboard);
-        assert_eq!(
-            gate.disposition(QuitInputSource::Terminal(7)),
-            QuitDisposition::Interrupt
-        );
-        gate.publish(KeyboardQuitOwner::AnyKeyboard);
-        assert_eq!(
-            gate.disposition(QuitInputSource::Frame(20)),
-            QuitDisposition::Interrupt
-        );
-    }
+    fn a_terminal_opened_during_the_lock_is_locked_out() {
+        let gate = KeyboardQuitGate::default();
+        let frames = FrameTerminals::default();
+        frames.assign(PRIMARY_FRAME, PRIMARY);
+        gate.share_frame_terminals(&frames);
+        gate.publish(KeyboardQuitOwner::Keyboard(PRIMARY));
 
-    #[test]
-    fn relocking_publishes_the_new_owner() {
-        let gate = locked_to(0);
-        gate.publish(KeyboardQuitOwner::AnyKeyboard);
-        gate.publish(KeyboardQuitOwner::Keyboard {
-            terminal: 7,
-            frames: HashMap::from([(10, 0), (20, 7)]),
-        });
+        // `make-terminal-frame` while the lock is held.
+        frames.assign(AUXILIARY_FRAME, AUXILIARY);
         assert_eq!(
-            gate.disposition(QuitInputSource::Frame(10)),
+            gate.disposition(QuitInputSource::Terminal(AUXILIARY)),
             QuitDisposition::QueueForKeyboard
         );
         assert_eq!(
-            gate.disposition(QuitInputSource::Terminal(7)),
+            gate.disposition(QuitInputSource::Frame(AUXILIARY_FRAME)),
+            QuitDisposition::QueueForKeyboard
+        );
+
+        frames.forget(AUXILIARY_FRAME);
+        assert_eq!(
+            gate.disposition(QuitInputSource::Frame(AUXILIARY_FRAME)),
+            QuitDisposition::Interrupt
+        );
+    }
+
+    #[test]
+    fn relocking_and_unlocking_publish_the_new_owner() {
+        let (gate, _frames) = gate_with_frames();
+        gate.publish(KeyboardQuitOwner::Keyboard(PRIMARY));
+        gate.publish(KeyboardQuitOwner::Keyboard(AUXILIARY));
+        assert_eq!(
+            gate.disposition(QuitInputSource::Frame(PRIMARY_FRAME)),
+            QuitDisposition::QueueForKeyboard
+        );
+        assert_eq!(
+            gate.disposition(QuitInputSource::Terminal(AUXILIARY)),
+            QuitDisposition::Interrupt
+        );
+        gate.publish(KeyboardQuitOwner::AnyKeyboard);
+        for source in all_sources() {
+            assert_eq!(gate.disposition(source), QuitDisposition::Interrupt);
+        }
+    }
+
+    #[test]
+    fn a_replaced_frame_table_is_read_instead() {
+        let (gate, _old) = gate_with_frames();
+        gate.publish(KeyboardQuitOwner::Keyboard(PRIMARY));
+        let replacement = FrameTerminals::default();
+        replacement.assign(AUXILIARY_FRAME, PRIMARY);
+        gate.share_frame_terminals(&replacement);
+        assert_eq!(
+            gate.disposition(QuitInputSource::Frame(AUXILIARY_FRAME)),
             QuitDisposition::Interrupt
         );
     }

@@ -35,7 +35,7 @@ pub(crate) fn frame_face_class(frame: &crate::window::Frame) -> Option<FrameFace
     if frame.effective_window_system().is_some() {
         return Some(FrameFaceClass::WindowSystem);
     }
-    live_terminal_output_method_for_id(frame.terminal_id).map(|method| match method {
+    live_terminal_output_method_for_id(frame.terminal_id()).map(|method| match method {
         TerminalOutputMethod::Initial => FrameFaceClass::Initial,
         TerminalOutputMethod::Termcap => FrameFaceClass::Termcap,
         TerminalOutputMethod::WindowSystem => FrameFaceClass::WindowSystem,

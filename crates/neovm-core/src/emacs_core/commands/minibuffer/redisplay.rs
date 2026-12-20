@@ -99,7 +99,7 @@ fn publish_tty_top_change(
     if target.effective_window_system().is_some() {
         return;
     }
-    let terminal = target.terminal_id;
+    let terminal = target.terminal_id();
     let Some(root) = eval.frame_manager().root_frame_id(frame) else {
         return;
     };
