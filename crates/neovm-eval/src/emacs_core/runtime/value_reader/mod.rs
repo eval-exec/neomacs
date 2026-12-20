@@ -3655,7 +3655,11 @@ impl<'a> Reader<'a> {
                 test_name = Some(sym_id);
                 let prop = self
                     .environment
-                    .symbol_property(test_value, Value::symbol("hash-table-test"), symbol_mode)
+                    .symbol_property(
+                        test_value,
+                        Value::from_sym_id(neovm_value::value::hash_table_test_prop_sym_id()),
+                        symbol_mode,
+                    )
                     .unwrap_or(Value::NIL);
                 if let Some((storage_test, cmp_fn, hash_fn)) =
                     parse_hash_table_test_plist_pair(prop, symbol_mode)
