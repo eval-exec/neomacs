@@ -340,20 +340,15 @@ impl QueryCache {
             }
             // GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`) only calls
             // `fontification-functions` when a visited buffer character `< Z`
-            // lacks a non-nil `fontified` property. Pin buffer identity, ticks,
-            // and accessible bounds before consulting `snapshot_fontification_status`
-            // so `snapshot.fontified_span_memo` remains sound.
-            let buffer_span_pinned = recorded.buffer.id == current.buffer.id
-                && recorded.buffer.props_modified_tick == current.buffer.props_modified_tick
-                && recorded.buffer.chars_modified_tick == current.buffer.chars_modified_tick
-                && recorded.buffer.accessible_chars == current.buffer.accessible_chars
-                && recorded.buffer.total_chars == current.buffer.total_chars;
-            if !buffer_span_pinned
-                || snapshot_fontification_status(evaluator, source, snapshot)
-                    != SnapshotFontificationStatus::Satisfied
-            {
+            // lacks a non-nil `fontified` property. `pin_buffer_span` yields
+            // the compile-time proof required by `snapshot_fontification_status`
+            // so `snapshot.fontified_span_memo` cannot observe stale properties.
+            let pinned = recorded.pin_buffer_span(&current)?;
+            let SnapshotFontificationStatus::Satisfied(fontification_cleared) =
+                snapshot_fontification_status(evaluator, source, snapshot, pinned)
+            else {
                 return None;
-            }
+            };
             if let (
                 WindowLayoutQueryScope::Pixels {
                     start: cached_start,
@@ -375,6 +370,7 @@ impl QueryCache {
                     start,
                     height,
                     &entry.restart_rows,
+                    fontification_cleared,
                 );
             }
             if recorded.matches_for_reuse(
@@ -394,7 +390,7 @@ impl QueryCache {
                 // A target prefix needs its complete final row, rather than
                 // coverage of unrelated rows below the target.
                 return if matches!(entry.scope, WindowLayoutQueryScope::Viewport) {
-                    placement::reposition(query, &current, source_point)
+                    placement::reposition(query, &current, source_point, fontification_cleared)
                 } else {
                     // Re-place the complete certified prefix, including its
                     // original final row. An earlier requested point cannot
@@ -404,7 +400,11 @@ impl QueryCache {
                         _ => target,
                     };
                     placement::reposition_position(
-                        query, &current, source_point, completed_target,
+                        query,
+                        &current,
+                        source_point,
+                        completed_target,
+                        fontification_cleared,
                     )
                 };
             }
@@ -419,9 +419,13 @@ impl QueryCache {
                     | WindowLayoutQueryScope::PixelsGeometry { .. }
                     | WindowLayoutQueryScope::PixelsGeometryUntil { .. }
             ) {
-                return placement::absolute_rows(query, &current);
+                return placement::absolute_rows_with_cleared_fontification(
+                    query,
+                    &current,
+                    fontification_cleared,
+                );
             }
-            placement::reposition(query, &current, source_point)
+            placement::reposition(query, &current, source_point, fontification_cleared)
         })
     }
 

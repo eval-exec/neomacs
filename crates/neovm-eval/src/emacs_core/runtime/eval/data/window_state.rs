@@ -5229,13 +5229,48 @@ impl PartialEq for PresentedWindowDisplayStrings {
 impl Eq for PresentedWindowDisplayStrings {}
 
 impl WindowDisplaySnapshotFreshness {
+    /// Certify that the recorded buffer identity, character/property ticks,
+    /// and accessible/total char bounds still match `current`.
+    ///
+    /// Returns a [`PinnedBufferSpanProof`] required to soundly consult
+    /// `WindowDisplaySnapshot::fontified_span_memo`.
+    pub fn pin_buffer_span<'snap>(
+        &'snap self,
+        current: &Self,
+    ) -> Option<super::layout_input::PinnedBufferSpanProof<'snap>> {
+        (self.buffer.id == current.buffer.id
+            && self.buffer.props_modified_tick == current.buffer.props_modified_tick
+            && self.buffer.chars_modified_tick == current.buffer.chars_modified_tick
+            && self.buffer.accessible_chars == current.buffer.accessible_chars
+            && self.buffer.total_chars == current.buffer.total_chars)
+            .then_some(super::layout_input::PinnedBufferSpanProof::new(self))
+    }
+
     /// Exact pixel-placement change for a query over the same source rows.
     /// Unlike scroll-surface compatibility, this preserves point, start and
     /// redisplay revisions. The consumer must separately prove row coverage.
     pub fn query_vscroll_delta(&self, current: &Self) -> Option<i64> {
+        self.query_vscroll_delta_with_fontification(
+            current,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Like [`Self::query_vscroll_delta`], parameterized by [`FontificationHookMatch`].
+    pub fn query_vscroll_delta_with_fontification(
+        &self,
+        current: &Self,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> Option<i64> {
         let mut placed = current.clone();
         placed.window.vscroll = self.window.vscroll;
         placed.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
+        match fontification {
+            super::layout_input::FontificationHookMatch::RequireSameIdentity => {}
+            super::layout_input::FontificationHookMatch::DeferredToPendingFontificationCheck => {
+                placed.buffer.fontification_functions = self.buffer.fontification_functions.clone();
+            }
+        }
         (self == &placed)
             .then(|| i64::from(current.window.vscroll) - i64::from(self.window.vscroll))
     }
@@ -5243,7 +5278,24 @@ impl WindowDisplaySnapshotFreshness {
     /// Row measurements may change placement, but not the point-dependent
     /// source context. The producer must also validate its captured reads.
     pub fn same_query_row_content(&self, current: &Self) -> bool {
-        self.window.point == current.window.point && self.same_scroll_content(current)
+        self.same_query_row_content_with_fontification(
+            current,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Like [`Self::same_query_row_content`], parameterized by [`FontificationHookMatch`].
+    pub fn same_query_row_content_with_fontification(
+        &self,
+        current: &Self,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> bool {
+        self.match_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::QueryRowContent,
+            fontification,
+        )
+        .is_some()
     }
 
     /// Row geometry for a position query when only point and repaint requests
@@ -5296,35 +5348,47 @@ impl WindowDisplaySnapshotFreshness {
     }
 
     /// Compare layout freshness under an explicit [`SnapshotReuseScope`] and
-    /// [`FontificationHookMatch`] policy.
+    /// [`FontificationHookMatch`] policy, returning a [`PinnedBufferSpanProof`]
+    /// certifying that the buffer span is pinned for pending-fontification checks.
     ///
     /// Using [`FontificationHookMatch::DeferredToPendingFontificationCheck`]
     /// keeps every text, property, overlay, accessibility, face, font, and
     /// display-variable field strictly checked while deferring only
     /// `buffer.fontification_functions` to a paired pending-fontification check
     /// matching GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`).
-    pub fn matches_for_reuse(
-        &self,
+    pub fn match_for_reuse<'snap>(
+        &'snap self,
         current: &Self,
         scope: super::layout_input::SnapshotReuseScope,
         fontification: super::layout_input::FontificationHookMatch,
-    ) -> bool {
-        use super::layout_input::{FontificationHookMatch, SnapshotReuseScope};
+    ) -> Option<super::layout_input::PinnedBufferSpanProof<'snap>> {
+        use super::layout_input::{
+            FontificationHookMatch, PinnedBufferSpanProof, SnapshotReuseScope,
+        };
 
         if matches!(scope, SnapshotReuseScope::PositionRowsIgnoringPoint)
             && !(self.overlays_face_only && current.overlays_face_only)
         {
-            return false;
+            return None;
         }
         let mut expected = current.clone();
         match scope {
             SnapshotReuseScope::Exact => {}
+            SnapshotReuseScope::ExactIgnoringPoint => {
+                expected.window.point = self.window.point;
+            }
             SnapshotReuseScope::ViewportRows => {
                 expected.redisplay_generation = self.redisplay_generation;
             }
             SnapshotReuseScope::ViewportRowsIgnoringPoint
             | SnapshotReuseScope::PositionRowsIgnoringPoint => {
                 expected.window.point = self.window.point;
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+            SnapshotReuseScope::QueryRowContent => {
+                expected.window.window_start = self.window.window_start;
+                expected.window.vscroll = self.window.vscroll;
+                expected.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
                 expected.redisplay_generation = self.redisplay_generation;
             }
         }
@@ -5335,7 +5399,18 @@ impl WindowDisplaySnapshotFreshness {
                     self.buffer.fontification_functions.clone();
             }
         }
-        self == &expected
+        (self == &expected).then_some(PinnedBufferSpanProof::new(self))
+    }
+
+    /// Boolean convenience wrapper around [`Self::match_for_reuse`].
+    pub fn matches_for_reuse(
+        &self,
+        current: &Self,
+        scope: super::layout_input::SnapshotReuseScope,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> bool {
+        self.match_for_reuse(current, scope, fontification)
+            .is_some()
     }
 }
 

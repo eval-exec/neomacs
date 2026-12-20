@@ -10,9 +10,12 @@ use crate::neovm_bridge::{
 };
 use neomacs_display_protocol::types::DisplayWindowId;
 use neovm_core::emacs_core::{Context, Value};
-use neovm_core::window::display::WindowDisplayContextExt;
+use neovm_core::window::display::{
+    SnapshotFontificationStatus, WindowDisplayContextExt, snapshot_fontification_status,
+};
 use neovm_core::window::{
-    DisplayRowEndSource, FrameId, WindowId, WindowLayoutQuery, WindowLayoutQueryScope,
+    DisplayRowEndSource, FontificationHookMatch, FrameId, SnapshotReuseScope, WindowId,
+    WindowLayoutQuery, WindowLayoutQueryScope,
 };
 
 impl LayoutEngine {
@@ -57,10 +60,12 @@ impl LayoutEngine {
 
         let recorded = accepted.layout_freshness.as_ref()?;
         let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
-        let mut aligned = current.clone();
-        aligned.window.point = recorded.window.point;
-        if &aligned != recorded
-            || !current.overlays_face_only
+        let pinned = recorded.match_for_reuse(
+            &current,
+            SnapshotReuseScope::ExactIgnoringPoint,
+            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        )?;
+        if !current.overlays_face_only
             || current.window.hscroll != 0
             || current.window.vscroll != 0
             || buffer.point_lisp_char_pos() != current.window.point
@@ -72,6 +77,11 @@ impl LayoutEngine {
         {
             return None;
         }
+        let SnapshotFontificationStatus::Satisfied(_) =
+            snapshot_fontification_status(evaluator, buffer, accepted, pinned)
+        else {
+            return None;
+        };
 
         let history = self.frame_visual_histories.get(frame)?;
         let sources = history.cursor_sources_for(window_id)?;
@@ -79,7 +89,6 @@ impl LayoutEngine {
         // resolve explicit string cursors, even when their sources are unchanged.
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
             || sources.ordinary_cursor_source_proof().is_none()
-            || super::window_source_has_fontification_callbacks(evaluator, buffer_id.0)
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
                 visible_display_value(evaluator, buffer_id, property.id())

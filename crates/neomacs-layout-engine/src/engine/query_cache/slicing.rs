@@ -5,22 +5,32 @@ use std::num::NonZeroUsize;
 
 use neovm_core::{
     buffer::LispCharPos1,
-    window::{MatrixRow0, WindowDisplaySnapshotFreshness, WindowLayoutQuery},
+    window::{
+        FontificationHookMatch, MatrixRow0, WindowDisplaySnapshotFreshness, WindowLayoutQuery,
+        display::FontificationClearedProof,
+    },
 };
 
-pub(super) fn pixels_suffix(
-    query: &WindowLayoutQuery,
+pub(super) fn pixels_suffix<'snap>(
+    query: &'snap WindowLayoutQuery,
     current: &WindowDisplaySnapshotFreshness,
     source_point: LispCharPos1,
     start: LispCharPos1,
     height: NonZeroUsize,
     restart_rows: &[(LispCharPos1, i64)],
+    fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
+    if !fontification_cleared.matches_snapshot(snapshot) {
+        return None;
+    }
     if !snapshot
         .layout_freshness
         .as_ref()?
-        .same_query_row_content(current)
+        .same_query_row_content_with_fontification(
+            current,
+            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        )
         || !snapshot.regions_materialized
         || !snapshot.chrome_strings.is_empty()
     {

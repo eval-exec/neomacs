@@ -112,12 +112,47 @@ pub struct WindowDisplaySnapshotFreshness {
     pub overlays_face_only: bool,
 }
 
+/// Compile-time proof that a `WindowDisplaySnapshot`'s recorded
+/// `WindowDisplaySnapshotFreshness` pins the live buffer's identity,
+/// character/property ticks, and accessible/total char bounds.
+///
+/// Only constructible via [`WindowDisplaySnapshotFreshness::pin_buffer_span`]
+/// or [`WindowDisplaySnapshotFreshness::match_for_reuse`], borrowing the
+/// recorded freshness for `'snap` so consulting
+/// `WindowDisplaySnapshot::fontified_span_memo` cannot observe stale
+/// `fontified` text-property state or mix proofs across snapshots.
+#[derive(Clone, Copy, Debug)]
+#[must_use = "proof certifies buffer-span pinning for pending-fontification checks"]
+pub struct PinnedBufferSpanProof<'snap> {
+    recorded: &'snap WindowDisplaySnapshotFreshness,
+}
+
+impl<'snap> PinnedBufferSpanProof<'snap> {
+    #[inline]
+    pub(super) const fn new(recorded: &'snap WindowDisplaySnapshotFreshness) -> Self {
+        Self { recorded }
+    }
+
+    #[inline]
+    pub const fn buffer_id(self) -> BufferId {
+        self.recorded.buffer.id
+    }
+
+    #[inline]
+    pub fn matches_freshness(self, other: &WindowDisplaySnapshotFreshness) -> bool {
+        std::ptr::eq(self.recorded, other)
+    }
+}
+
 /// Scope of row-geometry inputs compared when checking whether a retained or
 /// cached `WindowDisplaySnapshot` matches the live window state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotReuseScope {
     /// Every field matches (including `redisplay_generation` and `window.point`).
     Exact,
+    /// Every field matches except `window.point` (caller separately certifies
+    /// point-independent row geometry and `overlays_face_only`).
+    ExactIgnoringPoint,
     /// Viewport body rows match, ignoring only generic repaint requests
     /// (`redisplay_generation`).
     ViewportRows,
@@ -128,6 +163,10 @@ pub enum SnapshotReuseScope {
     /// `window.point`, additionally requiring `overlays_face_only` on both tokens
     /// (requires the caller to certify point-independent chrome/line numbers).
     PositionRowsIgnoringPoint,
+    /// Explicit row/pixel query content matches: preserves `window.point`,
+    /// ignoring `window_start`, `vscroll`, `preserve_vscroll_p`, and
+    /// `redisplay_generation`.
+    QueryRowContent,
 }
 
 /// How `buffer.fontification_functions` participates in a snapshot freshness check.

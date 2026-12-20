@@ -654,3 +654,115 @@ fn position_query_cache_invalidates_when_chrome_mutates_body_collection_1166() {
         "recomputed body must observe the mutated display width ({wide_x} > {narrow_x})"
     );
 }
+
+#[test]
+fn query_cache_rows_reuses_fontified_span_under_active_fontification_functions_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use std::num::NonZeroUsize;
+
+    let text = "row0\nrow1\nrow2\nrow3\nrow4\nrow5\nrow6\nrow7\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (setq mode-line-format nil header-line-format nil tab-line-format nil
+                 fontification-functions (list 'ignore))
+           (put-text-property 1 (point-max) 'fontified t)
+           (goto-char 1))",
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let rows_scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::ONE,
+        count: NonZeroUsize::new(4).unwrap(),
+    };
+    let first = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+
+    // Moving `window-start` routes `Rows` through
+    // `placement::absolute_rows_with_cleared_fontification` while
+    // `fontification-functions` is non-nil on a fontified span.
+    eval.eval_str("(set-window-start nil 6 t)").unwrap();
+    probe::reset();
+    let reused = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "absolute_rows must reuse fontified Rows cache entry while fontification-functions is active"
+    );
+    assert_eq!(reused.end(), first.end());
+
+    // Stripping `fontified` on the cached span must immediately refuse reuse.
+    eval.eval_str("(put-text-property 1 5 'fontified nil)")
+        .unwrap();
+    probe::reset();
+    let _refreshed = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert!(
+        probe::max_depth() > 0,
+        "unfontifying the cached span must refuse reuse and run the canonical walk"
+    );
+}
+
+#[test]
+fn retained_rows_query_reuses_fontified_gui_rows_after_hook_installed_1166() {
+    use std::num::NonZeroUsize;
+
+    let text = "row0\nrow1\nrow2\nrow3\nrow4\nrow5\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    realize_test_gui_frame(&mut eval, frame);
+    eval.eval_str(
+        "(progn
+           (setq mode-line-format nil header-line-format nil tab-line-format nil
+                 cursor-type nil fontification-functions nil)
+           (put-text-property 1 (point-max) 'fontified t)
+           (goto-char 1))",
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    // Interior row slice: starts at "row1\n" (pos 6), spans 2 rows, bracketed
+    // by "row0\n" before and "row3\n" after.
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::new(6),
+        count: NonZeroUsize::new(2).unwrap(),
+    };
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "baseline published GUI rows must serve an interior slice"
+    );
+
+    // Setting `fontification-functions` post-display on an already-fontified
+    // buffer must still allow `query_published_gui_rows` to serve the slice.
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .unwrap();
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "published GUI rows must stay reusable after setting fontification-functions on a fontified buffer"
+    );
+
+    // Stripping `fontified` must refuse published GUI rows so a fresh walk
+    // runs `fontification-functions` per GNU `handle_fontified_prop`.
+    eval.eval_str("(put-text-property 6 10 'fontified nil)")
+        .unwrap();
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_none(),
+        "unfontifying the buffer must refuse published GUI rows when fontification-functions is non-nil"
+    );
+}

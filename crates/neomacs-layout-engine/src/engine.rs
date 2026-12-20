@@ -720,20 +720,6 @@ impl InactiveMiniWindowSource {
     }
 }
 
-fn window_source_has_fontification_callbacks(
-    evaluator: &neovm_core::emacs_core::Context,
-    buffer_id: u64,
-) -> bool {
-    // GNU reads Vfontification_functions with the window's buffer current
-    // (xdisp.c:4681-4697).
-    crate::neovm_bridge::visible_display_value(
-        evaluator,
-        neovm_core::buffer::BufferId(buffer_id),
-        crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
-    )
-    .is_some_and(|value| !value.is_nil())
-}
-
 fn position_query_span_may_have_invisible(
     evaluator: &neovm_core::emacs_core::Context,
     buf_id: neovm_core::buffer::BufferId,
