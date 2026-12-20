@@ -141,7 +141,7 @@ fn register_test_subrs(ev: &mut Context) {
     use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin6, SubrSpec};
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-show-tip",
-        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::display::builtin_x_show_tip_eval_slice(
+        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::display::builtin_x_show_tip_eval(
             ctx,
             &[a0, a1, a2, a3, a4, a5]
         ),
@@ -149,7 +149,7 @@ fn register_test_subrs(ev: &mut Context) {
     )));
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-hide-tip",
-        |ctx| crate::emacs_core::display::builtin_x_hide_tip_eval_slice(ctx, &[])
+        |ctx| crate::emacs_core::display::builtin_x_hide_tip_eval(ctx, &[])
     )));
     ev.register_subr(neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-test-show-help-echo",

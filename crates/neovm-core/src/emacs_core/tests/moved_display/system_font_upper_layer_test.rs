@@ -14,19 +14,17 @@ fn desktop_style_font_name_applies_family_style_and_point_size_to_default_face()
         .eval_str("(frame-parameter nil 'font-parameter)")
         .unwrap();
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Ubuntu Mono")
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("size")])
-            .unwrap()
-            .as_int(),
+        font_get(&[font, Value::keyword("size")]).unwrap().as_int(),
         Some(17)
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("weight")])
+        font_get(&[font, Value::keyword("weight")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("bold")

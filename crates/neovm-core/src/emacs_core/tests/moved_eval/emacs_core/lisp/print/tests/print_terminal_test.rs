@@ -6,7 +6,7 @@
 #[test]
 fn print_terminal_handle_special_form() {
     crate::test_utils::init_test_tracing();
-    let list = crate::emacs_core::terminal::pure::builtin_terminal_list(vec![]).unwrap();
+    let list = crate::emacs_core::terminal::pure::builtin_terminal_list(&[]).unwrap();
     let items = neovm_value::value::list_to_vec(&list).expect("terminal-list should return a list");
     let handle = items
         .first()

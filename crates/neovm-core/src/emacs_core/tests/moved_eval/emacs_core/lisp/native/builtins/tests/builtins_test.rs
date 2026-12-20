@@ -4580,7 +4580,7 @@ fn split_window_internal_validates_core_argument_types() {
         .expect("stage the old window before a valid primitive split");
     let split = builtin_split_window_internal(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(12),
             Value::symbol("below"),
@@ -4592,7 +4592,7 @@ fn split_window_internal_validates_core_argument_types() {
 
     let nil_size = builtin_split_window_internal(
         &mut eval,
-        vec![Value::NIL, Value::NIL, Value::symbol("below"), Value::NIL],
+        &[Value::NIL, Value::NIL, Value::symbol("below"), Value::NIL],
     )
     .expect_err("split-window-internal must require a fixnum PIXEL-SIZE");
     match nil_size.into_kind() {
@@ -4605,7 +4605,7 @@ fn split_window_internal_validates_core_argument_types() {
 
     let window_type = builtin_split_window_internal(
         &mut eval,
-        vec![
+        &[
             Value::symbol("not-a-window"),
             Value::fixnum(12),
             Value::symbol("below"),
@@ -4634,7 +4634,7 @@ fn split_window_internal_validates_core_argument_types() {
 
     let size_type = builtin_split_window_internal(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::string("bad"),
             Value::symbol("below"),
@@ -4673,7 +4673,7 @@ fn split_window_internal_validates_core_argument_types() {
         .expect("stage the old window before a valid primitive split");
     let side_not_checked = builtin_split_window_internal(
         &mut eval,
-        vec![Value::NIL, Value::fixnum(6), Value::fixnum(9), Value::NIL],
+        &[Value::NIL, Value::fixnum(6), Value::fixnum(9), Value::NIL],
     )
     .unwrap_or_else(|flow| {
         panic!(
@@ -19158,7 +19158,7 @@ fn buffer_text_pixel_size_honors_display_align_to() {
     )
     .expect("put display align-to property");
 
-    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, vec![])
+    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, &[])
         .expect("buffer-text-pixel-size");
     assert!(result.is_cons(), "expected cons, got {:?}", result.kind());
     // char_width == 1.0 so pixels == columns; "XY" lands at columns 80,81 => 82.
@@ -19214,7 +19214,7 @@ fn buffer_text_pixel_size_honors_display_space_width() {
     )
     .expect("put display :width property");
 
-    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, vec![])
+    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, &[])
         .expect("buffer-text-pixel-size");
     assert_eq!(
         result.cons_car(),
@@ -19281,7 +19281,7 @@ fn window_text_pixel_size_includes_overlay_after_string_align_to() {
     .expect("install overlay after-string");
 
     let result =
-        crate::emacs_core::xdisp::builtin_window_text_pixel_size_ctx(&mut eval, vec![Value::NIL])
+        crate::emacs_core::xdisp::builtin_window_text_pixel_size_ctx(&mut eval, &[Value::NIL])
             .expect("window-text-pixel-size");
     assert!(result.is_cons(), "expected cons, got {:?}", result.kind());
 
@@ -19339,7 +19339,7 @@ fn buffer_text_pixel_size_includes_overlay_before_string_multiline() {
         eval.eval_str(ov_setup)
             .expect("install overlay before-string");
 
-        let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, vec![])
+        let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, &[])
             .expect("buffer-text-pixel-size");
         (
             result.cons_car().as_int().expect("width"),
@@ -19409,7 +19409,7 @@ fn buffer_text_pixel_size_plain_text_unchanged() {
         .get_mut(buf_id)
         .expect("buffer")
         .insert("hello\nworld!");
-    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, vec![])
+    let result = crate::emacs_core::xdisp::builtin_buffer_text_pixel_size(&mut eval, &[])
         .expect("buffer-text-pixel-size");
     assert_eq!(result.cons_car(), Value::fixnum(6));
     assert_eq!(result.cons_cdr(), Value::fixnum(2));

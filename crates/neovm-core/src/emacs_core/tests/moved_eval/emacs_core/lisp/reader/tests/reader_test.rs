@@ -1726,7 +1726,7 @@ fn shared_child_minibuffer_publishes_focus_on_entry_and_unwind() {
         );
         crate::emacs_core::frame::builtin_redirect_frame_focus(
             &mut ev,
-            vec![Value::make_frame(native.0), Value::make_frame(child.0)],
+            &[Value::make_frame(native.0), Value::make_frame(child.0)],
         )
         .unwrap();
         assert_eq!(
@@ -1842,7 +1842,7 @@ fn read_from_minibuffer_uses_and_restores_a_separate_minibuffer_owner_frame() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make child frame sharing the root minibuffer");
     let child_frame = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     ev.frame_manager_mut().select_frame(child_frame);

@@ -414,12 +414,12 @@ fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
     // On a non-X (`neo`) frame, GNU `src/xfns.c:7217-7218, 7239-7240` returns
     // `nil` immediately (even before type-checking `x-set-mouse-absolute-pixel-position` args).
     assert!(
-        builtin_x_mouse_absolute_pixel_position(&mut ev, vec![])
+        builtin_x_mouse_absolute_pixel_position(&mut ev, &[])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_set_mouse_absolute_pixel_position(&mut ev, vec![Value::NIL, Value::NIL])
+        builtin_x_set_mouse_absolute_pixel_position(&mut ev, &[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -431,7 +431,7 @@ fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
     frame.initial = false;
     frame.set_window_system(Some(Value::symbol("x")));
 
-    let pos = builtin_x_mouse_absolute_pixel_position(&mut ev, vec![]).unwrap();
+    let pos = builtin_x_mouse_absolute_pixel_position(&mut ev, &[]).unwrap();
     assert_eq!(
         pos,
         Value::cons(Value::fixnum(753), Value::fixnum(524)),
@@ -441,19 +441,19 @@ fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
     assert!(
         builtin_x_set_mouse_absolute_pixel_position(
             &mut ev,
-            vec![Value::fixnum(42), Value::fixnum(77)],
+            &[Value::fixnum(42), Value::fixnum(77)],
         )
         .unwrap()
         .is_nil()
     );
     assert_eq!(state.pointer_warps.borrow().as_slice(), &[(fid, 42, 77)]);
     assert_eq!(
-        builtin_x_mouse_absolute_pixel_position(&mut ev, vec![]).unwrap(),
+        builtin_x_mouse_absolute_pixel_position(&mut ev, &[]).unwrap(),
         Value::cons(Value::fixnum(42), Value::fixnum(77))
     );
 
     // GNU `src/xfns.c:7242-7243` validates `check_integer_range (x, INT_MIN, INT_MAX)`.
-    match builtin_x_set_mouse_absolute_pixel_position(&mut ev, vec![Value::NIL, Value::fixnum(10)])
+    match builtin_x_set_mouse_absolute_pixel_position(&mut ev, &[Value::NIL, Value::fixnum(10)])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -463,7 +463,7 @@ fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
     }
     match builtin_x_set_mouse_absolute_pixel_position(
         &mut ev,
-        vec![Value::fixnum(i64::from(i32::MAX) + 1), Value::fixnum(10)],
+        &[Value::fixnum(i64::from(i32::MAX) + 1), Value::fixnum(10)],
     )
     .kinded()
     {

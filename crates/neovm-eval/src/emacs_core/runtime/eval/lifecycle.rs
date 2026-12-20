@@ -247,7 +247,7 @@ impl FileIoHooks {
 pub struct TerminalHooks {
     handle_value: fn() -> Value,
     delete_noelisp: fn(&mut Context, u64) -> EvalResult,
-    frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
+    frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
     suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
     print_handle: fn(&Value) -> Option<String>,
     configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
@@ -279,7 +279,7 @@ impl TerminalHooks {
     pub const fn new(
         handle_value: fn() -> Value,
         delete_noelisp: fn(&mut Context, u64) -> EvalResult,
-        frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
+        frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
         suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
         print_handle: fn(&Value) -> Option<String>,
         configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
@@ -698,7 +698,7 @@ impl TerminalHooks {
     }
 
     #[doc(hidden)]
-    pub fn frame_terminal(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn frame_terminal(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.frame_terminal
     }
 
@@ -1387,7 +1387,7 @@ pub fn clear_font_cache_state() {
 }
 
 /// GNU `Fframe_terminal (selected_frame)` for the KBOARD forwarding arm.
-pub(crate) fn frame_terminal_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn frame_terminal_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().terminal().frame_terminal())(ctx, args)
 }
 

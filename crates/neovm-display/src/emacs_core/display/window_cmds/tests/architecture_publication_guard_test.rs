@@ -114,7 +114,7 @@ const ALLOWED: &[Allowed] = &[
     item(
         CMDS,
         "",
-        &["builtin_window_lines_pixel_dimensions_slice"],
+        &["builtin_window_lines_pixel_dimensions"],
         &["mode_line_height"],
     ),
     item(
@@ -164,7 +164,7 @@ const ALLOWED: &[Allowed] = &[
     item(
         "emacs_core::xdisp",
         "",
-        &["builtin_fringe_bitmaps_at_pos_slice"],
+        &["builtin_fringe_bitmaps_at_pos"],
         &["redisplay_snapshot"],
     ),
     item(

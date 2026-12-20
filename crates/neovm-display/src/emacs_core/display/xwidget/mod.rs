@@ -473,12 +473,7 @@ mod subr_impls {
         Ok(xwidget)
     }
 
-    #[inline]
-    pub(super) fn is_xwidget(_eval: &mut Context, args: Vec<Value>) -> EvalResult {
-        is_xwidget_slice(_eval, &args)
-    }
-
-    pub(super) fn is_xwidget_slice(_eval: &mut Context, args: &[Value]) -> EvalResult {
+    pub(super) fn is_xwidget(_eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidgetp", &args, 1, 1)?;
         Ok(Value::bool_val(args[0].is_xwidget()))
     }

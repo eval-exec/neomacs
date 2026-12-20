@@ -17,20 +17,17 @@ fn display_queries_default_to_selected_frame_window_system_surface() {
     eval.set_variable("initial-window-system", Value::NIL);
     eval.set_variable("window-system", Value::NIL);
 
-    assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
-        Value::T
-    );
+    assert_eq!(builtin_display_graphic_p(&mut eval, &[]).unwrap(), Value::T);
     // `display-color-cells' is lisp/frame.el:2966, not a subr (DIVERGENCES.md
     // 157).  Its body dispatches on `framep-on-display' and, for a `neo'
     // frame, calls the C `x-display-color-cells' (src/xfns.c:5714) -- which is
     // what this bare evaluator can ask.
     assert_eq!(
-        builtin_x_display_color_cells(&mut eval, vec![]).unwrap(),
+        builtin_x_display_color_cells(&mut eval, &[]).unwrap(),
         Value::fixnum(16_777_216)
     );
     assert_eq!(
-        builtin_x_display_color_cells(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
         Value::fixnum(16_777_216)
     );
     assert_eq!(
@@ -45,19 +42,19 @@ fn display_queries_default_to_selected_frame_window_system_surface() {
         "public Lisp entry: xw-display-color-p with the live selected frame"
     );
     assert_eq!(
-        builtin_display_planes(&mut eval, vec![]).unwrap(),
+        builtin_display_planes(&mut eval, &[]).unwrap(),
         Value::fixnum(24)
     );
     assert_eq!(
-        builtin_display_visual_class(&mut eval, vec![]).unwrap(),
+        builtin_display_visual_class(&mut eval, &[]).unwrap(),
         Value::symbol("true-color")
     );
     assert_eq!(
-        builtin_x_display_color_cells(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
         Value::fixnum(16_777_216)
     );
     assert_eq!(
-        builtin_x_display_visual_class(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
         Value::symbol("true-color")
     );
 }
@@ -170,7 +167,7 @@ fn x_popup_dialog_interactive_returns_selected_value() {
     .unwrap();
 
     let result =
-        super::builtin_x_popup_dialog(&mut eval, vec![Value::T, contents, Value::NIL]).unwrap();
+        super::builtin_x_popup_dialog(&mut eval, &[Value::T, contents, Value::NIL]).unwrap();
 
     assert_eq!(result, Value::symbol("declined"));
     let shown = shown.lock().unwrap();
@@ -214,7 +211,7 @@ fn x_popup_menu_interactive_cancel_returns_nil() {
     assert!(
         super::builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+            &[Value::list(vec![Value::NIL, Value::NIL]), menu],
         )
         .unwrap()
         .is_nil()
@@ -265,7 +262,7 @@ fn x_popup_menu_interactive_ignores_tty_mouse_navigation() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
 
@@ -316,7 +313,7 @@ fn x_popup_menu_interactive_keyboard_select_roots_selected_event() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
 
@@ -380,7 +377,7 @@ fn x_popup_menu_interactive_keymap_collapses_submenu_on_tty() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
 
@@ -429,7 +426,7 @@ fn x_popup_menu_interactive_keymap_returns_selected_event() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
 
@@ -491,7 +488,7 @@ fn x_popup_menu_interactive_menu_bar_position_anchors_below_menu_bar() {
             Value::cons(Value::fixnum(64), Value::fixnum(24)),
         ]),
     ]);
-    let result = super::builtin_x_popup_menu(&mut eval, vec![position, menu]).unwrap();
+    let result = super::builtin_x_popup_menu(&mut eval, &[position, menu]).unwrap();
 
     assert!(result.is_nil());
     let shown = shown.lock().unwrap();
@@ -559,7 +556,7 @@ fn x_popup_menu_interactive_menu_bar_position_uses_pending_native_anchor() {
             Value::fixnum(0),
         ]),
     ]);
-    let result = super::builtin_x_popup_menu(&mut eval, vec![position, menu]).unwrap();
+    let result = super::builtin_x_popup_menu(&mut eval, &[position, menu]).unwrap();
 
     assert!(result.is_nil());
     let shown = shown.lock().unwrap();
@@ -640,7 +637,7 @@ fn x_popup_menu_interactive_menu_bar_right_returns_next_menu_position() {
             Value::fixnum(0),
         ]),
     ]);
-    let result = super::builtin_x_popup_menu(&mut eval, vec![position, file_menu]).unwrap();
+    let result = super::builtin_x_popup_menu(&mut eval, &[position, file_menu]).unwrap();
 
     assert!(
         result.is_cons(),
@@ -691,7 +688,7 @@ fn x_popup_menu_interactive_submenu_selection_returns_full_event_path() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
 
@@ -747,7 +744,7 @@ fn x_popup_menu_preserves_heading_click_queued_before_old_cancellation() {
     )
     .unwrap();
     assert!(
-        super::builtin_x_popup_menu(&mut eval, vec![Value::T, menu])
+        super::builtin_x_popup_menu(&mut eval, &[Value::T, menu])
             .unwrap()
             .is_nil()
     );
@@ -829,7 +826,7 @@ fn x_popup_menu_publishes_selected_item_help_and_keeps_it_after_teardown() {
 
     let result = super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .expect("select helped popup item");
 

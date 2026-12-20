@@ -412,7 +412,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::terminal.delete_noelisp");
             }
 
-            pub(crate) fn terminal_frame_terminal(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn terminal_frame_terminal(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER display::terminal.frame_terminal");
             }
 
@@ -788,7 +788,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_window.window_body_dimensions (no unit path: redisplay glyph-matrix adjustment only)");
             }
 
-            pub(crate) fn display_window_resize_mini_window(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn display_window_resize_mini_window(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER display::display_window.resize_mini_window");
             }
 

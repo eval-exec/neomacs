@@ -3774,9 +3774,9 @@ fn frame_native_width_syncs_pending_resize_without_read_char() {
     })
     .unwrap();
 
-    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(width, Value::fixnum(700));
@@ -3881,9 +3881,9 @@ fn frame_native_width_syncs_pending_resize_behind_focus_event() {
     })
     .unwrap();
 
-    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(width, Value::fixnum(700));
@@ -13486,7 +13486,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
         .expect("selected window");
     crate::emacs_core::window_cmds::builtin_set_window_buffer(
         &mut ev,
-        vec![selected_window, Value::make_buffer(buf1)],
+        &[selected_window, Value::make_buffer(buf1)],
     )
     .expect("selected window buffer");
     let split_window = ev
@@ -13494,7 +13494,7 @@ fn run_window_configuration_change_hook_uses_window_buffer_context() {
         .expect("split window");
     crate::emacs_core::window_cmds::builtin_set_window_buffer(
         &mut ev,
-        vec![split_window, Value::make_buffer(buf2)],
+        &[split_window, Value::make_buffer(buf2)],
     )
     .expect("split window buffer");
 
@@ -15494,7 +15494,7 @@ fn save_window_excursion_defers_restore_redisplay_until_the_next_cycle() {
     let redisplayed_points_in_cb = Rc::clone(&redisplayed_points);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
         move |ev: &mut Context| {
-            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
+            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, &[])
                 .expect("window-point during redisplay");
             let Some(point) = point.as_fixnum() else {
                 panic!("window-point should produce an integer during redisplay, got {point:?}");

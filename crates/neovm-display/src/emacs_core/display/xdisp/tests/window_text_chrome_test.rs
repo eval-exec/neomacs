@@ -3,7 +3,7 @@ use super::*;
 fn chrome_pixel_height(eval: &mut Context, window: i64, selector: Value) -> i64 {
     builtin_window_text_pixel_size_ctx(
         eval,
-        vec![
+        &[
             Value::make_window(window as u64),
             Value::NIL,
             Value::NIL,

@@ -198,7 +198,7 @@ fn direct_mini_commit_on_dirty_tty_publishes_geometry_and_physical_redraw() {
     assert_eq!(
         crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
             &mut eval,
-            vec![Value::make_window(mini.0)],
+            &[Value::make_window(mini.0)],
         )
         .expect("valid direct commit"),
         Value::T,
@@ -225,7 +225,7 @@ fn direct_mini_commit_on_clean_tty_publishes_without_forcing_physical_redraw() {
     stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
     crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
         &mut eval,
-        vec![Value::make_window(mini.0)],
+        &[Value::make_window(mini.0)],
     )
     .expect("valid clean commit");
     assert!(eval.frame_redisplay_pending(frame));
@@ -248,7 +248,7 @@ fn direct_mini_commit_on_gui_does_not_request_a_tty_repaint() {
     stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
     crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
         &mut eval,
-        vec![Value::make_window(mini.0)],
+        &[Value::make_window(mini.0)],
     )
     .expect("valid GUI commit");
     assert!(
@@ -273,7 +273,7 @@ fn refused_direct_mini_commit_publishes_neither_geometry_nor_physical_redraw() {
     assert!(
         crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
             &mut eval,
-            vec![Value::make_window(mini.0)],
+            &[Value::make_window(mini.0)],
         )
         .is_err()
     );

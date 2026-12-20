@@ -35,7 +35,7 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -281,7 +281,7 @@ fn timer_deferred_make_frame_invisible_removes_gui_child_overlay_from_display_ho
     neovm_display::test_utils::window_cmds_host::register_startup_minibuffer_frame(
         &mut ev, parent_id,
     );
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
     ev.eval_str(
@@ -357,7 +357,7 @@ fn x_create_frame_syncs_pending_resize_before_adopting_opening_gui_frame() {
         Value::cons(Value::symbol("name"), Value::string("Neomacs")),
         Value::cons(Value::symbol("title"), Value::string("Neomacs")),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created

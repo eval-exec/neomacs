@@ -1825,7 +1825,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
     match font_spec.kind() {
         ValueKind::String => font_spec.as_lisp_string().map(FontNameSpelling::from),
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![*font_spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[*font_spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;
@@ -1833,7 +1833,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
         }
         ValueKind::Cons => {
             let spec = font_spec_vector_from_cons(font_spec);
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;

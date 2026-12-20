@@ -276,7 +276,7 @@ fn map_color(
     };
     let cells = crate::emacs_core::terminal::pure::builtin_tty_display_color_cells(
         eval,
-        vec![Value::make_frame(frame.0)],
+        &[Value::make_frame(frame.0)],
     )?
     .as_fixnum()
     .unwrap_or(0);
@@ -1186,7 +1186,7 @@ pub(crate) fn initialize_new_terminal_frame_faces(
         let _replay_roots = RealizationRoots::from_values([color_parameters]);
         super::super::frame::builtin_modify_frame_parameters(
             context,
-            vec![Value::make_frame(frame.0), color_parameters],
+            &[Value::make_frame(frame.0), color_parameters],
         )?;
     }
     Ok(())

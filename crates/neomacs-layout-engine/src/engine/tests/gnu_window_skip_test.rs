@@ -330,7 +330,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints() {
         .expect("reset counters");
     neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
         &mut eval,
-        vec![Value::make_window(w2.0), Value::symbol("bar")],
+        &[Value::make_window(w2.0), Value::symbol("bar")],
     )
     .expect("set-window-cursor-type bar");
     run_redisplay_pass(&mut eval, &engine, frame_id, false);
@@ -373,7 +373,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints() {
         .expect("reset counters");
     neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
         &mut eval,
-        vec![Value::make_window(w2.0), Value::symbol("bar")],
+        &[Value::make_window(w2.0), Value::symbol("bar")],
     )
     .expect("same-value set-window-cursor-type bar");
     run_redisplay_pass(&mut eval, &engine, frame_id, false);

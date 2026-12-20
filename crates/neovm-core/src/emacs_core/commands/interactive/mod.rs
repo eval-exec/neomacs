@@ -1386,7 +1386,7 @@ fn interactive_select_window_from_prefix_context(
     }
 
     eval.run_hook_if_bound("mouse-leave-buffer-hook")?;
-    crate::emacs_core::window_cmds::builtin_select_window(eval, vec![window_value, Value::NIL])?;
+    crate::emacs_core::window_cmds::builtin_select_window(eval, &[window_value, Value::NIL])?;
     Ok(())
 }
 

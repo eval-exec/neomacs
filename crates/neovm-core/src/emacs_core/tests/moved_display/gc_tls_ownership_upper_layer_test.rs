@@ -33,5 +33,5 @@ fn gc_tls_ownership_font_registry_names_do_not_retain_unrooted_properties() {
         neovm_value::emacs_char::to_utf8_lossy(after[0].0.as_bytes()),
         "iso-10646-1"
     );
-    builtin_internal_set_alternative_font_registry_alist(vec![Value::NIL]).unwrap();
+    builtin_internal_set_alternative_font_registry_alist(&[Value::NIL]).unwrap();
 }

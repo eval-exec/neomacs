@@ -867,7 +867,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-load-color-file",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_x_load_color_file_slice(args)
+            crate::emacs_core::xfaces::builtin_x_load_color_file(args)
         },
         FixedMin1::One
     )));
@@ -897,7 +897,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "face-attributes-as-vector",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_face_attributes_as_vector_slice(args)
+            crate::emacs_core::xfaces::builtin_face_attributes_as_vector(args)
         },
         FixedMin1::One
     )));
@@ -1143,7 +1143,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "play-sound-internal",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::sound::builtin_play_sound_internal_slice(args)
+            crate::emacs_core::sound::builtin_play_sound_internal(args)
         },
         FixedMin1::One
     )));
@@ -1242,7 +1242,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "xw-color-defined-p",
             |ctx, a0, a1| {
                 let args = &[a0, a1][..];
-                crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx_slice(ctx, args)
+                crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(ctx, args)
             },
             FixedMin2::One
         ))
@@ -1258,7 +1258,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "xw-color-values",
             |ctx, a0, a1| {
                 let args = &[a0, a1][..];
-                crate::emacs_core::xfaces::builtin_xw_color_values_ctx_slice(ctx, args)
+                crate::emacs_core::xfaces::builtin_xw_color_values_ctx(ctx, args)
             },
             FixedMin2::One
         ))
@@ -1607,16 +1607,19 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-lisp-face-attribute-values",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_lisp_face_attribute_values_slice(args)
+            crate::emacs_core::xfaces::builtin_internal_lisp_face_attribute_values(args)
         },
         FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_internal_lisp_face_equal_p(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "face-attribute-relative-p",
-        |ctx, a0, a1| {
-            let args = &[a0, a1][..];
-            crate::emacs_core::xfaces::face_attribute_relative_p(&args, ctx.symbol_mode())
+        |ctx, attribute, value| {
+            Ok(crate::emacs_core::xfaces::face_attribute_relative_p(
+                attribute,
+                value,
+                ctx.symbol_mode(),
+            ))
         },
         FixedMin2::Two
     )));
@@ -1625,7 +1628,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "color-supported-p",
         |ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xfaces::builtin_color_supported_p_slice(ctx, args)
+            crate::emacs_core::xfaces::builtin_color_supported_p(ctx, args)
         },
         FixedMin3::One
     )));
@@ -1634,7 +1637,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "color-values-from-color-spec",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_color_values_from_color_spec_slice(args)
+            crate::emacs_core::xfaces::builtin_color_values_from_color_spec(args)
         },
         FixedMin1::One
     )));
@@ -1642,7 +1645,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-face-x-get-resource",
         |ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource_slice(ctx, args)
+            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource(ctx, args)
         },
         FixedMin3::Two
     )));
@@ -1650,7 +1653,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-font-selection-order",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_font_selection_order_slice(args)
+            crate::emacs_core::xfaces::builtin_internal_set_font_selection_order(args)
         },
         FixedMin1::One
     )));
@@ -1658,9 +1661,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-alternative-font-family-alist",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist_slice(
-                ctx, args,
-            )
+            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist(ctx, args)
         },
         FixedMin1::One
     )));
@@ -1668,9 +1669,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-alternative-font-registry-alist",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_registry_alist_slice(
-                args,
-            )
+            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_registry_alist(args)
         },
         FixedMin1::One
     )));
@@ -1700,7 +1699,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "open-termscript",
             |_ctx, a0| {
                 let args = &[a0][..];
-                crate::emacs_core::dispnew::pure::builtin_open_termscript_slice(args)
+                crate::emacs_core::dispnew::pure::builtin_open_termscript(args)
             },
             FixedMin1::One
         ))
@@ -1714,7 +1713,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "ding",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::dispnew::pure::builtin_ding_slice(args)
+            crate::emacs_core::dispnew::pure::builtin_ding(args)
         },
         FixedMin1::Zero
     )));
@@ -1722,7 +1721,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "frame--z-order-lessp",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::dispnew::pure::builtin_frame_z_order_lessp_slice(args)
+            crate::emacs_core::dispnew::pure::builtin_frame_z_order_lessp(args)
         },
         FixedMin2::Two
     )));
@@ -1734,7 +1733,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-export-frames",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_export_frames_slice(args)
+            crate::emacs_core::display::builtin_x_export_frames(args)
         },
         FixedMin2::Zero
     )));
@@ -1743,7 +1742,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-backspace-delete-keys-p",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval(ctx, args)
         },
         FixedMin1::Zero
     )));
@@ -1752,7 +1751,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-change-window-property",
         |_ctx, a0, a1, a2, a3, a4, a5, a6| {
             let args = &[a0, a1, a2, a3, a4, a5, a6][..];
-            crate::emacs_core::display::builtin_x_change_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_change_window_property(args)
         },
         FixedMin7::Two
     )));
@@ -1762,7 +1761,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-local-selection",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_get_local_selection_slice(args)
+            crate::emacs_core::display::builtin_x_get_local_selection(args)
         },
         FixedMin2::Zero
     )));
@@ -1771,7 +1770,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-modifier-masks",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_get_modifier_masks_slice(args)
+            crate::emacs_core::display::builtin_x_get_modifier_masks(args)
         },
         FixedMin1::Zero
     )));
@@ -1780,7 +1779,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-selection-internal",
         |_ctx, a0, a1, a2, a3| {
             let args = &[a0, a1, a2, a3][..];
-            crate::emacs_core::display::builtin_x_get_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_get_selection_internal(args)
         },
         FixedMin4::Two
     )));
@@ -1788,7 +1787,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-display-list",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_display_list_slice(args)
+            crate::emacs_core::display::builtin_x_display_list(args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1796,7 +1795,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-disown-selection-internal",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_disown_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_disown_selection_internal(args)
         },
         FixedMin3::One
     )));
@@ -1805,7 +1804,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-delete-window-property",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_delete_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_delete_window_property(args)
         },
         FixedMin3::One
     )));
@@ -1814,7 +1813,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-edges",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_frame_edges_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_frame_edges(ctx, args)
         },
         FixedMin2::Zero
     )));
@@ -1823,7 +1822,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-geometry",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_frame_geometry_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_frame_geometry(ctx, args)
         },
         FixedMin1::Zero
     )));
@@ -1832,7 +1831,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-list-z-order",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_frame_list_z_order_slice(args)
+            crate::emacs_core::display::builtin_x_frame_list_z_order(args)
         },
         FixedMin1::Zero
     )));
@@ -1841,7 +1840,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-restack",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_frame_restack_slice(args)
+            crate::emacs_core::display::builtin_x_frame_restack(args)
         },
         FixedMin3::Two
     )));
@@ -1849,7 +1848,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-family-fonts",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_family_fonts_slice(args)
+            crate::emacs_core::display::builtin_x_family_fonts(args)
         },
         FixedMin2::Zero
     )));
@@ -1858,7 +1857,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-atom-name",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_get_atom_name_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_get_atom_name_eval(ctx, args)
         },
         FixedMin2::One
     )));
@@ -1867,7 +1866,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-mouse-absolute-pixel-position",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position(ctx, args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1875,7 +1874,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-own-selection-internal",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_own_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_own_selection_internal(args)
         },
         FixedMin3::Two
     )));
@@ -1883,7 +1882,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-parse-geometry",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_parse_geometry_slice(args)
+            crate::emacs_core::display::builtin_x_parse_geometry(args)
         },
         FixedMin1::One
     )));
@@ -1893,7 +1892,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-register-dnd-atom",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_register_dnd_atom_slice(args)
+            crate::emacs_core::display::builtin_x_register_dnd_atom(args)
         },
         FixedMin2::One
     )));
@@ -1902,7 +1901,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-selection-exists-p",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_selection_exists_p_slice(args)
+            crate::emacs_core::display::builtin_x_selection_exists_p(args)
         },
         FixedMin2::Zero
     )));
@@ -1911,7 +1910,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-selection-owner-p",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_selection_owner_p_slice(args)
+            crate::emacs_core::display::builtin_x_selection_owner_p(args)
         },
         FixedMin2::Zero
     )));
@@ -1919,7 +1918,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-hide-tip",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_hide_tip_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_hide_tip_eval(ctx, args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1927,7 +1926,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-internal-focus-input-context",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_internal_focus_input_context_slice(args)
+            crate::emacs_core::display::builtin_x_internal_focus_input_context(args)
         },
         FixedMin1::One
     )));
@@ -1936,7 +1935,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-send-client-message",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_send_client_message_slice(args)
+            crate::emacs_core::display::builtin_x_send_client_message(args)
         },
         FixedMin6::Six
     )));
@@ -1944,7 +1943,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-show-tip",
         |ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_show_tip_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_show_tip_eval(ctx, args)
         },
         FixedMin6::One
     )));
@@ -1953,14 +1952,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-set-mouse-absolute-pixel-position",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position(ctx, args)
         },
         FixedMin2::Two
     )));
     #[cfg(not(target_os = "macos"))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-synchronize",
-        |ctx, a0, a1| crate::emacs_core::display::builtin_x_synchronize_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::display::builtin_x_synchronize(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1968,7 +1967,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-translate-coordinates",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_translate_coordinates_slice(args)
+            crate::emacs_core::display::builtin_x_translate_coordinates(args)
         },
         FixedMin6::One
     )));
@@ -1977,7 +1976,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-uses-old-gtk-dialog",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_uses_old_gtk_dialog_slice(args)
+            crate::emacs_core::display::builtin_x_uses_old_gtk_dialog(args)
         }
     )));
     #[cfg(not(target_os = "macos"))]
@@ -1985,7 +1984,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-window-property",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_window_property(args)
         },
         FixedMin6::One
     )));
@@ -1994,7 +1993,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-window-property-attributes",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_window_property_attributes_slice(args)
+            crate::emacs_core::display::builtin_x_window_property_attributes(args)
         },
         FixedMin3::One
     )));
@@ -2003,7 +2002,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-wm-set-size-hint",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_wm_set_size_hint_slice(args)
+            crate::emacs_core::display::builtin_x_wm_set_size_hint(args)
         },
         FixedMin1::Zero
     )));
@@ -2011,7 +2010,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "terminal-list",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::terminal::pure::builtin_terminal_list_slice(args)
+            crate::emacs_core::terminal::pure::builtin_terminal_list(args)
         }
     )));
     crate::emacs_core::display_subrs::register_delete_terminal(ctx);
@@ -2019,7 +2018,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "imagep",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::image::builtin_imagep_slice(args)
+            crate::emacs_core::image::builtin_imagep(args)
         },
         FixedMin1::One
     )));
@@ -2028,7 +2027,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "move-point-visually",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xdisp::builtin_move_point_visually_slice(args)
+            crate::emacs_core::xdisp::builtin_move_point_visually(args)
         },
         FixedMin1::One
     )));
@@ -2036,7 +2035,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "lookup-image-map",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xdisp::builtin_lookup_image_map_slice(args)
+            crate::emacs_core::xdisp::builtin_lookup_image_map(args)
         },
         FixedMin3::Three
     )));
@@ -2045,7 +2044,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "bidi-resolved-levels",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xdisp::builtin_bidi_resolved_levels_slice(args)
+            crate::emacs_core::xdisp::builtin_bidi_resolved_levels(args)
         },
         FixedMin1::Zero
     )));
@@ -2053,7 +2052,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "bidi-find-overridden-directionality",
         |_ctx, a0, a1, a2, a3| {
             let args = &[a0, a1, a2, a3][..];
-            crate::emacs_core::xdisp::builtin_bidi_find_overridden_directionality_slice(args)
+            crate::emacs_core::xdisp::builtin_bidi_find_overridden_directionality(args)
         },
         FixedMin4::Three
     )));
@@ -2062,7 +2061,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "long-line-optimizations-p",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::xdisp::builtin_long_line_optimizations_p_slice(ctx, args)
+            crate::emacs_core::xdisp::builtin_long_line_optimizations_p(ctx, args)
         }
     )));
 

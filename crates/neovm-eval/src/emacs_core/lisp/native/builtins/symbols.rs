@@ -4718,10 +4718,7 @@ pub fn builtin_variable_binding_locus_slice(
                 {
                     use neovm_value::forward::LispFwdType;
                     if matches!(fwd.ty(), LispFwdType::KboardObj) {
-                        return crate::emacs_core::eval::lifecycle::frame_terminal_value(
-                            ctx,
-                            vec![],
-                        );
+                        return crate::emacs_core::eval::lifecycle::frame_terminal_value(ctx, &[]);
                     }
                 }
                 if let Some(buf) = ctx.edit.buffers.current_buffer() {

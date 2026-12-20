@@ -50,7 +50,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_fringes(
             ev,
-            vec![Value::NIL, Value::fixnum(100_000), Value::fixnum(100_000),],
+            &[Value::NIL, Value::fixnum(100_000), Value::fixnum(100_000),],
         )),
         "nil"
     );
@@ -61,7 +61,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_fringes(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(100_000),
                 Value::fixnum(100_000),
@@ -76,7 +76,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_fringes(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(20),
                 Value::fixnum(24),
@@ -95,7 +95,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(100_000),
                 Value::T,
@@ -111,7 +111,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::NIL,
                 Value::T,
@@ -129,7 +129,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(100_000),
                 Value::symbol("right"),
@@ -153,7 +153,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(20),
                 Value::symbol("left"),
@@ -174,7 +174,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     // nothing. The error data names 0..INT_MAX.
     let fringe_error = super::builtin_set_window_fringes(
         &mut ev,
-        vec![Value::NIL, Value::fixnum(-1), Value::fixnum(4)],
+        &[Value::NIL, Value::fixnum(-1), Value::fixnum(4)],
     )
     .expect_err("negative fringe width");
     assert_eq!(signal_name(fringe_error), "args-out-of-range");
@@ -185,7 +185,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::fixnum(0),
                 Value::symbol("bogus"),
@@ -212,7 +212,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     let before_horizontal = scroll_bars(&mut ev);
     let horizontal_error = super::builtin_set_window_scroll_bars(
         &mut ev,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(16),
             Value::symbol("right"),
@@ -247,7 +247,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     // A negative height signals after the vertical store (`window.c:8781`).
     let negative_height = super::builtin_set_window_scroll_bars(
         &mut ev,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(12),
             Value::symbol("left"),
@@ -278,7 +278,7 @@ fn gui_fringe_and_scroll_bar_fit_matches_gnu_partial_updates() {
     let kept = scroll_bars(&mut ev);
     let negative_width = super::builtin_set_window_scroll_bars(
         &mut ev,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(-4),
             Value::symbol("left"),
@@ -344,7 +344,7 @@ fn scroll_bar_height_fit_uses_live_chrome_not_the_snapshot_sum() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::NIL,
                 Value::T,
@@ -384,7 +384,7 @@ fn scroll_bar_height_fit_uses_live_chrome_not_the_snapshot_sum() {
         "window {pixel_height}px line {line} estimate {estimate} produced no over-height"
     );
     let mode_height = lisp(&mut ev, |ev| {
-        super::builtin_window_mode_line_height(ev, vec![])
+        super::builtin_window_mode_line_height(ev, &[])
     });
     let header_height = lisp(&mut ev, |ev| {
         super::builtin_window_header_line_height(ev, &[])
@@ -405,7 +405,7 @@ fn scroll_bar_height_fit_uses_live_chrome_not_the_snapshot_sum() {
     let _ = lisp(&mut ev, |ev| {
         super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 Value::NIL,
                 Value::NIL,
                 Value::T,
@@ -442,7 +442,7 @@ fn minibuffer_scroll_bar_forces_a_non_bottom_type_to_nil() {
     assert_eq!(
         lisp(&mut ev, |ev| super::builtin_set_window_scroll_bars(
             ev,
-            vec![
+            &[
                 mini_value,
                 Value::NIL,
                 Value::T,

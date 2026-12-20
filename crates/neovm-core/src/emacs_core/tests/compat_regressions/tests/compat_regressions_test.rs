@@ -741,7 +741,7 @@ fn non_weak_hash_table_keeps_entry_after_gc() {
 fn face_attributes_as_vector_shape() {
     crate::test_utils::init_test_tracing();
     let out =
-        crate::emacs_core::builtins::builtin_face_attributes_as_vector(vec![Value::NIL]).unwrap();
+        crate::emacs_core::builtins::builtin_face_attributes_as_vector(&[Value::NIL]).unwrap();
     if !out.is_vector() {
         panic!("expected vector");
     };
@@ -753,7 +753,7 @@ fn face_attributes_as_vector_shape() {
 fn frame_face_hash_table_uses_eq_test() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let out = crate::emacs_core::xfaces::builtin_frame_face_hash_table(&mut eval, vec![]).unwrap();
+    let out = crate::emacs_core::xfaces::builtin_frame_face_hash_table(&mut eval, &[]).unwrap();
     if !out.is_hash_table() {
         panic!("expected hash table");
     };
@@ -783,7 +783,7 @@ fn frame_bottom_divider_width_rejects_non_frame_designator() {
     let mut eval = crate::test_utils::new_context();
     let err = crate::emacs_core::builtins::builtin_frame_bottom_divider_width(
         &mut eval,
-        vec![Value::fixnum(0)],
+        &[Value::fixnum(0)],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -796,7 +796,7 @@ fn frame_bottom_divider_width_rejects_non_frame_designator() {
 fn frame_scale_factor_defaults_to_one_float() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let out = crate::emacs_core::frame::builtin_frame_scale_factor(&mut eval, vec![]).unwrap();
+    let out = crate::emacs_core::frame::builtin_frame_scale_factor(&mut eval, &[]).unwrap();
     assert_eq!(out, Value::make_float(1.0));
 }
 
@@ -1117,7 +1117,7 @@ fn window_bottom_divider_width_rejects_non_window_designator() {
     let mut eval = crate::test_utils::new_context();
     let err = crate::emacs_core::builtins::builtin_window_bottom_divider_width(
         &mut eval,
-        vec![Value::fixnum(1)],
+        &[Value::fixnum(1)],
     )
     .unwrap_err();
     match err.into_kind() {

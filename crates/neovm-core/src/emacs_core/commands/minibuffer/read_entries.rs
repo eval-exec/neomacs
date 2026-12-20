@@ -1483,7 +1483,7 @@ fn yes_or_no_p_dialog_result(eval: &mut Context, args: &[Value]) -> Result<Optio
             Value::cons(Value::string("No"), Value::NIL),
         ]),
     );
-    crate::emacs_core::display::builtin_x_popup_dialog(eval, vec![Value::T, menu, Value::NIL])
+    crate::emacs_core::display::builtin_x_popup_dialog(eval, &[Value::T, menu, Value::NIL])
         .map(Some)
 }
 

@@ -96,7 +96,7 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
     let family = Value::string("gc-tls-roundtrip-family");
     xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ctx,
-        vec![Value::symbol("default"), Value::symbol(":family"), family],
+        &[Value::symbol("default"), Value::symbol(":family"), family],
     )
     .unwrap();
     ctx.eval_str(
@@ -158,7 +158,7 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
     assert_eq!(
         xfaces::builtin_internal_get_lisp_face_attribute(
             &mut ctx,
-            vec![Value::symbol("default"), Value::symbol(":family")],
+            &[Value::symbol("default"), Value::symbol(":family")],
         )
         .unwrap()
         .bits(),
