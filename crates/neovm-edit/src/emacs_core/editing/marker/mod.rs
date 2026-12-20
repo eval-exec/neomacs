@@ -362,7 +362,13 @@ fn lisp_pos_to_byte(buf: &crate::buffer::Buffer, lisp_pos: LispCharPos1) -> Emac
 
 /// (markerp OBJECT) -> t if OBJECT is a marker, nil otherwise
 #[doc(hidden)]
+#[inline]
 pub fn builtin_markerp(args: Vec<Value>) -> EvalResult {
+    builtin_markerp_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_markerp_slice(args: &[Value]) -> EvalResult {
     expect_args("markerp", &args, 1)?;
     Ok(Value::bool_val(is_marker(&args[0])))
 }
@@ -402,16 +408,31 @@ pub fn builtin_marker_buffer_in_buffers(buffers: &BufferManager, args: &[Value])
 
 /// (marker-insertion-type MARKER) -> t or nil
 #[doc(hidden)]
+#[inline]
 pub fn builtin_marker_insertion_type(args: Vec<Value>) -> EvalResult {
+    builtin_marker_insertion_type_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_marker_insertion_type_slice(args: &[Value]) -> EvalResult {
     expect_args("marker-insertion-type", &args, 1)?;
     expect_marker("marker-insertion-type", &args[0])?;
     Ok(marker_insertion_type_value(&args[0]))
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_marker_insertion_type_in_buffers(
     _buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_marker_insertion_type_in_buffers_slice(_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_marker_insertion_type_in_buffers_slice(
+    _buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-marker-insertion-type", &args, 2)?;
     expect_marker("set-marker-insertion-type", &args[0])?;
@@ -668,9 +689,18 @@ fn register_marker_in_buffers(
 
 /// (point-marker) -> marker at current point
 #[doc(hidden)]
+#[inline]
 pub fn builtin_point_marker_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_point_marker_in_buffers_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_point_marker_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("point-marker", &args, 0)?;
     let buf = buffers
@@ -683,9 +713,18 @@ pub fn builtin_point_marker_in_buffers(
 
 /// (point-min-marker) -> marker at point-min
 #[doc(hidden)]
+#[inline]
 pub fn builtin_point_min_marker_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_point_min_marker_in_buffers_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_point_min_marker_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("point-min-marker", &args, 0)?;
     let buf = buffers
@@ -700,9 +739,18 @@ pub fn builtin_point_min_marker_in_buffers(
 
 /// (point-max-marker) -> marker at point-max
 #[doc(hidden)]
+#[inline]
 pub fn builtin_point_max_marker_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_point_max_marker_in_buffers_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_point_max_marker_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("point-max-marker", &args, 0)?;
     let buf = buffers
@@ -725,7 +773,13 @@ pub fn builtin_point_max_marker_in_buffers(
 /// buffer's chain. `Buffer::mark_marker` roots it, so it survives GC with no
 /// other reference.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_mark_marker(buffers: &mut BufferManager, args: Vec<Value>) -> EvalResult {
+    builtin_mark_marker_slice(buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_mark_marker_slice(buffers: &mut BufferManager, args: &[Value]) -> EvalResult {
     expect_args("mark-marker", &args, 0)?;
     let buffer_id = buffers
         .current_buffer()

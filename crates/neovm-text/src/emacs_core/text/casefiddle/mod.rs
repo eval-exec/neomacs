@@ -1379,7 +1379,13 @@ fn default_is_word_char(ch: char) -> bool {
 /// `(char-resolve-modifiers CHAR)` -- resolve modifier bits in character.
 /// Resolve shift/control modifiers into the base character where possible.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_resolve_modifiers(args: Vec<Value>) -> EvalResult {
+    builtin_char_resolve_modifiers_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_resolve_modifiers_slice(args: &[Value]) -> EvalResult {
     expect_args("char-resolve-modifiers", &args, 1)?;
 
     let code = match args[0].kind() {

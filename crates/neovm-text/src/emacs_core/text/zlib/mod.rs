@@ -21,7 +21,13 @@ use neovm_value::value::*;
 /// (zlib-available-p)
 /// Return t if zlib decompression is available.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_zlib_available_p(args: Vec<Value>) -> EvalResult {
+    builtin_zlib_available_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_zlib_available_p_slice(args: &[Value]) -> EvalResult {
     expect_args("zlib-available-p", &args, 0)?;
     Ok(Value::T)
 }
@@ -33,7 +39,16 @@ pub fn builtin_zlib_available_p(args: Vec<Value>) -> EvalResult {
 /// Returns t on success, the number of unconsumed bytes on partial success
 /// (when ALLOW-PARTIAL is non-nil), or nil on failure.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_zlib_decompress_region<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_zlib_decompress_region_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_zlib_decompress_region_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_min_args("zlib-decompress-region", &args, 2)?;
     expect_max_args("zlib-decompress-region", &args, 3)?;
     let allow_partial = args.get(2).is_some_and(|v| v.is_truthy());

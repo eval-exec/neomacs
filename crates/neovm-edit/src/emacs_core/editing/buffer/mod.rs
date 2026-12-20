@@ -513,7 +513,13 @@ pub fn builtin_buffer_live_p(
 /// either side — `find-file` has already stored the truename — so this is a
 /// plain byte comparison, unlike `get-file-buffer`'s resolving search.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_truename_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_get_truename_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_truename_buffer_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("get-truename-buffer", &args, 1)?;
     let buffer_ids = {
         let (edit, _) = host.edit_and_vars();
@@ -4466,9 +4472,18 @@ pub fn builtin_set_buffer_modified_p<H: EditHost>(host: &mut H, args: Vec<Value>
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_restore_buffer_modified_p<H: EditHost>(
     host: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_restore_buffer_modified_p_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_restore_buffer_modified_p_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("restore-buffer-modified-p", &args, 1)?;
     let (current_id, was_modified, lock_target) = {
@@ -4568,9 +4583,18 @@ pub fn builtin_internal_set_buffer_modified_tick(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_recent_auto_save_p(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_recent_auto_save_p_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_recent_auto_save_p_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("recent-auto-save-p", &args, 0)?;
     let buf = edit_buffers
@@ -4580,9 +4604,18 @@ pub fn builtin_recent_auto_save_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_buffer_auto_saved(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_buffer_auto_saved_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_buffer_auto_saved_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-buffer-auto-saved", &args, 0)?;
     let current_id = edit_buffers
@@ -5050,17 +5083,34 @@ use super::textprop::{
 
 /// (next-overlay-change POS)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_next_overlay_change(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_next_overlay_change_in_buffers(edit_buffers, args)
+    builtin_next_overlay_change_slice(edit_buffers, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_next_overlay_change_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_next_overlay_change_in_buffers_slice(edit_buffers, args)
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_next_overlay_change_in_buffers(
     buffers: &BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_next_overlay_change_in_buffers_slice(buffers, &args)
+}
+
+pub fn builtin_next_overlay_change_in_buffers_slice(
+    buffers: &BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("next-overlay-change", &args, 1)?;
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -5082,17 +5132,34 @@ pub fn builtin_next_overlay_change_in_buffers(
 
 /// (previous-overlay-change POS)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_previous_overlay_change(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_previous_overlay_change_in_buffers(edit_buffers, args)
+    builtin_previous_overlay_change_slice(edit_buffers, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_previous_overlay_change_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_previous_overlay_change_in_buffers_slice(edit_buffers, args)
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_previous_overlay_change_in_buffers(
     buffers: &BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_previous_overlay_change_in_buffers_slice(buffers, &args)
+}
+
+pub fn builtin_previous_overlay_change_in_buffers_slice(
+    buffers: &BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("previous-overlay-change", &args, 1)?;
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -5114,16 +5181,34 @@ pub fn builtin_previous_overlay_change_in_buffers(
 
 /// (make-overlay BEG END &optional BUFFER FRONT-ADVANCE REAR-ADVANCE)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_overlay(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_make_overlay_in_buffers(edit_buffers, args)
+    builtin_make_overlay_slice(edit_buffers, &args)
 }
 
+#[doc(hidden)]
+pub fn builtin_make_overlay_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_make_overlay_in_buffers_slice(edit_buffers, args)
+}
+
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_make_overlay_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_make_overlay_in_buffers_slice(buffers, &args)
+}
+
+pub(crate) fn builtin_make_overlay_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("make-overlay", &args, 2)?;
     expect_max_args("make-overlay", &args, 5)?;
@@ -5159,13 +5244,19 @@ pub(crate) fn builtin_make_overlay_in_buffers(
 
 /// (delete-overlay OVERLAY)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_delete_overlay_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_overlay_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("delete-overlay", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
     let buffer = resolve_overlay_buffer_id(overlay);
     let result = {
         let (edit, _) = host.edit_and_vars();
-        builtin_delete_overlay_in_buffers(&mut edit.buffers, args)?
+        builtin_delete_overlay_in_buffers_slice(&mut edit.buffers, args)?
     };
     if let Some(buffer) = buffer {
         host.mark_buffer_redisplay(buffer);
@@ -5174,9 +5265,9 @@ pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> Ev
 }
 
 #[inline(always)]
-pub(crate) fn builtin_delete_overlay_in_buffers(
+pub(crate) fn builtin_delete_overlay_in_buffers_slice(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("delete-overlay", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5188,7 +5279,13 @@ pub(crate) fn builtin_delete_overlay_in_buffers(
 
 /// (overlay-put OVERLAY PROP VAL)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_overlay_put_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_overlay_put_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("overlay-put", &args, 3)?;
     let overlay = expect_overlay(&args[0])?;
     let (result, redisplay) = {
@@ -5198,7 +5295,7 @@ pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
                 .get(buffer)
                 .map(|value| (buffer, value.overlay_modified_tick()))
         });
-        let result = builtin_overlay_put_in_buffers(&mut edit.buffers, args)?;
+        let result = builtin_overlay_put_in_buffers_slice(&mut edit.buffers, args)?;
         let redisplay = match before {
             Some((buffer, tick))
                 if edit
@@ -5218,10 +5315,19 @@ pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
     Ok(result)
 }
 
-#[inline(always)]
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_overlay_put_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_overlay_put_in_buffers_slice(buffers, &args)
+}
+
+#[inline(always)]
+pub(crate) fn builtin_overlay_put_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-put", &args, 3)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5266,7 +5372,13 @@ pub(crate) fn builtin_overlay_put_in_buffers(
 
 /// (overlay-get OVERLAY PROP)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_get<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_overlay_get_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_overlay_get_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("overlay-get", &args, 2)?;
     let overlay = expect_overlay(&args[0])?;
     let (edit, vars) = host.edit_and_vars();
@@ -5294,7 +5406,13 @@ pub(crate) fn builtin_overlayp_pure(args: &[Value]) -> EvalResult {
 
 /// (overlays-at POS &optional SORTED)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlays_at<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_overlays_at_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_overlays_at_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("overlays-at", &args, 1)?;
     expect_max_args("overlays-at", &args, 2)?;
     let (edit, vars) = host.edit_and_vars();
@@ -5334,16 +5452,25 @@ pub fn builtin_overlays_at<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 
 /// (overlays-in BEG END)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlays_in(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlays_in_in_buffers(edit_buffers, args)
+    builtin_overlays_in_slice(edit_buffers, &args)
 }
 
-pub(crate) fn builtin_overlays_in_in_buffers(
+#[doc(hidden)]
+pub fn builtin_overlays_in_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlays_in_in_buffers_slice(edit_buffers, args)
+}
+
+pub(crate) fn builtin_overlays_in_in_buffers_slice(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlays-in", &args, 2)?;
     let beg = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
@@ -5382,16 +5509,25 @@ pub(crate) fn builtin_overlays_in_in_buffers(
 /// list and returns `(cons overlays Qnil)`. Even for an empty buffer GNU
 /// returns `(nil)` (i.e. `(cons nil nil)`), never bare `nil`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_lists(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlay_lists_in_buffers(edit_buffers, args)
+    builtin_overlay_lists_slice(edit_buffers, &args)
 }
 
-pub(crate) fn builtin_overlay_lists_in_buffers(
+#[doc(hidden)]
+pub fn builtin_overlay_lists_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlay_lists_in_buffers_slice(edit_buffers, args)
+}
+
+pub(crate) fn builtin_overlay_lists_in_buffers_slice(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-lists", &args, 0)?;
     let buf_id = current_buffer_id_in_buffers(buffers)?;
@@ -5409,9 +5545,18 @@ pub(crate) fn builtin_overlay_lists_in_buffers(
 /// no-op (overlay lookup is fast at any position with the `itree` store), but
 /// it still type-checks POS as a fixnum-or-marker and returns nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_recenter(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_overlay_recenter_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_overlay_recenter_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-recenter", &args, 1)?;
     let _ = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
@@ -5420,7 +5565,13 @@ pub fn builtin_overlay_recenter(
 
 /// (move-overlay OVERLAY BEG END &optional BUFFER)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_move_overlay_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_move_overlay_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("move-overlay", &args, 3)?;
     expect_max_args("move-overlay", &args, 4)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5434,7 +5585,7 @@ pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> Eval
                 .or_else(|| edit.buffers.current_buffer_id())
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
         };
-        let result = builtin_move_overlay_in_buffers(&mut edit.buffers, args)?;
+        let result = builtin_move_overlay_in_buffers_slice(&mut edit.buffers, args)?;
         (old_buffer, new_buffer, result)
     };
     if let Some(buffer) = old_buffer.filter(|buffer| *buffer != new_buffer) {
@@ -5447,9 +5598,9 @@ pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> Eval
 }
 
 #[inline(always)]
-pub(crate) fn builtin_move_overlay_in_buffers(
+pub(crate) fn builtin_move_overlay_in_buffers_slice(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("move-overlay", &args, 3)?;
     expect_max_args("move-overlay", &args, 4)?;
@@ -5524,16 +5675,25 @@ pub(crate) fn builtin_move_overlay_in_buffers(
 
 /// (overlay-start OVERLAY)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_start(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlay_start_in_buffers(edit_buffers, args)
+    builtin_overlay_start_slice(edit_buffers, &args)
 }
 
-pub(crate) fn builtin_overlay_start_in_buffers(
+#[doc(hidden)]
+pub fn builtin_overlay_start_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlay_start_in_buffers_slice(edit_buffers, args)
+}
+
+pub(crate) fn builtin_overlay_start_in_buffers_slice(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-start", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5552,16 +5712,25 @@ pub(crate) fn builtin_overlay_start_in_buffers(
 
 /// (overlay-end OVERLAY)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_end(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlay_end_in_buffers(edit_buffers, args)
+    builtin_overlay_end_slice(edit_buffers, &args)
 }
 
-pub(crate) fn builtin_overlay_end_in_buffers(
+#[doc(hidden)]
+pub fn builtin_overlay_end_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlay_end_in_buffers_slice(edit_buffers, args)
+}
+
+pub(crate) fn builtin_overlay_end_in_buffers_slice(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-end", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5580,16 +5749,34 @@ pub(crate) fn builtin_overlay_end_in_buffers(
 
 /// (overlay-buffer OVERLAY)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_buffer(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlay_buffer_in_buffers(edit_buffers, args)
+    builtin_overlay_buffer_slice(edit_buffers, &args)
 }
 
+#[doc(hidden)]
+pub fn builtin_overlay_buffer_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlay_buffer_in_buffers_slice(edit_buffers, args)
+}
+
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_overlay_buffer_in_buffers(
     buffers: &BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_overlay_buffer_in_buffers_slice(buffers, &args)
+}
+
+pub(crate) fn builtin_overlay_buffer_in_buffers_slice(
+    buffers: &BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-buffer", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
@@ -5603,16 +5790,25 @@ pub(crate) fn builtin_overlay_buffer_in_buffers(
 
 /// (overlay-properties OVERLAY)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_overlay_properties(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_overlay_properties_in_buffers(edit_buffers, args)
+    builtin_overlay_properties_slice(edit_buffers, &args)
 }
 
-pub(crate) fn builtin_overlay_properties_in_buffers(
+#[doc(hidden)]
+pub fn builtin_overlay_properties_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_overlay_properties_in_buffers_slice(edit_buffers, args)
+}
+
+pub(crate) fn builtin_overlay_properties_in_buffers_slice(
     _buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("overlay-properties", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;

@@ -2885,7 +2885,16 @@ fn merge_face_property(
 
 /// `(add-face-text-property START END FACE &optional APPENDP OBJECT)`
 #[doc(hidden)]
+#[inline]
 pub fn builtin_add_face_text_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_add_face_text_property_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_add_face_text_property_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_min_args("add-face-text-property", &args, 3)?;
     expect_max_args("add-face-text-property", &args, 5)?;
     // GNU backs this with the same `add_text_properties_1` (textprop.c:1368):
@@ -2919,16 +2928,16 @@ pub fn builtin_add_face_text_property<H: EditHost>(host: &mut H, args: Vec<Value
             args.get(4).copied().unwrap_or(Value::NIL),
         ];
         with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
-            builtin_add_face_text_property_in_buffers(buffers, args)
+            builtin_add_face_text_property_in_buffers_slice(buffers, args)
         })
     } else {
-        builtin_add_face_text_property_in_buffers(&mut host.edit_and_vars().0.buffers, args)
+        builtin_add_face_text_property_in_buffers_slice(&mut host.edit_and_vars().0.buffers, args)
     }
 }
 
-pub(crate) fn builtin_add_face_text_property_in_buffers(
+pub(crate) fn builtin_add_face_text_property_in_buffers_slice(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("add-face-text-property", &args, 3)?;
     expect_max_args("add-face-text-property", &args, 5)?;
@@ -3128,7 +3137,13 @@ pub(crate) fn builtin_remove_text_properties_in_buffers(
 
 /// (set-text-properties BEG END PROPS &optional OBJECT)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_text_properties<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_set_text_properties_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_text_properties_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("set-text-properties", &args, 3)?;
     expect_max_args("set-text-properties", &args, 4)?;
     {
@@ -3157,17 +3172,27 @@ pub fn builtin_set_text_properties<H: EditHost>(host: &mut H, args: Vec<Value>) 
                 args.get(3).copied().unwrap_or(Value::NIL),
             ];
             with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
-                builtin_set_text_properties_in_buffers(buffers, args)
+                builtin_set_text_properties_in_buffers_slice(buffers, args)
             })
         }
-        None => builtin_set_text_properties_in_buffers(&mut host.edit_and_vars().0.buffers, args),
+        None => {
+            builtin_set_text_properties_in_buffers_slice(&mut host.edit_and_vars().0.buffers, args)
+        }
     }
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_text_properties_in_buffers(
     buffers: &mut BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_text_properties_in_buffers_slice(buffers, &args)
+}
+
+pub fn builtin_set_text_properties_in_buffers_slice(
+    buffers: &mut BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-text-properties", &args, 3)?;
     expect_max_args("set-text-properties", &args, 4)?;
@@ -4067,14 +4092,28 @@ pub(crate) fn builtin_previous_single_property_change_in_state<'a, Vars: EditVar
 
 /// (next-property-change POS &optional OBJECT LIMIT)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_next_property_change<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_next_property_change_in_buffers(&host.edit_and_vars().0.buffers, args)
+    builtin_next_property_change_slice(host, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_next_property_change_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    builtin_next_property_change_in_buffers_slice(&host.edit_and_vars().0.buffers, args)
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_next_property_change_in_buffers(
     buffers: &BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_next_property_change_in_buffers_slice(buffers, &args)
+}
+
+pub fn builtin_next_property_change_in_buffers_slice(
+    buffers: &BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("next-property-change", &args, 1)?;
     expect_max_args("next-property-change", &args, 3)?;
@@ -4470,15 +4509,21 @@ pub fn builtin_get_char_property_and_overlay_with_window_lookup<
 
 /// (get-display-property POSITION SPEC &optional OBJECT PROPERTIES)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_display_property<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    let (edit, vars) = host.edit_and_vars();
-    builtin_get_display_property_in_state(vars, &edit.buffers, args)
+    builtin_get_display_property_slice(host, &args)
 }
 
-pub(crate) fn builtin_get_display_property_in_state<'a, Vars: EditVariableRead<'a>>(
+#[doc(hidden)]
+pub fn builtin_get_display_property_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    let (edit, vars) = host.edit_and_vars();
+    builtin_get_display_property_in_state_slice(vars, &edit.buffers, args)
+}
+
+pub(crate) fn builtin_get_display_property_in_state_slice<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("get-display-property", &args, 2)?;
     expect_max_args("get-display-property", &args, 4)?;

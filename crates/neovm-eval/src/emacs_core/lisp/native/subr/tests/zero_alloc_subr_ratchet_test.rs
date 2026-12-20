@@ -10,8 +10,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EVAL_SUBRS_VEC_RATCHET: usize = 514;
-const EVAL_SUBRS_CONTEXT_VEC_RATCHET: usize = 31;
+const EVAL_SUBRS_VEC_RATCHET: usize = 387;
+const EVAL_SUBRS_CONTEXT_VEC_RATCHET: usize = 25;
 
 fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

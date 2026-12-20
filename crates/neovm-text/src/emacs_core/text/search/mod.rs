@@ -224,7 +224,13 @@ fn normalize_lisp_string_start_arg_for(
 /// `(regexp-quote STRING)` -- return a regexp that matches STRING literally,
 /// quoting all special regex characters.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_regexp_quote(args: Vec<Value>) -> EvalResult {
+    builtin_regexp_quote_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_regexp_quote_slice(args: &[Value]) -> EvalResult {
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexpQuote,
         || {

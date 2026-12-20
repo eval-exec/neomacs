@@ -935,7 +935,15 @@ pub fn effective_text_quoting_style<
 
 /// The `(text-quoting-style)` builtin's half of the same decision, from a
 /// `Context` whose dynamic bindings must be respected.
+#[inline]
 pub(crate) fn context_text_quoting_style<H: TextHost>(eval: &H, args: Vec<Value>) -> EvalResult {
+    context_text_quoting_style_slice(eval, &args)
+}
+
+pub(crate) fn context_text_quoting_style_slice<H: TextHost>(
+    eval: &H,
+    args: &[Value],
+) -> EvalResult {
     expect_args("text-quoting-style", &args, 0)?;
     // GNU's fixed `Qtext_quoting_style`; the function is called for every
     // message that quotes text and previously interned the spelling per call.
@@ -5021,9 +5029,18 @@ pub fn builtin_check_coding_systems_region<H: TextHost>(
 /// most COUNT such positions.  With STRING non-nil, START and END index STRING
 /// (`substring`-style) and the returned positions are 0-based char indices.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_unencodable_char_position<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_unencodable_char_position_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_unencodable_char_position_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("unencodable-char-position", &args, 3)?;
     expect_max_args("unencodable-char-position", &args, 5)?;
@@ -7833,14 +7850,26 @@ pub fn builtin_set_safe_terminal_coding_system_internal(
 ///   - Any other value is treated as `curve'.
 ///   - Never returns nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_text_quoting_style<H: TextHost>(eval: &H, args: Vec<Value>) -> EvalResult {
-    context_text_quoting_style(eval, args)
+    builtin_text_quoting_style_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_text_quoting_style_slice<H: TextHost>(eval: &H, args: &[Value]) -> EvalResult {
+    context_text_quoting_style_slice(eval, args)
 }
 
 /// `(set-text-conversion-style STYLE &optional WHERE)` -- set conversion style.
 /// NeoVM currently accepts all values and returns nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_text_conversion_style(args: Vec<Value>) -> EvalResult {
+    builtin_set_text_conversion_style_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_text_conversion_style_slice(args: &[Value]) -> EvalResult {
     expect_min_args("set-text-conversion-style", &args, 1)?;
     expect_max_args("set-text-conversion-style", &args, 2)?;
     Ok(Value::NIL)
@@ -8214,9 +8243,18 @@ fn marker_or_integer_position(value: &Value) -> Result<i64, Flow> {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_find_coding_systems_region_internal<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_find_coding_systems_region_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_find_coding_systems_region_internal_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("find-coding-systems-region-internal", &args, 2)?;
     expect_max_args("find-coding-systems-region-internal", &args, 3)?;

@@ -7427,6 +7427,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
 
 /// `if (eol_seen != EOL_SEEN_NONE)` (src/coding.c:6805), which is why
 /// `(decode-coding-string "abc" 'undecided)` still reports plain `undecided'.
+#[inline]
 fn builtin_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
     args: Vec<Value>,
@@ -7435,8 +7436,19 @@ fn builtin_coding_string_in_context<H: TextHost>(
     entry: CodingEntry,
     run: &mut CodingRun<'_>,
 ) -> EvalResult {
+    builtin_coding_string_in_context_slice(ctx, &args, direction, encoding_boundary, entry, run)
+}
+
+fn builtin_coding_string_in_context_slice<H: TextHost>(
+    ctx: &mut H,
+    args: &[Value],
+    direction: CodingDirection,
+    encoding_boundary: EncodingBoundary,
+    entry: CodingEntry,
+    run: &mut CodingRun<'_>,
+) -> EvalResult {
     let roots = ctx.save_specpdl_roots();
-    for &value in &args {
+    for &value in args {
         ctx.push_specpdl_root(value);
     }
     let result =
@@ -7447,7 +7459,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
 
 fn builtin_coding_string_in_context_body<H: TextHost>(
     ctx: &mut H,
-    mut args: Vec<Value>,
+    args: &[Value],
     direction: CodingDirection,
     encoding_boundary: EncodingBoundary,
     entry: CodingEntry,
@@ -7455,13 +7467,17 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
 ) -> EvalResult {
     let name = direction.string_function_name();
     let encode = direction.is_encode();
-    expect_min_args(name, &args, 2)?;
+    expect_min_args(name, args, 2)?;
     if args.len() > 4 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
             vec![Value::symbol(name), Value::fixnum(args.len() as i64)],
         ));
     }
+    let mut args_buf = [Value::NIL; 4];
+    let argc = args.len();
+    args_buf[..argc].copy_from_slice(args);
+    let args = &mut args_buf[..argc];
     let _ = args[0].as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
@@ -7610,7 +7626,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         args[1] = Value::symbol(latest.symbol());
         let roots = ctx.save_specpdl_roots();
         ctx.push_specpdl_root(transformed);
-        let result = builtin_coding_string_in_context(
+        let result = builtin_coding_string_in_context_slice(
             ctx,
             args,
             direction,
@@ -8070,11 +8086,20 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_encode_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_coding_string_in_context(
+    builtin_encode_coding_string_in_context_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_encode_coding_string_in_context_slice<H: TextHost>(
+    ctx: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_coding_string_in_context_slice(
         ctx,
         args,
         CodingDirection::Encode,
@@ -8174,11 +8199,20 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_decode_coding_string_in_context<H: TextHost>(
     ctx: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_coding_string_in_context(
+    builtin_decode_coding_string_in_context_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_decode_coding_string_in_context_slice<H: TextHost>(
+    ctx: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_coding_string_in_context_slice(
         ctx,
         args,
         CodingDirection::Decode,
@@ -8825,9 +8859,18 @@ fn coding_result_for_buffer_multibyte(
     converted
 }
 
+#[inline]
 fn builtin_coding_region<H: TextHost>(
     ctx: &mut H,
     args: Vec<Value>,
+    direction: CodingDirection,
+) -> EvalResult {
+    builtin_coding_region_slice(ctx, &args, direction)
+}
+
+fn builtin_coding_region_slice<H: TextHost>(
+    ctx: &mut H,
+    args: &[Value],
     direction: CodingDirection,
 ) -> EvalResult {
     let name = direction.region_function_name();
@@ -9191,13 +9234,25 @@ fn builtin_coding_region<H: TextHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_encode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_coding_region(ctx, args, CodingDirection::Encode)
+    builtin_encode_coding_region_slice(ctx, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_encode_coding_region_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    builtin_coding_region_slice(ctx, args, CodingDirection::Encode)
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_decode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_coding_region(ctx, args, CodingDirection::Decode)
+    builtin_decode_coding_region_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_decode_coding_region_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    builtin_coding_region_slice(ctx, args, CodingDirection::Decode)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -9209,7 +9264,13 @@ pub(crate) fn builtin_char_width(args: Vec<Value>) -> EvalResult {
 
 /// `(char-width CHAR)` -> integer in the current buffer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: Vec<Value>) -> EvalResult {
+    builtin_char_width_in_context_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_char_width_in_context_slice<H: TextHost>(ctx: &H, args: &[Value]) -> EvalResult {
     expect_args("char-width", &args, 1)?;
     let code = args[0]
         .as_fixnum()
@@ -9511,7 +9572,13 @@ pub(crate) fn builtin_char_displayable_p(args: Vec<Value>) -> EvalResult {
 
 /// `(max-char)` -> integer
 #[doc(hidden)]
+#[inline]
 pub fn builtin_max_char(args: Vec<Value>) -> EvalResult {
+    builtin_max_char_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_max_char_slice(args: &[Value]) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

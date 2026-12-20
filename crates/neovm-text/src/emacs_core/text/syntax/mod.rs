@@ -2957,7 +2957,13 @@ fn scan_sexp_backward(
 
 /// `(string-to-syntax S)` — parse a syntax descriptor string.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_string_to_syntax(args: Vec<Value>) -> EvalResult {
+    builtin_string_to_syntax_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_to_syntax_slice(args: &[Value]) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5442,7 +5448,13 @@ pub fn syntax_propertize_frontier_for_scan<H: TextHost>(
 
 /// `(syntax-class-to-char CLASS)` — map syntax class code to descriptor char.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_syntax_class_to_char(args: Vec<Value>) -> EvalResult {
+    builtin_syntax_class_to_char_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_syntax_class_to_char_slice(args: &[Value]) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5479,13 +5491,19 @@ pub fn builtin_syntax_class_to_char(args: Vec<Value>) -> EvalResult {
 /// syntax table, matching GNU `Fmatching_paren`: return a match only when the
 /// effective syntax class is open or close.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_matching_paren<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_matching_paren_in_buffers(eval.buffers(), args)
+    builtin_matching_paren_slice(eval, &args)
 }
 
-pub(crate) fn builtin_matching_paren_in_buffers(
+#[doc(hidden)]
+pub fn builtin_matching_paren_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_matching_paren_in_buffers_slice(eval.buffers(), args)
+}
+
+pub(crate) fn builtin_matching_paren_in_buffers_slice(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
@@ -5598,7 +5616,13 @@ pub fn builtin_set_syntax_table_1<H: TextHost>(eval: &mut H, table: Value) -> Ev
 
 /// `(modify-syntax-entry CHAR NEWENTRY &optional SYNTAX-TABLE)`
 #[doc(hidden)]
+#[inline]
 pub fn builtin_modify_syntax_entry<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_modify_syntax_entry_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_modify_syntax_entry_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     modify_syntax_entry_in_buffers_with_symbols(eval.buffers_view_mut(), &args, mode)
 }
