@@ -270,7 +270,12 @@ pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: Vec<Value>) ->
 /// (make-indirect-buffer BASE-BUFFER NAME &optional CLONE INHIBIT-BUFFER-HOOKS) → buffer
 #[doc(hidden)]
 pub fn builtin_make_indirect_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_args_range("make-indirect-buffer", &args, 2, 4)?;
+    builtin_make_indirect_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_indirect_buffer_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+    expect_args_range("make-indirect-buffer", args, 2, 4)?;
     // GNU buffer.c validates NAME's type and uniqueness before BASE.
     let name = expect_string_lossy(&args[1])?;
     let duplicate_name = {
@@ -299,7 +304,7 @@ pub fn builtin_make_indirect_buffer<H: EditHost>(host: &mut H, args: Vec<Value>)
 
 pub(crate) fn prepare_make_indirect_buffer_in_manager(
     buffers: &mut BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     name: String,
 ) -> Result<MakeIndirectBufferPlan, Flow> {
     let base_id = match args[0].kind() {
@@ -1257,8 +1262,16 @@ pub fn builtin_buffer_line_statistics(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_buffer_line_statistics_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_line_statistics_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
+) -> EvalResult {
     let buffers = edit_buffers;
-    expect_max_args("buffer-line-statistics", &args, 1)?;
+    expect_max_args("buffer-line-statistics", args, 1)?;
     let buffer_id = if args.is_empty() {
         resolve_buffer_designator_allow_nil_current_in_manager(buffers, &Value::NIL)?
     } else {

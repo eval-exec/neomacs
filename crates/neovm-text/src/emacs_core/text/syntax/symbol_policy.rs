@@ -33,6 +33,13 @@ pub(crate) fn builtin_copy_syntax_table_with_symbols(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    builtin_copy_syntax_table_with_symbols_slice(&args, mode)
+}
+
+pub(crate) fn builtin_copy_syntax_table_with_symbols_slice(
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -44,10 +51,14 @@ pub(crate) fn builtin_copy_syntax_table_with_symbols(
     }
 
     let source = if args.is_empty() || args[0].is_nil() {
-        builtin_standard_syntax_table(vec![])?
+        builtin_standard_syntax_table_0()?
     } else {
         let table = args[0];
-        if builtin_syntax_table_p_with_symbols(vec![table], mode)?.is_nil() {
+        if !crate::emacs_core::chartable::char_table_has_subtype_named_with_symbols(
+            &table,
+            "syntax-table",
+            mode,
+        ) {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("syntax-table-p"), table],
@@ -317,7 +328,15 @@ pub fn builtin_copy_syntax_table_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_copy_syntax_table_with_symbols(args, eval.symbol_mode())
+    builtin_copy_syntax_table_with_symbols_slice(&args, eval.symbol_mode())
+}
+
+#[doc(hidden)]
+pub fn builtin_copy_syntax_table_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    builtin_copy_syntax_table_with_symbols_slice(args, eval.symbol_mode())
 }
 
 impl<'a> SyntaxProperties<'a> {

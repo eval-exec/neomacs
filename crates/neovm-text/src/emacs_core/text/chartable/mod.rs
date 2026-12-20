@@ -153,8 +153,13 @@ pub(crate) fn copy_char_table(table: Value) -> Option<Value> {
 /// specifies how many extra slots the char-table has (0..10).
 #[doc(hidden)]
 pub fn builtin_make_char_table<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    expect_min_args("make-char-table", &args, 1)?;
-    expect_max_args("make-char-table", &args, 2)?;
+    builtin_make_char_table_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_char_table_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    expect_min_args("make-char-table", args, 1)?;
+    expect_max_args("make-char-table", args, 2)?;
     let sub_type = args[0];
     let default = if args.len() > 1 { args[1] } else { Value::NIL };
     let sub_type_id = symbol_id_for_check_symbol(&sub_type, eval.symbol_mode())?;
@@ -216,8 +221,21 @@ pub fn builtin_set_char_table_range_in_state<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_set_char_table_range_with_symbols(args, Some(eval.variables()), eval.symbol_mode())
+    builtin_set_char_table_range_in_state_slice(eval, &args)
 }
+
+#[doc(hidden)]
+pub fn builtin_set_char_table_range_in_state_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
+) -> EvalResult {
+    set_char_table_range_impl(
+        args,
+        |name| invalid_range_error_with_vars(name, Some(eval.variables()), eval.symbol_mode()),
+        eval.symbol_mode(),
+    )
+}
+
 #[doc(hidden)]
 pub fn builtin_set_char_table_range_with_symbols<'a, V: EditVariableRead<'a>>(
     args: Vec<Value>,
@@ -225,7 +243,7 @@ pub fn builtin_set_char_table_range_with_symbols<'a, V: EditVariableRead<'a>>(
     mode: SymbolMode,
 ) -> EvalResult {
     set_char_table_range_impl(
-        args,
+        &args,
         |name| invalid_range_error_with_vars(name, obarray, mode),
         mode,
     )
@@ -240,17 +258,17 @@ pub fn builtin_set_char_table_range_with_style(
     mode: SymbolMode,
 ) -> EvalResult {
     set_char_table_range_impl(
-        args,
+        &args,
         |name| invalid_range_error(name, style.unwrap_or(TextQuotingStyle::Curve)),
         mode,
     )
 }
 fn set_char_table_range_impl<E: Fn(&str) -> Flow>(
-    args: Vec<Value>,
+    args: &[Value],
     invalid_range: E,
     mode: SymbolMode,
 ) -> EvalResult {
-    expect_args("set-char-table-range", &args, 3)?;
+    expect_args("set-char-table-range", args, 3)?;
     // Every branch below writes the table (including the nil-range default,
     // which does not reach the tick-bumping slot primitives).
     bump_char_table_write_tick();

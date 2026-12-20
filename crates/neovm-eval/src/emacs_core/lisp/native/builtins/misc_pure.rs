@@ -1,23 +1,22 @@
 use super::*;
-use crate::emacs_core::eval::Context;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
 use neovm_value::intern::WellKnown;
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static REVERSE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static REVERSE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "reverse",
-    NativeFn::ContextVec(|_ctx, args| builtin_reverse(args)),
-    SubrArity::new(1, Some(1)),
+    |_ctx, seq| builtin_reverse_1(seq),
+    FixedMin1::One,
 ));
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "subrp",
-    NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::builtins_extra::builtin_subrp(args)),
-    SubrArity::new(1, Some(1)),
+    |_ctx, value| Ok(Value::bool_val(value.is_subr())),
+    FixedMin1::One,
 ));
 
 // ===========================================================================
@@ -25,38 +24,30 @@ pub static SUBRP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec:
 // ===========================================================================
 
 /// Canonical production/unit descriptor. GNU fns.c Fidentity is 1..1 and
-/// noninteractive; retain the existing ContextVec entry shape.
+/// noninteractive (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static IDENTITY_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static IDENTITY_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
     "identity",
-    NativeFn::ContextVec(identity_entry),
-    SubrArity::new(1, Some(1)),
+    |_ctx, value| Ok(value),
+    FixedMin1::One,
 ));
 
-fn identity_entry(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_identity(args)
-}
-
 /// The shared zero-argument, noninteractive standard syntax table descriptor.
-/// Keep the original ContextVec closure and cached lower constructor unchanged.
 #[doc(hidden)]
 pub static STANDARD_SYNTAX_TABLE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "standard-syntax-table",
-        NativeFn::ContextVec(|_ctx, args| {
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(args)
-        }),
-        SubrArity::new(0, Some(0)),
-    ));
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("standard-syntax-table", |_ctx| {
+        neovm_text::emacs_core::syntax::builtin_standard_syntax_table_0()
+    }));
 
 /// The original purpose getter, shared by production and unit registration.
 /// GNU chartab.c Fchar_table_subtype validates the table and returns its purpose.
 #[doc(hidden)]
-pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "char-table-subtype",
-    NativeFn::ContextVec(|_ctx, args| { neovm_value::chartab::builtin_char_table_subtype(args) }),
-    SubrArity::new(1, Some(1)),
-));
+pub static CHAR_TABLE_SUBTYPE_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "char-table-subtype",
+        |_ctx, table| neovm_value::chartab::builtin_char_table_subtype_1(table),
+        FixedMin1::One,
+    ));
 
 #[doc(hidden)]
 pub fn builtin_identity(args: Vec<Value>) -> EvalResult {

@@ -333,23 +333,23 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "fset",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_fset(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        builtin_fset_2,
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "makunbound",
-        |ctx, fixed_arg_0| builtin_makunbound(ctx, ::std::vec![fixed_arg_0]),
+        builtin_makunbound_1,
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "fmakunbound",
-        |ctx, fixed_arg_0| builtin_fmakunbound(ctx, ::std::vec![fixed_arg_0]),
+        builtin_fmakunbound_1,
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "macroexpand",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_macroexpand(ctx, ::std::vec![fixed_arg_0, fixed_arg_1])
+            builtin_macroexpand_slice(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     ))
@@ -366,15 +366,13 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "setplist",
-        |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_setplist(ctx, ::std::vec![fixed_arg_0, fixed_arg_1])
-        },
+        builtin_setplist_2,
         FixedMin2::Two,
     ))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "symbol-plist",
-        |ctx, fixed_arg_0| builtin_symbol_plist_fn(ctx, ::std::vec![fixed_arg_0]),
+        builtin_symbol_plist_1,
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -400,7 +398,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "intern",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_intern_fn(ctx, ::std::vec![fixed_arg_0, fixed_arg_1])
+            builtin_intern_slice(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
@@ -1326,7 +1324,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "plist-member",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_plist_member(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_plist_member_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -2351,8 +2349,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "take",
         |_eval, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            crate::emacs_core::builtins_extra::builtin_take(args)
+            crate::emacs_core::builtins_extra::builtin_take_2(fixed_arg_0, fixed_arg_1)
         },
         FixedMin2::Two,
     )),
@@ -2369,8 +2366,11 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "string-search",
         |_eval, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            crate::emacs_core::builtins_extra::builtin_string_search(args)
+            crate::emacs_core::builtins_extra::builtin_string_search_slice(&[
+                fixed_arg_0,
+                fixed_arg_1,
+                fixed_arg_2,
+            ])
         },
         FixedMin3::Two,
     )),
@@ -2381,37 +2381,28 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "bare-symbol-p",
-        |_eval, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::builtins_extra::builtin_bare_symbol_p(args)
-        },
+        |_eval, fixed_arg_0| crate::emacs_core::builtins_extra::builtin_bare_symbol_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("byteorder", |_eval| {
-        let args = ::std::vec![];
-        crate::emacs_core::builtins_extra::builtin_byteorder(args)
+        crate::emacs_core::builtins_extra::builtin_byteorder_0()
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "car-less-than-car",
         |_eval, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            crate::emacs_core::builtins_extra::builtin_car_less_than_car(args)
+            crate::emacs_core::builtins_extra::builtin_car_less_than_car_2(fixed_arg_0, fixed_arg_1)
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "proper-list-p",
-        |_eval, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::builtins_extra::builtin_proper_list_p(args)
-        },
+        |_eval, fixed_arg_0| crate::emacs_core::builtins_extra::builtin_proper_list_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "byte-code-function-p",
         |_eval, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::builtins_extra::builtin_byte_code_function_p(args)
+            crate::emacs_core::builtins_extra::builtin_byte_code_function_p_1(fixed_arg_0)
         },
         FixedMin1::One,
     )),
@@ -2422,10 +2413,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "natnump",
-        |_eval, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::builtins_extra::builtin_natnump(args)
-        },
+        |_eval, fixed_arg_0| crate::emacs_core::builtins_extra::builtin_natnump_1(fixed_arg_0),
         FixedMin1::One,
     )),
     // GNU defines `fixnump` and `bignump` in `lisp/subr.el` (not in C),
@@ -2733,9 +2721,9 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "plist-put",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_plist_put_with_ctx(
+            builtin_plist_put_with_ctx_slice(
                 ctx,
-                ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
+                &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
         },
         FixedMin4::Three,
@@ -3103,7 +3091,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "func-arity",
-        |ctx, fixed_arg_0| builtin_func_arity(ctx, ::std::vec![fixed_arg_0]),
+        builtin_func_arity_1,
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -4182,26 +4170,17 @@ crate::emacs_core::subr::define_subrs! {
     .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "integer-or-marker-p",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_integer_or_marker_p(args)
-        },
+        |_ctx, fixed_arg_0| builtin_integer_or_marker_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "number-or-marker-p",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_number_or_marker_p(args)
-        },
+        |_ctx, fixed_arg_0| builtin_number_or_marker_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "vector-or-char-table-p",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_vector_or_char_table_p(args)
-        },
+        |_ctx, fixed_arg_0| builtin_vector_or_char_table_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -4219,8 +4198,9 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "bool-vector-p",
         |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            neovm_text::emacs_core::chartable::builtin_bool_vector_p(args)
+            Ok(Value::bool_val(
+                neovm_text::emacs_core::chartable::is_bool_vector(&fixed_arg_0),
+            ))
         },
         FixedMin1::One,
     )),
@@ -4234,50 +4214,32 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "function-equal",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            builtin_function_equal(args)
-        },
+        |_ctx, fixed_arg_0, fixed_arg_1| builtin_function_equal_2(fixed_arg_0, fixed_arg_1),
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "module-function-p",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_module_function_p(args)
-        },
+        |_ctx, fixed_arg_0| builtin_module_function_p_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "user-ptrp",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_user_ptrp(args)
-        },
+        |_ctx, fixed_arg_0| builtin_user_ptrp_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "length<",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            builtin_length_lt(args)
-        },
+        |_ctx, fixed_arg_0, fixed_arg_1| builtin_length_lt_2(fixed_arg_0, fixed_arg_1),
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "length=",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            builtin_length_eq(args)
-        },
+        |_ctx, fixed_arg_0, fixed_arg_1| builtin_length_eq_2(fixed_arg_0, fixed_arg_1),
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "length>",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            builtin_length_gt(args)
-        },
+        |_ctx, fixed_arg_0, fixed_arg_1| builtin_length_gt_2(fixed_arg_0, fixed_arg_1),
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -4669,8 +4631,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "make-record",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_make_record(args)
+            builtin_make_record_3(fixed_arg_0, fixed_arg_1, fixed_arg_2)
         },
         FixedMin3::Three,
     )),
@@ -4691,15 +4652,11 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("native-comp-available-p", |_ctx| {
-        let args = ::std::vec![];
-        builtin_native_comp_available_p(args)
+        Ok(Value::NIL)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "obarray-clear",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_obarray_clear(args)
-        },
+        |_ctx, fixed_arg_0| builtin_obarray_clear_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -5278,10 +5235,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "characterp",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
-            let args = ::std::vec![fixed_arg_0, fixed_arg_1];
-            builtin_characterp(args)
-        },
+        |_ctx, fixed_arg_0, _fixed_arg_1| builtin_characterp_1(fixed_arg_0),
         FixedMin2::One,
     )),
     const {
@@ -5294,10 +5248,7 @@ crate::emacs_core::subr::define_subrs! {
     },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "sequencep",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_sequencep(args)
-        },
+        |_ctx, fixed_arg_0| builtin_sequencep_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -5314,42 +5265,27 @@ crate::emacs_core::subr::define_subrs! {
     // Bconstant nil and never reads the cell (DIVERGENCES.md 152).
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "cl-type-of",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_cl_type_of(&args)
-        },
+        |_ctx, fixed_arg_0| builtin_cl_type_of(std::slice::from_ref(&fixed_arg_0)),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "copy-alist",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::misc::builtin_copy_alist(args)
-        },
+        |_ctx, fixed_arg_0| crate::emacs_core::misc::builtin_copy_alist_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "safe-length",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            crate::emacs_core::misc::builtin_safe_length(args)
-        },
+        |_ctx, fixed_arg_0| crate::emacs_core::misc::builtin_safe_length_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-to-string",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_char_to_string(args)
-        },
+        |_ctx, fixed_arg_0| builtin_char_to_string_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-char",
-        |_ctx, fixed_arg_0| {
-            let args = ::std::vec![fixed_arg_0];
-            builtin_string_to_char(args)
-        },
+        |_ctx, fixed_arg_0| builtin_string_to_char_1(fixed_arg_0),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(

@@ -870,6 +870,11 @@ pub(crate) fn builtin_command_modes_impl(
     }
 }
 
+pub fn builtin_command_modes_1(eval: &mut Context, command: Value) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
+    builtin_command_modes_impl(&eval.obarray(), &[command], symbol_mode)
+}
+
 pub fn builtin_command_modes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_command_modes_impl(&eval.obarray(), &args, symbol_mode)

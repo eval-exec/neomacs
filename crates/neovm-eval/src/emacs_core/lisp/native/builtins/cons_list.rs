@@ -543,29 +543,43 @@ fn sequence_length_greater_than(sequence: &Value, target: i64) -> Result<bool, F
     }
 }
 
+#[inline]
+#[doc(hidden)]
+pub fn builtin_length_lt_2(seq: Value, target: Value) -> EvalResult {
+    let target = expect_fixnum(&target)?;
+    Ok(Value::bool_val(sequence_length_less_than(&seq, target)?))
+}
+
 #[doc(hidden)]
 pub fn builtin_length_lt(args: Vec<Value>) -> EvalResult {
     expect_args("length<", &args, 2)?;
-    let target = expect_fixnum(&args[1])?;
-    Ok(Value::bool_val(sequence_length_less_than(
-        &args[0], target,
-    )?))
+    builtin_length_lt_2(args[0], args[1])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_length_eq_2(seq: Value, target: Value) -> EvalResult {
+    let target = expect_fixnum(&target)?;
+    Ok(Value::bool_val(sequence_length_equal(&seq, target)?))
 }
 
 #[doc(hidden)]
 pub fn builtin_length_eq(args: Vec<Value>) -> EvalResult {
     expect_args("length=", &args, 2)?;
-    let target = expect_fixnum(&args[1])?;
-    Ok(Value::bool_val(sequence_length_equal(&args[0], target)?))
+    builtin_length_eq_2(args[0], args[1])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_length_gt_2(seq: Value, target: Value) -> EvalResult {
+    let target = expect_fixnum(&target)?;
+    Ok(Value::bool_val(sequence_length_greater_than(&seq, target)?))
 }
 
 #[doc(hidden)]
 pub fn builtin_length_gt(args: Vec<Value>) -> EvalResult {
     expect_args("length>", &args, 2)?;
-    let target = expect_fixnum(&args[1])?;
-    Ok(Value::bool_val(sequence_length_greater_than(
-        &args[0], target,
-    )?))
+    builtin_length_gt_2(args[0], args[1])
 }
 
 #[doc(hidden)]
@@ -905,7 +919,8 @@ fn builtin_append_slice_impl(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_reverse(args: Vec<Value>) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_reverse_1(seq: Value) -> EvalResult {
     fn reverse_string(value: Value) -> EvalResult {
         let string = value.as_lisp_string().ok_or_else(|| {
             signal(
@@ -947,27 +962,30 @@ pub fn builtin_reverse(args: Vec<Value>) -> EvalResult {
         })
     }
 
-    expect_args("reverse", &args, 1)?;
-    match args[0].kind() {
+    match seq.kind() {
         ValueKind::Nil => Ok(Value::NIL),
         ValueKind::Cons => {
-            let items = collect_proper_list_items(args[0])?;
-            let mut reversed = items;
+            let mut reversed = collect_proper_list_items(seq)?;
             reversed.reverse();
             Ok(Value::list(reversed))
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let mut items = args[0].as_vector_data().unwrap().clone();
+            let mut items = seq.as_vector_data().unwrap().clone();
             items.reverse();
             Ok(Value::vector(items))
         }
-        ValueKind::Veclike(VecLikeType::BoolVector) => reverse_bool_vector(args[0]),
-        ValueKind::String => reverse_string(args[0]),
+        ValueKind::Veclike(VecLikeType::BoolVector) => reverse_bool_vector(seq),
+        ValueKind::String => reverse_string(seq),
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("sequencep"), args[0]],
+            vec![Value::symbol("sequencep"), seq],
         )),
     }
+}
+
+pub fn builtin_reverse(args: Vec<Value>) -> EvalResult {
+    expect_args("reverse", &args, 1)?;
+    builtin_reverse_1(args[0])
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

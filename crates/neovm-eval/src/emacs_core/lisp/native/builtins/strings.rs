@@ -1,6 +1,6 @@
 use super::*;
 use crate::emacs_core::eval::{AllocationFailureContextExt, Context};
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
 use malachite::base::num::arithmetic::traits::Abs;
 use malachite::base::num::basic::traits::Zero;
 use malachite::base::num::conversion::traits::{FromStringBase, RoundingFrom, ToStringBase};
@@ -19,24 +19,23 @@ use neovm_value::value::{
 };
 use std::sync::LazyLock;
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
 pub static STRING_TO_MULTIBYTE_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-multibyte",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::misc::builtin_string_to_multibyte(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte_1(value),
+        FixedMin1::One,
     ));
 
-/// Canonical production/unit descriptor; retain the original Core closure and metadata.
+/// Canonical production/unit descriptor (zero-allocation fixed 1-arg).
 #[doc(hidden)]
-pub static NUMBER_TO_STRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
-    "number-to-string",
-    NativeFn::ContextVec(|ctx, args| builtin_number_to_string(ctx, args)),
-    SubrArity::new(1, Some(1)),
-));
+pub static NUMBER_TO_STRING_SUBR: SubrSpec =
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "number-to-string",
+        |ctx, value| builtin_number_to_string_1(ctx, value),
+        FixedMin1::One,
+    ));
 
 /// The production `substring` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
@@ -53,16 +52,13 @@ pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrS
 /// The production and unit registrars share this descriptor and entrypoint.
 #[doc(hidden)]
 pub static BASE64_ENCODE_STRING_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "base64-encode-string",
-        NativeFn::ContextVec(base64_encode_string_entry),
-        SubrArity::new(1, Some(2)),
+        |_ctx, string, no_line_break| {
+            crate::emacs_core::fns::builtin_base64_encode_string_2(string, no_line_break)
+        },
+        FixedMin2::One,
     ));
-
-#[inline]
-fn base64_encode_string_entry(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    crate::emacs_core::fns::builtin_base64_encode_string(args)
-}
 
 // substring/concat cores live below the evaluator now (stage-3 C12):
 // `neovm_value::strings_core::{substring_impl, concat_impl}` in neovm-value. The
@@ -452,28 +448,36 @@ pub fn builtin_string_to_number(
 /// `(number-to-string NUMBER)` — mirrors GNU `Fnumber_to_string`
 /// (`src/data.c`). Bignums format via `malachite::Integer`'s Display.
 #[doc(hidden)]
-pub fn builtin_number_to_string(
+#[doc(hidden)]
+pub fn builtin_number_to_string_1(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    value: Value,
 ) -> EvalResult {
-    expect_args("number-to-string", &args, 1)?;
-    match args[0].kind() {
+    match value.kind() {
         ValueKind::Fixnum(n) => Ok(Value::string(n.to_string())),
         ValueKind::Float => Ok(Value::string(
             super::print::format_float_with_output_format(
-                args[0].xfloat(),
+                value.xfloat(),
                 ctx.builtin_var_value_by_name("float-output-format")
                     .filter(|v| v.is_string()),
             ),
         )),
         ValueKind::Veclike(VecLikeType::Bignum) => {
-            Ok(Value::string(args[0].as_bignum().unwrap().to_string()))
+            Ok(Value::string(value.as_bignum().unwrap().to_string()))
         }
         _other => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("numberp"), args[0]],
+            vec![Value::symbol("numberp"), value],
         )),
     }
+}
+
+pub fn builtin_number_to_string(
+    ctx: &crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("number-to-string", &args, 1)?;
+    builtin_number_to_string_1(ctx, args[0])
 }
 
 /// `upcase` as registered: fixed arity 1, called straight off the bytecode

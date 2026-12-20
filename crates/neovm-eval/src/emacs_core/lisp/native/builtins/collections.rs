@@ -19,7 +19,7 @@ pub static HASH_TABLE_COUNT_SUBR: SubrSpec =
         |_ctx, table| builtin_hash_table_count_1(table),
         FixedMin1::One,
     ))
-    .leaf(&super::leaves::HASH_TABLE_COUNT);
+    .leaf(&crate::emacs_core::builtins::leaves::HASH_TABLE_COUNT);
 
 // ===========================================================================
 // Vector operations
@@ -1610,10 +1610,10 @@ pub fn builtin_hash_table_count(args: Vec<Value>) -> EvalResult {
     builtin_hash_table_count_1(args[0])
 }
 
+#[inline]
 #[doc(hidden)]
-pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
-    expect_args("char-to-string", &args, 1)?;
-    let code = expect_character_code(&args[0])? as u32;
+pub fn builtin_char_to_string_1(val: Value) -> EvalResult {
+    let code = expect_character_code(&val)? as u32;
     if code <= 0x7f {
         // ASCII → unibyte
         Ok(Value::heap_string(
@@ -1621,7 +1621,7 @@ pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
         ))
     } else {
         // GNU Fchar_to_string uses CHAR_STRING followed by
-        // make_string_from_bytes.  Non-ASCII Unicode, extended Emacs
+        // make_string_from_bytes. Non-ASCII Unicode, extended Emacs
         // characters, and raw-byte characters therefore all produce
         // multibyte strings containing Emacs-internal bytes.
         let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
@@ -1633,18 +1633,30 @@ pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
-    expect_args("string-to-char", &args, 1)?;
-    let string = args[0].as_lisp_string().ok_or_else(|| {
+pub fn builtin_char_to_string(args: Vec<Value>) -> EvalResult {
+    expect_args("char-to-string", &args, 1)?;
+    builtin_char_to_string_1(args[0])
+}
+
+#[inline]
+#[doc(hidden)]
+pub fn builtin_string_to_char_1(val: Value) -> EvalResult {
+    let string = val.as_lisp_string().ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
+            vec![Value::symbol("stringp"), val],
         )
     })?;
     // The first character only (GNU `Fstring_to_char': `STRING_CHAR' of the
     // data); decoding the whole string made this O(length).
     let first = super::lisp_string_char_at(string, 0).unwrap_or(0);
     Ok(Value::fixnum(first as i64))
+}
+
+#[doc(hidden)]
+pub fn builtin_string_to_char(args: Vec<Value>) -> EvalResult {
+    expect_args("string-to-char", &args, 1)?;
+    builtin_string_to_char_1(args[0])
 }
 
 // ===========================================================================
@@ -1774,13 +1786,21 @@ fn builtin_plist_get_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) ->
 
 #[doc(hidden)]
 pub fn builtin_plist_put(args: Vec<Value>) -> EvalResult {
-    builtin_plist_put_eq_swp(args, false)
+    builtin_plist_put_eq_swp(&args, false)
 }
 
 #[doc(hidden)]
 pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_min_args("plist-put", &args, 3)?;
-    expect_max_args("plist-put", &args, 4)?;
+    builtin_plist_put_with_ctx_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_plist_put_with_ctx_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_min_args("plist-put", args, 3)?;
+    expect_max_args("plist-put", args, 4)?;
     if args.get(3).is_none_or(|value| value.is_nil()) {
         return builtin_plist_put_eq_swp(args, eval.symbols_with_pos_enabled);
     }
@@ -1871,9 +1891,9 @@ pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: Vec<Val
     plist_result
 }
 
-fn builtin_plist_put_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
-    expect_min_args("plist-put", &args, 3)?;
-    expect_max_args("plist-put", &args, 4)?;
+fn builtin_plist_put_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
+    expect_min_args("plist-put", args, 3)?;
+    expect_max_args("plist-put", args, 4)?;
     if args.get(3).is_some_and(|value| !value.is_nil()) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -1940,6 +1960,11 @@ fn builtin_plist_put_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) ->
 
 #[doc(hidden)]
 pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_plist_member_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_plist_member_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let predicate = args
         .get(2)
         .and_then(|value| if value.is_nil() { None } else { Some(*value) });
@@ -1947,7 +1972,7 @@ pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -
         return plist_member_eq_swp(args, eval.symbols_with_pos_enabled);
     }
 
-    expect_args_range("plist-member", &args, 2, 3)?;
+    expect_args_range("plist-member", args, 2, 3)?;
     let plist = args[0];
     let prop = args[1];
 
@@ -2024,11 +2049,11 @@ pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn plist_member_eq(args: Vec<Value>) -> EvalResult {
-    plist_member_eq_swp(args, false)
+    plist_member_eq_swp(&args, false)
 }
 
-pub(crate) fn plist_member_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
-    expect_args_range("plist-member", &args, 2, 3)?;
+pub(crate) fn plist_member_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
+    expect_args_range("plist-member", args, 2, 3)?;
     let plist = args[0];
     let prop = args[1];
     if args.get(2).is_some_and(|value| !value.is_nil()) {
