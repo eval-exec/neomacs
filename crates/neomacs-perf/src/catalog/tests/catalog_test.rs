@@ -517,6 +517,7 @@ fn builtin_call_diagnostics_are_portable_and_excluded_from_the_editor_score() {
         ScenarioId::BuiltinCallStringBytes,
         ScenarioId::BuiltinCallStringLessp,
         ScenarioId::BuiltinCallGetTextProperty,
+        ScenarioId::BuiltinCallGetTextPropertyHit,
         ScenarioId::BuiltinCallMultibyteStringP,
         ScenarioId::BuiltinCallCharOrStringP,
         ScenarioId::BuiltinCallMaxChar,

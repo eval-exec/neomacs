@@ -478,7 +478,6 @@ impl PerfHarness {
     /// it. Keeping validation and artifact publication together prevents an
     /// adapter from turning a mismatch into a valid sample.
     #[cfg(test)]
-
     pub(crate) fn record_fixture_result(
         &self,
         request: &RunRequest,

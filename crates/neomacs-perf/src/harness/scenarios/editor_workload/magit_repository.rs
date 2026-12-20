@@ -361,7 +361,6 @@ pub(super) fn prepare_magit_repository(
 /// changes, stashes, and the recent-commit log. Each is filled here, so
 /// `magit-refresh` runs the section machinery it runs in a session instead of
 /// short-circuiting on empty output.
-
 fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     let name_of = |index: u32| format!("src/module_{index:02}.rs");
     fs::create_dir_all(repository.join("src"))

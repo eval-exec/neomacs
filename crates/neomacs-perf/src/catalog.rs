@@ -100,6 +100,7 @@ pub enum ScenarioId {
     BuiltinCallStringBytes,
     BuiltinCallStringLessp,
     BuiltinCallGetTextProperty,
+    BuiltinCallGetTextPropertyHit,
     BuiltinCallMultibyteStringP,
     BuiltinCallCharOrStringP,
     BuiltinCallMaxChar,
@@ -363,6 +364,7 @@ impl ScenarioId {
             | Self::BuiltinCallStringBytes
             | Self::BuiltinCallStringLessp
             | Self::BuiltinCallGetTextProperty
+            | Self::BuiltinCallGetTextPropertyHit
             | Self::BuiltinCallMultibyteStringP
             | Self::BuiltinCallCharOrStringP
             | Self::BuiltinCallMaxChar
@@ -804,6 +806,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 spec(
                     ScenarioId::BuiltinCallGetTextProperty,
                     "Warmed get-text-property calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallGetTextPropertyHit => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallGetTextPropertyHit,
+                    "Warmed get-text-property hit calls on a propertized string through a bytecode alias under the editor default tier policy, including loop overhead",
                     Frontend::Batch,
                     500_000,
                     MetricName::PerOperationWallTime,

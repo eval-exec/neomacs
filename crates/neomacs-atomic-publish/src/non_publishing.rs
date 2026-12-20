@@ -275,8 +275,7 @@ impl StageDir {
         if parent == self.path {
             return Ok(());
         }
-        let created = std::fs::create_dir_all(parent);
-        created
+        std::fs::create_dir_all(parent)
     }
 
     fn confine<'a>(&self, path: &'a Path) -> io::Result<&'a Path> {
