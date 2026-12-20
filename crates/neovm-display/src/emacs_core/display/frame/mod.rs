@@ -612,12 +612,7 @@ fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
         // the bar band here to expose GNU's native-frame value.  The tab bar
         // stays included, matching `frame-inner-height`'s own subtraction of
         // `tab-bar-height` (lisp/frame.el:1913).
-        let external_bar_height = if frame.displays_chrome {
-            frame.external_bar_height()
-        } else {
-            0
-        };
-        frame.height.saturating_sub(external_bar_height) as i64
+        frame.displayed_surface_regions().native_height as i64
     } else {
         frame_total_lines(frame)
     }

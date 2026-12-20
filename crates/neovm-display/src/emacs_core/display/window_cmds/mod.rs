@@ -2287,6 +2287,7 @@ pub(crate) fn gui_frame_edges_value(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
 
+    let regions = frame.surface_regions();
     let insets = frame.native_frame_insets;
     let native_x = origins.native_x;
     let native_y = origins.native_y;
@@ -2294,17 +2295,19 @@ pub(crate) fn gui_frame_edges_value(
     let outer_top = origins.outer_top;
     let outer_right = outer_left
         .saturating_add(i64::from(insets.left))
-        .saturating_add(i64::from(frame.width))
+        .saturating_add(i64::from(regions.surface_width))
         .saturating_add(i64::from(insets.right));
     let outer_bottom = outer_top
         .saturating_add(i64::from(insets.top))
-        .saturating_add(i64::from(frame.height))
+        .saturating_add(i64::from(regions.surface_height))
         .saturating_add(i64::from(insets.bottom));
     // `FRAME_TOOLBAR_HEIGHT` is 0 until the bar is packed (xfns.c:6884-6886).
-    // That reserved height is `external_bar_height`, not the stored pixels.
-    let external_bar_height = i64::from(frame.external_bar_height());
-    let border = frame.internal_border_width().max(0);
-    let native_left = native_x.saturating_add(i64::from(insets.left));
+    // That reserved height is `regions.external_bars.top`, not stored pixels.
+    let external_bar_height = i64::from(regions.external_bars.top);
+    let border = i64::from(regions.internal_border_width);
+    let native_left = native_x
+        .saturating_add(i64::from(insets.left))
+        .saturating_add(i64::from(regions.external_bars.left));
     // GNU `src/nsfns.m:3568-3589` (`frame_geometry` on macOS NS):
     // `native_top` excludes only `border + title_height` (keeping the external
     // `NSToolbar` inside `native-edges`), while `inner_top` additionally skips
@@ -2320,16 +2323,13 @@ pub(crate) fn gui_frame_edges_value(
     // Both native endpoints use the native (client-window) origin; a
     // reparenting WM can place the client at an offset inside its container,
     // so mixing the container's right/bottom with the client's left/top
-    // would inflate the reported native width/height.  The stored size
-    // includes the menu/tool bar band Neomacs paints inside its own window,
-    // so the native height reports the client's native-frame height.
-    let native_right = native_left.saturating_add(i64::from(frame.width));
+    // would inflate the reported native width/height.
+    let native_right = native_left.saturating_add(i64::from(regions.native_width));
     // `native_top` subtracts a native macOS toolbar height; restore it for the
     // bottom edge so `native-edges` spans the full native frame (GNU
     // `src/nsfns.m:3568-3589`).  Frames without a native toolbar are unchanged.
     let native_bottom = native_top
-        .saturating_add(i64::from(frame.height))
-        .saturating_sub(external_bar_height)
+        .saturating_add(i64::from(regions.native_height))
         .saturating_add(native_tool_bar_h);
 
     if requested.is_some_and(|value| value.is_symbol_named("outer-edges", symbol_mode)) {
@@ -4133,13 +4133,12 @@ pub fn builtin_window_pixel_left(
 /// bars outside the native frame, while the tab bar is part of the window
 /// area (and therefore part of `FRAME_TOP_MARGIN_HEIGHT`).
 fn window_area_origin_offset(frame: &crate::window::Frame) -> (i64, i64) {
-    let external_bar = if frame.displays_chrome {
-        i64::from(frame.external_bar_height())
-    } else {
-        0
-    };
-    let border = window_area_border_offset(frame);
-    (border, external_bar + border)
+    let regions = frame.displayed_surface_regions();
+    let border = i64::from(regions.internal_border_width);
+    (
+        i64::from(regions.external_bars.left) + border,
+        i64::from(regions.external_bars.top) + border,
+    )
 }
 
 fn window_area_border_offset(frame: &crate::window::Frame) -> i64 {

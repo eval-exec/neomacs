@@ -4445,17 +4445,13 @@ impl LayoutEngine {
                 } else {
                     (frame.left_pos as f32, frame.top_pos as f32)
                 };
-                let child_origin_in_frame = neomacs_display_protocol::ChildFrameOrigin::new(
-                    0.0,
-                    frame.child_frame_native_origin_px() as f32,
-                )
-                .expect("u32 child frame native origin is nonnegative and finite");
+                let external_bar_insets = frame.external_bar_insets_px().to_protocol_insets();
                 Some(FrameOutputIdentity {
                     frame_id: frame.id.0,
                     parent_id,
                     parent_x,
                     parent_y,
-                    child_origin_in_frame,
+                    external_bar_insets,
                     z_order: frame.z_order,
                     undecorated: frame.undecorated,
                     border_width: frame.internal_border_width() as f32,

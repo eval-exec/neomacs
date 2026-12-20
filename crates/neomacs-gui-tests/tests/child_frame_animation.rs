@@ -308,9 +308,9 @@ focus_follows_mouse yes
         .find(|frame| frame["frame_placement"]["parent"].is_null())
         .expect("the parent must be present in the settled frame snapshot");
     assert_eq!(
-        parent["frame_placement"]["child_origin_in_frame"]["y"].as_f64(),
+        parent["frame_placement"]["external_bar_insets"]["top"].as_f64(),
         Some(f64::from(parent_native_top)),
-        "parent child_origin_in_frame must match parent native-edges top"
+        "parent external_bar_insets.top must match parent native-edges top"
     );
     let popup = snapshot["frames"]
         .as_array()

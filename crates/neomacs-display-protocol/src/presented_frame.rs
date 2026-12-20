@@ -78,10 +78,116 @@ impl<'de> serde::Deserialize<'de> for ChildFrameOrigin {
     }
 }
 
+/// Nonnegative thickness of client-drawn external bars (menu, tool, compact)
+/// along each edge of a frame's surface (`FrameSpace`).
+///
+/// Child frames live inside the parent's native frame inset by these bars:
+/// their `(0, 0)` origin sits at `(left, top)`, and descendant clipping
+/// excludes all four external bar bands (`[left .. width - right]` ×
+/// `[top .. height - bottom]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct ExternalBarInsets {
+    left: LogicalPixels,
+    top: LogicalPixels,
+    right: LogicalPixels,
+    bottom: LogicalPixels,
+}
+
+impl ExternalBarInsets {
+    pub const ZERO: Self = Self {
+        left: LogicalPixels::ZERO,
+        top: LogicalPixels::ZERO,
+        right: LogicalPixels::ZERO,
+        bottom: LogicalPixels::ZERO,
+    };
+
+    pub fn new(left: f32, top: f32, right: f32, bottom: f32) -> Result<Self, FramePlacementError> {
+        if !left.is_finite()
+            || !top.is_finite()
+            || !right.is_finite()
+            || !bottom.is_finite()
+            || left < 0.0
+            || top < 0.0
+            || right < 0.0
+            || bottom < 0.0
+        {
+            return Err(GeometryError::InvalidGeometry);
+        }
+        Ok(Self {
+            left: LogicalPixels::new(left)?,
+            top: LogicalPixels::new(top)?,
+            right: LogicalPixels::new(right)?,
+            bottom: LogicalPixels::new(bottom)?,
+        })
+    }
+
+    pub fn from_top(top: f32) -> Result<Self, FramePlacementError> {
+        Self::new(0.0, top, 0.0, 0.0)
+    }
+
+    #[must_use]
+    pub const fn from_child_origin(origin: ChildFrameOrigin) -> Self {
+        Self {
+            left: origin.as_point().x_unit(),
+            top: origin.as_point().y_unit(),
+            right: LogicalPixels::ZERO,
+            bottom: LogicalPixels::ZERO,
+        }
+    }
+
+    #[must_use]
+    pub const fn left(self) -> f32 {
+        self.left.get()
+    }
+
+    #[must_use]
+    pub const fn top(self) -> f32 {
+        self.top.get()
+    }
+
+    #[must_use]
+    pub const fn right(self) -> f32 {
+        self.right.get()
+    }
+
+    #[must_use]
+    pub const fn bottom(self) -> f32 {
+        self.bottom.get()
+    }
+
+    #[must_use]
+    pub fn child_origin(self) -> ChildFrameOrigin {
+        ChildFrameOrigin::new(self.left(), self.top())
+            .expect("validated ExternalBarInsets always yields a valid ChildFrameOrigin")
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ExternalBarInsets {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(serde::Deserialize)]
+        struct RawExternalBarInsets {
+            #[serde(default)]
+            left: f32,
+            #[serde(default)]
+            top: f32,
+            #[serde(default)]
+            right: f32,
+            #[serde(default)]
+            bottom: f32,
+        }
+        let raw = RawExternalBarInsets::deserialize(deserializer)?;
+        Self::new(raw.left, raw.top, raw.right, raw.bottom).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Explicit placement of one presented frame in its immediate parent's native
-/// coordinate space, together with the origin (`child_origin_in_frame`) of this
-/// frame's own child-frame coordinate system inside its surface. Root placement
-/// is always `(0, 0)` and never includes desktop/window-manager offsets.
+/// coordinate space, together with the client-drawn external bar insets
+/// (`external_bar_insets`) defining this frame's own native child-frame region
+/// inside its surface. Root placement is always `(0, 0)` and never includes
+/// desktop/window-manager offsets.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PresentedFramePlacement {
     frame: DisplayFrameId,
@@ -89,7 +195,7 @@ pub struct PresentedFramePlacement {
     parent: Option<DisplayFrameId>,
     outer_in_parent: ParentFrameRect,
     #[serde(default)]
-    child_origin_in_frame: ChildFrameOrigin,
+    external_bar_insets: ExternalBarInsets,
     z_order: i32,
 }
 
@@ -107,7 +213,7 @@ impl Default for PresentedFramePlacement {
 
 impl PresentedFramePlacement {
     #[must_use]
-    pub fn new(
+    pub const fn new(
         frame: DisplayFrameId,
         presentation: PresentationId,
         parent: Option<DisplayFrameId>,
@@ -119,14 +225,23 @@ impl PresentedFramePlacement {
             presentation,
             parent,
             outer_in_parent,
-            child_origin_in_frame: ChildFrameOrigin::zero(),
+            external_bar_insets: ExternalBarInsets::ZERO,
             z_order,
         }
     }
 
     #[must_use]
+    pub const fn with_external_bar_insets(
+        mut self,
+        external_bar_insets: ExternalBarInsets,
+    ) -> Self {
+        self.external_bar_insets = external_bar_insets;
+        self
+    }
+
+    #[must_use]
     pub const fn with_child_origin(mut self, child_origin_in_frame: ChildFrameOrigin) -> Self {
-        self.child_origin_in_frame = child_origin_in_frame;
+        self.external_bar_insets = ExternalBarInsets::from_child_origin(child_origin_in_frame);
         self
     }
 
@@ -148,8 +263,11 @@ impl PresentedFramePlacement {
     pub const fn outer_in_parent(self) -> ParentFrameRect {
         self.outer_in_parent
     }
-    pub const fn child_origin_in_frame(self) -> ChildFrameOrigin {
-        self.child_origin_in_frame
+    pub const fn external_bar_insets(self) -> ExternalBarInsets {
+        self.external_bar_insets
+    }
+    pub fn child_origin_in_frame(self) -> ChildFrameOrigin {
+        self.external_bar_insets.child_origin()
     }
     pub const fn z_order(self) -> i32 {
         self.z_order
@@ -294,14 +412,14 @@ impl PresentedFrameScene {
                     }
                 }
             };
-            let child_origin = ancestor.child_origin_in_frame;
-            parent_root_x = outer.x() + child_origin.x();
-            parent_root_y = outer.y() + child_origin.y();
+            let insets = ancestor.external_bar_insets;
+            parent_root_x = outer.x() + insets.left();
+            parent_root_y = outer.y() + insets.top();
             descendant_clip = Some(match self_clip {
                 PresentedClip::Empty => PresentedClip::Empty,
                 PresentedClip::Rect(visible_outer) => {
-                    let native_w = outer.width() - child_origin.x();
-                    let native_h = outer.height() - child_origin.y();
+                    let native_w = outer.width() - insets.left() - insets.right();
+                    let native_h = outer.height() - insets.top() - insets.bottom();
                     if native_w > 0.0 && native_h > 0.0 {
                         let native_rect =
                             RootSurfaceRect::new(parent_root_x, parent_root_y, native_w, native_h)

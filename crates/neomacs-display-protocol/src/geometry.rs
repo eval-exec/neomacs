@@ -43,6 +43,8 @@ pub enum RootSurfaceSpace {}
 pub struct LogicalPixels(f32);
 
 impl LogicalPixels {
+    pub const ZERO: Self = Self(0.0);
+
     pub fn new(value: f32) -> Result<Self, GeometryError> {
         if value.is_finite() {
             Ok(Self(value))
