@@ -74,10 +74,12 @@ A layout change is instant until `neomacs-window-animations-enabled` is on.
 The motion then is one spring (`neomacs-window-animations-stiffness` 800,
 `neomacs-window-animations-damping-ratio` 1.0): the boxes move, a window
 that stays keeps its picture clipped and opaque.  A window that opens
-scales on both axes, from half size, inside the ground its neighbour has
-given up, and meets the moving edge.  A window that closes scales and fades
-the same way in reverse, under those windows, so it shows only in the ground they
-have not reached.  A border and shadow — shades of the frame background —
+scales on both axes.  The card starts at half the finished window, or
+smaller when the ground its neighbour has given up is narrower than half,
+and it meets that moving edge.  With no retreating neighbour the card stays
+centered on its slot.  A window that closes scales and fades the same way
+in reverse, under those windows, so it shows only in the ground they have
+not reached.  A border and shadow — shades of the frame background —
 show only while it is not yet full size.  A buffer switch is instant.
 `neomacs-buffer-transition-effect` is `page-curl` (0.2 seconds; the page
 peels from a corner, and the back of the sheet is a shade of the frame

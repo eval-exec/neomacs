@@ -14,9 +14,11 @@
 ;; A window layout change is instant until `neomacs-window-animations-mode'
 ;; is on.  The motion then is one spring.  A window that stays has its box
 ;; move, with the picture clipped and opaque.  A window that opens scales
-;; on both axes, from half size, inside the ground its neighbour has given
-;; up, and meets that moving edge.  A window that closes does the same in
-;; reverse, under the resize, so the two do not share pixels.
+;; on both axes.  The card starts at half size, or smaller when the gap is
+;; narrower, inside the ground its neighbour has given up, and meets that
+;; edge.  With no retreating neighbour it stays centered on its slot.  A
+;; window that closes does the same in reverse, under the resize, so the two
+;; do not share pixels.
 ;; A buffer switch is instant until `neomacs-buffer-transition-mode' is on.
 ;; The effect then is `page-curl': the outgoing buffer peels from a corner
 ;; and the new one is already underneath.  Child-frame animations, scroll
@@ -55,8 +57,10 @@ stays on screen keeps its glyphs at their size: the picture is clipped by
 the moving edge, and chrome rides that edge.  The mode line is the bottom
 border, the header line and tab line are the top border, and the fringes,
 margins, scroll bars and divider are the side borders.  A window that is
-opening scales its finished picture on both axes, from half size, and only
-inside the ground its neighbour has given up.  It meets the moving edge.
+opening scales its finished picture on both axes, from half size or smaller
+when the gap is narrower, and only inside the ground its neighbour has
+given up.  It meets the moving edge.  With no retreating neighbour it stays
+centered on its slot.
 A window that is closing scales down toward half size and
 fades out, under those windows, so the close shows only in the ground they
 have not reached.  While it is not at full size it carries a border and a

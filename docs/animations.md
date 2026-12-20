@@ -9,10 +9,12 @@ By default cursor motion, cursor blink, and the cursor color cycle run.
 A layout change is instant until `neomacs-window-animations-mode` is on.
 The motion then is one spring: the boxes move, a window that stays keeps
 its picture clipped and opaque, and a window that opens scales on both
-axes, from half size, inside the ground its neighbour has given up,
-meeting the moving edge.  A window that closes does the same scale and
-fade in reverse, under those windows, so it shows only in the ground they
-have not reached.  A border and shadow show only while it is not yet full
+axes.  The card starts at half the finished window, or smaller when the
+ground its neighbour has given up is narrower than half, and it meets that
+moving edge.  With no retreating neighbour the card stays centered on its
+slot.  A window that closes does the same scale and fade in reverse,
+under those windows, so it shows only in the ground they have not
+reached.  A border and shadow show only while it is not yet full
 size.  A buffer switch is instant until `neomacs-buffer-transition-mode`
 is on; the effect then turns a page.
 Window-layout animations, child-frame animations, buffer transitions,

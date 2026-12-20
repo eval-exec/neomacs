@@ -1418,6 +1418,89 @@ fn a_retarget_keeps_the_opening_card_at_the_scale_it_had_reached() {
 }
 
 #[test]
+fn an_orthogonal_split_keeps_the_opening_card() {
+    // Halfway through C-x 3 the right card sits in the gap. Splitting the
+    // left window top and bottom publishes a bottom strip that overlaps the
+    // right slot's lower-left corner. That strip is not above the right
+    // window, so it must not raise the card's top to the frame bottom.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let card = placed(&morph.sample(frame_at(origin, 50), grid()), 2);
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 400.0, 300.0)),
+            window(3, rect(0.0, 300.0, 400.0, 300.0)),
+            window(2, rect(400.0, 0.0, 400.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the left window still has ground to cover");
+    let carried = placed(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        carried.bounds.width > 1.0
+            && carried.bounds.height > 1.0
+            && (carried.bounds.x - card.bounds.x).abs() < 1.0
+            && (carried.bounds.y - card.bounds.y).abs() < 1.0
+            && (carried.bounds.width - card.bounds.width).abs() < 1.0
+            && (carried.bounds.height - card.bounds.height).abs() < 1.0
+            && (carried.opacity - card.opacity).abs() < 1e-3,
+        "the right card must stay {:?}, not vanish into a zero gap: {:?}",
+        card.bounds,
+        carried.bounds
+    );
+}
+
+#[test]
+fn an_orthogonal_split_of_the_top_window_keeps_the_opening_card() {
+    // The mirror of the case above. Halfway through C-x 2 the bottom card
+    // sits in the gap. Splitting the top window left and right must not let
+    // the new vertical strip erase that card.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 800.0, 300.0)),
+        window(2, rect(0.0, 300.0, 800.0, 300.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let card = placed(&morph.sample(frame_at(origin, 50), grid()), 2);
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 400.0, 300.0)),
+            window(3, rect(400.0, 0.0, 400.0, 300.0)),
+            window(2, rect(0.0, 300.0, 800.0, 300.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the top window still has ground to cover");
+    let carried = placed(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        carried.bounds.width > 1.0
+            && carried.bounds.height > 1.0
+            && (carried.bounds.x - card.bounds.x).abs() < 1.0
+            && (carried.bounds.y - card.bounds.y).abs() < 1.0
+            && (carried.bounds.width - card.bounds.width).abs() < 1.0
+            && (carried.bounds.height - card.bounds.height).abs() < 1.0
+            && (carried.opacity - card.opacity).abs() < 1e-3,
+        "the bottom card must stay {:?}, not vanish into a zero gap: {:?}",
+        card.bounds,
+        carried.bounds
+    );
+}
+
+#[test]
 fn an_opening_card_with_no_seam_does_not_snap_full_size_when_retargeted() {
     // The new window's slot is ground the neighbour never gives up, so the
     // gap is the slot itself and the card is the centered pop-in. Measuring

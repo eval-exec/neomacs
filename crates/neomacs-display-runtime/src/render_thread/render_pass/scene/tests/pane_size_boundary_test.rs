@@ -150,23 +150,19 @@ fn fractional_outgoing_panes_use_final_native_conversion_and_settle_direct() {
             );
             for x in 2..W - 2 {
                 let bg = px(&data, x, 40);
-                // A pop-in's shadow sits in the mat, outside the card. That
-                // column is dark paper, not the green row this checks.
+                // The pop-in slot is not this green row. Its shadow is clipped
+                // to the whole slot, and the card is translucent, so the shadow
+                // shows through the picture. The border is the same dark paper.
+                // The row this checks is the undecorated pane beside that slot.
                 let cx = x as f32 + 0.5;
                 let cy = 40.5;
-                let shadow = composition.blits.iter().any(|blit| {
+                let decorated = composition.blits.iter().any(|blit| {
                     let Some(mat) = blit.mat else {
                         return false;
                     };
-                    let inside = |rect: Rect| {
-                        cx >= rect.x
-                            && cx < rect.x + rect.width
-                            && cy >= rect.y
-                            && cy < rect.y + rect.height
-                    };
-                    inside(mat) && !inside(blit.bounds)
+                    cx >= mat.x && cx < mat.x + mat.width && cy >= mat.y && cy < mat.y + mat.height
                 });
-                if shadow {
+                if decorated {
                     continue;
                 }
                 witnessed_fractional |= bg[3] < 250;

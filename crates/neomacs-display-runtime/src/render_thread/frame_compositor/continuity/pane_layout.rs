@@ -58,11 +58,12 @@ pub(in crate::render_thread) enum PaneChange {
     },
     /// A window the destination has and the source did not.
     ///
-    /// It pops in. The finished picture scales on both axes, from half size,
-    /// and fades in on the same clock as the boxes. The card stays inside
-    /// the gap the neighbour is giving up, flush with the moving edge, so
-    /// the two windows do not cover each other. With no such gap it is
-    /// centered on `to`. `insets` are that window's chrome in the
+    /// It pops in. The finished picture scales on both axes, from half size
+    /// or from the gap when the gap is narrower than that, and fades in on
+    /// the same clock as the boxes. The card stays inside the gap the
+    /// neighbour is giving up, flush with the moving edge, so the two
+    /// windows do not cover each other. With no such gap it is centered on
+    /// `to`. `insets` are that window's chrome in the
     /// destination picture.
     ///
     /// `resume` is the fade already shown. A fresh open is 0. A splice of a
@@ -1037,6 +1038,12 @@ fn place(
 ///
 /// With no strip touching `to`, the window has nowhere to grow from and is
 /// already at its destination.
+///
+/// A strip only moves an edge of a slot that grows out of that strip. A
+/// bottom strip from a window on the left overlaps the lower-left corner of
+/// a window opening on the right, and treating that corner as a vertical
+/// seam raises the opening window's top to the frame bottom. The gap then
+/// has no height and the card disappears for a frame.
 fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
     let mut left = to.x;
     let mut top = to.y;
@@ -1047,7 +1054,7 @@ fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
         let overlaps = intersection(strip.bounds, to).is_some_and(|shared| {
             shared.width > REFLOW_WIDTH_EPSILON && shared.height > REFLOW_WIDTH_EPSILON
         });
-        if !overlaps {
+        if !overlaps || !strip_opens_into(strip, to) {
             continue;
         }
         match (strip.axis, strip.edge) {
@@ -1071,6 +1078,34 @@ fn entered_bounds(to: Rect, vacated: &[VacatedStrip]) -> Rect {
     }
 
     Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
+}
+
+/// Whether `to` is the slot that grows out of `strip`.
+///
+/// A trailing strip is the ground beyond a retreating right or bottom edge,
+/// so the new window's slot starts on that strip. A leading strip is the
+/// ground before a retreating left or top edge, so the new window's slot
+/// ends on that strip. A strip beside the slot overlaps a corner of `to`
+/// and is not one of its seams.
+fn strip_opens_into(strip: &VacatedStrip, to: Rect) -> bool {
+    let strip_right = strip.bounds.x + strip.bounds.width;
+    let strip_bottom = strip.bounds.y + strip.bounds.height;
+    let to_right = to.x + to.width;
+    let to_bottom = to.y + to.height;
+    match (strip.axis, strip.edge) {
+        (StripAxis::Horizontal, VacatedEdge::Trailing) => {
+            to.x + REFLOW_WIDTH_EPSILON >= strip.bounds.x
+        }
+        (StripAxis::Horizontal, VacatedEdge::Leading) => {
+            to_right <= strip_right + REFLOW_WIDTH_EPSILON
+        }
+        (StripAxis::Vertical, VacatedEdge::Trailing) => {
+            to.y + REFLOW_WIDTH_EPSILON >= strip.bounds.y
+        }
+        (StripAxis::Vertical, VacatedEdge::Leading) => {
+            to_bottom <= strip_bottom + REFLOW_WIDTH_EPSILON
+        }
+    }
 }
 
 /// A pop-in this close to settled has arrived.
