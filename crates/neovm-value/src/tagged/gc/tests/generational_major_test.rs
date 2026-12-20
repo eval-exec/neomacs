@@ -157,8 +157,6 @@ fn weak_key_table(heap: &mut TaggedHeap) -> TaggedValue {
         HashTableTest::Eq,
         4,
         Some(HashTableWeakness::Key),
-        1.5,
-        0.8,
     ))
 }
 
@@ -796,7 +794,7 @@ fn claimed_old_cons_symbol_insertion_case(fresh: bool, table_old: bool, car: boo
     // The weak table's callback is a strong child, also referencing owner.
     // Eq entries do not invoke this callback during the fixture's operations.
     crate::tagged::mutate::with_hash_table_mut(table, |weak| {
-        weak.user_cmp_function = Some(owner);
+        weak.set_user_cmp_function(Some(owner));
     });
     // An unrelated weak key checks that the repair does not retain all IDs.
     let dead = TaggedValue::from_sym_id(make_uninterned_symbol("u34b-dead-weak-symbol"));
@@ -998,7 +996,7 @@ fn claimed_old_cons_heap_insertion_case(
     // Keep the existing weak-table strong callback trace, without tracing keys.
     // The fixture's Eq operations never invoke this optional callback.
     crate::tagged::mutate::with_hash_table_mut(table, |weak| {
-        weak.user_cmp_function = Some(owner);
+        weak.set_user_cmp_function(Some(owner));
     });
     insert(table, key, TaggedValue::fixnum(199));
     insert(table, dead, TaggedValue::fixnum(211));

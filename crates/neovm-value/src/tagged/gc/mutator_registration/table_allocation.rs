@@ -22,7 +22,7 @@ impl RunAccess<'_, '_> {
         self.cons_state().check_boundary()?;
         destination.check(self)?;
         let size = i64::try_from(size).map_err(|_| RegistrationError::Capacity)?;
-        let table = LispHashTable::new_with_options(test, size, None, 1.5, 0.8125);
+        let table = LispHashTable::new_with_options(test, size, None);
         self.install_hash_table(table, destination)
     }
 

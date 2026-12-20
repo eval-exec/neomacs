@@ -40,7 +40,7 @@ mod intern;
 use crate::tagged::gc::ProofEra as ParallelHeapEra;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::{Fixnum, TaggedValue};
-use crate::value::{HashProbe, HashTableEntry, HashTableTest};
+use crate::value::{HashProbe, HashTableSlot, HashTableTest};
 #[cfg(feature = "test-support")]
 pub(crate) use intern::run_intern_executor_test;
 use rustc_hash::FxHashSet;
@@ -6382,7 +6382,7 @@ fn a6_ht_bounded_growth_many_owners<H: HostParts>(host: &mut H) {
         .map(|o| growth.charged[o].load(Ordering::Relaxed))
         .sum();
     assert!(charged > 0);
-    let entry_bytes = total * size_of::<Option<HashTableEntry>>();
+    let entry_bytes = total * size_of::<HashTableSlot>();
     assert!(
         charged <= 8 * entry_bytes,
         "amortized bound: charged {charged} > 8x {entry_bytes}"
@@ -6519,7 +6519,7 @@ fn a6_ht_growth_memory_overhead<H: HostParts>(host: &mut H) {
     );
     assert_eq!(growth.mismatches.load(Ordering::Relaxed), 0);
     let charged = growth.charged[0].load(Ordering::Relaxed);
-    let entry_bytes = (puts - rems) * size_of::<Option<HashTableEntry>>();
+    let entry_bytes = (puts - rems) * size_of::<HashTableSlot>();
     assert!(
         charged >= entry_bytes,
         "the backings were really allocated: charged {charged} < {entry_bytes}"
@@ -6678,7 +6678,7 @@ fn a6_ht_growth_serial_twin_matches_gnu_oracle<H: HostParts>(host: &mut H) {
     );
     assert_eq!(growth.mismatches.load(Ordering::Relaxed), 0);
     let charged = growth.charged[0].load(Ordering::Relaxed);
-    let entry_bytes = 128 * size_of::<Option<HashTableEntry>>();
+    let entry_bytes = 128 * size_of::<HashTableSlot>();
     assert!(charged >= entry_bytes && charged <= 8 * entry_bytes);
 }
 

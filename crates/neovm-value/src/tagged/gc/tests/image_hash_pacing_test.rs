@@ -3,7 +3,7 @@ use super::*;
 use crate::value::{HashTableTest, LispHashTable};
 
 fn table(entries: i64) -> LispHashTable {
-    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 0, None, 1.5, 0.8125);
+    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 0, None);
     insert(&mut table, 0, entries);
     table
 }
@@ -252,8 +252,7 @@ fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
                 let replace = |data: &mut LispHashTable| {
                     assert!(data.data.pending_entries().is_none());
                     assert_eq!(data.data.len(), 1024, "the callback sees hydration");
-                    *data =
-                        LispHashTable::new_with_options(HashTableTest::Eq, 3, None, 1.5, 0.8125);
+                    *data = LispHashTable::new_with_options(HashTableTest::Eq, 3, None);
                     if unwind {
                         panic!("after replacing hydrated backing with a smaller table");
                     }

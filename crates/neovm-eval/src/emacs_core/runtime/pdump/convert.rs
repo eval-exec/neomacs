@@ -2005,8 +2005,6 @@ impl<'a> LoadDecoder<'a> {
                         load_hash_table_test(&ht.test),
                         ht.size,
                         ht.weakness.as_ref().map(load_hash_table_weakness),
-                        ht.rehash_size,
-                        ht.rehash_threshold,
                     ))
                 })
             },
@@ -2654,8 +2652,8 @@ impl<'a> LoadDecoder<'a> {
                     test_name,
                     size,
                     weakness,
-                    rehash_size,
-                    rehash_threshold,
+                    rehash_size: _,
+                    rehash_threshold: _,
                     ordered_entries,
                 } = ht;
                 let entries: Vec<_> = ordered_entries
@@ -2665,11 +2663,9 @@ impl<'a> LoadDecoder<'a> {
                 let weak = weakness.is_some();
                 let _ = value.with_hash_table_mut(|table| {
                     table.test = load_hash_table_test(&test);
-                    table.test_name = test_name.map(|s| load_sym_id(&s));
+                    table.set_test_name(test_name.map(|s| load_sym_id(&s)));
                     table.size = size;
                     table.weakness = weakness.as_ref().map(load_hash_table_weakness);
-                    table.rehash_size = rehash_size;
-                    table.rehash_threshold = rehash_threshold;
                     // GNU pdumper's hash_rehash_needed, lazily: park the
                     // decoded entries; the first accessor hydrates. Most
                     // loaded tables are never touched at startup. The weak
@@ -3467,11 +3463,11 @@ pub(crate) fn dump_hash_table_weakness(w: &HashTableWeakness) -> DumpHashTableWe
 pub(crate) fn dump_hash_table(encoder: &mut DumpEncoder, ht: &LispHashTable) -> DumpLispHashTable {
     DumpLispHashTable {
         test: dump_hash_table_test(&ht.test),
-        test_name: ht.test_name.map(dump_sym_id),
+        test_name: ht.test_name().map(dump_sym_id),
         size: ht.size,
         weakness: ht.weakness.as_ref().map(dump_hash_table_weakness),
-        rehash_size: ht.rehash_size,
-        rehash_threshold: ht.rehash_threshold,
+        rehash_size: neovm_value::value::GNU_HASH_TABLE_REHASH_SIZE,
+        rehash_threshold: neovm_value::value::GNU_HASH_TABLE_REHASH_THRESHOLD,
         // A dump-loaded table that was never touched still holds its parked
         // entries (lazy hydration); re-dump them directly - hydrating here
         // would mutate through a shared reference obtained from the raw heap
@@ -5609,10 +5605,8 @@ pub(crate) fn load_hash_table(decoder: &mut LoadDecoder, ht: &DumpLispHashTable)
         load_hash_table_test(&ht.test),
         ht.size,
         ht.weakness.as_ref().map(load_hash_table_weakness),
-        ht.rehash_size,
-        ht.rehash_threshold,
     );
-    table.test_name = ht.test_name.map(|s| load_sym_id(&s));
+    table.set_test_name(ht.test_name.map(|s| load_sym_id(&s)));
     table.rebuild_from_ordered_entries(entries);
     table
 }

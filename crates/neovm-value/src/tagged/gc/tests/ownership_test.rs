@@ -3357,13 +3357,8 @@ fn concurrent_first_cycle_keeps_weak_entries_keyed_by_live_image_objects() {
         )])) as *mut ConsCell;
         unsafe { heap.register_mapped_cons_range(cell, 1) };
         let key = unsafe { TaggedValue::from_cons_ptr(cell) };
-        let mut table = LispHashTable::new_with_options(
-            HashTableTest::Eq,
-            4,
-            Some(HashTableWeakness::Key),
-            1.5,
-            0.8,
-        );
+        let mut table =
+            LispHashTable::new_with_options(HashTableTest::Eq, 4, Some(HashTableWeakness::Key));
         table
             .data
             .insert_by_value(key, TaggedValue::fixnum(42), HashTableTest::Eq, false)

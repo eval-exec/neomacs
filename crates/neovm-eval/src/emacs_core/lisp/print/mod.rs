@@ -264,11 +264,8 @@ pub(crate) fn printed_string_property_runs(
 /// (src/print.c:2636-2640). No UTF-8 conversion is valid for a Lisp symbol name.
 /// The borrowed table is confined to its mutator; this helper stores no state.
 fn hash_table_printed_test_name(table: &LispHashTable) -> Option<Value> {
-    let name = match table.test_name {
-        Some(id) => Value::symbol(id),
-        None => Value::symbol(table.test.name()),
-    };
-    (name != Value::symbol("eql")).then_some(name)
+    let id = table.test_name().unwrap_or_else(|| table.test.sym_id());
+    (id != HashTableTest::Eql.sym_id()).then(|| Value::from_sym_id(id))
 }
 
 fn append_hash_table_test_bytes(table: &LispHashTable, out: &mut Vec<u8>, options: PrintOptions) {

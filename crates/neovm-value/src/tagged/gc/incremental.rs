@@ -1095,10 +1095,10 @@ impl TaggedHeap {
                         // gethash/puthash calls a freed function (use-after-free). The
                         // fields are immutable after table creation, so a plain read is
                         // race-free during a concurrent mark.
-                        if let Some(f) = ht.user_cmp_function {
+                        if let Some(f) = ht.user_cmp_function() {
                             self.mark_or_push_child(f, "hash-table-user-cmp");
                         }
-                        if let Some(f) = ht.user_hash_function {
+                        if let Some(f) = ht.user_hash_function() {
                             self.mark_or_push_child(f, "hash-table-user-hash");
                         }
                     })

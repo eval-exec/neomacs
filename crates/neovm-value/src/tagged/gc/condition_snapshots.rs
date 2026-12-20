@@ -592,8 +592,6 @@ mod tests {
             HashTableTest::Eq,
             4,
             Some(HashTableWeakness::Key),
-            1.5,
-            0.8,
         ));
         crate::tagged::mutate::with_hash_table_mut(table, |hash| {
             hash.insert_value_unchecked(head, TaggedValue::fixnum(9));

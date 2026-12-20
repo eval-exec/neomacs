@@ -365,8 +365,8 @@ fn tier_h_actual_worker_stop_mid_scan_hands_off_every_child_before_termination()
         }
         // Callback words are scanned after every entry; this also proves the
         // worker's symbol result survives a stop issued at the first key word.
-        table.user_cmp_function = Some(symbol);
-        table.user_hash_function = Some(symbol);
+        table.set_user_cmp_function(Some(symbol));
+        table.set_user_hash_function(Some(symbol));
         let owner = heap.alloc_hash_table(table);
         let mut weak = LispHashTable::new(HashTableTest::Eq);
         weak.weakness = Some(HashTableWeakness::Key);
@@ -448,7 +448,7 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
                 let key = TaggedValue::fixnum(i as i64);
                 table.insert_value_unchecked(key, child);
             }
-            table.user_cmp_function = Some(old_callback);
+            table.set_user_cmp_function(Some(old_callback));
             let owner = heap.alloc_hash_table(table);
             let original = owner
                 .as_hash_table()
@@ -496,7 +496,7 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
                     // beyond the captured 64-slot backing.
                     table.insert_value_unchecked(TaggedValue::fixnum(0), inserted);
                     table.data.reserve(8192);
-                    table.user_cmp_function = Some(new_callback);
+                    table.set_user_cmp_function(Some(new_callback));
                 })
                 .is_some()
             );
@@ -522,7 +522,7 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
                 assert_eq!(state.retired_hash_buffers[0].len(), original.1);
                 let retired_words: Vec<_> = state.retired_hash_buffers[0]
                     .iter()
-                    .flatten()
+                    .filter_map(crate::value::HashTableSlot::as_entry)
                     .flat_map(|entry| [entry.key, entry.value])
                     .chain([old_callback])
                     .collect();
@@ -643,7 +643,7 @@ fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_s
         let new_callback = heap.alloc_record(vec![TaggedValue::fixnum(1904)]);
         let mut table = LispHashTable::new(HashTableTest::Eq);
         table.insert_value_unchecked(TaggedValue::fixnum(1), removed);
-        table.user_cmp_function = Some(old_callback);
+        table.set_user_cmp_function(Some(old_callback));
         let owner = heap.alloc_hash_table(table);
         let worker = paused_worker_with_policy(
             &mut heap,
@@ -668,7 +668,7 @@ fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_s
                 table.data.reserve(8192);
                 table.data.clear();
                 table.insert_value_unchecked(TaggedValue::fixnum(2), inserted);
-                table.user_cmp_function = Some(new_callback);
+                table.set_user_cmp_function(Some(new_callback));
             })
             .is_some()
         );

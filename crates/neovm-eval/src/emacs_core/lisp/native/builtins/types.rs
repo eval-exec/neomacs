@@ -258,10 +258,17 @@ pub fn builtin_functionp_1(eval: &mut super::eval::Context, arg: Value) -> EvalR
     Ok(Value::bool_val(value_is_function(eval, arg)))
 }
 
+/// `(hash-table-p OBJECT)` -- zero-allocation 1-arg entry point.
+#[inline]
+#[doc(hidden)]
+pub fn builtin_hash_table_p_1(arg: Value) -> EvalResult {
+    Ok(Value::bool_val(arg.is_hash_table()))
+}
+
 #[doc(hidden)]
 pub fn builtin_hash_table_p(args: Vec<Value>) -> EvalResult {
     expect_args("hash-table-p", &args, 1)?;
-    Ok(Value::bool_val(args[0].is_hash_table()))
+    builtin_hash_table_p_1(args[0])
 }
 
 pub(crate) fn builtin_type_of(

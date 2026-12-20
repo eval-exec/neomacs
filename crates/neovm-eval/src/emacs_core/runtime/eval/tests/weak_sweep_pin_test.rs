@@ -41,8 +41,6 @@ fn weak_table(context: &mut Context, weakness: HashTableWeakness) -> Value {
         HashTableTest::Eq,
         8,
         Some(weakness),
-        1.5,
-        0.8,
     ))
 }
 

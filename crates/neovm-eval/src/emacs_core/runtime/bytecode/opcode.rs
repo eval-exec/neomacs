@@ -69,7 +69,7 @@ fn hash_key_text(key: &neovm_value::value::Value) -> String {
 
 /// GNU `hash-table-test` as the symbol printed in `<jump-table-TEST ...>`.
 fn hash_table_test_text(table: &neovm_value::value::LispHashTable) -> String {
-    if let Some(id) = table.test_name {
+    if let Some(id) = table.test_name() {
         return neovm_value::intern::resolve_sym(id).to_string();
     }
     match table.test {

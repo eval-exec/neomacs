@@ -536,8 +536,6 @@ fn user_defined_literal_and_remove_user_slot_never_panic() {
         }),
         2,
         None,
-        1.5,
-        0.8125,
         vec![(key_a, Value::fixnum(1)), (key_b, Value::fixnum(2))],
     );
     table_value

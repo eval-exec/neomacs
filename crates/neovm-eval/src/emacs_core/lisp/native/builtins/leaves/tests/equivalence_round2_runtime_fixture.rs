@@ -44,6 +44,9 @@ fn leaf_opcode(id: LeafId) -> Option<Op> {
         LeafId::StringLessp => Op::StringLessp,
         LeafId::SymbolValue => Op::SymbolValue,
         LeafId::Gethash
+        | LeafId::Puthash
+        | LeafId::Remhash
+        | LeafId::HashTableCount
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue

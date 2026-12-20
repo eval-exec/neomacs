@@ -161,16 +161,11 @@ fn plan_answers_exactly_what_the_hashed_lookup_answers() {
     }
 
     // Tables a plan must not take over.
-    let mut weak = LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        0,
-        Some(HashTableWeakness::Key),
-        1.5,
-        0.8125,
-    );
+    let mut weak =
+        LispHashTable::new_with_options(HashTableTest::Eq, 0, Some(HashTableWeakness::Key));
     let mut user = LispHashTable::new(HashTableTest::Equal);
-    user.user_cmp_function = Some(sym("switch-plan-user-cmp"));
-    user.user_hash_function = Some(sym("switch-plan-user-hash"));
+    user.set_user_cmp_function(Some(sym("switch-plan-user-cmp")));
+    user.set_user_hash_function(Some(sym("switch-plan-user-hash")));
     for (i, key) in keys.iter().take(20).enumerate() {
         weak.insert_value_unchecked(*key, Value::fixnum(i as i64));
         user.insert_value_unchecked(*key, Value::fixnum(i as i64));
@@ -301,16 +296,11 @@ fn plan_shapes_follow_the_key_set() {
     }
 
     let mut user = table_of(HashTableTest::Equal, &[a, b]);
-    user.user_cmp_function = Some(sym("switch-plan-user-cmp"));
+    user.set_user_cmp_function(Some(sym("switch-plan-user-cmp")));
     assert_eq!(planned(&user), Some(PlanShape::Generic));
 
-    let mut weak = LispHashTable::new_with_options(
-        HashTableTest::Eq,
-        0,
-        Some(HashTableWeakness::Value),
-        1.5,
-        0.8125,
-    );
+    let mut weak =
+        LispHashTable::new_with_options(HashTableTest::Eq, 0, Some(HashTableWeakness::Value));
     weak.insert_value_unchecked(a, Value::fixnum(8));
     for _ in 0..5 {
         assert_eq!(

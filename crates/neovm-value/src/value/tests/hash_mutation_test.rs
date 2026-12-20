@@ -112,7 +112,7 @@ fn image_hash_pacing_typed_insert_bills_growth_hydration_and_unwind_once() {
     let replacement_before = storage(image);
     image
         .with_hash_table_mut(|table| {
-            *table = LispHashTable::new_with_options(HashTableTest::Eq, 4096, None, 1.5, 0.8125);
+            *table = LispHashTable::new_with_options(HashTableTest::Eq, 4096, None);
         })
         .unwrap();
     assert_eq!(
@@ -125,7 +125,7 @@ fn image_hash_pacing_typed_insert_bills_growth_hydration_and_unwind_once() {
 fn clustered_table() -> (LispHashTable, Vec<i64>) {
     // Hashbrown's 128-bucket table has 112 usable entries. A shared initial
     // bucket gives removal a real tombstone case even below that load limit.
-    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 112, None, 1.5, 0.8125);
+    let mut table = LispHashTable::new_with_options(HashTableTest::Eq, 112, None);
     assert_eq!(table.data.index.capacity(), 112);
     let keys: Vec<_> = (0..100_000)
         .filter(|&key| {

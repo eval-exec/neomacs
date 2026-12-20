@@ -1600,8 +1600,8 @@ impl TaggedHeap {
             self.collector_tables().inspect(ht_ptr, |ht| {
                 (
                     ht.weakness.is_some(),
-                    ht.user_cmp_function,
-                    ht.user_hash_function,
+                    ht.user_cmp_function(),
+                    ht.user_hash_function(),
                 )
             })
         };
@@ -1704,10 +1704,10 @@ impl TaggedHeap {
                         // trace (which uses this) and the dump-partition verifier both
                         // cover them — otherwise a dumped/tenured custom-test table's
                         // closures are swept while the table still calls them (UAF).
-                        if let Some(f) = ht.user_cmp_function {
+                        if let Some(f) = ht.user_cmp_function() {
                             sink.child(f);
                         }
-                        if let Some(f) = ht.user_hash_function {
+                        if let Some(f) = ht.user_hash_function() {
                             sink.child(f);
                         }
                     });

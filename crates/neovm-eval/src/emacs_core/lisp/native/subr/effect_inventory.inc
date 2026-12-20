@@ -1712,6 +1712,9 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
     InventoryEntry { kind: CatalogKind::Leaf, name: "SymbolName", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::Sealed(SealedAuthority::CanonicalSymbol), variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Leaf, name: "Boundp", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Leaf, name: "Keywordp", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::Sealed(SealedAuthority::CanonicalSymbol), variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Leaf, name: "Puthash", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Leaf, name: "Remhash", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Leaf, name: "HashTableCount", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Alias, name: "not", source: "lisp/subr.el", authority: Authority::World, class: ParallelClass::Scalar, variant: None, target: Some("null") },
     InventoryEntry { kind: CatalogKind::Alias, name: "sxhash", source: "lisp/subr.el", authority: Authority::World, class: ParallelClass::World, variant: None, target: Some("sxhash-equal") },
     InventoryEntry { kind: CatalogKind::Alias, name: "error-type", source: "lisp/subr.el", authority: Authority::World, class: ParallelClass::Sealed(SealedAuthority::ConsFieldRead), variant: None, target: Some("car") },
@@ -3459,6 +3462,9 @@ pub(crate) static PARALLEL_CLASSES: &[ParallelClass] = &[
     ParallelClass::Sealed(SealedAuthority::CanonicalSymbol),
     ParallelClass::World,
     ParallelClass::Sealed(SealedAuthority::CanonicalSymbol),
+    ParallelClass::World,
+    ParallelClass::World,
+    ParallelClass::World,
     ParallelClass::Scalar,
     ParallelClass::World,
     ParallelClass::Sealed(SealedAuthority::ConsFieldRead),
@@ -5130,6 +5136,9 @@ pub(crate) static PARALLEL_VARIANTS: &[Option<ParallelVariant>] = &[
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+    None,
+    None,
+    None,
     None,
     None,
     None,
@@ -6954,6 +6963,9 @@ pub(crate) static PARALLEL_DISPATCH: &[DispatchSlot] = &[
     DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::CanonicalSymbol), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::CanonicalSymbol), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::Scalar, reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::ConsFieldRead), reentry: FastPathReentry::MayReenter },
@@ -7309,6 +7321,9 @@ pub(super) static LEAVES: &[(&str, ParallelClass)] = &[
     ("SymbolName", ParallelClass::Sealed(SealedAuthority::CanonicalSymbol)),
     ("Boundp", ParallelClass::World),
     ("Keywordp", ParallelClass::Sealed(SealedAuthority::CanonicalSymbol)),
+    ("Puthash", ParallelClass::World),
+    ("Remhash", ParallelClass::World),
+    ("HashTableCount", ParallelClass::World),
 ];
 #[allow(dead_code)] // E1 exhaustive projection is not installed in dispatch.
 pub(super) fn leaf_class(entry: crate::emacs_core::subr::leaf::LeafId) -> ParallelClass {
@@ -7336,6 +7351,9 @@ pub(super) fn leaf_class(entry: crate::emacs_core::subr::leaf::LeafId) -> Parall
         crate::emacs_core::subr::leaf::LeafId::SymbolName => ParallelClass::Sealed(SealedAuthority::CanonicalSymbol),
         crate::emacs_core::subr::leaf::LeafId::Boundp => ParallelClass::World,
         crate::emacs_core::subr::leaf::LeafId::Keywordp => ParallelClass::Sealed(SealedAuthority::CanonicalSymbol),
+        crate::emacs_core::subr::leaf::LeafId::Puthash => ParallelClass::World,
+        crate::emacs_core::subr::leaf::LeafId::Remhash => ParallelClass::World,
+        crate::emacs_core::subr::leaf::LeafId::HashTableCount => ParallelClass::World,
     }
 }
 #[allow(dead_code)] // E1 exhaustive dispatch projection; E4 consumes it cold.
@@ -7364,5 +7382,8 @@ pub(super) fn leaf_dispatch(entry: crate::emacs_core::subr::leaf::LeafId) -> Dis
         crate::emacs_core::subr::leaf::LeafId::SymbolName => DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::CanonicalSymbol), reentry: FastPathReentry::MayReenter },
         crate::emacs_core::subr::leaf::LeafId::Boundp => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
         crate::emacs_core::subr::leaf::LeafId::Keywordp => DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::CanonicalSymbol), reentry: FastPathReentry::MayReenter },
+        crate::emacs_core::subr::leaf::LeafId::Puthash => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+        crate::emacs_core::subr::leaf::LeafId::Remhash => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+        crate::emacs_core::subr::leaf::LeafId::HashTableCount => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     }
 }
