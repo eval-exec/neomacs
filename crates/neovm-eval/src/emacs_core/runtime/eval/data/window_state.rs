@@ -1493,15 +1493,35 @@ impl SnapshotDisplayWhenStatus {
     }
 }
 
-/// Lock-free per-snapshot memo for whether every character in the snapshot's
-/// covered buffer span carries a non-nil `fontified` text property.
-///
-/// Only read/written when `layout_freshness` is `Some` and matched `current`
-/// (which pins `props_modified_tick`, `chars_modified_tick`, `accessible_chars`,
-/// `total_chars`, and `buffer.id`). Cloning resets to uncomputed so spliced or
-/// mutated copies never inherit a stale result, and `PartialEq` ignores it.
+/// Precomputed prefix source-position bounds for one visual row in an
+/// immutable [`WindowDisplaySnapshot`], enabling $O(\log R)$ lookup for
+/// `FontificationSpan::PrefixThrough`.
 #[doc(hidden)]
-pub struct SnapshotFontifiedMemo(std::sync::atomic::AtomicU8);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefixRowSpanEntry {
+    pub row: i64,
+    pub prefix_min: Option<LispCharPos1>,
+    pub prefix_max: Option<LispCharPos1>,
+    pub row_end: Option<LispCharPos1>,
+    pub end_source: DisplayRowEndSource,
+    pub truncated: bool,
+    pub next_sourced_row_start: Option<LispCharPos1>,
+}
+
+/// Per-snapshot lock-free memo for `fontified` span checks, paired with a
+/// lazily built $O(\log R)$ prefix-row index derived from immutable
+/// [`WindowDisplaySnapshot::rows`].
+///
+/// The full-span `AtomicU8` memo may only be consulted under a
+/// [`super::layout_input::PinnedBufferSpanProof`] (which pins
+/// `props_modified_tick`, `chars_modified_tick`, `accessible_chars`,
+/// `total_chars`, and `buffer.id`). Cloning resets both caches so spliced or
+/// mutated copies never inherit stale results, and `PartialEq` ignores them.
+#[doc(hidden)]
+pub struct SnapshotFontifiedMemo {
+    full_span: std::sync::atomic::AtomicU8,
+    prefix_row_spans: std::sync::OnceLock<Box<[PrefixRowSpanEntry]>>,
+}
 
 impl SnapshotFontifiedMemo {
     const UNCOMPUTED: u8 = 0;
@@ -1510,12 +1530,15 @@ impl SnapshotFontifiedMemo {
 
     #[inline]
     pub const fn new() -> Self {
-        Self(std::sync::atomic::AtomicU8::new(Self::UNCOMPUTED))
+        Self {
+            full_span: std::sync::atomic::AtomicU8::new(Self::UNCOMPUTED),
+            prefix_row_spans: std::sync::OnceLock::new(),
+        }
     }
 
     #[inline]
     pub fn get(&self) -> Option<bool> {
-        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+        match self.full_span.load(std::sync::atomic::Ordering::Acquire) {
             Self::FULLY_FONTIFIED => Some(true),
             Self::HAS_UNFONTIFIED => Some(false),
             _ => None,
@@ -1524,7 +1547,7 @@ impl SnapshotFontifiedMemo {
 
     #[inline]
     pub fn set(&self, fully_fontified: bool) {
-        self.0.store(
+        self.full_span.store(
             if fully_fontified {
                 Self::FULLY_FONTIFIED
             } else {
@@ -1533,6 +1556,93 @@ impl SnapshotFontifiedMemo {
             std::sync::atomic::Ordering::Release,
         );
     }
+
+    /// Internal helper called only by [`WindowDisplaySnapshot::prefix_row_span`]
+    /// so the cached `OnceLock` entries can never be paired with a mismatched
+    /// `rows` slice.
+    fn prefix_row_span(
+        &self,
+        rows: &[DisplayRowSnapshot],
+        target_row: i64,
+    ) -> Option<PrefixRowSpanEntry> {
+        let entries = self
+            .prefix_row_spans
+            .get_or_init(|| build_prefix_row_spans(rows));
+        entries
+            .binary_search_by_key(&target_row, |entry| entry.row)
+            .ok()
+            .map(|idx| entries[idx])
+    }
+}
+
+fn build_prefix_row_spans(rows: &[DisplayRowSnapshot]) -> Box<[PrefixRowSpanEntry]> {
+    if rows.is_empty() {
+        return Box::new([]);
+    }
+    let sorted_order: Option<Vec<usize>> = if rows.windows(2).all(|pair| pair[0].row <= pair[1].row)
+    {
+        None
+    } else {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&idx| rows[idx].row);
+        Some(order)
+    };
+
+    let mut entries: Vec<PrefixRowSpanEntry> = Vec::with_capacity(rows.len());
+    let mut row_sourced_starts: Vec<Option<LispCharPos1>> = Vec::with_capacity(rows.len());
+    let mut running_min: Option<LispCharPos1> = None;
+    let mut running_max: Option<LispCharPos1> = None;
+
+    for pos in 0..rows.len() {
+        let row = match sorted_order.as_deref() {
+            None => &rows[pos],
+            Some(order) => &rows[order[pos]],
+        };
+        for bound in [
+            row.start_buffer_pos,
+            row.end_buffer_pos,
+            row.truncated_end_buffer_pos,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            running_min = Some(running_min.map_or(bound, |cur| cur.min(bound)));
+            running_max = Some(running_max.map_or(bound, |cur| cur.max(bound)));
+        }
+        if let Some(last) = entries.last_mut()
+            && last.row == row.row
+        {
+            last.prefix_min = running_min;
+            last.prefix_max = running_max;
+            last.row_end = row.end_buffer_pos;
+            last.end_source = row.end_source;
+            last.truncated = row.truncated_end_buffer_pos.is_some();
+            if let Some(start_slot) = row_sourced_starts.last_mut()
+                && start_slot.is_none()
+            {
+                *start_slot = row.start_buffer_pos;
+            }
+        } else {
+            entries.push(PrefixRowSpanEntry {
+                row: row.row,
+                prefix_min: running_min,
+                prefix_max: running_max,
+                row_end: row.end_buffer_pos,
+                end_source: row.end_source,
+                truncated: row.truncated_end_buffer_pos.is_some(),
+                next_sourced_row_start: None,
+            });
+            row_sourced_starts.push(row.start_buffer_pos);
+        }
+    }
+    let mut next_sourced_start: Option<LispCharPos1> = None;
+    for i in (0..entries.len()).rev() {
+        entries[i].next_sourced_row_start = next_sourced_start;
+        if let Some(start) = row_sourced_starts[i] {
+            next_sourced_start = Some(start);
+        }
+    }
+    entries.into_boxed_slice()
 }
 
 impl Default for SnapshotFontifiedMemo {
@@ -5460,6 +5570,15 @@ impl WindowDisplaySnapshotFreshness {
 }
 
 impl WindowDisplaySnapshot {
+    /// Look up the cumulative source-position span through `target_row` in
+    /// $O(\log R)$ time after one lazy $O(R)$ build for this snapshot's `rows`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn prefix_row_span(&self, target_row: i64) -> Option<PrefixRowSpanEntry> {
+        self.fontified_span_memo
+            .prefix_row_span(&self.rows, target_row)
+    }
+
     /// Whether this snapshot carries complete per-character display points for
     /// `row` (either because the whole snapshot has points, or because `row`
     /// belongs to a spliced `FullPresentation` suffix).
