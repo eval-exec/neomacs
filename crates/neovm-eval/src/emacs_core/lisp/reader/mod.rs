@@ -113,6 +113,7 @@ fn minibuffer_history_limit(
     let obarray = vars.obarray();
     let configured = obarray
         .get_property_id(history_name, intern("history-length"))
+        .filter(|value| !value.is_nil())
         .or_else(|| vars.value_in_buffer(buf, intern("history-length")));
 
     match configured {

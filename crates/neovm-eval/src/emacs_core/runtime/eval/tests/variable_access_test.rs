@@ -214,4 +214,20 @@ fn add_minibuffer_history_after_unwind_updates_buffer_local_binding_without_subr
     .expect("second history addition");
     assert_eq!(eval(&mut ev, "tva-hist"), r#"("second" "first" "local")"#);
     assert_eq!(eval(&mut ev, "(default-value 'tva-hist)"), r#"("global")"#);
+
+    // A nil `history-length` property falls back to the buffer-local
+    // `history-length` variable (matching GNU `subr.el` `add-to-history`).
+    eval(
+        &mut ev,
+        r#"(progn
+             (put 'tva-hist 'history-length nil)
+             (set (make-local-variable 'history-length) 2))"#,
+    );
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("third"),
+    )
+    .expect("third history addition");
+    assert_eq!(eval(&mut ev, "tva-hist"), r#"("third" "second")"#);
 }
