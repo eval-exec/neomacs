@@ -2668,9 +2668,9 @@ impl Obarray {
         ) -> Option<Value>,
     ) -> Option<Value> {
         if let Some(buf) = buf
-            && let Some(value) = buf.local_binding(id, self.is_localized(id))
+            && let Some(binding) = buf.local_binding(id, self.is_localized(id))
         {
-            return Some(value);
+            return binding.as_value();
         }
         self.value_with(id, projected)
     }

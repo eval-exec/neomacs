@@ -156,3 +156,62 @@ fn the_reader_shorthand_cell_read_falls_through_to_the_owner() {
     ev.unbind_to(count);
     assert_eq!(shorthands(&ev), "nil");
 }
+
+#[test]
+fn value_in_buffer_preserves_void_buffer_local_binding() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let void_buf = ev.edit.buffers.create_buffer("tva-void-local");
+    let other_buf = ev.edit.buffers.create_buffer("tva-other");
+    ev.edit.buffers.set_current(void_buf);
+    eval(
+        &mut ev,
+        "(progn
+           (makunbound 'tva-void-local-var)
+           (make-local-variable 'tva-void-local-var)
+           (set-default 'tva-void-local-var 'global-default))",
+    );
+    let sym = intern("tva-void-local-var");
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(void_buf), sym)
+        ),
+        "void"
+    );
+    assert_eq!(
+        show(
+            ev.variables()
+                .value_in_buffer(ev.edit.buffers.get(other_buf), sym)
+        ),
+        "global-default"
+    );
+}
+
+#[test]
+fn add_minibuffer_history_after_unwind_updates_buffer_local_binding_without_subr() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert!(!ev.obarray().fboundp("add-to-history"));
+    let local_buf = ev.edit.buffers.create_buffer("tva-local-history");
+    ev.edit.buffers.set_current(local_buf);
+    eval(
+        &mut ev,
+        r#"(progn
+             (defvar tva-hist '("global"))
+             (set (make-local-variable 'tva-hist) '("local")))"#,
+    );
+    let sym = intern("tva-hist");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("first"),
+    )
+    .expect("first history addition");
+    crate::emacs_core::reader::add_minibuffer_history_after_unwind(
+        &mut ev,
+        sym,
+        &neovm_value::heap_types::LispString::from_utf8("second"),
+    )
+    .expect("second history addition");
+    assert_eq!(eval(&mut ev, "tva-hist"), r#"("second" "first" "local")"#);
+    assert_eq!(eval(&mut ev, "(default-value 'tva-hist)"), r#"("global")"#);
+}

@@ -10559,8 +10559,12 @@ impl BufferLocalView for Buffer {
     }
 
     #[inline]
-    fn local_binding(&self, id: SymId, localized: bool) -> Option<Value> {
-        self.get_buffer_local_by_sym_id_gated(id, localized)
+    fn local_binding(
+        &self,
+        id: SymId,
+        localized: bool,
+    ) -> Option<neovm_value::value::RuntimeBindingValue> {
+        self.get_buffer_local_binding_by_sym_id_gated(id, localized)
     }
 
     #[inline]
