@@ -33,7 +33,7 @@ fn gui_menu_symbolic_keymap_preserves_submenu_indicator() {
     .unwrap();
     let result = super::super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .expect("select submenu child");
     let shown = shown.lock().unwrap();

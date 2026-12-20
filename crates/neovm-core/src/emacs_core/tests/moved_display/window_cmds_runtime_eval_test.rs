@@ -297,7 +297,7 @@ fn an_integer_is_not_a_frame_even_when_it_matches_a_frame_id() {
     let as_integer = Value::fixnum(fid.0 as i64);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![as_integer])
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[as_integer])
             .expect("framep must not signal"),
         Value::NIL,
         "an integer equal to a live frame's id is still not a frame"
@@ -310,7 +310,7 @@ fn an_integer_is_not_a_frame_even_when_it_matches_a_frame_id() {
     );
     // the real frame object still answers t, so the tag path is intact
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![Value::make_frame(fid.0)])
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[Value::make_frame(fid.0)])
             .expect("framep must not signal"),
         Value::T
     );
@@ -355,8 +355,8 @@ fn live_frame_subrs_reject_a_deleted_frame_like_gnu() {
     // FRAMEP test. `delete_frame` only clears `f->terminal` (frame.c:2940)
     // and does not write `output_method`, so a deleted termcap frame still
     // answers t. This fixture's `create_frame` is that frame.
-    let still_a_frame = crate::emacs_core::frame::builtin_framep(&mut ev, vec![dead])
-        .expect("framep must not signal");
+    let still_a_frame =
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[dead]).expect("framep must not signal");
     assert_eq!(
         still_a_frame,
         Value::T,
@@ -1209,7 +1209,7 @@ fn set_frame_size_and_position_pixelwise_updates_top_level_tty_native_totals() {
 
     crate::emacs_core::frame::builtin_set_frame_size_and_position_pixelwise(
         &mut ev,
-        vec![
+        &[
             frame,
             Value::fixnum(123),
             Value::fixnum(45),
@@ -1220,27 +1220,27 @@ fn set_frame_size_and_position_pixelwise_updates_top_level_tty_native_totals() {
     .expect("set-frame-size-and-position-pixelwise");
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[frame]).unwrap(),
         Value::fixnum(123)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[frame]).unwrap(),
         Value::fixnum(46)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_total_cols(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_total_cols(&mut ev, &[frame]).unwrap(),
         Value::fixnum(123)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_total_lines(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_total_lines(&mut ev, &[frame]).unwrap(),
         Value::fixnum(46)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, &[frame]).unwrap(),
         Value::fixnum(123)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_text_height(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_text_height(&mut ev, &[frame]).unwrap(),
         Value::fixnum(45)
     );
 

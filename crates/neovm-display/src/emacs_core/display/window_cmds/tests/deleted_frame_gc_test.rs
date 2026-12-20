@@ -92,7 +92,7 @@ fn held_deleted_frame_keeps_its_object_registry_slot_and_parameters() {
     assert!(ev.frame_manager().deleted_windows.contains_key(&wid));
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
     // Unit runtime: text tombstone, so `framep` is `t`. GNU X prints `x`.
-    let framep = builtin_framep(&mut ev, vec![frame]).expect("framep");
+    let framep = builtin_framep(&mut ev, &[frame]).expect("framep");
     assert_eq!(framep, text_tombstone());
     assert!(
         ev.eval_str("(frame-live-p held-frame)")
@@ -151,7 +151,7 @@ fn materialized_window_keeps_its_deleted_frame_after_garbage_collect() {
         ])
     );
     // The window object keeps the frame, so `framep` is still the tombstone.
-    let framep = builtin_framep(&mut ev, vec![frame]).expect("framep");
+    let framep = builtin_framep(&mut ev, &[frame]).expect("framep");
     assert_eq!(framep, text_tombstone());
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
     assert!(ev.frame_manager().deleted_windows.contains_key(&wid));
@@ -192,7 +192,7 @@ fn queued_toolbar_click_keeps_a_deleted_frame() {
 
     assert_eq!(ev.event_frame_value(id.0), frame);
     assert_eq!(
-        builtin_framep(&mut ev, vec![frame]).expect("framep"),
+        builtin_framep(&mut ev, &[frame]).expect("framep"),
         text_tombstone()
     );
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));
@@ -223,7 +223,7 @@ fn mouse_pixel_position_keeps_a_deleted_frame() {
     );
     assert_eq!(Value::registered_frame(id.0), Some(frame));
     assert_eq!(
-        builtin_framep(&mut ev, vec![frame]).expect("framep"),
+        builtin_framep(&mut ev, &[frame]).expect("framep"),
         text_tombstone()
     );
     assert!(ev.frame_manager().deleted_frames.contains_key(&id));

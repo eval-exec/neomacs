@@ -207,13 +207,7 @@ fn buffer_name_is_hidden(buffer: &Buffer) -> bool {
 /// symbol signals `void-variable`, and a bound non-vector value is replaced
 /// like any other changed state.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_frame_or_buffer_changed_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_frame_or_buffer_changed_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_or_buffer_changed_p_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_frame_or_buffer_changed_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("frame-or-buffer-changed-p", &args, 0, 1)?;
     let variable = args.first().copied().unwrap_or(Value::NIL);
 

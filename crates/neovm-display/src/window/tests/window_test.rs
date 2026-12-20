@@ -5513,7 +5513,7 @@ fn whole_scroll_inhibits_fontification_functions_for_long_lines_and_fast_scroll(
     // `scroll-down` at BOB signals `beginning-of-buffer`; verify it still
     // binds `fontification-functions` to nil during the scroll and restores
     // the buffer-local value on unwind.
-    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, vec![]);
+    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, &[]);
     assert!(err.is_err(), "scroll-down at BOB must signal error");
     assert!(
         observed_called.load(std::sync::atomic::Ordering::SeqCst),
@@ -5624,7 +5624,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![Value::fixnum(1)])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[Value::fixnum(1)])
         .expect("scroll-up 1 from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(
@@ -5658,7 +5658,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(true, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[])
         .expect("whole scroll-up with fast-but-imprecise-scrolling from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(observed_cur_buf_is_a.load(std::sync::atomic::Ordering::SeqCst));
@@ -5676,7 +5676,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
         .expect("uninterned minus");
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![uninterned_minus])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[uninterned_minus])
         .expect("scroll-up with uninterned minus");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(

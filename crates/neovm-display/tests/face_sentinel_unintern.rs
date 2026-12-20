@@ -24,9 +24,7 @@ use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 
 fn relative(value: Value) -> bool {
-    face_attribute_relative_p(&[Value::keyword("weight"), value], SymbolMode::Bare)
-        .expect("face-attribute-relative-p")
-        .is_t()
+    face_attribute_relative_p(Value::keyword("weight"), value, SymbolMode::Bare).is_t()
 }
 
 #[test]

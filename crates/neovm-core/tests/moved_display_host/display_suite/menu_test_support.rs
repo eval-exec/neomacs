@@ -22,10 +22,7 @@ pub(super) fn publish(
         },
     )
     .unwrap();
-    super::super::builtin_x_popup_menu(
-        eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
-    )?;
+    super::super::builtin_x_popup_menu(eval, &[Value::list(vec![Value::NIL, Value::NIL]), menu])?;
     let shown = shown.lock().unwrap();
     Ok(shown
         .first()

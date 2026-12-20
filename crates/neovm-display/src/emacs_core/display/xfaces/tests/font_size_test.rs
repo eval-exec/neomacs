@@ -29,7 +29,7 @@ fn frame_t_realizes_new_frame_defaults_against_selected_gui_frame() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             integer_font_spec(),
@@ -74,7 +74,7 @@ fn unavailable_explicit_font_preserves_face_and_frame_state() {
     let spec = integer_font_spec();
     let error = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             spec,
@@ -114,7 +114,7 @@ fn frame_t_font_on_selected_tty_validates_without_changing_defaults() {
     for font in [Value::string("Monospace-12"), integer_font_spec()] {
         builtin_internal_set_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword("font"),
                 font,
@@ -128,7 +128,7 @@ fn frame_t_font_on_selected_tty_validates_without_changing_defaults() {
         assert!(
             builtin_internal_set_lisp_face_attribute(
                 &mut eval,
-                vec![
+                &[
                     Value::symbol("default"),
                     Value::keyword("font"),
                     font,
@@ -142,7 +142,7 @@ fn frame_t_font_on_selected_tty_validates_without_changing_defaults() {
     }
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::symbol("unspecified"),
@@ -208,7 +208,7 @@ fn unavailable_numeric_font_name_retries_the_literal_family() {
     }));
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Missing Font-17"),
@@ -239,7 +239,7 @@ fn unavailable_numeric_font_name_retries_the_literal_family() {
     )
     .expect("the realized default face owns the opened font");
     assert_eq!(
-        crate::emacs_core::font::font_get(vec![font, Value::keyword("family")])
+        crate::emacs_core::font::font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Missing Font-17")

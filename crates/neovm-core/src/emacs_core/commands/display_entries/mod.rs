@@ -242,7 +242,7 @@ pub(crate) fn builtin_old_selected_frame_slice(
     args: &[Value],
 ) -> EvalResult {
     expect_args("old-selected-frame", &args, 0)?;
-    crate::emacs_core::frame::builtin_selected_frame(eval, Vec::new())
+    crate::emacs_core::frame::builtin_selected_frame(eval, &[])
 }
 
 #[cfg(test)]
@@ -854,11 +854,16 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
         }
     };
 
-    let mut setter_args = vec![args[0], args[1], converted_value];
-    if let Some(frame) = args.get(3) {
-        setter_args.push(*frame);
+    match args.get(3) {
+        Some(&frame) => crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+            eval,
+            &[args[0], args[1], converted_value, frame],
+        ),
+        None => crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+            eval,
+            &[args[0], args[1], converted_value],
+        ),
     }
-    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(eval, setter_args)
 }
 
 pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {

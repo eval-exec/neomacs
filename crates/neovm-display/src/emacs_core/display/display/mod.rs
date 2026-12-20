@@ -39,10 +39,7 @@ mod x11_compat;
 #[doc(hidden)]
 pub use neovm_edit::emacs_core::edit_host::EditHost;
 #[doc(hidden)]
-pub use tooltip::{
-    builtin_x_hide_tip_eval, builtin_x_hide_tip_eval_slice, builtin_x_show_tip_eval,
-    builtin_x_show_tip_eval_slice,
-};
+pub use tooltip::{builtin_x_hide_tip_eval, builtin_x_show_tip_eval};
 
 // ---------------------------------------------------------------------------
 // Argument helpers
@@ -819,7 +816,7 @@ fn x_optional_display_query_error_eval(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_graphic_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-graphic-p", &args)?;
     // GNU lisp/frame.el:2735-2743: display-graphic-p answers
@@ -855,7 +852,7 @@ pub(crate) fn builtin_display_graphic_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_grayscale_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-grayscale-p", &args)
 }
@@ -864,7 +861,7 @@ pub(crate) fn builtin_display_grayscale_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mouse_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-mouse-p", &args)
 }
@@ -873,7 +870,7 @@ pub(crate) fn builtin_display_mouse_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_popup_menus_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-popup-menus-p", &args)
 }
@@ -882,7 +879,7 @@ pub(crate) fn builtin_display_popup_menus_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_symbol_keys_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     display_optional_capability_p_eval(eval, "display-symbol-keys-p", &args)
 }
@@ -891,7 +888,7 @@ pub(crate) fn builtin_display_symbol_keys_p(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-pixel-width", &args)?;
     Ok(Value::fixnum(80))
@@ -901,7 +898,7 @@ pub(crate) fn builtin_display_pixel_width(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-pixel-height", &args)?;
     Ok(Value::fixnum(25))
@@ -911,7 +908,7 @@ pub(crate) fn builtin_display_pixel_height(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mm_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-mm-width", &args)?;
     Ok(Value::NIL)
@@ -921,7 +918,7 @@ pub(crate) fn builtin_display_mm_width(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_mm_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-mm-height", &args)?;
     Ok(Value::NIL)
@@ -931,7 +928,7 @@ pub(crate) fn builtin_display_mm_height(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-screens", &args)?;
     Ok(Value::fixnum(1))
@@ -960,7 +957,7 @@ pub(crate) fn builtin_display_screens(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_planes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-planes", &args)?;
     if display_window_system_symbol_eval(eval, args.first())?
@@ -985,7 +982,7 @@ pub(crate) fn builtin_display_planes(
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn builtin_display_visual_class(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-visual-class", &args)?;
     if display_window_system_symbol_eval(eval, args.first())?
@@ -1003,7 +1000,7 @@ pub(crate) fn builtin_display_visual_class(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-backing-store", &args)?;
     Ok(Value::symbol("not-useful"))
@@ -1013,7 +1010,7 @@ pub(crate) fn builtin_display_backing_store(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-save-under", &args)?;
     Ok(Value::symbol("not-useful"))
@@ -1023,7 +1020,7 @@ pub(crate) fn builtin_display_save_under(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_selections_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-selections-p", &args)?;
     let window_system = display_window_system_symbol_eval(eval, args.first())?;
@@ -1036,16 +1033,7 @@ pub(crate) fn builtin_display_selections_p(
 
 /// Context-aware variant of `window-system`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_window_system(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_window_system_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_window_system_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1076,7 +1064,7 @@ pub fn builtin_window_system_slice(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-edges", &args, 0, 2)?;
     if let Some(frame) = args.first()
@@ -1424,16 +1412,7 @@ impl GraphicalFaceRequest {
 /// Emacs accepts broad argument shapes here in batch mode and still returns
 /// nil as long as arity is valid.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_display_supports_face_attributes_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_display_supports_face_attributes_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_display_supports_face_attributes_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1578,13 +1557,7 @@ pub fn builtin_display_supports_face_attributes_p_slice(
 /// never derived from frames or the DISPLAY variable — a connection outlives
 /// its last frame.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_display_list(args: Vec<Value>) -> EvalResult {
-    builtin_x_display_list_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_list_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_display_list(args: &[Value]) -> EvalResult {
     expect_max_args("x-display-list", &args, 0)?;
     Ok(Value::list(
         super::terminal::pure::graphical_display_names()
@@ -1605,13 +1578,7 @@ pub fn builtin_x_display_list_slice(args: &[Value]) -> EvalResult {
 /// without a window system (or an initial frame) has no rectangle to report
 /// and keeps GNU's nil answer.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_frame_edges(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_frame_edges_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_frame_edges_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_frame_edges(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-edges", &args, 2)?;
     crate::emacs_core::window_cmds::gui_frame_edges_value(ctx, args.first(), args.get(1))
 }
@@ -1627,26 +1594,14 @@ pub fn builtin_x_frame_edges_slice(ctx: &mut Context, args: &[Value]) -> EvalRes
 /// (src/xfns.c:6783), so a frame value that is not live signals
 /// `wrong-type-argument frame-live-p` through the shared validation.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_frame_geometry(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_frame_geometry_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_frame_geometry_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_frame_geometry(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-geometry", &args, 1)?;
     neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(ctx, args.first())
 }
 
 /// (x-frame-list-z-order &optional DISPLAY) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_frame_list_z_order(args: Vec<Value>) -> EvalResult {
-    builtin_x_frame_list_z_order_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_frame_list_z_order_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
     expect_max_args("x-frame-list-z-order", &args, 1)?;
     match args.first() {
         None => Err(x_windows_not_initialized_error()),
@@ -1660,13 +1615,7 @@ pub fn builtin_x_frame_list_z_order_slice(args: &[Value]) -> EvalResult {
 /// environment, so we only expose arity/fboundp compatibility surface and a
 /// conservative batch/no-X error result.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_frame_restack(args: Vec<Value>) -> EvalResult {
-    builtin_x_frame_restack_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_frame_restack_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_frame_restack(args: &[Value]) -> EvalResult {
     expect_args_range("x-frame-restack", &args, 2, 3)?;
     Err(x_window_system_frame_error())
 }
@@ -1702,16 +1651,7 @@ fn check_x_pointer_coordinate_i32(value: Value) -> Result<i32, Flow> {
 /// on initial/non-X frames (GNU `Fx_mouse_absolute_pixel_position`,
 /// `src/xfns.c:7205-7228`).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_mouse_absolute_pixel_position(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_mouse_absolute_pixel_position_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_mouse_absolute_pixel_position_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1732,16 +1672,7 @@ pub fn builtin_x_mouse_absolute_pixel_position_slice(
 /// on live X11 frames validates `X` and `Y` in `i32::MIN..=i32::MAX`, updates
 /// the frame-local snapshot, and warps the live X11 root pointer.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_set_mouse_absolute_pixel_position(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_set_mouse_absolute_pixel_position_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_set_mouse_absolute_pixel_position_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1762,13 +1693,7 @@ pub fn builtin_x_set_mouse_absolute_pixel_position_slice(
 
 /// (x-send-client-message DISPLAY PROP VALUE-0 VALUE-1 VALUE-2 VALUE-3) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_send_client_message(args: Vec<Value>) -> EvalResult {
-    builtin_x_send_client_message_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_send_client_message_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_send_client_message(args: &[Value]) -> EvalResult {
     expect_args("x-send-client-message", &args, 6)?;
     Err(x_display_query_first_arg_error(&args[0]))
 }
@@ -2576,13 +2501,7 @@ fn popup_menu_position_is_for_click(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_popup_dialog_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_popup_dialog_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_popup_dialog(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("x-popup-dialog", &args, 2, 3)?;
     let (frame_id, x, y) = popup_dialog_frame(ctx, args[0])?;
     validate_x_popup_dialog_contents(args[1])?;
@@ -3208,13 +3127,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> E
 
 /// (x-popup-menu POSITION MENU) -> selected event, nil, or GNU-compatible error.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_popup_menu(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_popup_menu_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_popup_menu_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_popup_menu(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("x-popup-menu", &args, 2)?;
     let position = args[0];
     let menu = args[1];
@@ -3322,16 +3235,7 @@ fn check_x_display_info_eval(
 /// - Unbound on macOS (`nsfns.m`), enforced by `#[cfg(not(target_os = "macos"))]`
 ///   registration and `mac_x11_subrs_ratchet_test`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_synchronize(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_synchronize_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_synchronize_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3350,39 +3254,21 @@ pub fn builtin_x_synchronize_slice(
 
 /// (x-translate-coordinates DISPLAY X Y &optional FRAME SOURCE-FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_translate_coordinates(args: Vec<Value>) -> EvalResult {
-    builtin_x_translate_coordinates_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_translate_coordinates_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_translate_coordinates(args: &[Value]) -> EvalResult {
     expect_args_range("x-translate-coordinates", &args, 1, 6)?;
     Err(x_display_query_first_arg_error(&args[0]))
 }
 
 /// (x-register-dnd-atom ATOM &optional OLD-ATOM) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_register_dnd_atom(args: Vec<Value>) -> EvalResult {
-    builtin_x_register_dnd_atom_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_register_dnd_atom_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_register_dnd_atom(args: &[Value]) -> EvalResult {
     expect_args_range("x-register-dnd-atom", &args, 1, 2)?;
     Err(x_window_system_frame_error())
 }
 
 /// (x-export-frames &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_export_frames(args: Vec<Value>) -> EvalResult {
-    builtin_x_export_frames_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_export_frames_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_export_frames(args: &[Value]) -> EvalResult {
     expect_max_args("x-export-frames", &args, 2)?;
     match args.first() {
         None => Err(x_window_system_frame_error()),
@@ -3396,13 +3282,7 @@ pub fn builtin_x_export_frames_slice(args: &[Value]) -> EvalResult {
 
 /// (x-focus-frame FRAME &optional NO-ACTIVATE) -> nil for live GUI frames.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_focus_frame_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_focus_frame_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_focus_frame(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("x-focus-frame", &args, 1, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = super::window_cmds::resolve_frame_id_in_state(
@@ -3484,20 +3364,14 @@ pub fn builtin_x_focus_frame_slice(eval: &mut Context, args: &[Value]) -> EvalRe
 
 /// (x-get-clipboard) -> nil in batch/no-X context.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_x_get_clipboard(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_get_clipboard(args: &[Value]) -> EvalResult {
     expect_args("x-get-clipboard", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (x-get-modifier-masks &optional DISPLAY) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_get_modifier_masks(args: Vec<Value>) -> EvalResult {
-    builtin_x_get_modifier_masks_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_get_modifier_masks_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_get_modifier_masks(args: &[Value]) -> EvalResult {
     expect_max_args("x-get-modifier-masks", &args, 1)?;
     match args.first() {
         None => Err(x_windows_not_initialized_error()),
@@ -3512,7 +3386,7 @@ pub fn builtin_x_get_modifier_masks_slice(args: &[Value]) -> EvalResult {
 /// The live subr is `builtin_x_hide_tip_eval`; this stub only pins the
 /// batch-context contract in the tests.
 #[cfg(test)]
-pub(crate) fn builtin_x_hide_tip(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_hide_tip(args: &[Value]) -> EvalResult {
     expect_args("x-hide-tip", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -3522,7 +3396,7 @@ pub(crate) fn builtin_x_hide_tip(args: Vec<Value>) -> EvalResult {
 /// The live subr is `builtin_x_show_tip_eval`; this stub only pins the
 /// batch-context contract in the tests.
 #[cfg(test)]
-pub(crate) fn builtin_x_show_tip(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_x_show_tip(args: &[Value]) -> EvalResult {
     expect_args_range("x-show-tip", &args, 1, 6)?;
     if !args[0].is_string() {
         return Err(signal(
@@ -3535,26 +3409,14 @@ pub(crate) fn builtin_x_show_tip(args: Vec<Value>) -> EvalResult {
 
 /// (x-internal-focus-input-context FRAME) -> nil in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_internal_focus_input_context(args: Vec<Value>) -> EvalResult {
-    builtin_x_internal_focus_input_context_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_internal_focus_input_context_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_internal_focus_input_context(args: &[Value]) -> EvalResult {
     expect_args("x-internal-focus-input-context", &args, 1)?;
     Ok(Value::NIL)
 }
 
 /// (x-wm-set-size-hint &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_wm_set_size_hint(args: Vec<Value>) -> EvalResult {
-    builtin_x_wm_set_size_hint_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_wm_set_size_hint_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_wm_set_size_hint(args: &[Value]) -> EvalResult {
     expect_max_args("x-wm-set-size-hint", &args, 1)?;
     match args.first() {
         None => Err(x_window_system_frame_error()),
@@ -3569,13 +3431,7 @@ pub fn builtin_x_wm_set_size_hint_slice(args: &[Value]) -> EvalResult {
 
 /// (x-backspace-delete-keys-p &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_backspace_delete_keys_p(args: Vec<Value>) -> EvalResult {
-    builtin_x_backspace_delete_keys_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_backspace_delete_keys_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_backspace_delete_keys_p(args: &[Value]) -> EvalResult {
     expect_max_args("x-backspace-delete-keys-p", args, 1)?;
     if let Some(frame) = args.first() {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3590,16 +3446,7 @@ pub fn builtin_x_backspace_delete_keys_p_slice(args: &[Value]) -> EvalResult {
 /// error shape. `normal-erase-is-backspace-setup-frame` reaches this during
 /// startup as soon as `window-system` reports `x`, so it must not error.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_backspace_delete_keys_p_eval(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_backspace_delete_keys_p_eval_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_backspace_delete_keys_p_eval_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3610,18 +3457,12 @@ pub fn builtin_x_backspace_delete_keys_p_eval_slice(
         let present = x11_compat::has_backspace_and_delete_keys(&display).unwrap_or(true);
         return Ok(Value::bool_val(present));
     }
-    builtin_x_backspace_delete_keys_p_slice(args)
+    builtin_x_backspace_delete_keys_p(args)
 }
 
 /// (x-family-fonts &optional FAMILY FRAME) -> nil in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_family_fonts(args: Vec<Value>) -> EvalResult {
-    builtin_x_family_fonts_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_family_fonts_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_family_fonts(args: &[Value]) -> EvalResult {
     expect_max_args("x-family-fonts", &args, 2)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3640,7 +3481,7 @@ pub fn builtin_x_family_fonts_slice(args: &[Value]) -> EvalResult {
 
 /// (x-get-atom-name ATOM &optional FRAME) -> error in batch/no-X context.
 #[doc(hidden)]
-pub fn builtin_x_get_atom_name(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_get_atom_name(args: &[Value]) -> EvalResult {
     expect_args_range("x-get-atom-name", &args, 1, 2)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -3653,16 +3494,7 @@ pub fn builtin_x_get_atom_name(args: Vec<Value>) -> EvalResult {
 /// A live X11 frame transparently queries the server; all other contexts keep
 /// GNU's "Window system frame should be used" shape.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_get_atom_name_eval(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_get_atom_name_eval_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_get_atom_name_eval_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3688,16 +3520,7 @@ pub fn builtin_x_get_atom_name_eval_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_get_resource(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_get_resource_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_get_resource_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3955,16 +3778,7 @@ pub(crate) fn builtin_ns_show_character_palette(eval: &mut Context, args: &[Valu
     Ok(Value::NIL)
 }
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_list_fonts(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_list_fonts_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_list_fonts_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3977,13 +3791,7 @@ pub fn builtin_x_list_fonts_slice(
 
 /// (x-parse-geometry STRING) -> alist or nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_parse_geometry(args: Vec<Value>) -> EvalResult {
-    builtin_x_parse_geometry_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_parse_geometry_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_parse_geometry(args: &[Value]) -> EvalResult {
     expect_args("x-parse-geometry", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => {
@@ -4000,13 +3808,7 @@ pub fn builtin_x_parse_geometry_slice(args: &[Value]) -> EvalResult {
 /// (x-change-window-property PROPERTY VALUE &optional FRAME TYPE FORMAT OUTER-P DELETE-P)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_change_window_property(args: Vec<Value>) -> EvalResult {
-    builtin_x_change_window_property_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_change_window_property_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_change_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-change-window-property", &args, 2, 7)?;
     if let Some(frame) = args.get(2) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -4016,13 +3818,7 @@ pub fn builtin_x_change_window_property_slice(args: &[Value]) -> EvalResult {
 
 /// (x-delete-window-property PROPERTY &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_delete_window_property(args: Vec<Value>) -> EvalResult {
-    builtin_x_delete_window_property_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_delete_window_property_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_delete_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-delete-window-property", &args, 1, 3)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -4032,26 +3828,14 @@ pub fn builtin_x_delete_window_property_slice(args: &[Value]) -> EvalResult {
 
 /// (x-disown-selection-internal SELECTION &optional TYPE FRAME) -> nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_disown_selection_internal(args: Vec<Value>) -> EvalResult {
-    builtin_x_disown_selection_internal_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_disown_selection_internal_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_disown_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-disown-selection-internal", &args, 1, 3)?;
     Ok(Value::NIL)
 }
 
 /// (x-get-local-selection &optional SELECTION TYPE) -> nil/error.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_get_local_selection(args: Vec<Value>) -> EvalResult {
-    builtin_x_get_local_selection_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_get_local_selection_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_get_local_selection(args: &[Value]) -> EvalResult {
     expect_max_args("x-get-local-selection", &args, 2)?;
     let selection = args.first().cloned().unwrap_or(Value::NIL);
     if !selection.is_cons() {
@@ -4066,13 +3850,7 @@ pub fn builtin_x_get_local_selection_slice(args: &[Value]) -> EvalResult {
 /// (x-get-selection-internal SELECTION TYPE &optional DATA-TYPE FRAME)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_get_selection_internal(args: Vec<Value>) -> EvalResult {
-    builtin_x_get_selection_internal_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_get_selection_internal_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_get_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-get-selection-internal", &args, 2, 4)?;
     Err(x_selection_unavailable_error())
 }
@@ -4080,27 +3858,21 @@ pub fn builtin_x_get_selection_internal_slice(args: &[Value]) -> EvalResult {
 /// (x-own-selection-internal SELECTION VALUE &optional FRAME)
 /// -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_own_selection_internal(args: Vec<Value>) -> EvalResult {
-    builtin_x_own_selection_internal_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_own_selection_internal_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_own_selection_internal(args: &[Value]) -> EvalResult {
     expect_args_range("x-own-selection-internal", &args, 2, 3)?;
     Err(x_selection_unavailable_error())
 }
 
 /// (gui-get-selection &optional TYPE DATA-TYPE) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_get_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_get_selection(args: &[Value]) -> EvalResult {
     expect_max_args("gui-get-selection", &args, 2)?;
     Ok(Value::NIL)
 }
 
 /// (gui-get-primary-selection) -> error in batch/no-X context.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_get_primary_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_get_primary_selection(args: &[Value]) -> EvalResult {
     expect_args("gui-get-primary-selection", &args, 0)?;
     Err(signal(
         "error",
@@ -4110,34 +3882,28 @@ pub(crate) fn builtin_gui_get_primary_selection(args: Vec<Value>) -> EvalResult 
 
 /// (gui-select-text TEXT) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_select_text(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_select_text(args: &[Value]) -> EvalResult {
     expect_args("gui-select-text", &args, 1)?;
     Ok(Value::NIL)
 }
 
 /// (gui-selection-value) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_selection_value(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_selection_value(args: &[Value]) -> EvalResult {
     expect_args("gui-selection-value", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (gui-set-selection TYPE VALUE) -> nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_gui_set_selection(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_gui_set_selection(args: &[Value]) -> EvalResult {
     expect_args("gui-set-selection", &args, 2)?;
     Ok(Value::NIL)
 }
 
 /// (x-selection-exists-p &optional SELECTION TYPE) -> nil in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_selection_exists_p(args: Vec<Value>) -> EvalResult {
-    builtin_x_selection_exists_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_selection_exists_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_selection_exists_p(args: &[Value]) -> EvalResult {
     expect_max_args("x-selection-exists-p", &args, 2)?;
     if let Some(selection) = args.first()
         && !selection.is_nil()
@@ -4149,13 +3915,7 @@ pub fn builtin_x_selection_exists_p_slice(args: &[Value]) -> EvalResult {
 
 /// (x-selection-owner-p &optional SELECTION TYPE) -> nil in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_selection_owner_p(args: Vec<Value>) -> EvalResult {
-    builtin_x_selection_owner_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_selection_owner_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_selection_owner_p(args: &[Value]) -> EvalResult {
     expect_max_args("x-selection-owner-p", &args, 2)?;
     if let Some(selection) = args.first()
         && !selection.is_nil()
@@ -4167,26 +3927,14 @@ pub fn builtin_x_selection_owner_p_slice(args: &[Value]) -> EvalResult {
 
 /// (x-uses-old-gtk-dialog) -> nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_uses_old_gtk_dialog(args: Vec<Value>) -> EvalResult {
-    builtin_x_uses_old_gtk_dialog_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_uses_old_gtk_dialog_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_uses_old_gtk_dialog(args: &[Value]) -> EvalResult {
     expect_args("x-uses-old-gtk-dialog", &args, 0)?;
     Ok(Value::NIL)
 }
 
 /// (x-window-property PROPERTY &optional FRAME TYPE DELETE-P VECTOR-RET-P) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_window_property(args: Vec<Value>) -> EvalResult {
-    builtin_x_window_property_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_window_property_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_window_property(args: &[Value]) -> EvalResult {
     expect_args_range("x-window-property", &args, 1, 6)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -4196,13 +3944,7 @@ pub fn builtin_x_window_property_slice(args: &[Value]) -> EvalResult {
 
 /// (x-window-property-attributes PROPERTY &optional FRAME TYPE) -> error in batch/no-X context.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_window_property_attributes(args: Vec<Value>) -> EvalResult {
-    builtin_x_window_property_attributes_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_window_property_attributes_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_window_property_attributes(args: &[Value]) -> EvalResult {
     expect_args_range("x-window-property-attributes", &args, 1, 3)?;
     if let Some(frame) = args.get(1) {
         expect_optional_window_system_frame_arg(frame)?;
@@ -4245,16 +3987,7 @@ pub fn builtin_x_server_max_request_size(
 
 /// Context-aware variant of `x-display-grayscale-p`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_grayscale_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_grayscale_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_grayscale_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4266,16 +3999,7 @@ pub fn builtin_x_display_grayscale_p_slice(
 
 /// Context-aware variant of `x-display-backing-store`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_backing_store(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_backing_store_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_backing_store_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4295,16 +4019,7 @@ pub fn builtin_x_display_backing_store_slice(
 
 /// Context-aware variant of `x-display-color-cells`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_color_cells(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_color_cells_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_color_cells_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4316,16 +4031,7 @@ pub fn builtin_x_display_color_cells_slice(
 
 /// Context-aware variant of `x-display-mm-height`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_mm_height(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_mm_height_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_mm_height_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4341,16 +4047,7 @@ pub fn builtin_x_display_mm_height_slice(
 
 /// Context-aware variant of `x-display-mm-width`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_mm_width(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_mm_width_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_mm_width_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4372,7 +4069,7 @@ pub fn builtin_x_display_mm_width_slice(
 /// batch/no-X error. All non-X targets and invalid designators fall through to
 /// `x_optional_display_query_error_eval` for GNU-faithful error shapes.
 #[doc(hidden)]
-pub fn builtin_x_display_monitor_attributes_list_slice(
+pub fn builtin_x_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4391,27 +4088,9 @@ pub fn builtin_x_display_monitor_attributes_list_slice(
     x_optional_display_query_error_eval(eval, "x-display-monitor-attributes-list", args)
 }
 
-/// Context-aware variant of `x-display-monitor-attributes-list`.
-#[doc(hidden)]
-pub fn builtin_x_display_monitor_attributes_list(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_monitor_attributes_list_slice(eval, &args)
-}
-
 /// Context-aware variant of `x-display-planes`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_planes(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_planes_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_planes_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4423,16 +4102,7 @@ pub fn builtin_x_display_planes_slice(
 
 /// Context-aware variant of `x-display-save-under`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_save_under(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_save_under_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_save_under_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4445,16 +4115,7 @@ pub fn builtin_x_display_save_under_slice(
 
 /// Context-aware variant of `x-display-screens`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_screens(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_screens_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_screens_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4474,16 +4135,7 @@ pub fn builtin_x_display_screens_slice(
 
 /// Context-aware variant of `x-display-visual-class`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_visual_class(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_visual_class_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_visual_class_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4495,16 +4147,7 @@ pub fn builtin_x_display_visual_class_slice(
 
 /// Context-aware variant of `x-server-input-extension-version`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_server_input_extension_version(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_server_input_extension_version_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_server_input_extension_version_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4513,16 +4156,7 @@ pub fn builtin_x_server_input_extension_version_slice(
 
 /// Context-aware variant of `x-server-vendor`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_server_vendor(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_server_vendor_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_server_vendor_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4542,16 +4176,7 @@ pub fn builtin_x_server_vendor_slice(
 /// In batch/no-X context, payload class follows USER-TIME argument designator
 /// semantics, including live-frame and terminal handle message mapping.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_set_last_user_time(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_set_last_user_time_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_set_last_user_time_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4587,16 +4212,7 @@ fn display_cannot_be_opened_error(
 /// `CHECK_STRING` (`src/pgtkfns.c:2140-2143`). A native Wayland launch has no
 /// `DISPLAY`, and `window-system-initialization` passes nil; that must start.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_open_connection(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_open_connection_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_open_connection_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5099,16 +4715,7 @@ fn load_platform_logical_colors(
 ///
 /// Live frame designators map to batch-compatible frame-class errors.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_close_connection(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_close_connection_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_close_connection_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5163,16 +4770,7 @@ fn graphical_desktop_extent() -> Result<desktop::DesktopExtent, Flow> {
 /// Accepts live frame designators and maps them to the same batch/no-X error
 /// class as nil/current-display queries.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_pixel_width(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_pixel_width_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_pixel_width_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5195,16 +4793,7 @@ pub fn builtin_x_display_pixel_width_slice(
 /// Accepts live frame designators and maps them to the same batch/no-X error
 /// class as nil/current-display queries.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_x_display_pixel_height(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_x_display_pixel_height_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_display_pixel_height_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5232,7 +4821,7 @@ pub fn builtin_x_display_pixel_height_slice(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "display-monitor-attributes-list", &args)?;
 
@@ -5252,7 +4841,7 @@ pub(crate) fn builtin_display_monitor_attributes_list(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_frame_monitor_attributes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_optional_display_designator_eval(eval, "frame-monitor-attributes", &args)?;
 

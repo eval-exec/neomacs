@@ -55,8 +55,8 @@ fn resumed_tty_invalidates_idle_redisplay() {
     eval.redisplay_with_force(true).expect("redisplay");
     eval.redisplay_with_force(true).expect("redisplay");
     assert_eq!(layouts.get(), 1, "unchanged terminal must skip layout");
-    builtin_suspend_tty(&mut eval, vec![]).unwrap();
-    builtin_resume_tty(&mut eval, vec![]).unwrap();
+    builtin_suspend_tty(&mut eval, &[]).unwrap();
+    builtin_resume_tty(&mut eval, &[]).unwrap();
     assert_eq!(log.borrow().as_slice(), &["suspend", "resume"]);
     eval.redisplay_with_force(true).expect("redisplay");
     assert_eq!(
@@ -64,7 +64,7 @@ fn resumed_tty_invalidates_idle_redisplay() {
         2,
         "resume must consume the host's repaint request"
     );
-    builtin_resume_tty(&mut eval, vec![]).unwrap();
+    builtin_resume_tty(&mut eval, &[]).unwrap();
     eval.redisplay_with_force(true).expect("redisplay");
     assert_eq!(layouts.get(), 2, "resuming an active terminal is a no-op");
 }

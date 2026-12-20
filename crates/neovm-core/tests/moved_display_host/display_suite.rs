@@ -57,7 +57,7 @@ impl DisplayHost for RecordingPopupHost {
 /// The display fixture entry: the public x-popup-menu entry, which takes the
 /// interactive dispatch when a display host and input receiver are installed
 /// (the fixture always installs both and queues a MenuSelection).
-pub fn builtin_x_popup_menu(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_popup_menu(eval: &mut Context, args: &[Value]) -> EvalResult {
     crate::emacs_core::display::builtin_x_popup_menu(eval, args)
 }
 

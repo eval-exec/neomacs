@@ -8595,9 +8595,9 @@ fn accept_process_output_services_pending_resize_from_shared_wait_request() {
         .expect("accept-process-output should service wait-request special input");
     drop(tx);
 
-    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(result, Value::NIL);
@@ -8639,9 +8639,9 @@ fn accept_process_output_services_resize_arriving_during_wait() {
     );
     let result = result.expect("accept-process-output should service resize arriving during wait");
 
-    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(result, Value::NIL);

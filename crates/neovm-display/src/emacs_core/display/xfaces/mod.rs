@@ -124,16 +124,7 @@ fn rehydrate_alternative_font_alists(eval: &mut neovm_eval::emacs_core::eval::Co
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_frame_face_hash_table(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_frame_face_hash_table_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_face_hash_table_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -166,13 +157,7 @@ fn face_attr_key_name(value: &Value) -> Option<&str> {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
-    builtin_face_attributes_as_vector_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_face_attributes_as_vector_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_face_attributes_as_vector(args: &[Value]) -> EvalResult {
     crate::emacs_core::display::expect_args("face-attributes-as-vector", &args, 1)?;
 
     let mut attrs = vec![unspecified_face_symbol(); LFACE_VECTOR_SIZE];
@@ -3550,7 +3535,7 @@ fn face_inheritance_cycle(
         // failing).
         let Ok(parent) = builtin_internal_get_lisp_face_attribute(
             eval,
-            vec![member, Value::symbol(":inherit"), domain],
+            &[member, Value::symbol(":inherit"), domain],
         ) else {
             return false;
         };
@@ -4092,16 +4077,7 @@ fn normalize_face_attr_for_set_with_eval(
 /// `(internal-lisp-face-p FACE &optional FRAME)` -- return a face descriptor
 /// vector for known faces, nil otherwise.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_lisp_face_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_lisp_face_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_lisp_face_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4139,16 +4115,7 @@ pub fn builtin_internal_lisp_face_p_slice(
 /// Eval-backed version of `internal-make-lisp-face` that also ensures the face
 /// exists in the evaluator's `FaceTable`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_make_lisp_face(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_make_lisp_face_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_make_lisp_face_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4208,16 +4175,7 @@ pub fn builtin_internal_make_lisp_face_slice(
 /// The copied Lisp vector remains authoritative; redisplay derives its
 /// runtime representation after observing `face_change_count`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_copy_lisp_face(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_copy_lisp_face_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_copy_lisp_face_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4322,16 +4280,7 @@ pub fn builtin_internal_copy_lisp_face_slice(
 /// deliberately does not materialize the display-facing `FaceTable` or a
 /// per-frame runtime face: redisplay owns those derived representations.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_set_lisp_face_attribute(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_set_lisp_face_attribute_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_set_lisp_face_attribute_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4984,16 +4933,7 @@ fn lisp_value_to_face_attr_resolved(
     }
 }
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_get_lisp_face_attribute(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_get_lisp_face_attribute_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_get_lisp_face_attribute_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5100,13 +5040,7 @@ pub fn builtin_internal_get_lisp_face_attribute_slice(
 /// `(internal-lisp-face-attribute-values ATTR)` -- return valid discrete values
 /// for known boolean-like face attributes.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_internal_lisp_face_attribute_values(args: Vec<Value>) -> EvalResult {
-    builtin_internal_lisp_face_attribute_values_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_lisp_face_attribute_values_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_internal_lisp_face_attribute_values(args: &[Value]) -> EvalResult {
     expect_args("internal-lisp-face-attribute-values", &args, 1)?;
     let attr_name = face_attr_value_name(&args[0])?;
     if LFaceAttr::from_keyword(resolve_sym(attr_name)).is_some_and(LFaceAttr::is_discrete_boolean) {
@@ -5120,16 +5054,7 @@ pub fn builtin_internal_lisp_face_attribute_values_slice(args: &[Value]) -> Eval
 /// FACE1 and FACE2 resolve to equal face attributes in the selected frame or in
 /// default face definitions when FRAME is t.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_lisp_face_equal_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_lisp_face_equal_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_lisp_face_equal_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5252,16 +5177,7 @@ fn lface_vectors_equal(
 /// `(internal-lisp-face-empty-p FACE &optional FRAME)` -- return t if FACE has
 /// only unspecified attributes in selected/default face definitions.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_lisp_face_empty_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_lisp_face_empty_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_lisp_face_empty_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5280,16 +5196,7 @@ pub fn builtin_internal_lisp_face_empty_p_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_merge_in_global_face(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_merge_in_global_face_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_merge_in_global_face_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5368,87 +5275,58 @@ pub fn builtin_internal_merge_in_global_face_slice(
     Ok(Value::NIL)
 }
 
-/// `(face-attribute-relative-p ATTRIBUTE VALUE)` -- return t if VALUE is the
-/// value is a relative form for ATTRIBUTE.
-#[doc(hidden)]
-pub fn builtin_face_attribute_relative_p(args: Vec<Value>) -> EvalResult {
-    // Direct unit calls have no Context. The Lisp subr passes
-    // `Context::symbol_mode` (`symbols-with-pos-enabled`).
-    face_attribute_relative_p(&args, neovm_value::tagged::SymbolMode::Bare)
-}
-
+/// `(face-attribute-relative-p ATTRIBUTE VALUE)` -- return t if VALUE is a
+/// relative form for ATTRIBUTE.
+#[inline]
 pub fn face_attribute_relative_p(
-    args: &[Value],
+    attribute: Value,
+    value: Value,
     mode: neovm_value::tagged::SymbolMode,
-) -> EvalResult {
-    expect_args("face-attribute-relative-p", args, 2)?;
+) -> Value {
     // GNU xfaces.c:4206 is `EQ (value, Qunspecified) || EQ (value, QCignore_defface)`.
     // A symbol named `ignore-defface` without the colon is not that object.
-    if face_value_is_relative_sentinel(args[1], mode) {
-        return Ok(Value::T);
+    if face_value_is_relative_sentinel(value, mode) {
+        return Value::T;
     }
 
     // GNU xfaces.c:4208 is `EQ (attribute, QCheight)` only.
-    let height_attr = face_id_eq(args[0], lface_keyword_id(LFaceAttr::Height), mode);
+    let height_attr = face_id_eq(attribute, lface_keyword_id(LFaceAttr::Height), mode);
     if !height_attr {
-        return Ok(Value::NIL);
+        return Value::NIL;
     }
 
-    Ok(Value::bool_val(
-        !(args[1].is_fixnum() || args[1].as_char().is_some()),
-    ))
+    Value::bool_val(!(value.is_fixnum() || value.as_char().is_some()))
 }
 
 /// `(merge-face-attribute ATTRIBUTE VALUE1 VALUE2)` -- return VALUE1 unless it
 /// is the symbol `unspecified`, in which case return VALUE2.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_merge_face_attribute(args: Vec<Value>) -> EvalResult {
-    expect_args("merge-face-attribute", &args, 3)?;
-    Ok(merge_face_attribute_impl(None, &args))
-}
-
-#[doc(hidden)]
 #[inline]
-pub fn builtin_merge_face_attribute_with_eval(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_merge_face_attribute_with_eval_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_merge_face_attribute_with_eval_slice(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    expect_args("merge-face-attribute", &args, 3)?;
-    Ok(merge_face_attribute_impl(Some(eval), &args))
-}
-
-fn merge_face_attribute_impl(
+pub fn merge_face_attribute(
     eval: Option<&mut neovm_eval::emacs_core::eval::Context>,
-    args: &[Value],
+    attribute: Value,
+    value1: Value,
+    value2: Value,
 ) -> Value {
     let mode = eval
         .as_deref()
         .map(|ctx| ctx.symbol_mode())
         .unwrap_or(neovm_value::tagged::SymbolMode::Bare);
     // GNU xfaces.c:4221. Same two EQ tests as `face-attribute-relative-p`.
-    if face_value_is_relative_sentinel(args[1], mode) {
-        return args[2];
+    if face_value_is_relative_sentinel(value1, mode) {
+        return value2;
     }
 
-    let height_attr = face_id_eq(args[0], lface_keyword_id(LFaceAttr::Height), mode);
+    let height_attr = face_id_eq(attribute, lface_keyword_id(LFaceAttr::Height), mode);
     if height_attr {
-        return merge_face_height_value(eval, args[1], args[2], args[1]);
+        return merge_face_height_value(eval, value1, value2, value1);
     }
 
-    args[1]
+    value1
 }
 
 /// `(face-list &optional FRAME)` -- return list of known face names.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_face_list(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_face_list(args: &[Value]) -> EvalResult {
     expect_max_args("face-list", &args, 1)?;
     Ok(Value::list(
         all_defined_face_names_sorted_by_id_desc()
@@ -5530,29 +5408,18 @@ fn parse_color_16bit_any(
 /// `(color-defined-p COLOR &optional FRAME)` -- nil if unknown; otherwise truthy
 /// for known RGB/hex and supported terminal color names.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_color_defined_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_color_defined_p(args: &[Value]) -> EvalResult {
     expect_min_args("color-defined-p", &args, 1)?;
     expect_max_args("color-defined-p", &args, 2)?;
     expect_optional_color_device_arg(&args, 1)?;
     match args[0].kind() {
-        ValueKind::String => Ok(Value::bool_val(
-            !builtin_color_values(vec![args[0]])?.is_nil(),
-        )),
+        ValueKind::String => Ok(Value::bool_val(!builtin_color_values(&[args[0]])?.is_nil())),
         _ => Ok(Value::NIL),
     }
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_xw_color_defined_p_ctx(
-    ctx: &neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_xw_color_defined_p_ctx_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_xw_color_defined_p_ctx_slice(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5688,7 +5555,7 @@ fn resolve_defined_color_16bit_for_ctx(
 /// In batch/TTY compatibility mode we approximate resolved colors to the
 /// nearest entry in the 8-color terminal palette.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_color_values(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_color_values(args: &[Value]) -> EvalResult {
     expect_min_args("color-values", &args, 1)?;
     expect_max_args("color-values", &args, 2)?;
     expect_optional_color_device_arg(&args, 1)?;
@@ -5709,16 +5576,7 @@ pub(crate) fn builtin_color_values(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_xw_color_values_ctx(
-    ctx: &neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_xw_color_values_ctx_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_xw_color_values_ctx_slice(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5750,13 +5608,7 @@ pub fn builtin_xw_color_values_ctx_slice(
 /// `(color-values-from-color-spec COLOR-SPEC)` -- parse hex color spec and
 /// return raw `(R G B)` 16-bit channel values.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_color_values_from_color_spec(args: Vec<Value>) -> EvalResult {
-    builtin_color_values_from_color_spec_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_color_values_from_color_spec_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_color_values_from_color_spec(args: &[Value]) -> EvalResult {
     expect_args("color-values-from-color-spec", &args, 1)?;
     let color_spec = expect_color_string(&args[0])?;
     let Some((r, g, b)) = parse_color_spec(color_spec.as_bytes()) else {
@@ -5772,16 +5624,7 @@ pub fn builtin_color_values_from_color_spec_slice(args: &[Value]) -> EvalResult 
 /// `(color-gray-p COLOR &optional FRAME)` -- t if COLOR resolves to equal RGB
 /// channels, nil otherwise.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_color_gray_p(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_color_gray_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_color_gray_p_slice(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5816,16 +5659,7 @@ fn color_is_gray(r: i64, g: i64, b: i64) -> bool {
 /// `(color-supported-p COLOR &optional FRAME BACKGROUND-P)` -- t if COLOR
 /// resolves on this build's color parser.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_color_supported_p(
-    ctx: &neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_color_supported_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_color_supported_p_slice(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5987,16 +5821,7 @@ fn color_distance_metric(lhs: (i64, i64, i64), rhs: (i64, i64, i64)) -> i64 {
 /// `(color-distance COLOR1 COLOR2 &optional FRAME METRIC)` -- return a
 /// perceptual distance between colors. Mirrors GNU `Fcolor_distance`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_color_distance(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_color_distance_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_color_distance_slice(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6111,7 +5936,7 @@ fn expect_optional_color_device_arg(args: &[Value], idx: usize) -> Result<(), Fl
 
 /// `(defined-colors &optional FRAME)` -- return a list of defined color names.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_defined_colors(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_defined_colors(args: &[Value]) -> EvalResult {
     expect_max_args("defined-colors", &args, 1)?;
     expect_optional_color_device_arg(&args, 0)?;
     let colors = vec![
@@ -6123,7 +5948,7 @@ pub(crate) fn builtin_defined_colors(args: Vec<Value>) -> EvalResult {
 /// `(face-id FACE &optional FRAME)` -- return numeric face id for known and
 /// dynamically created faces.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_face_id(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_face_id(args: &[Value]) -> EvalResult {
     expect_min_args("face-id", &args, 1)?;
     expect_max_args("face-id", &args, 2)?;
     if args[0].is_string() {
@@ -6297,16 +6122,7 @@ pub fn builtin_face_font(
 /// arguments (including GNU `decode_live_frame` on FRAME, src/xfaces.c:3997)
 /// and return nil (X resource lookup is not implemented).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_face_x_get_resource(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_face_x_get_resource_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_face_x_get_resource_slice(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6334,13 +6150,7 @@ pub fn builtin_internal_face_x_get_resource_slice(
 
 /// `(internal-set-font-selection-order ORDER)` -- validate order list shape and return nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_internal_set_font_selection_order(args: Vec<Value>) -> EvalResult {
-    builtin_internal_set_font_selection_order_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_set_font_selection_order_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_internal_set_font_selection_order(args: &[Value]) -> EvalResult {
     expect_args("internal-set-font-selection-order", &args, 1)?;
     let order = &args[0];
     if !order.is_nil() && !order.is_cons() {
@@ -6444,16 +6254,7 @@ fn apply_alternative_font_family_alist(
 /// `(internal-set-alternative-font-family-alist ALIST)` -- normalize string
 /// entries to symbols and return the normalized list.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_set_alternative_font_family_alist(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_set_alternative_font_family_alist_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_set_alternative_font_family_alist_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6495,13 +6296,7 @@ fn apply_alternative_font_registry_alist(raw: Value) -> EvalResult {
 /// `(internal-set-alternative-font-registry-alist ALIST)` -- downcase string
 /// entries and return the normalized list.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_internal_set_alternative_font_registry_alist(args: Vec<Value>) -> EvalResult {
-    builtin_internal_set_alternative_font_registry_alist_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_set_alternative_font_registry_alist_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_internal_set_alternative_font_registry_alist(args: &[Value]) -> EvalResult {
     expect_args("internal-set-alternative-font-registry-alist", &args, 1)?;
     apply_alternative_font_registry_alist(args[0])
 }
@@ -6516,13 +6311,7 @@ pub fn builtin_internal_set_alternative_font_registry_alist_slice(args: &[Value]
 /// Each line has the format `R G B  name` where R/G/B are 0-255 decimal.
 /// Lines starting with `!` or `#` are comments and are skipped.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_load_color_file(args: Vec<Value>) -> EvalResult {
-    builtin_x_load_color_file_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_load_color_file_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_x_load_color_file(args: &[Value]) -> EvalResult {
     expect_args("x-load-color-file", &args, 1)?;
     let filename = match args[0].kind() {
         ValueKind::String => font_string_text(&args[0]).expect("checked string"),

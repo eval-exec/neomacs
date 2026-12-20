@@ -246,7 +246,7 @@ mod tests {
     use super::{
         builtin_neomacs_display_monitor_attributes_list, dominating_monitor_index_for_frame,
     };
-    use crate::emacs_core::display::builtin_x_display_monitor_attributes_list_slice;
+    use crate::emacs_core::display::builtin_x_display_monitor_attributes_list;
     use crate::window::DisplayFrameExt;
     use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
     use neovm_eval::emacs_core::builtins::{
@@ -339,11 +339,9 @@ mod tests {
             ));
         }
 
-        let x_val = builtin_x_display_monitor_attributes_list_slice(
-            &mut eval,
-            &[Value::make_frame(frame_id.0)],
-        )
-        .expect("X11 frame returns live monitor attributes");
+        let x_val =
+            builtin_x_display_monitor_attributes_list(&mut eval, &[Value::make_frame(frame_id.0)])
+                .expect("X11 frame returns live monitor attributes");
         let neo_val = builtin_neomacs_display_monitor_attributes_list(
             &mut eval,
             &[Value::make_frame(frame_id.0)],
@@ -357,9 +355,7 @@ mod tests {
         );
 
         // Invalid non-frame designators preserve GNU check_x_display_info errors.
-        match builtin_x_display_monitor_attributes_list_slice(&mut eval, &[Value::fixnum(1)])
-            .kinded()
-        {
+        match builtin_x_display_monitor_attributes_list(&mut eval, &[Value::fixnum(1)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(
@@ -369,9 +365,7 @@ mod tests {
             }
             other => panic!("expected wrong-type-argument, got {other:?}"),
         }
-        match builtin_x_display_monitor_attributes_list_slice(&mut eval, &[Value::string("x")])
-            .kinded()
-        {
+        match builtin_x_display_monitor_attributes_list(&mut eval, &[Value::string("x")]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(

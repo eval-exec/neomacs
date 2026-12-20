@@ -78,7 +78,7 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
     let query = |eval: &mut Context, x, y| {
         builtin_posn_at_x_y(
             eval,
-            vec![
+            &[
                 Value::fixnum(x),
                 Value::fixnum(y),
                 Value::make_window(window_id.0),
@@ -266,7 +266,7 @@ fn tty_extent_on_empty_hscrolled_eob_offsets_preserve_off_geometry() {
     let query = |eval: &mut Context, x, y| {
         let posn = builtin_posn_at_x_y(
             eval,
-            vec![
+            &[
                 Value::fixnum(x),
                 Value::fixnum(y),
                 Value::make_window(window_id.0),

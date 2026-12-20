@@ -902,7 +902,7 @@ fn builtin_error_message_string_formats_terminal_handles() {
     let mut evaluator = crate::test_utils::new_context();
     init_runtime_errors(&mut evaluator);
 
-    let terminals = super::super::terminal::pure::builtin_terminal_list(vec![])
+    let terminals = super::super::terminal::pure::builtin_terminal_list(&[])
         .expect("terminal-list should succeed");
     let terminal = crate::value::list_to_vec(&terminals)
         .and_then(|values| values.into_iter().next())
@@ -930,7 +930,7 @@ fn builtin_error_message_string_formats_frame_and_window_handles() {
     let mut evaluator = crate::test_utils::new_context();
     init_runtime_errors(&mut evaluator);
 
-    let frame = super::super::frame::builtin_selected_frame(&mut evaluator, vec![])
+    let frame = super::super::frame::builtin_selected_frame(&mut evaluator, &[])
         .expect("selected-frame should succeed");
     let frame_err = Value::list(vec![
         Value::symbol("args-out-of-range"),

@@ -126,7 +126,7 @@ fn matrix_adjustment_uses_committed_body_instead_of_previous_presented_regions()
     assert_eq!(
         crate::emacs_core::window_cmds::builtin_set_window_margins(
             &mut ctx,
-            vec![
+            &[
                 Value::make_window(window_id.0),
                 Value::fixnum(1),
                 Value::NIL

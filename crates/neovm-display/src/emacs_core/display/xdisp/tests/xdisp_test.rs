@@ -195,18 +195,15 @@ fn display_line_numbers_assignment_is_buffer_local_on_set() {
 fn test_format_mode_line() {
     crate::test_utils::init_test_tracing();
     let result =
-        builtin_format_mode_line(vec![Value::string("test"), Value::symbol("default")]).unwrap();
+        builtin_format_mode_line(&[Value::string("test"), Value::symbol("default")]).unwrap();
     assert_eq!(result, Value::string(""));
 
-    let result = builtin_format_mode_line(vec![
-        Value::string("test"),
-        Value::symbol("default"),
-        Value::NIL,
-    ])
-    .unwrap();
+    let result =
+        builtin_format_mode_line(&[Value::string("test"), Value::symbol("default"), Value::NIL])
+            .unwrap();
     assert_eq!(result, Value::string(""));
 
-    let err = builtin_format_mode_line(vec![
+    let err = builtin_format_mode_line(&[
         Value::string("test"),
         Value::symbol("default"),
         Value::symbol("window"),
@@ -217,7 +214,7 @@ fn test_format_mode_line() {
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let err = builtin_format_mode_line(vec![
+    let err = builtin_format_mode_line(&[
         Value::string("test"),
         Value::symbol("default"),
         Value::NIL,
@@ -229,7 +226,7 @@ fn test_format_mode_line() {
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    assert!(builtin_format_mode_line(vec![]).is_err());
+    assert!(builtin_format_mode_line(&[]).is_err());
 }
 
 #[test]
@@ -501,7 +498,7 @@ fn test_format_mode_line_in_state_uses_buffer_local_symbols_and_restores_buffer(
         ml_frames,
         &mut ml_buffers,
         ml_processes,
-        vec![
+        &[
             Value::list(vec![
                 Value::string("%b "),
                 Value::symbol("mode-name"),
@@ -690,7 +687,7 @@ fn test_format_mode_line_string_valued_symbols_render_literally() {
         ml_frames,
         &mut ml_buffers,
         ml_processes,
-        vec![
+        &[
             Value::list(vec![Value::string("%b "), Value::symbol("mode-name")]),
             Value::NIL,
             Value::NIL,
@@ -717,7 +714,7 @@ fn test_format_mode_line_fixnum_elements_pad_and_truncate_tail() {
         ml_frames,
         &mut ml_buffers,
         ml_processes,
-        vec![
+        &[
             Value::list(vec![
                 Value::list(vec![Value::fixnum(5), Value::string("%b")]),
                 Value::string("!"),
@@ -748,7 +745,7 @@ fn test_format_mode_line_percent_specs_keep_gnu_field_width_and_dash_semantics()
         ml_frames,
         &mut ml_buffers,
         ml_processes,
-        vec![
+        &[
             Value::string("%5b|%-|%2*"),
             Value::NIL,
             Value::NIL,
@@ -1948,27 +1945,27 @@ fn test_format_mode_line_percent_specs_use_window_buffer_and_completed_window_en
 fn test_invisible_p() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let err = builtin_invisible_p(&mut eval, vec![Value::fixnum(0)]).unwrap_err();
+    let err = builtin_invisible_p(&mut eval, &[Value::fixnum(0)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
         other => panic!("expected args-out-of-range, got {:?}", other),
     }
-    let result = builtin_invisible_p(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 
-    let result = builtin_invisible_p(&mut eval, vec![Value::symbol("invisible")]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::symbol("invisible")]).unwrap();
     assert!(result.is_truthy());
 
-    let result = builtin_invisible_p(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert!(result.is_truthy());
 
-    let result = builtin_invisible_p(&mut eval, vec![Value::NIL]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::NIL]).unwrap();
     assert!(result.is_nil());
 
-    let result = builtin_invisible_p(&mut eval, vec![Value::string("x")]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::string("x")]).unwrap();
     assert!(result.is_truthy());
 
-    let result = builtin_invisible_p(&mut eval, vec![Value::make_float(1.5)]).unwrap();
+    let result = builtin_invisible_p(&mut eval, &[Value::make_float(1.5)]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -1998,7 +1995,7 @@ fn line_pixel_height_on_a_gui_frame_is_the_line_height_not_one() {
 #[test]
 fn test_window_text_pixel_size() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_window_text_pixel_size(vec![]).unwrap();
+    let result = builtin_window_text_pixel_size(&[]).unwrap();
     if result.is_cons() {
         let pair_car = result.cons_car();
         let pair_cdr = result.cons_cdr();
@@ -2012,46 +2009,41 @@ fn test_window_text_pixel_size() {
 #[test]
 fn test_window_text_pixel_size_arg_validation() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_window_text_pixel_size(vec![Value::fixnum(1)]).unwrap_err();
+    let err = builtin_window_text_pixel_size(&[Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let err = builtin_window_text_pixel_size(vec![Value::NIL, Value::symbol("x")]).unwrap_err();
+    let err = builtin_window_text_pixel_size(&[Value::NIL, Value::symbol("x")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let err = builtin_window_text_pixel_size(vec![Value::NIL, Value::NIL, Value::symbol("x")])
-        .unwrap_err();
+    let err =
+        builtin_window_text_pixel_size(&[Value::NIL, Value::NIL, Value::symbol("x")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    assert!(builtin_window_text_pixel_size(vec![Value::NIL, Value::T]).is_ok());
+    assert!(builtin_window_text_pixel_size(&[Value::NIL, Value::T]).is_ok());
     assert!(
-        builtin_window_text_pixel_size(vec![
+        builtin_window_text_pixel_size(&[
             Value::NIL,
             Value::cons(Value::fixnum(1), Value::fixnum(0)),
         ])
         .is_ok()
     );
     let positive_big = Value::bignum(Integer::from(1u64) << 100u32);
-    assert!(builtin_window_text_pixel_size(vec![Value::NIL, positive_big]).is_ok());
+    assert!(builtin_window_text_pixel_size(&[Value::NIL, positive_big]).is_ok());
     assert!(
-        builtin_window_text_pixel_size(vec![
-            Value::NIL,
-            Value::cons(positive_big, Value::fixnum(0)),
-        ])
-        .is_ok()
+        builtin_window_text_pixel_size(&[Value::NIL, Value::cons(positive_big, Value::fixnum(0)),])
+            .is_ok()
     );
-    assert!(
-        builtin_window_text_pixel_size(vec![Value::NIL, Value::fixnum(1), positive_big]).is_ok()
-    );
-    let err = builtin_window_text_pixel_size(vec![
+    assert!(builtin_window_text_pixel_size(&[Value::NIL, Value::fixnum(1), positive_big]).is_ok());
+    let err = builtin_window_text_pixel_size(&[
         Value::NIL,
         Value::cons(Value::fixnum(1), Value::symbol("bad-offset")),
     ])
@@ -2069,7 +2061,7 @@ fn test_window_text_pixel_size_arg_validation() {
 
     // X-LIMIT / Y-LIMIT / MODE / PIXELWISE are accepted without strict type checks.
     assert!(
-        builtin_window_text_pixel_size(vec![
+        builtin_window_text_pixel_size(&[
             Value::NIL,
             Value::NIL,
             Value::NIL,
@@ -2115,7 +2107,7 @@ fn test_window_text_pixel_size_from_t_starts_at_first_non_empty_line() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64), Value::T],
+        &[Value::make_window(selected_window as u64), Value::T],
     )
     .unwrap();
     assert!(result.is_cons(), "expected cons, got {:?}", result.kind());
@@ -2145,7 +2137,7 @@ fn test_window_text_pixel_size_eval_window_validation() {
 
     let ok = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .unwrap();
     match ok.kind() {
@@ -2153,8 +2145,7 @@ fn test_window_text_pixel_size_eval_window_validation() {
         other => panic!("expected cons return, got {other:?}"),
     }
 
-    let err =
-        builtin_window_text_pixel_size_ctx(&mut eval, vec![Value::fixnum(999_999)]).unwrap_err();
+    let err = builtin_window_text_pixel_size_ctx(&mut eval, &[Value::fixnum(999_999)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
@@ -2194,7 +2185,7 @@ fn test_window_text_pixel_size_tty_frame_uses_char_cell_metrics() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::NIL,
             Value::T,
@@ -2243,7 +2234,7 @@ fn window_text_pixel_size_counts_tty_wrapped_screen_rows() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window),
             Value::NIL,
             Value::T,
@@ -2299,7 +2290,7 @@ fn window_text_pixel_size_honors_tty_truncate_lines() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window),
             Value::NIL,
             Value::T,
@@ -2349,14 +2340,14 @@ fn test_window_text_pixel_size_ctx_coerces_bignum_positions_like_gnu() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64), positive_big],
+        &[Value::make_window(selected_window as u64), positive_big],
     )
     .expect("GNU clips bignum FROM with fix_position");
     assert!(result.is_cons());
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::fixnum(1),
             positive_big,
@@ -2399,7 +2390,7 @@ fn test_window_text_pixel_size_matches_gnu_trailing_line_semantics() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .unwrap();
     assert!(result.is_cons(), "expected cons, got {:?}", result.kind());
@@ -2408,7 +2399,7 @@ fn test_window_text_pixel_size_matches_gnu_trailing_line_semantics() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::NIL,
             Value::T,
@@ -2460,7 +2451,7 @@ fn test_window_text_pixel_size_uses_char_positions_for_multibyte_range() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::fixnum(3),
             Value::fixnum(5),
@@ -2689,7 +2680,7 @@ impl ImageProbe {
         }
         let size = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::NIL,
                 Value::NIL,
@@ -2988,7 +2979,7 @@ fn window_text_pixel_size_ignores_images_on_a_terminal_frame() {
     .expect("put display property");
     let size = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     assert_eq!(
@@ -3036,7 +3027,7 @@ fn test_window_text_pixel_size_honors_display_align_to_column() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     assert!(result.is_cons(), "expected cons, got {:?}", result.kind());
@@ -3088,7 +3079,7 @@ fn test_window_text_pixel_size_honors_display_align_to_plus_left() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     assert_eq!(result.cons_car(), Value::fixnum(82));
@@ -3128,7 +3119,7 @@ fn test_window_text_pixel_size_honors_display_space_width() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     assert_eq!(
@@ -3461,7 +3452,7 @@ fn test_window_text_pixel_size_measures_overlay_before_string_at_point_max() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     let width = result.cons_car().as_int().expect("width");
@@ -3496,7 +3487,7 @@ fn test_window_text_pixel_size_plain_text_unchanged_by_fix() {
         .insert("hello\nworld!");
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     // Widest line is "world!" => 6 columns.
@@ -3522,7 +3513,7 @@ fn window_text_pixel_size_cons_from_reports_offset_start() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(11), Value::fixnum(-3)),
             Value::fixnum(11),
@@ -3556,7 +3547,7 @@ fn window_text_pixel_size_clips_to_before_applying_from_offset() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(11), Value::fixnum(-3)),
             Value::fixnum(1),
@@ -3588,7 +3579,7 @@ fn window_text_pixel_size_keeps_row_height_when_offset_moves_past_to() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(3)),
             Value::fixnum(3),
@@ -3620,7 +3611,7 @@ fn window_text_pixel_size_negative_offset_at_clipped_to_has_zero_height() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(-1)),
             Value::fixnum(1),
@@ -3652,7 +3643,7 @@ fn window_text_pixel_size_offset_to_trailing_empty_row_has_zero_height() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(3)),
             Value::fixnum(1),
@@ -3673,7 +3664,7 @@ fn window_text_pixel_size_offset_in_empty_buffer_has_zero_height() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(1)),
         ],
@@ -3704,7 +3695,7 @@ fn window_text_pixel_size_zero_cons_offset_preserves_pair_shape() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(5), Value::fixnum(0)),
             Value::fixnum(5),
@@ -3733,7 +3724,7 @@ fn window_text_pixel_size_positive_cons_offset_moves_forward() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(3)),
             Value::fixnum(11),
@@ -3769,7 +3760,7 @@ fn window_text_pixel_size_positive_subrow_offset_stays_on_current_row() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(1)),
             Value::fixnum(7),
@@ -3828,7 +3819,7 @@ fn window_text_pixel_size_offset_uses_live_row_pixel_heights() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(15)),
             Value::fixnum(7),
@@ -4080,7 +4071,7 @@ fn window_text_pixel_size_preserves_pixel_progress_beyond_live_rows() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(15)),
             Value::fixnum(9),
@@ -4112,7 +4103,7 @@ fn window_text_pixel_size_forward_offset_stays_on_final_unterminated_row() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(1)),
         ],
@@ -4143,7 +4134,7 @@ fn window_text_pixel_size_cons_offset_counts_wrapped_rows() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(406), Value::fixnum(-3)),
             Value::fixnum(406),
@@ -4207,7 +4198,7 @@ fn window_text_pixel_size_logs_invalid_named_face_property_runs() {
     )
     .expect("put layered face references");
 
-    builtin_window_text_pixel_size_ctx(&mut eval, vec![Value::make_window(selected_window as u64)])
+    builtin_window_text_pixel_size_ctx(&mut eval, &[Value::make_window(selected_window as u64)])
         .expect("window-text-pixel-size");
 
     let messages_id = eval
@@ -4254,7 +4245,7 @@ fn window_text_pixel_size_backend_trace(kind: BufferTextBackendKind) -> (i64, i6
 
     let size = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![Value::make_window(selected_window as u64)],
+        &[Value::make_window(selected_window as u64)],
     )
     .expect("window-text-pixel-size");
     assert!(size.is_cons(), "expected cons, got {:?}", size.kind());
@@ -4282,10 +4273,10 @@ fn implemented_text_backends_match_window_text_pixel_size_metrics() {
 #[test]
 fn test_pos_visible_in_window_p() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_pos_visible_in_window_p(vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_pos_visible_in_window_p(&[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 
-    let result = builtin_pos_visible_in_window_p(vec![Value::fixnum(100), Value::symbol("window")])
+    let result = builtin_pos_visible_in_window_p(&[Value::fixnum(100), Value::symbol("window")])
         .unwrap_err();
     match result.into_kind() {
         FlowKind::Signal(sig) => {
@@ -4296,7 +4287,7 @@ fn test_pos_visible_in_window_p() {
     }
 
     let result =
-        builtin_pos_visible_in_window_p(vec![Value::symbol("left"), Value::fixnum(1)]).unwrap_err();
+        builtin_pos_visible_in_window_p(&[Value::symbol("left"), Value::fixnum(1)]).unwrap_err();
     match result.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -4305,7 +4296,7 @@ fn test_pos_visible_in_window_p() {
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let result = builtin_pos_visible_in_window_p(vec![Value::symbol("left")]).unwrap_err();
+    let result = builtin_pos_visible_in_window_p(&[Value::symbol("left")]).unwrap_err();
     match result.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -4315,8 +4306,7 @@ fn test_pos_visible_in_window_p() {
     }
 
     let result =
-        builtin_pos_visible_in_window_p(vec![Value::fixnum(1), Value::NIL, Value::fixnum(1)])
-            .unwrap();
+        builtin_pos_visible_in_window_p(&[Value::fixnum(1), Value::NIL, Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -4324,18 +4314,16 @@ fn test_pos_visible_in_window_p() {
 fn test_pos_visible_in_window_p_eval_window_validation() {
     crate::test_utils::init_test_tracing();
     let mut eval = interactive_context();
-    let err = builtin_pos_visible_in_window_p_ctx(&mut eval, vec![Value::NIL, Value::string("x")])
+    let err = builtin_pos_visible_in_window_p_ctx(&mut eval, &[Value::NIL, Value::string("x")])
         .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let err = builtin_pos_visible_in_window_p_ctx(
-        &mut eval,
-        vec![Value::symbol("left"), Value::fixnum(1)],
-    )
-    .unwrap_err();
+    let err =
+        builtin_pos_visible_in_window_p_ctx(&mut eval, &[Value::symbol("left"), Value::fixnum(1)])
+            .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -4344,7 +4332,7 @@ fn test_pos_visible_in_window_p_eval_window_validation() {
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let ok = builtin_pos_visible_in_window_p_ctx(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let ok = builtin_pos_visible_in_window_p_ctx(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(ok.is_nil());
 }
 
@@ -4392,7 +4380,7 @@ fn test_pos_visible_in_window_p_eval_returns_partial_geometry_for_live_window() 
 
     let result = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(5),
             Value::make_window(selected_window.0),
             Value::T,
@@ -4426,11 +4414,7 @@ fn posn_at_point_queries_the_target_instead_of_completing_the_viewport() {
         WindowLayoutQueryOutcome::Unavailable
     })
     .expect("install the layout-query handler");
-    builtin_posn_at_point(
-        &mut eval,
-        vec![Value::fixnum(3), Value::make_window(window.0)],
-    )
-    .unwrap();
+    builtin_posn_at_point(&mut eval, &[Value::fixnum(3), Value::make_window(window.0)]).unwrap();
     assert_eq!(
         scopes.borrow().as_slice(),
         &[WindowLayoutQueryScope::Position {
@@ -4598,7 +4582,7 @@ fn pos_visible_in_new_live_window_falls_back_when_active_presentation_predates_i
 
     let result = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::make_window(help_window.0),
             Value::T,
@@ -4641,12 +4625,12 @@ fn test_pos_visible_in_window_p_noninteractive_returns_nil_like_gnu_batch() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(1));
     }
 
-    let implicit = builtin_pos_visible_in_window_p_ctx(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let implicit = builtin_pos_visible_in_window_p_ctx(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(implicit.is_nil());
 
     let explicit = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![Value::fixnum(1), Value::make_window(selected_window.0)],
+        &[Value::fixnum(1), Value::make_window(selected_window.0)],
     )
     .unwrap();
     assert!(explicit.is_nil());
@@ -5122,7 +5106,7 @@ fn test_posn_at_point_eval_uses_exact_redisplay_snapshot() {
     APPROX_WINDOW_TEXT_COPIED_CHARS.with(|count| count.set(0));
     let result = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(5), Value::make_window(selected_window.0)],
+        &[Value::fixnum(5), Value::make_window(selected_window.0)],
     )
     .unwrap();
     assert_eq!(
@@ -5142,7 +5126,7 @@ fn test_posn_at_point_eval_uses_exact_redisplay_snapshot() {
     install_accepted_tty_fixture_rows(&mut eval, frame_id, &[(selected_window, 99, 10)]);
     let tty = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(5), Value::make_window(selected_window.0)],
+        &[Value::fixnum(5), Value::make_window(selected_window.0)],
     )
     .expect("TTY accepted extent");
     assert_eq!(
@@ -5216,7 +5200,7 @@ fn test_posn_at_point_reports_text_area_relative_y_below_window_chrome() {
 
     let result = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(1), Value::make_window(selected_window.0)],
+        &[Value::fixnum(1), Value::make_window(selected_window.0)],
     )
     .expect("posn-at-point");
 
@@ -5229,7 +5213,7 @@ fn test_posn_at_point_reports_text_area_relative_y_below_window_chrome() {
     install_accepted_tty_fixture_rows(&mut eval, frame_id, &[(selected_window, 17, 1)]);
     let tty = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(1), Value::make_window(selected_window.0)],
+        &[Value::fixnum(1), Value::make_window(selected_window.0)],
     )
     .expect("TTY accepted extent below chrome");
     assert_eq!(
@@ -5342,7 +5326,7 @@ fn posn_at_point_recomputes_a_terminal_window_redisplay_has_not_drawn_yet() {
     APPROX_WINDOW_TEXT_COPIED_CHARS.with(|count| count.set(0));
     let result = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(1), Value::make_window(window_id.0)],
+        &[Value::fixnum(1), Value::make_window(window_id.0)],
     )
     .expect("posn-at-point");
 
@@ -5366,7 +5350,7 @@ fn posn_at_point_recomputes_a_terminal_window_redisplay_has_not_drawn_yet() {
     let _tty_extent = PosnExtentFixtureGuard::set(crate::window::PosnObjectExtentMode::On);
     let tty = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(1), Value::make_window(window_id.0)],
+        &[Value::fixnum(1), Value::make_window(window_id.0)],
     )
     .expect("cold TTY exact geometry");
     assert_eq!(
@@ -5475,12 +5459,12 @@ fn gui_posn_at_point_uses_next_presented_glyph_only_within_the_same_body_row() {
 
     let hidden_on_row = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(12), Value::make_window(window_id.0)],
+        &[Value::fixnum(12), Value::make_window(window_id.0)],
     )
     .expect("hidden position query");
     let gap_between_rows = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(17), Value::make_window(window_id.0)],
+        &[Value::fixnum(17), Value::make_window(window_id.0)],
     )
     .expect("between-row position query");
 
@@ -5521,7 +5505,7 @@ fn tty_posn_at_x_y_uses_the_named_live_grid_approximation() {
     }
     let result = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(30),
             Value::fixnum(40),
             Value::make_window(selected_window.0),
@@ -5612,7 +5596,7 @@ fn posn_at_x_y_uses_one_presented_transform_for_text_window_and_frame_coordinate
     ];
     for args in &cases {
         let result =
-            builtin_posn_at_x_y(&mut eval, args.clone()).expect("presented coordinate query");
+            builtin_posn_at_x_y(&mut eval, &args.clone()).expect("presented coordinate query");
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&result),
             format!(
@@ -5639,7 +5623,7 @@ fn posn_at_x_y_uses_one_presented_transform_for_text_window_and_frame_coordinate
     // redisplay geometry still supplies the exact transform, including the
     // materialized body rows rather than the stale live compatibility offsets.
     for args in cases {
-        let result = builtin_posn_at_x_y(&mut eval, args)
+        let result = builtin_posn_at_x_y(&mut eval, &args)
             .expect("completed coordinate query after renderer retirement");
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&result),
@@ -5707,7 +5691,7 @@ fn frame_relative_posn_at_x_y_rejects_new_surface_area_outside_stale_presentatio
 
     let inside = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(790),
             Value::fixnum(10),
             Value::make_frame(frame_id.0),
@@ -5716,7 +5700,7 @@ fn frame_relative_posn_at_x_y_rejects_new_surface_area_outside_stale_presentatio
     .expect("inside presentation query");
     let expose = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1000),
             Value::fixnum(10),
             Value::make_frame(frame_id.0),
@@ -5799,7 +5783,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
 
     let text_relative = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(30),
             Value::fixnum(20),
             Value::make_window(selected_window.0),
@@ -5828,7 +5812,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
 
     let whole_window = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(38),
             Value::fixnum(20),
             Value::make_window(selected_window.0),
@@ -5851,7 +5835,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
     for (x, whole) in [(30, Value::NIL), (38, Value::T)] {
         let tty = builtin_posn_at_x_y(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(x),
                 Value::fixnum(20),
                 Value::make_window(selected_window.0),
@@ -5981,7 +5965,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
 
     let on_mode_line = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(352),
             Value::make_window(selected_window.0),
@@ -5998,7 +5982,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     // under X (src/dispnew.c:6465-6470), which grows with the click.
     let five_columns_in = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(40),
             Value::fixnum(352),
             Value::make_window(selected_window.0),
@@ -6014,7 +5998,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     // WHERE the mode-line arm fires rather than swallowing the window.
     let above_it = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::make_window(selected_window.0),
@@ -6030,7 +6014,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     install_accepted_tty_fixture_rows(&mut eval, frame_id, &[(selected_window, 0, 1)]);
     let tty = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::make_window(selected_window.0),
@@ -6043,7 +6027,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     );
     let chrome = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(40),
             Value::fixnum(352),
             Value::make_window(selected_window.0),
@@ -6110,7 +6094,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
 
     let on_header_line = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::make_window(selected_window.0),
@@ -6133,7 +6117,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     // `(1 (0 . 0) (0 . 0) nil)`.
     let first_text_row = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(16),
             Value::make_window(selected_window.0),
@@ -6149,7 +6133,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     install_accepted_tty_fixture_rows(&mut eval, frame_id, &[(selected_window, 1, 1)]);
     let tty = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(16),
             Value::make_window(selected_window.0),
@@ -6162,7 +6146,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     );
     let header = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::make_window(selected_window.0),
@@ -6241,7 +6225,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     // a Y of 368 is one row past its own body and belongs to the minibuffer.
     let past_the_body = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(368),
             Value::make_window(selected_window.0),
@@ -6258,7 +6242,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     // still that window's, so the re-resolution states WHERE it fires.
     let inside_the_body = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(352),
             Value::make_window(selected_window.0),
@@ -6281,7 +6265,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     );
     let tty = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(368),
             Value::make_window(selected_window.0),
@@ -6294,7 +6278,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     );
     let inside = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(352),
             Value::make_window(selected_window.0),
@@ -6350,7 +6334,7 @@ fn posn_at_x_y_outside_every_window_answers_the_frame() {
 
     let below_the_frame = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(400),
             Value::make_window(selected_window.0),
@@ -6432,7 +6416,7 @@ fn posn_at_x_y_on_child_frame_internal_border_reports_frame_and_drag_part() {
 
     let p_nodrag = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(120),
             Value::fixnum(0),
             Value::make_frame(child_id.0),
@@ -6463,7 +6447,7 @@ fn posn_at_x_y_on_child_frame_internal_border_reports_frame_and_drag_part() {
     ] {
         let p = builtin_posn_at_x_y(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(x),
                 Value::fixnum(y),
                 Value::make_frame(child_id.0),
@@ -6594,7 +6578,7 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
 
     let pv = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![Value::fixnum(7), Value::make_window(window_id.0), Value::T],
+        &[Value::fixnum(7), Value::make_window(window_id.0), Value::T],
     )
     .expect("pos-visible-in-window-p");
     assert_eq!(
@@ -6605,12 +6589,12 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
 
     let pap = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(7), Value::make_window(window_id.0)],
+        &[Value::fixnum(7), Value::make_window(window_id.0)],
     )
     .expect("posn-at-point");
     let pxy = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(51),
             Value::make_window(window_id.0),
@@ -6633,7 +6617,7 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
 
     let on_header = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(17),
             Value::make_window(window_id.0),
@@ -6744,12 +6728,12 @@ fn posn_at_point_on_display_vector_rewalk_hits_previous_glyph_and_keeps_rewalk_x
 
     let pap = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(8), Value::make_window(window_id.0)],
+        &[Value::fixnum(8), Value::make_window(window_id.0)],
     )
     .expect("posn-at-point");
     let pxy = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(8),
             Value::fixnum(17),
             Value::make_window(window_id.0),
@@ -6901,7 +6885,7 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     // Inside wide TAB glyph (x=32 in 0..64): preserves click (32 . 4), col stays 0.
     let in_tab = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(32),
             Value::fixnum(4),
             Value::make_window(window_id.0),
@@ -6927,7 +6911,7 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     // Past EOL newline (x=128 past newline at x=72, col=9 -> +7 cols = 16).
     let after_eol = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(128),
             Value::fixnum(0),
             Value::make_window(window_id.0),
@@ -6953,7 +6937,7 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     // Below last text row (y=120): resolves to EOB (pos 4), col=2, row=1.
     let below_eob = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(16),
             Value::fixnum(120),
             Value::make_window(window_id.0),
@@ -7008,7 +6992,7 @@ fn posn_at_point_accepts_t_and_returns_nil_on_initial_frame() {
         }]);
     }
 
-    let last = builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
+    let last = builtin_posn_at_point(&mut eval, &[Value::T, Value::make_window(window_id.0)])
         .expect("(posn-at-point t) must not signal wrong-type-argument");
     let elems = neovm_value::value::list_to_vec(&last).expect("posn list");
     assert_eq!(elems[1].as_int(), Some(7));
@@ -7019,13 +7003,13 @@ fn posn_at_point_accepts_t_and_returns_nil_on_initial_frame() {
         .get_mut(frame_id)
         .expect("frame")
         .initial = true;
-    let init = builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
+    let init = builtin_posn_at_point(&mut eval, &[Value::T, Value::make_window(window_id.0)])
         .expect("initial frame posn-at-point");
     assert!(init.is_nil());
     assert!(
         builtin_posn_at_point(
             &mut eval,
-            vec![Value::symbol("foo"), Value::make_window(window_id.0)]
+            &[Value::symbol("foo"), Value::make_window(window_id.0)]
         )
         .is_err()
     );
@@ -7112,7 +7096,7 @@ fn posn_at_x_y_falls_back_to_window_bounds_when_regions_are_zero_sized() {
 
     let posn = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(frame_click_x),
             Value::fixnum(frame_click_y),
             Value::make_frame(frame_id.0),
@@ -7212,7 +7196,7 @@ fn hscrolled_line_numbered_row_posn_hit_test_matches_gnu_line_number_pending() {
     let query = |eval: &mut Context, x: i64| {
         let posn = builtin_posn_at_x_y(
             eval,
-            vec![
+            &[
                 Value::fixnum(x),
                 Value::fixnum(0),
                 Value::make_window(window_id.0),
@@ -7415,16 +7399,15 @@ fn pos_visible_and_posn_at_point_t_match_gnu_eob_and_trailing_newline_rules() {
         }]);
     let pv_no_nl = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![Value::T, Value::make_window(window_id.0), Value::T],
+        &[Value::T, Value::make_window(window_id.0), Value::T],
     )
     .expect("pv(t) no-nl");
     assert_eq!(
         list_to_vec(&pv_no_nl).expect("pv list"),
         vec![Value::fixnum(40), Value::fixnum(34)]
     );
-    let pap_no_nl =
-        builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
-            .expect("posn-at-point(t) no-nl");
+    let pap_no_nl = builtin_posn_at_point(&mut eval, &[Value::T, Value::make_window(window_id.0)])
+        .expect("posn-at-point(t) no-nl");
     let slots = list_to_vec(&pap_no_nl).expect("posn list");
     assert_eq!(slots[1], Value::fixnum(19));
     assert_eq!(slots[2], Value::cons(Value::fixnum(40), Value::fixnum(34)));
@@ -7503,7 +7486,7 @@ fn pos_visible_and_posn_at_point_t_match_gnu_eob_and_trailing_newline_rules() {
         .commit_redisplay_cache_for_test(vec![trailing_snapshot.clone()]);
     let pv_tty = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![Value::T, Value::make_window(window_id.0), Value::T],
+        &[Value::T, Value::make_window(window_id.0), Value::T],
     )
     .expect("pv(t) tty trailing-nl");
     assert_eq!(
@@ -7517,7 +7500,7 @@ fn pos_visible_and_posn_at_point_t_match_gnu_eob_and_trailing_newline_rules() {
         .set_window_system(Some(Value::symbol("x")));
     let pv_gui = builtin_pos_visible_in_window_p_ctx(
         &mut eval,
-        vec![Value::T, Value::make_window(window_id.0), Value::T],
+        &[Value::T, Value::make_window(window_id.0), Value::T],
     )
     .expect("pv(t) gui trailing-nl");
     assert_eq!(
@@ -7545,8 +7528,8 @@ fn test_posn_at_x_y_batch_uses_selected_window_without_snapshot() {
         buffer.insert("hello world\nsecond line");
     }
 
-    let at_point = builtin_posn_at_point(&mut eval, vec![Value::fixnum(3)]).unwrap();
-    let at_xy = builtin_posn_at_x_y(&mut eval, vec![Value::fixnum(0), Value::fixnum(0)]).unwrap();
+    let at_point = builtin_posn_at_point(&mut eval, &[Value::fixnum(3)]).unwrap();
+    let at_xy = builtin_posn_at_x_y(&mut eval, &[Value::fixnum(0), Value::fixnum(0)]).unwrap();
 
     assert!(at_point.is_nil());
     assert_eq!(
@@ -7582,7 +7565,7 @@ fn test_posn_at_x_y_batch_wraps_long_visual_lines_like_gnu_tty() {
 
     let at_xy = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(3 * char_width),
             Value::fixnum(2 * char_height),
         ],
@@ -7676,17 +7659,17 @@ fn test_posn_at_point_eval_returns_nil_outside_visible_snapshot_span() {
 
     let before = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(5), Value::make_window(selected_window.0)],
+        &[Value::fixnum(5), Value::make_window(selected_window.0)],
     )
     .unwrap();
     let after = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(20), Value::make_window(selected_window.0)],
+        &[Value::fixnum(20), Value::make_window(selected_window.0)],
     )
     .unwrap();
     let hidden_gap = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(12), Value::make_window(selected_window.0)],
+        &[Value::fixnum(12), Value::make_window(selected_window.0)],
     )
     .unwrap();
 
@@ -7707,17 +7690,17 @@ fn test_posn_at_point_eval_returns_nil_outside_visible_snapshot_span() {
     install_accepted_tty_fixture_rows(&mut eval, frame_id, &[(selected_window, 0, 7)]);
     let before = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(5), Value::make_window(selected_window.0)],
+        &[Value::fixnum(5), Value::make_window(selected_window.0)],
     )
     .expect("TTY before span");
     let after = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(20), Value::make_window(selected_window.0)],
+        &[Value::fixnum(20), Value::make_window(selected_window.0)],
     )
     .expect("TTY after span");
     let tty = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(12), Value::make_window(selected_window.0)],
+        &[Value::fixnum(12), Value::make_window(selected_window.0)],
     )
     .expect("TTY hidden-gap lookup");
     assert!(before.is_nil());
@@ -7819,7 +7802,7 @@ fn test_posn_at_point_eval_returns_nil_for_positions_missing_entire_visible_row(
 
     let missing = builtin_posn_at_point(
         &mut eval,
-        vec![Value::fixnum(2), Value::make_window(selected_window.0)],
+        &[Value::fixnum(2), Value::make_window(selected_window.0)],
     )
     .unwrap();
     assert!(
@@ -7868,20 +7851,20 @@ fn redisplay_point_relative_motion_reports_failure_without_inventing_a_start() {
 fn test_move_point_visually() {
     crate::test_utils::init_test_tracing();
     for direction in [1_i64, 0, -1, 2] {
-        let err = builtin_move_point_visually(vec![Value::fixnum(direction)]).unwrap_err();
+        let err = builtin_move_point_visually(&[Value::fixnum(direction)]).unwrap_err();
         match err.into_kind() {
             FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
             other => panic!("expected args-out-of-range, got {:?}", other),
         }
     }
 
-    let err = builtin_move_point_visually(vec![Value::char('a')]).unwrap_err();
+    let err = builtin_move_point_visually(&[Value::char('a')]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
         other => panic!("expected args-out-of-range, got {:?}", other),
     }
 
-    let err = builtin_move_point_visually(vec![Value::symbol("left")]).unwrap_err();
+    let err = builtin_move_point_visually(&[Value::symbol("left")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
@@ -7891,15 +7874,12 @@ fn test_move_point_visually() {
 #[test]
 fn test_lookup_image_map() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_lookup_image_map(vec![
-        Value::symbol("map"),
-        Value::fixnum(10),
-        Value::fixnum(20),
-    ])
-    .unwrap();
+    let result =
+        builtin_lookup_image_map(&[Value::symbol("map"), Value::fixnum(10), Value::fixnum(20)])
+            .unwrap();
     assert!(result.is_nil());
 
-    let err = builtin_lookup_image_map(vec![
+    let err = builtin_lookup_image_map(&[
         Value::symbol("image"),
         Value::string("x"),
         Value::symbol("y"),
@@ -7910,22 +7890,19 @@ fn test_lookup_image_map() {
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
-    let err = builtin_lookup_image_map(vec![
-        Value::symbol("image"),
-        Value::fixnum(1),
-        Value::symbol("y"),
-    ])
-    .unwrap_err();
+    let err =
+        builtin_lookup_image_map(&[Value::symbol("image"), Value::fixnum(1), Value::symbol("y")])
+            .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
     }
 
     let result =
-        builtin_lookup_image_map(vec![Value::NIL, Value::fixnum(1), Value::string("y")]).unwrap();
+        builtin_lookup_image_map(&[Value::NIL, Value::fixnum(1), Value::string("y")]).unwrap();
     assert!(result.is_nil());
 
-    let err = builtin_lookup_image_map(vec![]).unwrap_err();
+    let err = builtin_lookup_image_map(&[]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments, got {:?}", other),
@@ -7936,17 +7913,17 @@ fn test_lookup_image_map() {
 fn test_current_bidi_paragraph_direction() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_current_bidi_paragraph_direction(&mut eval, vec![]).unwrap();
+    let result = builtin_current_bidi_paragraph_direction(&mut eval, &[]).unwrap();
     assert_eq!(result, Value::symbol("left-to-right"));
 
     let result = builtin_current_bidi_paragraph_direction(
         &mut eval,
-        vec![Value::make_buffer(neovm_edit::buffer::BufferId(1))],
+        &[Value::make_buffer(neovm_edit::buffer::BufferId(1))],
     )
     .unwrap();
     assert_eq!(result, Value::symbol("left-to-right"));
 
-    let err = builtin_current_bidi_paragraph_direction(&mut eval, vec![Value::symbol("buffer")])
+    let err = builtin_current_bidi_paragraph_direction(&mut eval, &[Value::symbol("buffer")])
         .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
@@ -7957,19 +7934,19 @@ fn test_current_bidi_paragraph_direction() {
 #[test]
 fn test_bidi_resolved_levels() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_bidi_resolved_levels(vec![]).unwrap().is_nil());
+    assert!(builtin_bidi_resolved_levels(&[]).unwrap().is_nil());
     assert!(
-        builtin_bidi_resolved_levels(vec![Value::NIL])
+        builtin_bidi_resolved_levels(&[Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_bidi_resolved_levels(vec![Value::fixnum(0)])
+        builtin_bidi_resolved_levels(&[Value::fixnum(0)])
             .unwrap()
             .is_nil()
     );
 
-    let err = builtin_bidi_resolved_levels(vec![Value::T]).unwrap_err();
+    let err = builtin_bidi_resolved_levels(&[Value::T]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -7983,7 +7960,7 @@ fn test_bidi_resolved_levels() {
 fn test_bidi_find_overridden_directionality() {
     crate::test_utils::init_test_tracing();
     assert!(
-        builtin_bidi_find_overridden_directionality(vec![
+        builtin_bidi_find_overridden_directionality(&[
             Value::string("abc"),
             Value::fixnum(0),
             Value::string("x"),
@@ -7992,7 +7969,7 @@ fn test_bidi_find_overridden_directionality() {
         .is_nil()
     );
     assert!(
-        builtin_bidi_find_overridden_directionality(vec![
+        builtin_bidi_find_overridden_directionality(&[
             Value::NIL,
             Value::fixnum(0),
             Value::string("x"),
@@ -8001,7 +7978,7 @@ fn test_bidi_find_overridden_directionality() {
         .is_nil()
     );
     assert!(
-        builtin_bidi_find_overridden_directionality(vec![
+        builtin_bidi_find_overridden_directionality(&[
             Value::fixnum(1),
             Value::fixnum(2),
             Value::NIL,
@@ -8010,7 +7987,7 @@ fn test_bidi_find_overridden_directionality() {
         .is_nil()
     );
 
-    let third_arg_err = builtin_bidi_find_overridden_directionality(vec![
+    let third_arg_err = builtin_bidi_find_overridden_directionality(&[
         Value::string("abc"),
         Value::fixnum(0),
         Value::fixnum(3),
@@ -8025,7 +8002,7 @@ fn test_bidi_find_overridden_directionality() {
     }
 
     let region_arg_err =
-        builtin_bidi_find_overridden_directionality(vec![Value::NIL, Value::fixnum(2), Value::NIL])
+        builtin_bidi_find_overridden_directionality(&[Value::NIL, Value::fixnum(2), Value::NIL])
             .unwrap_err();
     match region_arg_err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -8045,7 +8022,7 @@ fn test_move_to_window_line() {
     // Without a selected frame, move-to-window-line should signal an error.
     let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     for arg in [Value::fixnum(1), Value::fixnum(0), Value::symbol("left")] {
-        let err = builtin_move_to_window_line(&mut ev, vec![arg]).unwrap_err();
+        let err = builtin_move_to_window_line(&mut ev, &[arg]).unwrap_err();
         match err.into_kind() {
             FlowKind::Signal(sig) => {
                 assert_eq!(sig.symbol_name(), "error");
@@ -8058,10 +8035,10 @@ fn test_move_to_window_line() {
 #[test]
 fn test_tool_bar_height() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_tool_bar_height(vec![]).unwrap();
+    let result = builtin_tool_bar_height(&[]).unwrap();
     assert_eq!(result, Value::fixnum(0));
 
-    let result = builtin_tool_bar_height(vec![Value::symbol("frame")]).unwrap();
+    let result = builtin_tool_bar_height(&[Value::symbol("frame")]).unwrap();
     assert_eq!(result, Value::fixnum(0));
 }
 
@@ -8089,16 +8066,14 @@ fn test_tool_bar_height_eval_frame_validation() {
         frame.sync_tool_bar_height_from_parameters();
     }
 
-    let result =
-        builtin_tool_bar_height_ctx(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    let result = builtin_tool_bar_height_ctx(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap();
     assert_eq!(result, Value::fixnum(2));
 
     let pixelwise =
-        builtin_tool_bar_height_ctx(&mut eval, vec![Value::make_frame(frame_id.0), Value::T])
-            .unwrap();
+        builtin_tool_bar_height_ctx(&mut eval, &[Value::make_frame(frame_id.0), Value::T]).unwrap();
     assert_eq!(pixelwise, Value::fixnum(34));
 
-    let err = builtin_tool_bar_height_ctx(&mut eval, vec![Value::string("x")]).unwrap_err();
+    let err = builtin_tool_bar_height_ctx(&mut eval, &[Value::string("x")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
@@ -8108,10 +8083,10 @@ fn test_tool_bar_height_eval_frame_validation() {
 #[test]
 fn test_tab_bar_height() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_tab_bar_height(vec![]).unwrap();
+    let result = builtin_tab_bar_height(&[]).unwrap();
     assert_eq!(result, Value::fixnum(0));
 
-    let result = builtin_tab_bar_height(vec![Value::symbol("frame")]).unwrap();
+    let result = builtin_tab_bar_height(&[Value::symbol("frame")]).unwrap();
     assert_eq!(result, Value::fixnum(0));
 }
 
@@ -8129,11 +8104,10 @@ fn test_tab_bar_height_eval_frame_validation() {
         .frame_manager_mut()
         .create_frame("xdisp-test", 80, 24, buf_id);
 
-    let result =
-        builtin_tab_bar_height_ctx(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    let result = builtin_tab_bar_height_ctx(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap();
     assert_eq!(result, Value::fixnum(0));
 
-    let err = builtin_tab_bar_height_ctx(&mut eval, vec![Value::string("x")]).unwrap_err();
+    let err = builtin_tab_bar_height_ctx(&mut eval, &[Value::string("x")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected wrong-type-argument, got {:?}", other),
@@ -8154,7 +8128,7 @@ fn test_tab_bar_height_eval_reflects_tab_bar_lines_and_pixels() {
     }
     super::super::frame::builtin_modify_frame_parameters(
         &mut eval,
-        vec![
+        &[
             Value::make_frame(frame_id.0),
             Value::list(vec![Value::cons(
                 Value::symbol("tab-bar-lines"),
@@ -8164,12 +8138,11 @@ fn test_tab_bar_height_eval_reflects_tab_bar_lines_and_pixels() {
     )
     .unwrap();
 
-    let lines = builtin_tab_bar_height_ctx(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    let lines = builtin_tab_bar_height_ctx(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap();
     assert_eq!(lines, Value::fixnum(1));
 
     let pixels =
-        builtin_tab_bar_height_ctx(&mut eval, vec![Value::make_frame(frame_id.0), Value::T])
-            .unwrap();
+        builtin_tab_bar_height_ctx(&mut eval, &[Value::make_frame(frame_id.0), Value::T]).unwrap();
     assert_eq!(pixels, Value::fixnum(20));
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
@@ -8326,7 +8299,7 @@ fn test_long_line_optimizations_p() {
         .expect("set the long-line threshold");
     // No redisplay has scanned this short buffer yet: GNU's flag starts nil.
     assert!(
-        builtin_long_line_optimizations_p(&mut eval, vec![])
+        builtin_long_line_optimizations_p(&mut eval, &[])
             .unwrap()
             .is_nil()
     );
@@ -8344,7 +8317,7 @@ fn test_long_line_optimizations_p() {
     // The redisplay fontification entry runs GNU's long-line scan.
     ensure_fontified_for_redisplay(&mut eval, buffer, 0, 10).expect("fontify");
     assert_eq!(
-        builtin_long_line_optimizations_p(&mut eval, vec![]).unwrap(),
+        builtin_long_line_optimizations_p(&mut eval, &[]).unwrap(),
         Value::T
     );
 }
@@ -8529,13 +8502,13 @@ fn test_wrong_arity() {
     }
     {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-        assert!(builtin_invisible_p(&mut ev, vec![]).is_err());
+        assert!(builtin_invisible_p(&mut ev, &[]).is_err());
     }
-    assert!(builtin_move_point_visually(vec![]).is_err());
-    assert!(builtin_lookup_image_map(vec![Value::fixnum(1), Value::fixnum(2)]).is_err());
+    assert!(builtin_move_point_visually(&[]).is_err());
+    assert!(builtin_lookup_image_map(&[Value::fixnum(1), Value::fixnum(2)]).is_err());
     {
         let mut ev = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-        assert!(builtin_move_to_window_line(&mut ev, vec![]).is_err());
+        assert!(builtin_move_to_window_line(&mut ev, &[]).is_err());
     }
 }
 
@@ -8544,10 +8517,10 @@ fn test_wrong_arity() {
 fn test_optional_args() {
     crate::test_utils::init_test_tracing();
     // format-mode-line allows 1-4 args
-    assert!(builtin_format_mode_line(vec![]).is_err());
-    assert!(builtin_format_mode_line(vec![Value::string("fmt")]).is_ok());
+    assert!(builtin_format_mode_line(&[]).is_err());
+    assert!(builtin_format_mode_line(&[Value::string("fmt")]).is_ok());
     assert!(
-        builtin_format_mode_line(vec![
+        builtin_format_mode_line(&[
             Value::string("fmt"),
             Value::symbol("face"),
             Value::NIL,
@@ -8556,7 +8529,7 @@ fn test_optional_args() {
         .is_ok()
     );
     assert!(
-        builtin_format_mode_line(vec![
+        builtin_format_mode_line(&[
             Value::string("fmt"),
             Value::symbol("face"),
             Value::symbol("window"),
@@ -8567,9 +8540,9 @@ fn test_optional_args() {
     );
 
     // window-text-pixel-size allows 0-7 args
-    assert!(builtin_window_text_pixel_size(vec![]).is_ok());
+    assert!(builtin_window_text_pixel_size(&[]).is_ok());
     assert!(
-        builtin_window_text_pixel_size(vec![
+        builtin_window_text_pixel_size(&[
             Value::NIL,
             Value::fixnum(1),
             Value::fixnum(100),
@@ -8580,7 +8553,7 @@ fn test_optional_args() {
         ])
         .is_ok()
     );
-    assert!(builtin_window_text_pixel_size(vec![Value::fixnum(1); 8]).is_err());
+    assert!(builtin_window_text_pixel_size(&[Value::fixnum(1); 8]).is_err());
 }
 
 /// `display_prop_replacing_p` must match GNU 31.0.50's `display_prop_intangible_p`
@@ -8874,7 +8847,7 @@ fn fringe_bitmaps_at_pos_fixture() -> (Context, crate::window::FrameId) {
 }
 
 fn fringe_bitmaps_at_pos_call(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_fringe_bitmaps_at_pos(eval, args)
+    builtin_fringe_bitmaps_at_pos(eval, &args)
 }
 
 /// The `(LEFT RIGHT OVERLAY)` triple as three values, asserting the shape GNU
@@ -9162,7 +9135,7 @@ fn probe_text_region(
     let position = |value: Option<i64>| value.map(Value::fixnum).unwrap_or(Value::NIL);
     let size = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             position(from),
             position(to),
@@ -9335,7 +9308,7 @@ fn window_text_pixel_size_includes_line_spacing_before_the_newline() {
             .expect("line-spacing");
         let size = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::fixnum(1),
                 Value::fixnum(to),
@@ -9634,7 +9607,7 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         (
@@ -9733,7 +9706,7 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         assert_eq!(
@@ -9781,7 +9754,7 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         assert_eq!(
@@ -9831,7 +9804,7 @@ fn test_window_text_pixel_size_models_display_strings() {
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         (
@@ -9971,7 +9944,7 @@ fn test_window_text_pixel_size_models_display_strings() {
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         assert_eq!(
@@ -10017,7 +9990,7 @@ fn test_window_text_pixel_size_models_display_strings() {
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         assert_eq!(
@@ -10066,7 +10039,7 @@ fn test_window_text_pixel_size_models_margin_display_specs() {
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         (
@@ -10194,7 +10167,7 @@ fn test_window_text_pixel_size_honors_invisible_inside_display_strings() {
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         (
@@ -10308,7 +10281,7 @@ fn test_window_text_pixel_size_newline_display_string_at_from() {
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 from.map(Value::fixnum).unwrap_or(Value::NIL),
                 to.map(Value::fixnum).unwrap_or(Value::NIL),
@@ -10383,7 +10356,7 @@ fn test_window_text_pixel_size_newline_overlay_string_at_from() {
             .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 from.map(Value::fixnum).unwrap_or(Value::NIL),
                 to.map(Value::fixnum).unwrap_or(Value::NIL),
@@ -10702,7 +10675,7 @@ fn test_window_text_pixel_size_newline_overlay_string_at_from() {
         .expect("bstr2");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64)],
+            &[Value::make_window(selected_window as u64)],
         )
         .expect("window-text-pixel-size");
         assert_eq!(
@@ -10737,7 +10710,7 @@ fn window_text_pixel_size_hotpath_textget_fallbacks_and_from_defer() {
             setup(&mut eval, buf_id);
             let res = builtin_window_text_pixel_size_ctx(
                 &mut eval,
-                vec![Value::make_window(selected_window as u64)],
+                &[Value::make_window(selected_window as u64)],
             )
             .expect("window-text-pixel-size");
             (
@@ -10994,7 +10967,7 @@ fn window_text_pixel_size_from_rewind_f5_and_nits() {
         setup(&mut eval, buf_id);
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 from.map(Value::fixnum).unwrap_or(Value::NIL),
                 to.map(Value::fixnum).unwrap_or(Value::NIL),
@@ -11256,7 +11229,7 @@ fn window_text_pixel_size_display_before_invisible_and_tty_fringe() {
             setup(&mut eval, buf_id);
             let res = builtin_window_text_pixel_size_ctx(
                 &mut eval,
-                vec![Value::make_window(selected_window as u64)],
+                &[Value::make_window(selected_window as u64)],
             )
             .expect("window-text-pixel-size");
             (
@@ -11464,7 +11437,7 @@ fn window_text_pixel_size_unified_tty_fringe_when_and_space_list() {
         setup(&mut eval, buf_id);
         let result = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![Value::make_window(selected_window as u64), from, to],
+            &[Value::make_window(selected_window as u64), from, to],
         )
         .expect("window-text-pixel-size");
         (
@@ -11869,7 +11842,7 @@ fn run_x_limit_rewind_tty_case(
     setup(&mut eval, buf_id);
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             from,
             to,
@@ -12517,7 +12490,7 @@ fn window_text_pixel_size_x_limit_from_rewind_controls_and_single_pass() {
         .expect("install counting overlay");
         let result = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::fixnum(1),
                 Value::NIL,
@@ -12567,7 +12540,7 @@ fn window_text_pixel_size_x_limit_from_rewind_controls_and_single_pass() {
         .expect("install counting buffer display");
         let result = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::fixnum(1),
                 Value::NIL,
@@ -12622,7 +12595,7 @@ fn window_text_pixel_size_x_limit_from_rewind_controls_and_single_pass() {
         .expect("install counting frozen y_limit overlay");
         let result = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::fixnum(1),
                 Value::NIL,
@@ -12677,7 +12650,7 @@ fn window_text_pixel_size_x_limit_from_rewind_controls_and_single_pass() {
         .expect("install counting frozen y_limit overlay with outer newline");
         let result = builtin_window_text_pixel_size_ctx(
             &mut eval,
-            vec![
+            &[
                 Value::make_window(selected_window as u64),
                 Value::fixnum(1),
                 Value::NIL,
@@ -12718,7 +12691,7 @@ fn window_text_pixel_size_x_limit_from_rewind_controls_and_single_pass() {
             setup(&mut eval, buf_id);
             let result = builtin_buffer_text_pixel_size(
                 &mut eval,
-                vec![
+                &[
                     Value::NIL,
                     Value::make_window(selected_window as u64),
                     x_limit,
@@ -12796,7 +12769,7 @@ fn frame_snapshot_display_debug_skips_forced_redisplay() {
 
     // `'display-debug` must capture live state without forcing a fresh redisplay.
     let debug_val =
-        builtin_neomacs_frame_snapshot(&mut eval, vec![Value::NIL, Value::symbol("display-debug")])
+        builtin_neomacs_frame_snapshot(&mut eval, &[Value::NIL, Value::symbol("display-debug")])
             .expect("display-debug snapshot");
     assert_eq!(debug_val.as_utf8_str(), Some("DisplayDebug"));
     assert_eq!(
@@ -12807,7 +12780,7 @@ fn frame_snapshot_display_debug_skips_forced_redisplay() {
 
     // Control: unknown formats are still rejected.
     let err =
-        builtin_neomacs_frame_snapshot(&mut eval, vec![Value::NIL, Value::symbol("not-a-format")])
+        builtin_neomacs_frame_snapshot(&mut eval, &[Value::NIL, Value::symbol("not-a-format")])
             .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
@@ -12927,7 +12900,7 @@ fn posn_at_x_y_reports_display_string_object_and_charpos_only_in_text_area() {
     // Click on second glyph 'X' of "WXYZ": slot 4 must be `(orig . 1)` with `eq` identity.
     let posn_x = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(18),
             Value::fixnum(4),
             Value::make_window(wid.0),
@@ -12953,7 +12926,7 @@ fn posn_at_x_y_reports_display_string_object_and_charpos_only_in_text_area() {
     // Click on ordinary buffer character 'a': slot 4 must be nil.
     let posn_a = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::make_window(wid.0),
@@ -12966,7 +12939,7 @@ fn posn_at_x_y_reports_display_string_object_and_charpos_only_in_text_area() {
     // Click in left fringe (WHOLE = t, x = 1): slot 4 must stay nil per GNU keyboard.c:6022.
     let posn_fringe = builtin_posn_at_x_y(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(4),
             Value::make_window(wid.0),

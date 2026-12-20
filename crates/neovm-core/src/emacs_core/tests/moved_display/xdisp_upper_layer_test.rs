@@ -153,7 +153,7 @@ fn assert_point_only_warm_query_reuse_with_face_setup(
     })
     .expect("install the layout-query handler");
     let query = |eval: &mut Context| {
-        builtin_posn_at_point(eval, vec![Value::fixnum(3), Value::make_window(window.0)]).unwrap()
+        builtin_posn_at_point(eval, &[Value::fixnum(3), Value::make_window(window.0)]).unwrap()
     };
     assert!(
         !query(&mut eval).is_nil(),
@@ -690,7 +690,7 @@ fn window_text_pixel_size_rejects_snapshot_after_overlay_change() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(1), Value::fixnum(15)),
             Value::fixnum(7),
@@ -770,7 +770,7 @@ fn window_text_pixel_size_rejects_snapshot_after_narrowing() {
 
     let result = builtin_window_text_pixel_size_ctx(
         &mut eval,
-        vec![
+        &[
             Value::make_window(selected_window as u64),
             Value::cons(Value::fixnum(3), Value::fixnum(-1)),
             Value::fixnum(7),
@@ -924,7 +924,7 @@ fn pos_visible_queries_target_rows_but_last_row_still_queries_the_viewport() {
     for pos in [Value::fixnum(3), Value::NIL, Value::T] {
         builtin_pos_visible_in_window_p_ctx(
             &mut eval,
-            vec![pos, Value::make_window(window.0), Value::T],
+            &[pos, Value::make_window(window.0), Value::T],
         )
         .unwrap();
     }
@@ -1027,7 +1027,7 @@ fn posn_at_point_requeries_warm_rows_after_point_moves_with_default_relative_num
     })
     .expect("install the layout-query handler");
     let query = |eval: &mut Context| {
-        builtin_posn_at_point(eval, vec![Value::fixnum(3), Value::make_window(window.0)]).unwrap()
+        builtin_posn_at_point(eval, &[Value::fixnum(3), Value::make_window(window.0)]).unwrap()
     };
     assert!(!query(&mut eval).is_nil());
     assert!(
@@ -1156,7 +1156,7 @@ fn posn_at_point_requeries_warm_rows_after_face_overlay_height_changes_or_moves(
         })
         .expect("install the layout-query handler");
         let query = |eval: &mut Context| {
-            builtin_posn_at_point(eval, vec![Value::fixnum(3), Value::make_window(window.0)])
+            builtin_posn_at_point(eval, &[Value::fixnum(3), Value::make_window(window.0)])
                 .unwrap()
                 .cons_cdr()
                 .cons_cdr()
@@ -1258,7 +1258,7 @@ fn posn_at_point_requeries_warm_rows_after_point_move_with_default_mode_line() {
     })
     .expect("install the layout-query handler");
     let query = |eval: &mut Context| {
-        builtin_posn_at_point(eval, vec![Value::fixnum(3), Value::make_window(window.0)])
+        builtin_posn_at_point(eval, &[Value::fixnum(3), Value::make_window(window.0)])
             .unwrap()
             .cons_cdr()
             .cons_cdr()

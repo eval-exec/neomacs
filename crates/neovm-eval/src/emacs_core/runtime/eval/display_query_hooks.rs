@@ -38,7 +38,7 @@ pub(crate) type RememberSelectedWindowPoint =
 pub(crate) type WindowBodyDimensions =
     fn(&FrameManager, &BufferManager, FrameId, WindowId) -> Result<(i64, i64), Flow>;
 /// Commit a `resize-mini-window-internal` request.
-pub(crate) type ResizeMiniWindow = fn(&mut Context, Vec<Value>) -> EvalResult;
+pub(crate) type ResizeMiniWindow = fn(&mut Context, &[Value]) -> EvalResult;
 /// Apply GNU auto-hscroll before a redisplay.
 pub(crate) type UpdateAutoHscroll = fn(&mut Context);
 /// The fontset registry generation in the redisplay signature.
@@ -366,7 +366,7 @@ pub fn window_body_dimensions(
 }
 
 /// Commit a `resize-mini-window-internal` request.
-pub fn resize_mini_window(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn resize_mini_window(eval: &mut Context, args: &[Value]) -> EvalResult {
     (installed_window_hooks().resize_mini_window())(eval, args)
 }
 

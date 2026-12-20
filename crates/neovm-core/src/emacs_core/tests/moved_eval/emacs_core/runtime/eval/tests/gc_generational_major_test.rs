@@ -260,7 +260,7 @@ fn major_and_minor_trace_an_old_graph_rooted_only_by_terminal_parameters() {
     let child_slot = roots.keep(child);
     let owner = Value::vector(vec![child]);
     let owner_slot = roots.keep(owner);
-    builtin_set_terminal_parameter(&mut context, vec![Value::NIL, key, owner])
+    builtin_set_terminal_parameter(&mut context, &[Value::NIL, key, owner])
         .expect("install sole terminal root");
     roots.clear(child_slot);
     roots.clear(owner_slot);
@@ -273,14 +273,14 @@ fn major_and_minor_trace_an_old_graph_rooted_only_by_terminal_parameters() {
     assert!(context.tagged_heap().owns_heap_value_for_test(owner));
     assert!(context.tagged_heap().owns_heap_value_for_test(child));
     assert_eq!(
-        builtin_terminal_parameter(&mut context, vec![Value::NIL, key])
+        builtin_terminal_parameter(&mut context, &[Value::NIL, key])
             .expect("terminal root remains installed"),
         owner
     );
     assert_eq!(owner.as_vector_data().unwrap().at(0), child);
     assert_eq!(child.cons_car(), Value::fixnum(179));
 
-    builtin_set_terminal_parameter(&mut context, vec![Value::NIL, key, Value::NIL])
+    builtin_set_terminal_parameter(&mut context, &[Value::NIL, key, Value::NIL])
         .expect("remove sole terminal root");
     context.gc_collect_exact();
     assert!(!context.tagged_heap().owns_heap_value_for_test(owner));

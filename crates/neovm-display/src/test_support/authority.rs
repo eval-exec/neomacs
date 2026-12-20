@@ -85,7 +85,7 @@ pub fn terminal_handle_value_for_id_for_test(id: u64) -> Option<neovm_value::val
 /// FENCE (display upper-layer re-home, lead S1): `selected-terminal` writes
 /// the TLS registry through the handle reader; the original stays pub(crate).
 pub fn builtin_selected_terminal_for_test(
-    args: Vec<neovm_value::value::Value>,
+    args: &[neovm_value::value::Value],
 ) -> neovm_value::error::EvalResult {
     crate::emacs_core::terminal::pure::builtin_selected_terminal(args)
 }

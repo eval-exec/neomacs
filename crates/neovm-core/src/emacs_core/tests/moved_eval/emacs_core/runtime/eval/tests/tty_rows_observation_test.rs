@@ -536,12 +536,12 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     context.eval_str("(progn (setq rows-palette-probe-armed nil) (fset 'rows-palette-probe-height (lambda (height) (if rows-palette-probe-armed (font-shape-gstring rows-palette-probe-gstring nil)) height)))").unwrap();
     xfaces::builtin_internal_make_lisp_face(
         &mut context,
-        vec![Value::symbol("rows-palette-probe-inherited")],
+        &[Value::symbol("rows-palette-probe-inherited")],
     )
     .unwrap();
     xfaces::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("rows-palette-probe-inherited"),
             Value::keyword(":height"),
             Value::symbol("rows-palette-probe-height"),
@@ -551,7 +551,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     .unwrap();
     xfaces::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":inherit"),
             Value::symbol("rows-palette-probe-inherited"),
@@ -565,7 +565,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     for attribute in [":foreground", ":background"] {
         xfaces::builtin_internal_set_lisp_face_attribute(
             &mut context,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(attribute),
                 Value::symbol("unspecified"),
@@ -655,7 +655,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
         .set_symbol_value("rows-palette-probe-armed", Value::T);
     xfaces::builtin_internal_merge_in_global_face(
         &mut context,
-        vec![Value::symbol("default"), Value::make_frame(frame.0)],
+        &[Value::symbol("default"), Value::make_frame(frame.0)],
     )
     .unwrap();
     let (epoch, realization, palette, captured_count) = captured

@@ -133,7 +133,7 @@ macro_rules! call_font_builtin {
     ($builtin:ident, $args:expr) => {{
         let mut eval = Context::new(crate::test_utils::unit_runtime());
         let args = $args;
-        $builtin(&mut eval, args)
+        $builtin(&mut eval, &args)
     }};
 }
 
@@ -351,30 +351,24 @@ fn font_spec_spacing_symbols_normalize_to_gnu_codes() {
     crate::test_utils::init_test_tracing();
 
     for (symbol, expected) in [("p", 0), ("d", 90), ("m", 100), ("c", 110)] {
-        let spec = font_spec(vec![Value::keyword("spacing"), Value::symbol(symbol)])
+        let spec = font_spec(&[Value::keyword("spacing"), Value::symbol(symbol)])
             .expect("font-spec accepts spacing symbol");
         assert_eq!(
-            font_get(vec![spec, Value::keyword("spacing")]).unwrap(),
+            font_get(&[spec, Value::keyword("spacing")]).unwrap(),
             Value::fixnum(expected)
         );
     }
 
-    let spec = font_spec(vec![Value::keyword("spacing"), Value::fixnum(109)])
+    let spec = font_spec(&[Value::keyword("spacing"), Value::fixnum(109)])
         .expect("GNU accepts non-negative spacing fixnums through charcell");
     assert_eq!(
-        font_get(vec![spec, Value::keyword("spacing")]).unwrap(),
+        font_get(&[spec, Value::keyword("spacing")]).unwrap(),
         Value::fixnum(109)
     );
 
-    assert!(font_spec(vec![Value::keyword("spacing"), Value::fixnum(111)]).is_err());
-    assert!(font_spec(vec![Value::keyword("spacing"), Value::symbol("mono")]).is_err());
-    assert!(
-        font_spec(vec![
-            Value::keyword("spacing"),
-            Value::symbol("proportional")
-        ])
-        .is_err()
-    );
+    assert!(font_spec(&[Value::keyword("spacing"), Value::fixnum(111)]).is_err());
+    assert!(font_spec(&[Value::keyword("spacing"), Value::symbol("mono")]).is_err());
+    assert!(font_spec(&[Value::keyword("spacing"), Value::symbol("proportional")]).is_err());
 }
 
 #[test]
@@ -407,12 +401,12 @@ fn font_c_pure_primitives_validate_and_project_font_values() {
     let font_spec = Value::vector(vec![Value::keyword("font-spec")]);
 
     assert!(
-        font_face_attributes(vec![font_object, Value::NIL])
+        font_face_attributes(&[font_object, Value::NIL])
             .expect("empty font-object attributes")
             .is_nil()
     );
 
-    let named = font_face_attributes(vec![Value::string("Monospace-10"), Value::NIL])
+    let named = font_face_attributes(&[Value::string("Monospace-10"), Value::NIL])
         .expect("named font attributes");
     let items = list_to_vec(&named).expect("attribute plist");
     assert_eq!(items.len(), 4);
@@ -427,7 +421,7 @@ fn font_c_pure_primitives_validate_and_project_font_values() {
     assert_eq!(
         font_has_char_p(
             &mut Context::new(crate::test_utils::unit_runtime()),
-            vec![font_spec, Value::fixnum('a' as i64)]
+            &[font_spec, Value::fixnum('a' as i64)]
         )
         .expect("font-has-char-p"),
         Value::NIL
@@ -611,15 +605,15 @@ fn named_font_info_opens_thin_only_family_without_weakening_find_font() {
             }),
         },
     )));
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Thin Only Mono"),
         Value::keyword("weight"),
         Value::symbol("normal"),
     ])
     .unwrap();
-    assert!(find_font(&mut eval, vec![spec]).unwrap().is_nil());
-    let info = font_info(&mut eval, vec![Value::string("Thin Only Mono-14")]).unwrap();
+    assert!(find_font(&mut eval, &[spec]).unwrap().is_nil());
+    let info = font_info(&mut eval, &[Value::string("Thin Only Mono-14")]).unwrap();
     let fields = info
         .as_vector_data()
         .expect("named opening must substitute the available Thin face");
@@ -721,14 +715,14 @@ impl DisplayHost for NativeFontEntityDisplayHost {
 #[test]
 fn fontp_on_non_font() {
     crate::test_utils::init_test_tracing();
-    assert!(fontp(vec![Value::fixnum(42)]).unwrap().is_nil());
-    assert!(fontp(vec![Value::string("hello")]).unwrap().is_nil());
+    assert!(fontp(&[Value::fixnum(42)]).unwrap().is_nil());
+    assert!(fontp(&[Value::string("hello")]).unwrap().is_nil());
 }
 
 #[test]
 fn font_spec_basic() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Monospace"),
         Value::keyword("size"),
@@ -736,7 +730,7 @@ fn font_spec_basic() {
     ])
     .unwrap();
     assert!(is_font_spec(&spec));
-    assert!(fontp(vec![spec]).unwrap().is_truthy());
+    assert!(fontp(&[spec]).unwrap().is_truthy());
 }
 
 #[test]
@@ -777,7 +771,7 @@ fn font_info_opens_a_native_entity_without_a_file() {
         size: None,
     });
 
-    let info = font_info(&mut eval, vec![entity]).expect("font-info result");
+    let info = font_info(&mut eval, &[entity]).expect("font-info result");
     let values = info
         .as_vector_data()
         .expect("native entity must produce a font-info vector");
@@ -824,7 +818,7 @@ fn find_font_eval_requests_exact_registry_match_from_display_host() {
         }),
     }));
 
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("registry"),
         Value::string("gb2312.1980-0"),
         Value::keyword("weight"),
@@ -833,32 +827,32 @@ fn find_font_eval_requests_exact_registry_match_from_display_host() {
         Value::symbol("expanded"),
     ])
     .unwrap();
-    let font = find_font(&mut eval, vec![spec]).unwrap();
+    let font = find_font(&mut eval, &[spec]).unwrap();
 
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Noto Sans Mono CJK SC")
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("registry")])
+        font_get(&[font, Value::keyword("registry")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("iso10646-1")
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("file")])
+        font_get(&[font, Value::keyword("file")])
             .unwrap()
             .as_utf8_str(),
         Some("/tmp/NotoSansMonoCJKsc-Regular.otf")
     );
     assert!(
-        fontp(vec![font, Value::symbol("font-entity")])
+        fontp(&[font, Value::symbol("font-entity")])
             .unwrap()
             .is_truthy()
     );
-    let info = font_info(&mut eval, vec![font]).unwrap();
+    let info = font_info(&mut eval, &[font]).unwrap();
     let values = info.as_vector_data().expect("font info vector");
     assert_eq!(values.at(2).as_int(), Some(1));
     assert_eq!(values.at(3).as_int(), Some(2));
@@ -905,15 +899,11 @@ fn find_font_eval_returns_gnu_canonical_ultra_light_weight_symbol() {
         }),
     }));
 
-    let spec = font_spec(vec![
-        Value::keyword("family"),
-        Value::string("JetBrains Mono"),
-    ])
-    .unwrap();
-    let font = find_font(&mut eval, vec![spec]).unwrap();
+    let spec = font_spec(&[Value::keyword("family"), Value::string("JetBrains Mono")]).unwrap();
+    let font = find_font(&mut eval, &[spec]).unwrap();
 
     assert_eq!(
-        font_get(vec![font, Value::keyword("weight")]).unwrap(),
+        font_get(&[font, Value::keyword("weight")]).unwrap(),
         Value::symbol("ultra-light")
     );
 }
@@ -921,22 +911,22 @@ fn find_font_eval_returns_gnu_canonical_ultra_light_weight_symbol() {
 #[test]
 fn font_spec_odd_args_error() {
     crate::test_utils::init_test_tracing();
-    let result = font_spec(vec![Value::keyword("family")]);
+    let result = font_spec(&[Value::keyword("family")]);
     assert!(result.is_err());
 }
 
 #[test]
 fn font_spec_rejects_numeric_weight_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let encoded_thin = font_spec(vec![Value::keyword("weight"), Value::fixnum(0)]).unwrap();
+    let encoded_thin = font_spec(&[Value::keyword("weight"), Value::fixnum(0)]).unwrap();
     assert_eq!(
-        font_get(vec![encoded_thin, Value::keyword("weight")])
+        font_get(&[encoded_thin, Value::keyword("weight")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("thin")
     );
 
-    let result = font_spec(vec![Value::keyword("weight"), Value::fixnum(700)]);
+    let result = font_spec(&[Value::keyword("weight"), Value::fixnum(700)]);
     assert!(result.is_err());
 }
 
@@ -944,7 +934,7 @@ fn font_spec_rejects_numeric_weight_like_gnu() {
 fn font_spec_style_symbols_casefold_and_preserve_aliases_like_gnu() {
     crate::test_utils::init_test_tracing();
 
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("weight"),
         Value::symbol("BOLD"),
         Value::keyword("slant"),
@@ -954,25 +944,25 @@ fn font_spec_style_symbols_casefold_and_preserve_aliases_like_gnu() {
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![spec, Value::keyword("weight")])
+        font_get(&[spec, Value::keyword("weight")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("bold")
     );
     assert_eq!(
-        font_get(vec![spec, Value::keyword("slant")])
+        font_get(&[spec, Value::keyword("slant")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("italic")
     );
     assert_eq!(
-        font_get(vec![spec, Value::keyword("width")])
+        font_get(&[spec, Value::keyword("width")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("extra-expanded")
     );
 
-    let alias_spec = font_spec(vec![
+    let alias_spec = font_spec(&[
         Value::keyword("weight"),
         Value::symbol("EXTRABOLD"),
         Value::keyword("slant"),
@@ -982,65 +972,59 @@ fn font_spec_style_symbols_casefold_and_preserve_aliases_like_gnu() {
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![alias_spec, Value::keyword("weight")])
+        font_get(&[alias_spec, Value::keyword("weight")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("extrabold")
     );
     assert_eq!(
-        font_get(vec![alias_spec, Value::keyword("slant")])
+        font_get(&[alias_spec, Value::keyword("slant")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("ot")
     );
     assert_eq!(
-        font_get(vec![alias_spec, Value::keyword("width")])
+        font_get(&[alias_spec, Value::keyword("width")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("wide")
     );
 
-    let put = font_put(vec![
-        spec,
-        Value::keyword("weight"),
-        Value::symbol("EXTRABOLD"),
-    ])
-    .unwrap();
+    let put = font_put(&[spec, Value::keyword("weight"), Value::symbol("EXTRABOLD")]).unwrap();
     assert_eq!(put.as_bare_symbol_name(), Some("extrabold"));
     assert_eq!(
-        font_get(vec![spec, Value::keyword("weight")])
+        font_get(&[spec, Value::keyword("weight")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("extrabold")
     );
 
-    assert!(font_spec(vec![Value::keyword("slant"), Value::symbol("roman")]).is_err());
+    assert!(font_spec(&[Value::keyword("slant"), Value::symbol("roman")]).is_err());
 }
 
 #[test]
 fn font_get_and_put() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(vec![Value::keyword("family"), Value::string("Monospace")]).unwrap();
+    let spec = font_spec(&[Value::keyword("family"), Value::string("Monospace")]).unwrap();
 
     // Get existing property.
-    let family = font_get(vec![spec, Value::keyword("family")]).unwrap();
+    let family = font_get(&[spec, Value::keyword("family")]).unwrap();
     assert_eq!(family.as_bare_symbol_name(), Some("Monospace"));
 
     // Get missing property.
-    let missing = font_get(vec![spec, Value::keyword("size")]).unwrap();
+    let missing = font_get(&[spec, Value::keyword("size")]).unwrap();
     assert!(missing.is_nil());
 
     // Put returns VAL and mutates the original spec.
-    let put_size = font_put(vec![spec, Value::keyword("size"), Value::fixnum(14)]).unwrap();
+    let put_size = font_put(&[spec, Value::keyword("size"), Value::fixnum(14)]).unwrap();
     assert_eq!(put_size.as_int(), Some(14));
-    let size = font_get(vec![spec, Value::keyword("size")]).unwrap();
+    let size = font_get(&[spec, Value::keyword("size")]).unwrap();
     assert_eq!(size.as_int(), Some(14));
 
     // Overwrite existing property.
-    let put_family =
-        font_put(vec![spec, Value::keyword("family"), Value::string("Serif")]).unwrap();
+    let put_family = font_put(&[spec, Value::keyword("family"), Value::string("Serif")]).unwrap();
     assert_eq!(put_family.as_bare_symbol_name(), Some("Serif"));
-    let family2 = font_get(vec![spec, Value::keyword("family")]).unwrap();
+    let family2 = font_get(&[spec, Value::keyword("family")]).unwrap();
     assert_eq!(family2.as_bare_symbol_name(), Some("Serif"));
 }
 
@@ -1048,8 +1032,8 @@ fn font_get_and_put() {
 fn font_get_symbol_key() {
     crate::test_utils::init_test_tracing();
     // Symbol key does not match keyword storage.
-    let spec = font_spec(vec![Value::keyword("weight"), Value::symbol("bold")]).unwrap();
-    let weight = font_get(vec![spec, Value::symbol("weight")]).unwrap();
+    let spec = font_spec(&[Value::keyword("weight"), Value::symbol("bold")]).unwrap();
+    let weight = font_get(&[spec, Value::symbol("weight")]).unwrap();
     assert!(weight.is_nil());
 }
 
@@ -1060,8 +1044,8 @@ fn font_get_keyword_with_colon_matches_keyword_storage_without_colon() {
     let mut face = RuntimeFace::new("default");
     face.family = Some(Value::string("Hack"));
     let font = build_font_object_with_pixel_size(&face, Some(27));
-    let family = font_get(vec![font, Value::keyword(":family")]).unwrap();
-    let size = font_get(vec![font, Value::keyword(":size")]).unwrap();
+    let family = font_get(&[font, Value::keyword(":family")]).unwrap();
+    let size = font_get(&[font, Value::keyword(":size")]).unwrap();
     assert_eq!(family.as_bare_symbol_name(), Some("Hack"));
     assert_eq!(size.as_int(), Some(27));
 }
@@ -1069,8 +1053,8 @@ fn font_get_keyword_with_colon_matches_keyword_storage_without_colon() {
 #[test]
 fn font_get_non_symbol_property_errors() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(vec![Value::keyword("weight"), Value::symbol("bold")]).unwrap();
-    let result = font_get(vec![spec, Value::fixnum(1)]);
+    let spec = font_spec(&[Value::keyword("weight"), Value::symbol("bold")]).unwrap();
+    let result = font_get(&[spec, Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -1078,7 +1062,7 @@ fn font_get_non_symbol_property_errors() {
 fn font_get_non_vector() {
     crate::test_utils::init_test_tracing();
     // font-get on a non-font value signals wrong-type-argument.
-    let result = font_get(vec![Value::fixnum(42), Value::keyword("family")]);
+    let result = font_get(&[Value::fixnum(42), Value::keyword("family")]);
     assert!(result.is_err());
 }
 
@@ -1107,7 +1091,7 @@ fn eval_list_fonts_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     let result = list_fonts(
         &mut eval,
-        vec![
+        &[
             Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
             Value::make_frame(frame_id),
         ],
@@ -1141,7 +1125,7 @@ fn eval_find_font_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     let result = find_font(
         &mut eval,
-        vec![
+        &[
             Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
             Value::make_frame(frame_id),
         ],
@@ -1154,14 +1138,14 @@ fn eval_find_font_accepts_live_frame_designator() {
 fn clear_font_cache_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    assert!(clear_font_cache(&mut eval, vec![]).unwrap().is_nil());
+    assert!(clear_font_cache(&mut eval, &[]).unwrap().is_nil());
 }
 
 #[test]
 fn clear_font_cache_rejects_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    assert!(clear_font_cache(&mut eval, vec![Value::NIL]).is_err());
+    assert!(clear_font_cache(&mut eval, &[Value::NIL]).is_err());
 }
 
 #[test]
@@ -1274,12 +1258,12 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
     // 1. Two GUI frames with different fontsize parameters get distinct metrics.
     let small_info = font_info(
         &mut eval,
-        vec![Value::string("AuditMono"), Value::make_frame(gui_small.0)],
+        &[Value::string("AuditMono"), Value::make_frame(gui_small.0)],
     )
     .unwrap();
     let large_info = font_info(
         &mut eval,
-        vec![Value::string("AuditMono"), Value::make_frame(gui_large.0)],
+        &[Value::string("AuditMono"), Value::make_frame(gui_large.0)],
     )
     .unwrap();
     assert_eq!(
@@ -1295,7 +1279,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
     // GNU `Ffont_info` decodes FRAME with `decode_window_system_frame`.
     match font_info(
         &mut eval,
-        vec![Value::string("AuditMono"), Value::make_frame(tty_frame.0)],
+        &[Value::string("AuditMono"), Value::make_frame(tty_frame.0)],
     )
     .kinded()
     {
@@ -1312,7 +1296,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
     // 3. Nonexistent font returns nil, never serving a cached font.
     let missing_info = font_info(
         &mut eval,
-        vec![Value::string("NoSuchFont"), Value::make_frame(gui_small.0)],
+        &[Value::string("NoSuchFont"), Value::make_frame(gui_small.0)],
     )
     .unwrap();
     assert!(missing_info.is_nil());
@@ -1321,7 +1305,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
     small_info.set_vector_slot(0, Value::string("mutated"));
     let fresh_small = font_info(
         &mut eval,
-        vec![Value::string("AuditMono"), Value::make_frame(gui_small.0)],
+        &[Value::string("AuditMono"), Value::make_frame(gui_small.0)],
     )
     .unwrap();
     assert_ne!(
@@ -1330,7 +1314,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
     );
 
     // 5. `(clear-font-cache)` forwards invalidation to DisplayHost.
-    assert!(clear_font_cache(&mut eval, vec![]).unwrap().is_nil());
+    assert!(clear_font_cache(&mut eval, &[]).unwrap().is_nil());
     assert_eq!(*clear_calls.borrow(), 1);
 }
 
@@ -1353,7 +1337,7 @@ fn eval_font_family_list_accepts_live_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let result = font_family_list(&mut eval, vec![Value::make_frame(frame_id)]).unwrap();
+    let result = font_family_list(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1372,7 +1356,7 @@ fn font_family_list_returns_the_selected_frames_platform_families() {
     }));
 
     let result =
-        font_family_list(&mut eval, vec![Value::make_frame(frame_id.0)]).expect("font-family-list");
+        font_family_list(&mut eval, &[Value::make_frame(frame_id.0)]).expect("font-family-list");
     let families = neovm_value::value::list_to_vec(&result).expect("proper family list");
 
     assert_eq!(*requested_frame.borrow(), Some(frame_id));
@@ -1407,8 +1391,8 @@ fn font_family_list_returns_interned_family_symbol_names() {
     }));
 
     let frame = Value::make_frame(frame_id.0);
-    let first = font_family_list(&mut eval, vec![frame]).expect("font-family-list");
-    let second = font_family_list(&mut eval, vec![frame]).expect("font-family-list");
+    let first = font_family_list(&mut eval, &[frame]).expect("font-family-list");
+    let second = font_family_list(&mut eval, &[frame]).expect("font-family-list");
     let first = neovm_value::value::list_to_vec(&first).expect("family list");
     let second = neovm_value::value::list_to_vec(&second).expect("family list");
     for (a, b) in first.iter().zip(&second) {
@@ -1458,7 +1442,7 @@ fn font_family_list_interns_into_the_bound_obarray() {
 #[test]
 fn font_xlfd_name_returns_xlfd() {
     crate::test_utils::init_test_tracing();
-    let result = font_xlfd_name(vec![Value::vector(vec![Value::keyword(FONT_SPEC_TAG)])]).unwrap();
+    let result = font_xlfd_name(&[Value::vector(vec![Value::keyword(FONT_SPEC_TAG)])]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("-*-*-*-*-*-*-*-*-*-*-*-*-*-*"));
 }
 
@@ -1478,9 +1462,9 @@ fn font_xlfd_name_uses_gnu_spacing_buckets() {
         (109, "c"),
         (110, "c"),
     ] {
-        let spec = font_spec(vec![Value::keyword("spacing"), Value::fixnum(spacing)])
-            .expect("valid spacing");
-        let result = font_xlfd_name(vec![spec]).expect("xlfd");
+        let spec =
+            font_spec(&[Value::keyword("spacing"), Value::fixnum(spacing)]).expect("valid spacing");
+        let result = font_xlfd_name(&[spec]).expect("xlfd");
         let expected = format!("-*-*-*-*-*-*-*-*-*-*-{letter}-*-*-*");
         assert_eq!(
             result.as_utf8_str(),
@@ -1493,7 +1477,7 @@ fn font_xlfd_name_uses_gnu_spacing_buckets() {
 #[test]
 fn font_xlfd_name_too_many_args() {
     crate::test_utils::init_test_tracing();
-    let result = font_xlfd_name(vec![
+    let result = font_xlfd_name(&[
         Value::vector(vec![Value::keyword(FONT_SPEC_TAG)]),
         Value::NIL,
         Value::NIL,
@@ -1514,7 +1498,7 @@ fn font_xlfd_name_too_many_args() {
 fn close_font_requires_font_object() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let wrong_nil = close_font(&mut eval, vec![Value::NIL]).unwrap_err();
+    let wrong_nil = close_font(&mut eval, &[Value::NIL]).unwrap_err();
     match wrong_nil.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1523,7 +1507,7 @@ fn close_font_requires_font_object() {
         other => panic!("expected wrong-type-argument, got {other:?}"),
     }
 
-    let wrong_spec = close_font(&mut eval, vec![font_spec(vec![]).unwrap()]).unwrap_err();
+    let wrong_spec = close_font(&mut eval, &vec![font_spec(&[]).unwrap()]).unwrap_err();
     match wrong_spec.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1538,15 +1522,15 @@ fn close_font_accepts_opaque_font_object_and_checks_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()); // sets up heap
     let font_obj = build_font_object(&RuntimeFace::new("default"));
-    assert!(close_font(&mut eval, vec![font_obj]).unwrap().is_nil());
+    assert!(close_font(&mut eval, &[font_obj]).unwrap().is_nil());
     assert!(
-        close_font(&mut eval, vec![font_obj, Value::NIL])
+        close_font(&mut eval, &[font_obj, Value::NIL])
             .unwrap()
             .is_nil()
     );
 
-    assert!(close_font(&mut eval, vec![]).is_err());
-    assert!(close_font(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(close_font(&mut eval, &[]).is_err());
+    assert!(close_font(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
@@ -1562,12 +1546,12 @@ fn font_at_eval_returns_nil_on_terminal_frame_after_position_validation() {
         .insert("abc");
 
     assert!(
-        font_at(&mut eval, vec![Value::fixnum(1)])
+        font_at(&mut eval, &[Value::fixnum(1)])
             .expect("valid terminal font-at should evaluate")
             .is_nil()
     );
 
-    let err = font_at(&mut eval, vec![Value::fixnum(4)])
+    let err = font_at(&mut eval, &[Value::fixnum(4)])
         .expect_err("out-of-range terminal font-at should still validate position");
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
@@ -1622,21 +1606,21 @@ fn font_at_eval_reads_source_style_inline_face_keywords() {
         inline_face,
     );
 
-    let font = font_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert!(
-        fontp(vec![font, Value::symbol("font-object")])
+        fontp(&[font, Value::symbol("font-object")])
             .unwrap()
             .is_truthy()
     );
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("JetBrains Mono")
     );
     // After the specbind refactor, font-get :height returns the raw
     // float value from the face spec instead of converting to decipoints.
-    let height = font_get(vec![font, Value::keyword("height")]).unwrap();
+    let height = font_get(&[font, Value::keyword("height")]).unwrap();
     match height.kind() {
         ValueKind::Float => {
             let v = height.as_float().unwrap();
@@ -1679,7 +1663,7 @@ fn font_at_eval_passes_inline_face_weight_and_family_to_display_host() {
         inline_face,
     );
 
-    let unresolved = font_at(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let unresolved = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(
         unresolved.is_nil(),
         "a missing host realization must not fabricate an opened font"
@@ -1738,7 +1722,7 @@ fn font_at_eval_passes_effective_inline_family_to_font_selection() {
     );
 
     assert!(
-        font_at(&mut eval, vec![Value::fixnum(1)])
+        font_at(&mut eval, &[Value::fixnum(1)])
             .expect("font-at")
             .is_nil(),
         "the capturing host intentionally returns no opened font"
@@ -1783,7 +1767,7 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
     buffer.insert("ab");
 
     assert!(
-        font_at(&mut eval, vec![Value::fixnum(1)])
+        font_at(&mut eval, &[Value::fixnum(1)])
             .expect("font-at")
             .is_nil()
     );
@@ -1795,7 +1779,7 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
     assert!(
         font_at(
             &mut eval,
-            vec![Value::fixnum(0), Value::NIL, Value::string("ab")]
+            &[Value::fixnum(0), Value::NIL, Value::string("ab")]
         )
         .expect("string font-at")
         .is_nil()
@@ -1809,7 +1793,7 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
 
     *captured.borrow_mut() = None;
     assert!(
-        internal_char_font(&mut eval, vec![Value::fixnum(1)])
+        internal_char_font(&mut eval, &[Value::fixnum(1)])
             .expect("internal-char-font")
             .is_nil()
     );
@@ -1819,7 +1803,7 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
 
     *captured.borrow_mut() = None;
     assert!(
-        internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum('a' as i64)])
+        internal_char_font(&mut eval, &[Value::NIL, Value::fixnum('a' as i64)])
             .expect("nil-position internal-char-font")
             .is_nil()
     );
@@ -1873,21 +1857,17 @@ fn font_at_eval_prefers_backend_selected_font_match_when_available() {
         inline_face,
     );
 
-    let font = font_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert_eq!(
-        font_get(vec![font, Value::keyword("family")])
+        font_get(&[font, Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Noto Sans Mono CJK SC")
     );
     // FONT_FILE_INDEX is an object-only slot in GNU (src/font.h), so
     // `font-get' on a font-object does not return it; font-info does.
-    assert!(
-        font_get(vec![font, Value::keyword("file")])
-            .unwrap()
-            .is_nil()
-    );
-    let info = font_info(&mut eval, vec![font]).unwrap();
+    assert!(font_get(&[font, Value::keyword("file")]).unwrap().is_nil());
+    let info = font_info(&mut eval, &[font]).unwrap();
     let values = info.as_vector_data().expect("font info vector");
     assert_eq!(
         values.at(12).as_utf8_str(),
@@ -1929,9 +1909,9 @@ fn internal_char_font_returns_font_object_and_glyph_code() {
         .expect("current buffer for internal-char-font test");
     buffer.insert("a好b");
 
-    let result = internal_char_font(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let result = internal_char_font(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert_eq!(
-        font_get(vec![result.cons_car(), Value::keyword("family")])
+        font_get(&[result.cons_car(), Value::keyword("family")])
             .unwrap()
             .as_bare_symbol_name(),
         Some("Noto Sans Mono CJK SC")
@@ -1971,7 +1951,7 @@ fn internal_char_font_uses_explicit_character_at_a_buffer_position() {
 
     let result = internal_char_font(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(i64::from('好' as u32))],
+        &[Value::fixnum(1), Value::fixnum(i64::from('好' as u32))],
     )
     .unwrap();
     assert!(result.cons_car().is_font_object());
@@ -1997,7 +1977,7 @@ fn char_font_resolution_publishes_the_live_symbol_font_policy_to_the_host() {
         published: Rc::clone(&published),
     }));
 
-    internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum(0x2018)]).unwrap();
+    internal_char_font(&mut eval, &[Value::NIL, Value::fixnum(0x2018)]).unwrap();
     let live_table = neovm_eval::emacs_core::builtins::symbols::builtin_symbol_value_1(
         &mut eval,
         Value::symbol(neovm_value::intern::WellKnown::CharScriptTable),
@@ -2011,7 +1991,7 @@ fn char_font_resolution_publishes_the_live_symbol_font_policy_to_the_host() {
 
     eval.eval_str("(setq use-default-font-for-symbols nil)")
         .expect("disable the symbol reuse policy");
-    internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum(0x2018)]).unwrap();
+    internal_char_font(&mut eval, &[Value::NIL, Value::fixnum(0x2018)]).unwrap();
     assert_eq!(
         published.borrow().last(),
         Some(&(false, Some(live_table))),
@@ -2054,12 +2034,12 @@ fn internal_char_font_returns_nil_when_current_buffer_is_not_displayed() {
         .expect("hidden current buffer")
         .insert("好");
 
-    let result = internal_char_font(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let result = internal_char_font(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 
     let err = internal_char_font(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("not-a-character")],
+        &[Value::fixnum(1), Value::symbol("not-a-character")],
     )
     .unwrap_err();
     assert!(if matches!(
@@ -2102,7 +2082,7 @@ fn internal_char_font_returns_nil_when_the_driver_cannot_encode_the_character() 
 
     let result = internal_char_font(
         &mut eval,
-        vec![Value::NIL, Value::fixnum(i64::from('好' as u32))],
+        &[Value::NIL, Value::fixnum(i64::from('好' as u32))],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -2124,8 +2104,7 @@ fn internal_char_font_preserves_the_full_emacs_character_domain_to_the_host() {
     ];
     for code in codes {
         let result =
-            internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum(i64::from(code))])
-                .unwrap();
+            internal_char_font(&mut eval, &[Value::NIL, Value::fixnum(i64::from(code))]).unwrap();
         assert!(result.is_nil());
         assert_eq!(
             captured
@@ -2150,7 +2129,7 @@ fn internal_char_font_nil_position_does_not_rebuild_the_face_table_per_call() {
     reset_frame_lisp_face_table_rebuilds();
     const CALLS: u64 = 8;
     for _ in 0..CALLS {
-        internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum(0x2026)]).unwrap();
+        internal_char_font(&mut eval, &[Value::NIL, Value::fixnum(0x2026)]).unwrap();
     }
     let rebuilds = frame_lisp_face_table_rebuilds();
     assert!(
@@ -2196,7 +2175,7 @@ fn composition_font_or_frame_at_returns_tty_frame_and_honors_tty_type_inhibition
         .set_symbol_value("auto-composition-mode", Value::T);
 
     let tty_type =
-        crate::emacs_core::terminal::pure::builtin_tty_type(&mut eval, vec![]).expect("tty-type");
+        crate::emacs_core::terminal::pure::builtin_tty_type(&mut eval, &[]).expect("tty-type");
     assert_eq!(
         tty_type,
         Value::string("xterm-256color"),
@@ -2323,25 +2302,25 @@ fn internal_char_font_uses_the_default_face_after_a_face_attribute_change() {
     }));
     let ch = Value::fixnum(i64::from('好' as u32));
     reset_frame_lisp_face_table_rebuilds();
-    let before = internal_char_font(&mut eval, vec![Value::NIL, ch]).unwrap();
-    let before_height = font_get(vec![before.cons_car(), Value::keyword(":height")]).unwrap();
+    let before = internal_char_font(&mut eval, &[Value::NIL, ch]).unwrap();
+    let before_height = font_get(&[before.cons_car(), Value::keyword(":height")]).unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":height"),
             Value::fixnum(240),
         ],
     )
     .unwrap();
-    let after = internal_char_font(&mut eval, vec![Value::NIL, ch]).unwrap();
-    let after_height = font_get(vec![after.cons_car(), Value::keyword(":height")]).unwrap();
+    let after = internal_char_font(&mut eval, &[Value::NIL, ch]).unwrap();
+    let after_height = font_get(&[after.cons_car(), Value::keyword(":height")]).unwrap();
     assert_ne!(before_height, after_height);
     assert_eq!(after_height, Value::fixnum(240));
     assert_eq!(before.cons_cdr(), Value::fixnum(0x2A));
     assert_eq!(after.cons_cdr(), Value::fixnum(0x2A));
     for _ in 0..7 {
-        internal_char_font(&mut eval, vec![Value::NIL, ch]).unwrap();
+        internal_char_font(&mut eval, &[Value::NIL, ch]).unwrap();
     }
     let rebuilds = frame_lisp_face_table_rebuilds();
     assert!(
@@ -2387,8 +2366,7 @@ fn internal_char_font_reuses_one_font_object_for_a_realized_face() {
     const CALLS: u64 = 8;
     let mut fonts = Vec::with_capacity(CALLS as usize);
     for _ in 0..CALLS {
-        let result =
-            internal_char_font(&mut eval, vec![Value::NIL, Value::fixnum(0x2026)]).unwrap();
+        let result = internal_char_font(&mut eval, &[Value::NIL, Value::fixnum(0x2026)]).unwrap();
         assert_eq!(result.cons_cdr(), Value::fixnum(i64::from(glyph)));
         fonts.push(result.cons_car());
     }
@@ -2449,8 +2427,8 @@ fn font_info_eval_accepts_font_object_on_live_gui_frame() {
         .expect("current buffer")
         .insert("好");
 
-    let font = font_at(&mut eval, vec![Value::fixnum(1)]).unwrap();
-    let info = font_info(&mut eval, vec![font]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let info = font_info(&mut eval, &[font]).unwrap();
     if !info.is_vector() {
         panic!("expected font info vector");
     };
@@ -2522,12 +2500,12 @@ fn query_font_uses_stored_metrics_when_file_probe_is_unavailable() {
         .expect("current buffer")
         .insert("a好b");
 
-    let font = font_at(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
     eval.frame_manager_mut()
         .get_mut(frame_id)
         .expect("selected frame")
         .window_system = None;
-    let query = query_font(&mut eval, vec![font]).unwrap();
+    let query = query_font(&mut eval, &[font]).unwrap();
     let values = query.as_vector_data().expect("query-font vector");
 
     assert_eq!(values.len(), 9);
@@ -2550,7 +2528,7 @@ fn query_font_uses_stored_metrics_when_file_probe_is_unavailable() {
     );
     assert!(values.at(8).cons_cdr().cons_car().is_cons());
 
-    let err = query_font(&mut eval, vec![Value::NIL]).unwrap_err();
+    let err = query_font(&mut eval, &[Value::NIL]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.data, vec![Value::symbol("font-object"), Value::NIL])
@@ -2559,7 +2537,7 @@ fn query_font_uses_stored_metrics_when_file_probe_is_unavailable() {
     }
 
     let fabricated = Value::vector(vec![Value::keyword(FONT_OBJECT_TAG)]);
-    let err = query_font(&mut eval, vec![fabricated]).unwrap_err();
+    let err = query_font(&mut eval, &[fabricated]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.data, vec![Value::symbol("font-object"), fabricated])
@@ -2617,8 +2595,8 @@ fn query_font_uses_opened_object_metrics_without_a_font_file() {
         .expect("current buffer")
         .insert("好");
 
-    let font = font_at(&mut eval, vec![Value::fixnum(1)]).unwrap();
-    let query = query_font(&mut eval, vec![font]).unwrap();
+    let font = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let query = query_font(&mut eval, &[font]).unwrap();
     let values = query.as_vector_data().expect("query-font vector");
 
     assert!(values.at(1).is_nil(), "a memory font may have no filename");
@@ -2690,7 +2668,7 @@ fn opened_font_retains_exact_backend_identity_and_variations() {
     // FONT_EXTRA_INDEX; the object-only FONT_FULLNAME_INDEX slot (src/font.h)
     // is exposed through `font-info', not `font-get'.
     assert!(
-        font_get(vec![object, Value::keyword("full-name")])
+        font_get(&[object, Value::keyword("full-name")])
             .unwrap()
             .is_nil()
     );
@@ -2700,7 +2678,7 @@ fn opened_font_retains_exact_backend_identity_and_variations() {
     let values = info.as_vector_data().expect("font info vector");
     assert_eq!(values.at(1).as_utf8_str(), Some("Variable Sans Semibold"));
     assert_eq!(
-        font_get(vec![object, Value::keyword("postscript-name")])
+        font_get(&[object, Value::keyword("postscript-name")])
             .unwrap()
             .as_utf8_str(),
         Some("VariableSans-Semibold")
@@ -2737,7 +2715,7 @@ fn font_info_eval_reports_font_vector_file_slot_on_live_gui_frame() {
             None,
         ),
     );
-    let info = font_info(&mut eval, vec![font]).unwrap();
+    let info = font_info(&mut eval, &[font]).unwrap();
     let values = info.as_vector_data().expect("font info vector");
 
     assert_eq!(values.len(), 14);
@@ -2749,7 +2727,7 @@ fn font_shape_gstring_rejects_invalid_shape_and_accepts_valid_opened_font() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let invalid = Value::vector(vec![Value::fixnum(0)]);
-    let err = font_shape_gstring(&mut eval, vec![invalid, Value::NIL]).unwrap_err();
+    let err = font_shape_gstring(&mut eval, &[invalid, Value::NIL]).unwrap_err();
     assert!(
         if matches!(err.kind(), FlowRef::Signal(sig) if sig.symbol_name() == "error") {
             drop(err);
@@ -2774,7 +2752,7 @@ fn font_shape_gstring_rejects_invalid_shape_and_accepts_valid_opened_font() {
         &eval, gstring
     ));
     assert!(
-        font_shape_gstring(&mut eval, vec![gstring, Value::NIL])
+        font_shape_gstring(&mut eval, &[gstring, Value::NIL])
             .expect("valid uncached glyph string")
             .is_nil()
     );
@@ -2833,7 +2811,7 @@ fn font_shape_gstring_fills_slots_through_the_installed_shaper() {
         crate::emacs_core::font::GstringShapeOutcome::Shaped(1)
     }));
 
-    let shaped = font_shape_gstring(&mut eval, vec![gstring.clone(), Value::NIL])
+    let shaped = font_shape_gstring(&mut eval, &[gstring.clone(), Value::NIL])
         .expect("shaping should not signal");
     // GNU `Ffont_shape_gstring` ends in `composition_gstring_put_cache`
     // (src/font.c:4685), which stores and returns a COPY of the header and
@@ -2908,7 +2886,7 @@ fn font_shape_gstring_accepts_several_glyphs_in_one_cluster() {
         crate::emacs_core::font::GstringShapeOutcome::Shaped(3)
     }));
 
-    let shaped = font_shape_gstring(&mut eval, vec![gstring.clone(), Value::NIL])
+    let shaped = font_shape_gstring(&mut eval, &[gstring.clone(), Value::NIL])
         .expect("a shared-cluster gstring must not signal");
     assert!(
         !shaped.is_nil(),
@@ -2990,7 +2968,7 @@ fn font_shape_gstring_adjusts_zero_width_clusters() {
         crate::emacs_core::font::GstringShapeOutcome::Shaped(2)
     }));
 
-    let shaped = font_shape_gstring(&mut eval, vec![gstring, Value::NIL])
+    let shaped = font_shape_gstring(&mut eval, &[gstring, Value::NIL])
         .expect("zero-width shaping should succeed");
     let slots = shaped.as_vector_data().expect("gstring vector");
     for index in [2usize, 3usize] {
@@ -3054,10 +3032,10 @@ fn font_shape_gstring_caches_by_header_and_returns_the_cached_gstring() {
     }));
 
     let fresh = build(&mut eval);
-    let first = font_shape_gstring(&mut eval, vec![fresh, Value::NIL]).expect("first shaping");
+    let first = font_shape_gstring(&mut eval, &[fresh, Value::NIL]).expect("first shaping");
     let fresh = build(&mut eval);
     let second =
-        font_shape_gstring(&mut eval, vec![fresh, Value::NIL]).expect("second shaping (cache hit)");
+        font_shape_gstring(&mut eval, &[fresh, Value::NIL]).expect("second shaping (cache hit)");
 
     assert!(
         second == first,
@@ -3125,10 +3103,9 @@ fn font_shape_gstring_cache_key_separates_same_family_and_pixel_weight() {
 
     let input = build(&mut eval, regular);
     let regular_gstring =
-        font_shape_gstring(&mut eval, vec![input, Value::NIL]).expect("regular shaping");
+        font_shape_gstring(&mut eval, &[input, Value::NIL]).expect("regular shaping");
     let input = build(&mut eval, bold);
-    let bold_gstring =
-        font_shape_gstring(&mut eval, vec![input, Value::NIL]).expect("bold shaping");
+    let bold_gstring = font_shape_gstring(&mut eval, &[input, Value::NIL]).expect("bold shaping");
 
     assert_ne!(
         regular_gstring.bits(),
@@ -3468,7 +3445,7 @@ fn clear_composition_cache_empties_the_shaped_gstring_table() {
         ],
     )
     .expect("gstring");
-    font_shape_gstring(&mut eval, vec![gstring, Value::NIL]).expect("shaping");
+    font_shape_gstring(&mut eval, &[gstring, Value::NIL]).expect("shaping");
     assert_eq!(eval.gstring_shape_cache_mut().len(), 1);
     let face_change_before = eval.face_change_count();
     let result = neovm_text::emacs_core::composite::clear_cache(&mut eval, &[])
@@ -3534,7 +3511,7 @@ fn font_shape_gstring_cache_is_the_sole_edge_across_minor_and_full_gc() {
     }
     let (cached_bits, header_bits, snapshots) = eval.with_gc_inhibited(|eval| {
         let input = build(eval);
-        let cached = font_shape_gstring(eval, vec![input, Value::NIL]).expect("first shaping");
+        let cached = font_shape_gstring(eval, &[input, Value::NIL]).expect("first shaping");
         let header_bits = cached
             .as_vector_data()
             .expect("cached gstring")
@@ -3635,7 +3612,7 @@ fn font_shape_gstring_cache_is_the_sole_edge_across_minor_and_full_gc() {
         );
         let fresh = Value::vector(vec![header, Value::NIL]);
         assert_ne!(fresh.bits(), cached_bits, "lookup must use a fresh input");
-        let hit = font_shape_gstring(eval, vec![fresh, Value::NIL]).expect("same-key hit");
+        let hit = font_shape_gstring(eval, &[fresh, Value::NIL]).expect("same-key hit");
         assert_eq!(hit.bits(), cached_bits, "cache hit must preserve identity");
     });
     assert_eq!(eval.gstring_shape_cache_mut().len(), 1);
@@ -3694,7 +3671,7 @@ fn font_shape_gstring_grows_the_glyph_vector_when_the_shaper_needs_room() {
         crate::emacs_core::font::GstringShapeOutcome::Shaped(1)
     }));
 
-    let shaped = font_shape_gstring(&mut eval, vec![gstring, Value::NIL])
+    let shaped = font_shape_gstring(&mut eval, &[gstring, Value::NIL])
         .expect("growing retry should not signal");
     let slots = shaped.as_vector_data().expect("gstring vector");
     assert!(!slots.at(2).is_nil(), "shaped after growing");
@@ -3731,28 +3708,28 @@ fn face_font_rejects_invalid_face() {
 #[test]
 fn fontp_too_many_args() {
     crate::test_utils::init_test_tracing();
-    let result = fontp(vec![Value::NIL, Value::NIL, Value::NIL]);
+    let result = fontp(&[Value::NIL, Value::NIL, Value::NIL]);
     assert!(result.is_err());
 }
 
 #[test]
 fn fontp_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = fontp(vec![]);
+    let result = fontp(&[]);
     assert!(result.is_err());
 }
 
 #[test]
 fn font_get_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(font_get(vec![Value::NIL]).is_err());
-    assert!(font_get(vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
+    assert!(font_get(&[Value::NIL]).is_err());
+    assert!(font_get(&[Value::NIL, Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
 fn font_put_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(font_put(vec![Value::NIL, Value::NIL]).is_err());
+    assert!(font_put(&[Value::NIL, Value::NIL]).is_err());
 }
 
 // GNU font.c:4634-4700 keeps the font driver's shape method installed when
@@ -3813,7 +3790,7 @@ fn assert_font_shape_driver_survives(failure: ShapeFailure) {
             ],
         )
         .expect("valid gstring");
-        font_shape_gstring(&mut eval, vec![input, Value::NIL]).expect("shaping must not signal")
+        font_shape_gstring(&mut eval, &[input, Value::NIL]).expect("shaping must not signal")
     };
     assert!(
         shape("bad").is_nil(),
@@ -3968,39 +3945,35 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     assert_eq!(names.len(), 1);
     assert!(names[0].as_utf8_str().unwrap().contains("-bold-"));
     let uninterned = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("ftcrhb"));
-    let driver_spec = font_spec(vec![Value::keyword("type"), uninterned]).unwrap();
+    let driver_spec = font_spec(&[Value::keyword("type"), uninterned]).unwrap();
     let entities =
-        list_fonts_for_pattern(&mut eval, vec![driver_spec, Value::NIL, Value::fixnum(1)]).unwrap();
+        list_fonts_for_pattern(&mut eval, &[driver_spec, Value::NIL, Value::fixnum(1)]).unwrap();
     assert!(list_to_vec(&entities).unwrap().is_empty());
     assert_eq!(
         queries.borrow().last().unwrap().specification.driver,
         uninterned.as_bare_symbol_id()
     );
-    let unrestricted = font_spec(vec![Value::keyword("type"), Value::NIL]).unwrap();
-    list_fonts_for_pattern(&mut eval, vec![unrestricted, Value::NIL, Value::fixnum(1)]).unwrap();
+    let unrestricted = font_spec(&[Value::keyword("type"), Value::NIL]).unwrap();
+    list_fonts_for_pattern(&mut eval, &[unrestricted, Value::NIL, Value::fixnum(1)]).unwrap();
     assert_eq!(
         queries.borrow().last().unwrap().specification.driver,
         None,
         "nil means no driver restriction"
     );
     // NUM <= 0 returns before PREFER validation; positive NUM validates it.
-    let spec = font_spec(Vec::new()).unwrap();
+    let spec = font_spec(&[]).unwrap();
     for count in [0, -1] {
         assert!(
             list_fonts_for_pattern(
                 &mut eval,
-                vec![spec, Value::NIL, Value::fixnum(count), Value::T]
+                &[spec, Value::NIL, Value::fixnum(count), Value::T]
             )
             .unwrap()
             .is_nil()
         );
     }
     assert!(
-        list_fonts_for_pattern(
-            &mut eval,
-            vec![spec, Value::NIL, Value::fixnum(1), Value::T]
-        )
-        .is_err()
+        list_fonts_for_pattern(&mut eval, &[spec, Value::NIL, Value::fixnum(1), Value::T]).is_err()
     );
     assert!(
         x_list_fonts(
@@ -4045,7 +4018,7 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
         Value::NIL,
         Value::list(vec![Value::symbol("init")]),
     ]);
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Hack"),
         Value::keyword("otf"),
@@ -4054,7 +4027,7 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
     .unwrap();
     // GNU `list-fonts` is the entity enumeration `find-font` uses, so the
     // public builtin must reach the same host path and carry `:otf`.
-    let entities = list_fonts(&mut eval, vec![spec]).unwrap();
+    let entities = list_fonts(&mut eval, &[spec]).unwrap();
     assert_eq!(list_to_vec(&entities).unwrap().len(), 1);
     let captured = queries.borrow();
     assert_eq!(
@@ -4076,7 +4049,7 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
     );
     drop(captured);
     assert!(
-        list_fonts(&mut eval, vec![spec, Value::NIL, Value::fixnum(0)])
+        list_fonts(&mut eval, &[spec, Value::NIL, Value::fixnum(0)])
             .unwrap()
             .is_nil()
     );
@@ -4099,14 +4072,14 @@ fn listing_xlfd_abbreviations_and_name_replacement_follow_gnu() {
             Value::fixnum(13),
         ),
     ] {
-        let spec = font_spec(vec![Value::keyword("name"), Value::string(name)]).unwrap();
+        let spec = font_spec(&[Value::keyword("name"), Value::string(name)]).unwrap();
         assert_eq!(
-            font_get(vec![spec, Value::keyword("family")]).unwrap(),
+            font_get(&[spec, Value::keyword("family")]).unwrap(),
             Value::symbol(family),
             "{name}"
         );
         assert_eq!(
-            font_get(vec![spec, Value::keyword("size")]).unwrap(),
+            font_get(&[spec, Value::keyword("size")]).unwrap(),
             size,
             "{name}"
         );
@@ -4116,7 +4089,7 @@ fn listing_xlfd_abbreviations_and_name_replacement_follow_gnu() {
 #[test]
 fn listing_xlfd_replacement_clears_overwritten_slots_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Hack"),
         Value::keyword("foundry"),
@@ -4131,12 +4104,12 @@ fn listing_xlfd_replacement_clears_overwritten_slots_like_gnu() {
     .unwrap();
     for key in ["family", "foundry", "dpi"] {
         assert!(
-            font_get(vec![spec, Value::keyword(key)]).unwrap().is_nil(),
+            font_get(&[spec, Value::keyword(key)]).unwrap().is_nil(),
             "{key}"
         );
     }
     assert_eq!(
-        font_get(vec![spec, Value::keyword("size")]).unwrap(),
+        font_get(&[spec, Value::keyword("size")]).unwrap(),
         Value::fixnum(17)
     );
 }
@@ -4183,7 +4156,7 @@ fn listing_passes_ignored_policy_to_host_before_registration() {
     eval.set_variable("face-ignored-fonts", Value::list(vec![Value::string("[")]));
     let actual = list_fonts_for_pattern(
         &mut eval,
-        vec![font_spec(Vec::new()).unwrap(), Value::NIL, Value::fixnum(1)],
+        &vec![font_spec(&[]).unwrap(), Value::NIL, Value::fixnum(1)],
     )
     .unwrap_err();
     let neovm_value::error::FlowRef::Signal(signal) = actual.kind() else {
@@ -4203,7 +4176,7 @@ fn listing_xlfd_numeric_overflow_keeps_gnu_condition_and_original_digits() {
         "0000002305843009213693952",
         "9999999999999999999999999999999999999999",
     ] {
-        let error = font_spec(vec![
+        let error = font_spec(&[
             Value::keyword("name"),
             Value::string(format!("*-{digits}-*")),
         ])
@@ -4217,24 +4190,24 @@ fn listing_xlfd_numeric_overflow_keeps_gnu_condition_and_original_digits() {
     }
     // Complete XLFD foundry/family fields are forced symbols, even when
     // their spelling is a digit-only token beyond the numeric limit.
-    let literal = font_spec(vec![Value::keyword("name"), Value::string("-9999999999999999999999999999999999999999-9223372036854775808-regular-normal-normal-*-13-*-*-*-*-0-iso10646-1")]).unwrap();
+    let literal = font_spec(&[Value::keyword("name"), Value::string("-9999999999999999999999999999999999999999-9223372036854775808-regular-normal-normal-*-13-*-*-*-*-0-iso10646-1")]).unwrap();
     assert_eq!(
-        font_get(vec![literal, Value::keyword("foundry")]).unwrap(),
+        font_get(&[literal, Value::keyword("foundry")]).unwrap(),
         Value::symbol("9999999999999999999999999999999999999999")
     );
     assert_eq!(
-        font_get(vec![literal, Value::keyword("family")]).unwrap(),
+        font_get(&[literal, Value::keyword("family")]).unwrap(),
         Value::symbol("9223372036854775808")
     );
     // Pinned GNU's signed accumulation followed by fixnum tagging wraps this
     // exact i64 boundary to zero; do not replace it with a generic parse error.
-    let wrapped = font_spec(vec![
+    let wrapped = font_spec(&[
         Value::keyword("name"),
         Value::string("*-9223372036854775808-*"),
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![wrapped, Value::keyword("size")]).unwrap(),
+        font_get(&[wrapped, Value::keyword("size")]).unwrap(),
         Value::fixnum(0)
     );
     for digits in [
@@ -4243,7 +4216,7 @@ fn listing_xlfd_numeric_overflow_keeps_gnu_condition_and_original_digits() {
         "0000000000000000000000000",
     ] {
         assert!(
-            font_spec(vec![
+            font_spec(&[
                 Value::keyword("name"),
                 Value::string(format!("*-{digits}-*"))
             ])
@@ -4272,7 +4245,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
         .frame_manager_mut()
         .create_frame("tty-client", 80, 24, buffer);
     let spec =
-        font_spec(vec![Value::keyword("family"), Value::string("Alpha Mono")]).expect("font spec");
+        font_spec(&[Value::keyword("family"), Value::string("Alpha Mono")]).expect("font spec");
 
     let requested_frame = Rc::new(RefCell::new(None));
     eval.set_display_host(Box::new(FontFamilyListDisplayHost {
@@ -4280,7 +4253,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
         families: vec![AvailableFontFamilyName::from_utf8("Alpha Mono").expect("family")],
     }));
     assert!(
-        font_family_list(&mut eval, vec![Value::make_frame(tty.0)])
+        font_family_list(&mut eval, &[Value::make_frame(tty.0)])
             .unwrap()
             .is_nil()
     );
@@ -4290,7 +4263,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
         "font-family-list asked the host"
     );
     assert!(
-        !font_family_list(&mut eval, vec![Value::make_frame(gui.0)])
+        !font_family_list(&mut eval, &[Value::make_frame(gui.0)])
             .unwrap()
             .is_nil(),
         "the GUI frame keeps its drivers"
@@ -4302,7 +4275,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
         matched: None,
     }));
     assert!(
-        find_font(&mut eval, vec![spec, Value::make_frame(tty.0)])
+        find_font(&mut eval, &[spec, Value::make_frame(tty.0)])
             .unwrap()
             .is_nil()
     );
@@ -4314,7 +4287,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
         fonts: Vec::new(),
     }));
     assert!(
-        list_fonts(&mut eval, vec![spec, Value::make_frame(tty.0)])
+        list_fonts(&mut eval, &[spec, Value::make_frame(tty.0)])
             .unwrap()
             .is_nil()
     );
@@ -4331,7 +4304,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
             "font-spec",
         ),
     ] {
-        match list_fonts(&mut eval, args).kinded() {
+        match list_fonts(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data[0], Value::symbol(predicate));
@@ -4347,7 +4320,7 @@ fn font_listing_on_a_terminal_frame_never_reaches_the_process_font_host() {
 fn find_font_decodes_frame_before_checking_the_spec() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    match find_font(&mut eval, vec![Value::fixnum(1), Value::fixnum(42)]).kinded() {
+    match find_font(&mut eval, &[Value::fixnum(1), Value::fixnum(42)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data[0], Value::symbol("frame-live-p"));
@@ -4377,7 +4350,7 @@ fn x_list_fonts_from_a_terminal_frame_needs_a_display_not_a_gui_selected_frame()
         .set_window_system(None);
     eval.set_variable("initial-window-system", Value::NIL);
     eval.set_variable("window-system", Value::NIL);
-    match crate::emacs_core::display::builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
+    match crate::emacs_core::display::builtin_x_list_fonts(&mut eval, &[Value::string("*")])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => assert_eq!(
@@ -4402,7 +4375,7 @@ fn x_list_fonts_from_a_terminal_frame_needs_a_display_not_a_gui_selected_frame()
         fonts: Vec::new(),
     }));
     assert!(
-        crate::emacs_core::display::builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
+        crate::emacs_core::display::builtin_x_list_fonts(&mut eval, &[Value::string("*")])
             .unwrap()
             .is_nil()
     );
@@ -4425,8 +4398,7 @@ fn x_list_fonts_terminal_frame_skips_the_process_wide_catalog() {
         fonts: Vec::new(),
     }));
     let names =
-        crate::emacs_core::display::builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
-            .unwrap();
+        crate::emacs_core::display::builtin_x_list_fonts(&mut eval, &[Value::string("*")]).unwrap();
     assert!(names.is_nil());
     assert!(
         queries.borrow().is_empty(),
@@ -4458,7 +4430,7 @@ fn x_list_fonts_terminal_frame_skips_the_process_wide_catalog() {
             "frame-live-p",
         ),
     ] {
-        match crate::emacs_core::display::builtin_x_list_fonts(&mut eval, args).kinded() {
+        match crate::emacs_core::display::builtin_x_list_fonts(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data[0], Value::symbol(predicate));
@@ -4540,8 +4512,8 @@ mod focused_listing_followup_test;
 fn assert_listing_complete_point_cases(cases: &[(&str, Option<f64>)]) {
     for &(point, expected) in cases {
         let name = format!("-SRC-Hack-regular-normal-normal-*-*-{point}-*-*-*-0-iso10646-1");
-        let spec = font_spec(vec![Value::keyword("name"), Value::string(name)]).unwrap();
-        let size = font_get(vec![spec, Value::keyword("size")]).unwrap();
+        let spec = font_spec(&[Value::keyword("name"), Value::string(name)]).unwrap();
+        let size = font_get(&[spec, Value::keyword("size")]).unwrap();
         if let Some(expected) = expected {
             assert!(size.is_float(), "{point}: {size:?}");
             assert_eq!(size.xfloat(), expected, "{point}");
@@ -4566,7 +4538,7 @@ fn listing_complete_xlfd_point_field_parses_representable_prefixes() {
         "*-2305843009213693952-*",
         "-SRC-Hack-regular-normal-normal-*-2305843009213693952-130x-*-*-*-0-iso10646-1",
     ] {
-        let error = font_spec(vec![Value::keyword("name"), Value::string(name)]).unwrap_err();
+        let error = font_spec(&[Value::keyword("name"), Value::string(name)]).unwrap_err();
         let neovm_value::error::FlowRef::Signal(signal) = error.kind() else {
             panic!("expected overflow signal");
         };
@@ -4607,7 +4579,7 @@ fn otf_feature_list(features: &[&'static str]) -> Value {
 }
 
 fn assert_invalid_otf(value: Value) {
-    let error = font_spec(vec![Value::keyword("otf"), value]).unwrap_err();
+    let error = font_spec(&[Value::keyword("otf"), value]).unwrap_err();
     let neovm_value::error::FlowRef::Signal(signal) = error.kind() else {
         panic!("expected a signal for malformed :otf");
     };
@@ -4645,9 +4617,9 @@ fn font_spec_otf_accepts_every_gnu_shape() {
         ),
     ];
     for value in accepted {
-        let spec = font_spec(vec![Value::keyword("otf"), value]).expect("GNU-valid :otf");
+        let spec = font_spec(&[Value::keyword("otf"), value]).expect("GNU-valid :otf");
         assert_eq!(
-            font_get(vec![spec, Value::keyword("otf")]).unwrap(),
+            font_get(&[spec, Value::keyword("otf")]).unwrap(),
             value,
             "font-get must return the stored :otf value unchanged"
         );
@@ -4692,7 +4664,7 @@ fn font_spec_otf_reproduces_the_second_slot_validation_quirk() {
         Value::list(vec![Value::symbol("x")]),
     ] {
         let value = otf_spec_value("arab", vec![langsys, otf_feature_list(&["init"])]);
-        font_spec(vec![Value::keyword("otf"), value])
+        font_spec(&[Value::keyword("otf"), value])
             .expect("GNU accepts a non-symbol LANGSYS through the XCAR quirk");
     }
 }
@@ -4701,15 +4673,11 @@ fn font_spec_otf_reproduces_the_second_slot_validation_quirk() {
 fn font_spec_otf_accepts_nil() {
     crate::test_utils::init_test_tracing();
     // GNU's font_prop_validate returns a nil VAL before any validator runs.
-    let spec = font_spec(vec![Value::keyword("otf"), Value::NIL]).expect("nil :otf is accepted");
+    let spec = font_spec(&[Value::keyword("otf"), Value::NIL]).expect("nil :otf is accepted");
+    assert!(font_get(&[spec, Value::keyword("otf")]).unwrap().is_nil());
+    let empty = font_spec(&[]).unwrap();
     assert!(
-        font_get(vec![spec, Value::keyword("otf")])
-            .unwrap()
-            .is_nil()
-    );
-    let empty = font_spec(Vec::new()).unwrap();
-    assert!(
-        font_put(vec![empty, Value::keyword("otf"), Value::NIL])
+        font_put(&[empty, Value::keyword("otf"), Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -4718,14 +4686,14 @@ fn font_spec_otf_accepts_nil() {
 #[test]
 fn font_put_otf_validates_like_font_spec() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(Vec::new()).unwrap();
+    let spec = font_spec(&[]).unwrap();
     let value = otf_spec_value("arab", vec![Value::NIL, otf_feature_list(&["init"])]);
     assert_eq!(
-        font_put(vec![spec, Value::keyword("otf"), value]).unwrap(),
+        font_put(&[spec, Value::keyword("otf"), value]).unwrap(),
         value
     );
-    let spec = font_spec(Vec::new()).unwrap();
-    let error = font_put(vec![
+    let spec = font_spec(&[]).unwrap();
+    let error = font_put(&[
         spec,
         Value::keyword("otf"),
         Value::list(vec![Value::fixnum(1)]),
@@ -4742,7 +4710,7 @@ fn font_put_otf_validates_like_font_spec() {
 
 fn call_font_match_p(args: Vec<Value>) -> EvalResult {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    font_match_p(&mut eval, args)
+    font_match_p(&mut eval, &args)
 }
 
 fn otf_side(
@@ -4886,7 +4854,7 @@ fn font_match_p_checks_gsub_and_gpos_features_on_opened_fonts() {
         ),
     ];
     for (otf, expected) in cases {
-        let spec = font_spec(vec![Value::keyword("otf"), otf]).unwrap();
+        let spec = font_spec(&[Value::keyword("otf"), otf]).unwrap();
         assert_eq!(
             call_font_match_p(vec![spec, font]).unwrap(),
             if expected { Value::T } else { Value::NIL },
@@ -4912,7 +4880,7 @@ fn font_match_p_applies_otf_only_to_opened_font_objects() {
         postscript_name: None,
         size: None,
     });
-    let otf_only = font_spec(vec![
+    let otf_only = font_spec(&[
         Value::keyword("otf"),
         Value::list(vec![Value::symbol("arab")]),
     ])
@@ -4920,12 +4888,12 @@ fn font_match_p_applies_otf_only_to_opened_font_objects() {
     // GNU requires FONT_OBJECT_P for the :otf arm.
     assert!(call_font_match_p(vec![otf_only, entity]).unwrap().is_nil());
 
-    let named = font_spec(vec![Value::keyword("family"), Value::string("Hack")]).unwrap();
+    let named = font_spec(&[Value::keyword("family"), Value::string("Hack")]).unwrap();
     assert_eq!(call_font_match_p(vec![named, entity]).unwrap(), Value::T);
-    let other = font_spec(vec![Value::keyword("family"), Value::string("Other")]).unwrap();
+    let other = font_spec(&[Value::keyword("family"), Value::string("Other")]).unwrap();
     assert!(call_font_match_p(vec![other, entity]).unwrap().is_nil());
     assert_eq!(
-        call_font_match_p(vec![font_spec(Vec::new()).unwrap(), entity]).unwrap(),
+        call_font_match_p(vec![font_spec(&[]).unwrap(), entity]).unwrap(),
         Value::T
     );
 }
@@ -4934,7 +4902,7 @@ fn font_match_p_applies_otf_only_to_opened_font_objects() {
 fn font_match_p_rejects_a_missing_capability_for_otf_specs() {
     crate::test_utils::init_test_tracing();
     let font = build_font_object(&RuntimeFace::new("default"));
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("otf"),
         Value::list(vec![Value::symbol("arab"), Value::NIL, Value::NIL]),
     ])
@@ -4945,7 +4913,7 @@ fn font_match_p_rejects_a_missing_capability_for_otf_specs() {
 #[test]
 fn font_match_p_validates_font_arguments_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let spec = font_spec(Vec::new()).unwrap();
+    let spec = font_spec(&[]).unwrap();
     let error = call_font_match_p(vec![spec, Value::fixnum(1)]).unwrap_err();
     let neovm_value::error::FlowRef::Signal(signal) = error.kind() else {
         panic!("expected wrong-type-argument");
@@ -4966,19 +4934,12 @@ fn font_get_returns_the_driver_capability_for_opened_fonts() {
     let capability = arab_capability();
     let font = opened_font_with_capability(capability.clone());
     let expected = otf_capability_to_lisp(&capability).cons_cdr();
-    assert_eq!(
-        font_get(vec![font, Value::keyword("otf")]).unwrap(),
-        expected
-    );
+    assert_eq!(font_get(&[font, Value::keyword("otf")]).unwrap(), expected);
     let plain = build_font_object(&RuntimeFace::new("default"));
-    assert!(
-        font_get(vec![plain, Value::keyword("otf")])
-            .unwrap()
-            .is_nil()
-    );
+    assert!(font_get(&[plain, Value::keyword("otf")]).unwrap().is_nil());
     let stored = Value::list(vec![Value::symbol("arab")]);
-    let spec = font_spec(vec![Value::keyword("otf"), stored]).unwrap();
-    assert_eq!(font_get(vec![spec, Value::keyword("otf")]).unwrap(), stored);
+    let spec = font_spec(&[Value::keyword("otf"), stored]).unwrap();
+    assert_eq!(font_get(&[spec, Value::keyword("otf")]).unwrap(), stored);
 }
 
 #[test]
@@ -4994,7 +4955,7 @@ fn find_font_named_langsys_request_neither_errors_nor_crashes() {
     // crashing or signalling; the resolver then returns the matching font or
     // nil (covered by the layout-engine fixture test).
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("otf"),
         Value::list(vec![
             Value::symbol("arab"),
@@ -5012,7 +4973,7 @@ fn find_font_named_langsys_request_neither_errors_nor_crashes() {
             if tag == "URD "
     ));
 
-    let quirk = font_spec(vec![
+    let quirk = font_spec(&[
         Value::keyword("otf"),
         Value::list(vec![
             Value::symbol("arab"),
@@ -5054,7 +5015,7 @@ fn font_match_p_scores_style_at_gnu_granularity_and_size_exactly() {
     let entity = named_entity("Hack", FontWeight::NORMAL, 16);
     // GNU font_score compares the style-table code (the stored value shifted
     // right by its alias bits); the same row matches, a different row rejects.
-    let same = font_spec(vec![
+    let same = font_spec(&[
         Value::keyword("family"),
         Value::string("Hack"),
         Value::keyword("weight"),
@@ -5062,7 +5023,7 @@ fn font_match_p_scores_style_at_gnu_granularity_and_size_exactly() {
     ])
     .unwrap();
     assert_eq!(call_font_match_p(vec![same, entity]).unwrap(), Value::T);
-    let different = font_spec(vec![
+    let different = font_spec(&[
         Value::keyword("family"),
         Value::string("Hack"),
         Value::keyword("weight"),
@@ -5074,7 +5035,7 @@ fn font_match_p_scores_style_at_gnu_granularity_and_size_exactly() {
     // A positive entity size is scored exactly: any different pixel size is
     // a positive score, and a factor-of-two difference is rejected outright.
     for (size, expected) in [(16, true), (13, false), (40, false)] {
-        let spec = font_spec(vec![
+        let spec = font_spec(&[
             Value::keyword("family"),
             Value::string("Hack"),
             Value::keyword("size"),
@@ -5094,7 +5055,7 @@ fn font_match_p_lang_arm_uses_the_fonts_lang_extra() {
     crate::test_utils::init_test_tracing();
     let entity = named_entity("Hack", FontWeight::NORMAL, 0);
     let spec = |lang: Value| {
-        font_spec(vec![
+        font_spec(&[
             Value::keyword("family"),
             Value::string("Hack"),
             Value::keyword("lang"),
@@ -5129,7 +5090,7 @@ fn font_match_p_lang_arm_uses_the_fonts_lang_extra() {
     // valid font-spec value even though font_spec_match has a list arm for
     // internally built specs.
     assert!(
-        font_spec(vec![
+        font_spec(&[
             Value::keyword("lang"),
             Value::list(vec![Value::symbol("ja")])
         ])
@@ -5280,7 +5241,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
     // Seed default face and define inheritance / remapping / diamond DAG faces.
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Hack"),
@@ -5290,7 +5251,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(140),
@@ -5301,7 +5262,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
     for name in ["rev-x", "rev-y", "rev-a", "rev-b", "rev-c", "rev-d"] {
         builtin_internal_set_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol(name),
                 Value::keyword("slant"),
                 Value::symbol("normal"),
@@ -5312,7 +5273,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
     }
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-y"),
             Value::keyword("inherit"),
             Value::symbol("rev-x"),
@@ -5396,15 +5357,15 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
         crate::emacs_core::xfaces::reset_frame_lisp_face_table_rebuilds();
 
         // Site 1: font-at (buffer: inherited remapped parent, diamond DAG, nested plist :inherit)
-        let _ = font_at(eval, vec![Value::fixnum(1)]).unwrap();
+        let _ = font_at(eval, &[Value::fixnum(1)]).unwrap();
         let f_buf_inherit = last_font_match_face.borrow().clone().unwrap();
-        let _ = font_at(eval, vec![Value::fixnum(2)]).unwrap();
+        let _ = font_at(eval, &[Value::fixnum(2)]).unwrap();
         let f_buf_diamond = last_font_match_face.borrow().clone().unwrap();
-        let _ = font_at(eval, vec![Value::fixnum(3)]).unwrap();
+        let _ = font_at(eval, &[Value::fixnum(3)]).unwrap();
         let f_buf_nested = last_font_match_face.borrow().clone().unwrap();
 
         // Site 2: font-at (string)
-        let _ = font_at(eval, vec![Value::fixnum(0), Value::NIL, prop_str]).unwrap();
+        let _ = font_at(eval, &[Value::fixnum(0), Value::NIL, prop_str]).unwrap();
         let f_str = last_font_match_face.borrow().clone().unwrap();
 
         // Site 3: face-font (default remapped, rev-y inherited remapped parent, diamond rev-a)
@@ -5430,7 +5391,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
         // Site 4: x-list-fonts with FACE arg
         let _ = crate::emacs_core::display::builtin_x_list_fonts(
             eval,
-            vec![
+            &[
                 Value::string("*"),
                 Value::symbol("rev-y"),
                 Value::make_frame(frame_id.0),
@@ -5444,8 +5405,8 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
         let f_remap_def = last_frame_font_request.borrow().clone().unwrap();
 
         // Site 6: font-info with font-spec
-        let spec = font_spec(vec![Value::keyword("family"), Value::string("Hack")]).unwrap();
-        let _ = font_info(eval, vec![spec, Value::make_frame(frame_id.0)]).unwrap();
+        let spec = font_spec(&[Value::keyword("family"), Value::string("Hack")]).unwrap();
+        let _ = font_info(eval, &[spec, Value::make_frame(frame_id.0)]).unwrap();
         let spec_req = last_spec_request.borrow().clone().unwrap();
 
         assert_eq!(
@@ -5535,7 +5496,7 @@ fn frame_face_view_six_query_sites_demand_equals_cached_and_zero_rebuilds() {
     // frame state, and assert bit-for-bit `Demand == Cached` across all 6 sites!
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("unrelated-invalidation-face"),
             Value::keyword("underline"),
             Value::T,
@@ -5633,7 +5594,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Hack"),
@@ -5643,7 +5604,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(140),
@@ -5653,7 +5614,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     .unwrap();
 
     // 1. Set rev-f's :font to a regular font-spec (resolved to opened font-object).
-    let regular_spec = font_spec(vec![
+    let regular_spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Hack"),
         Value::keyword("weight"),
@@ -5664,7 +5625,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-f"),
             Value::keyword("font"),
             regular_spec,
@@ -5674,7 +5635,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     .unwrap();
     let stored_font_obj = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-f"),
             Value::keyword("font"),
             Value::make_frame(frame_id.0),
@@ -5687,7 +5648,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     //    font-object with a font-spec whose :weight and :name are cleared.
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-f"),
             Value::keyword("weight"),
             Value::symbol("bold"),
@@ -5697,7 +5658,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     .unwrap();
     let cleared_font = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-f"),
             Value::keyword("font"),
             Value::make_frame(frame_id.0),
@@ -5709,7 +5670,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
         "setting :weight must convert stored font-object into a font-spec via font_clear_prop"
     );
     assert!(
-        font_get(vec![cleared_font, Value::keyword("weight")])
+        font_get(&[cleared_font, Value::keyword("weight")])
             .unwrap()
             .is_nil(),
         "font_clear_prop must clear :weight in the copied font-spec"
@@ -5733,7 +5694,7 @@ fn set_face_font_after_weight_edit_invalidates_warm_frame_cache_and_clears_font_
     let gen_before = eval.face_change_count();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("rev-f"),
             Value::keyword("font"),
             stored_font_obj,
@@ -5789,7 +5750,7 @@ fn multi_frame_face_view_uses_each_frames_own_default_and_warm_cache() {
     // Distinct default heights on f1 (120) vs f2 (220), and f2-only custom face.
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(120),
@@ -5799,7 +5760,7 @@ fn multi_frame_face_view_uses_each_frames_own_default_and_warm_cache() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(220),
@@ -5809,7 +5770,7 @@ fn multi_frame_face_view_uses_each_frames_own_default_and_warm_cache() {
     .unwrap();
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("f2-only"),
             Value::keyword("weight"),
             Value::symbol("bold"),
@@ -5861,7 +5822,7 @@ fn multi_frame_face_view_uses_each_frames_own_default_and_warm_cache() {
     // on Demand, does NOT leak f2-only, and f2 remains warm at 220!
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(160),
@@ -6015,11 +5976,11 @@ fn opened_font_objects_expose_backend_driver_type_without_altering_xlfd() {
             ),
         ] {
             assert_eq!(
-                font_get(vec![font, Value::keyword("type")]).unwrap(),
+                font_get(&[font, Value::keyword("type")]).unwrap(),
                 Value::from_sym_id(intern(expected_type)),
                 "opened font from {backend:?} must report :type {expected_type}"
             );
-            let xlfd = font_xlfd_name(vec![font]).unwrap();
+            let xlfd = font_xlfd_name(&[font]).unwrap();
             assert_eq!(
                 xlfd.as_utf8_str(),
                 Some(expected_xlfd),
@@ -6055,32 +6016,32 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
         matched: Some(matched),
     }));
 
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Menlo"),
         Value::keyword("type"),
         Value::symbol("mac-ct"),
     ])
     .unwrap();
-    let entity = find_font(&mut eval, vec![spec]).unwrap();
+    let entity = find_font(&mut eval, &[spec]).unwrap();
     assert_eq!(
         last_request.borrow().as_ref().and_then(|req| req.driver),
         Some(intern("mac-ct"))
     );
     assert_eq!(
-        font_get(vec![entity, Value::keyword("type")]).unwrap(),
+        font_get(&[entity, Value::keyword("type")]).unwrap(),
         Value::from_sym_id(intern("mac-ct"))
     );
 
     let uninterned = neovm_value::intern::make_uninterned_symbol("mac-ct");
-    let uninterned_spec = font_spec(vec![
+    let uninterned_spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Menlo"),
         Value::keyword("type"),
         Value::from_sym_id(uninterned),
     ])
     .unwrap();
-    let _ = find_font(&mut eval, vec![uninterned_spec]).unwrap();
+    let _ = find_font(&mut eval, &[uninterned_spec]).unwrap();
     assert_eq!(
         last_request.borrow().as_ref().and_then(|req| req.driver),
         Some(uninterned),
@@ -6088,7 +6049,7 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
     );
 
     // GNU `font_intern_prop` (src/font.c:586-595) interns string values for `:type`.
-    let string_type_spec = font_spec(vec![
+    let string_type_spec = font_spec(&[
         Value::keyword("family"),
         Value::string("Menlo"),
         Value::keyword("type"),
@@ -6096,11 +6057,11 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![string_type_spec, Value::keyword("type")]).unwrap(),
+        font_get(&[string_type_spec, Value::keyword("type")]).unwrap(),
         Value::from_sym_id(intern("ftcrhb")),
         "string :type must be interned to a symbol"
     );
-    let _ = find_font(&mut eval, vec![string_type_spec]).unwrap();
+    let _ = find_font(&mut eval, &[string_type_spec]).unwrap();
     assert_eq!(
         last_request.borrow().as_ref().and_then(|req| req.driver),
         Some(intern("ftcrhb")),
@@ -6151,10 +6112,10 @@ fn an_object_whose_driver_reports_the_request_keeps_its_rendered_strike() {
         "the rendered strike stays"
     );
     assert_eq!(
-        font_get(vec![object, Value::keyword("size")]).unwrap(),
+        font_get(&[object, Value::keyword("size")]).unwrap(),
         Value::fixnum(0)
     );
-    let query = query_font(&mut eval, vec![object]).expect("query-font");
+    let query = query_font(&mut eval, &[object]).expect("query-font");
     let query = query.as_vector_data().expect("query-font vector").clone();
     assert_eq!(query[2], Value::fixnum(0));
     let name = query[0].as_utf8_str().expect("object name").to_owned();
@@ -6312,8 +6273,8 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     );
 
     // 2. Repeated `(font-info NAME)` hits the per-frame O(1) cache and returns a fresh vector.
-    let fi1 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #1");
-    let fi2 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #2");
+    let fi1 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #1");
+    let fi2 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #2");
     assert_eq!(
         fi1.as_vector_data().unwrap().at(0),
         fi2.as_vector_data().unwrap().at(0)
@@ -6321,7 +6282,7 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     assert_eq!(*spec_calls.borrow(), 1);
     assert_eq!(*probe_calls.borrow(), 1);
     fi1.set_vector_slot(0, Value::string("MUTATED"));
-    let fi3 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #3");
+    let fi3 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #3");
     assert_ne!(
         fi3.as_vector_data().unwrap().at(0),
         Value::string("MUTATED"),
@@ -6370,7 +6331,7 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
         frame.set_parameter(Value::symbol("fontsize"), Value::fixnum(20));
     }
     let fi_resized =
-        font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info after fontsize");
+        font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info after fontsize");
     assert_eq!(
         fi_resized.as_vector_data().unwrap().at(2),
         Value::fixnum(20)
@@ -6380,10 +6341,10 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     // 5. `(clear-font-cache)` invalidates both `face-font` and `font-info(NAME)` caches.
     let char_before_clear = *char_calls.borrow();
     let probe_before_clear = *probe_calls.borrow();
-    assert!(clear_font_cache(&mut eval, vec![]).unwrap().is_nil());
+    assert!(clear_font_cache(&mut eval, &[]).unwrap().is_nil());
     let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
         .expect("face-font after clear");
-    let _ = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info after clear");
+    let _ = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info after clear");
     assert_eq!(*char_calls.borrow(), char_before_clear + 1);
     assert_eq!(*probe_calls.borrow(), probe_before_clear + 1);
 

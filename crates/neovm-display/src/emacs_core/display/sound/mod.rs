@@ -336,17 +336,10 @@ fn play_sound_data(data: &[u8], volume: f32, device: Option<&str>) -> Result<(),
 // Builtin function
 // ---------------------------------------------------------------------------
 
-/// (play-sound-internal SOUND)
+/// (play-sound-internal SOUND) — stub when sound feature is disabled.
 #[cfg(feature = "sound")]
 #[doc(hidden)]
-#[inline]
-pub fn builtin_play_sound_internal(args: Vec<Value>) -> EvalResult {
-    builtin_play_sound_internal_slice(&args)
-}
-
-#[cfg(feature = "sound")]
-#[doc(hidden)]
-pub fn builtin_play_sound_internal_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_play_sound_internal(args: &[Value]) -> EvalResult {
     neovm_eval::emacs_core::builtins::expect_args("play-sound-internal", &args, 1)?;
 
     let spec = parse_sound_spec(args[0])?;
@@ -360,17 +353,9 @@ pub fn builtin_play_sound_internal_slice(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// (play-sound-internal SOUND) — stub when sound feature is disabled.
 #[cfg(not(feature = "sound"))]
 #[doc(hidden)]
-#[inline]
-pub fn builtin_play_sound_internal(args: Vec<Value>) -> EvalResult {
-    builtin_play_sound_internal_slice(&args)
-}
-
-#[cfg(not(feature = "sound"))]
-#[doc(hidden)]
-pub fn builtin_play_sound_internal_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_play_sound_internal(args: &[Value]) -> EvalResult {
     neovm_eval::emacs_core::builtins::expect_args("play-sound-internal", &args, 1)?;
 
     let _spec = parse_sound_spec(args[0])?;

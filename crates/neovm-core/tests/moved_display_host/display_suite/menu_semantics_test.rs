@@ -253,7 +253,7 @@ fn gui_menu_native_result_cannot_activate_a_submenu_header() {
     }
     let result = super::super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
     assert_eq!(
@@ -431,7 +431,7 @@ fn gui_menu_disabled_native_result_does_not_dispatch() {
     }
     let result = super::super::builtin_x_popup_menu(
         &mut eval,
-        vec![Value::list(vec![Value::NIL, Value::NIL]), menu],
+        &[Value::list(vec![Value::NIL, Value::NIL]), menu],
     )
     .unwrap();
     assert_eq!(list_to_vec(&result).unwrap(), vec![Value::symbol("good")]);

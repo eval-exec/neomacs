@@ -295,7 +295,7 @@ fn image_spec_key_domain_matches_gnu_image_keywords() {
 #[test]
 fn type_available_png() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("png")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("png")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -303,7 +303,7 @@ fn type_available_png() {
 #[test]
 fn type_available_jpeg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("jpeg")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("jpeg")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -311,7 +311,7 @@ fn type_available_jpeg() {
 #[test]
 fn type_available_gif() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("gif")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("gif")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -319,7 +319,7 @@ fn type_available_gif() {
 #[test]
 fn type_available_svg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("svg")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("svg")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -327,7 +327,7 @@ fn type_available_svg() {
 #[test]
 fn type_available_webp() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("webp")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("webp")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -335,7 +335,7 @@ fn type_available_webp() {
 #[test]
 fn type_available_neomacs() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("neomacs")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("neomacs")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -343,7 +343,7 @@ fn type_available_neomacs() {
 #[test]
 fn type_available_jpg_alias_is_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("jpg")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("jpg")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -351,7 +351,7 @@ fn type_available_jpg_alias_is_nil() {
 #[test]
 fn type_available_bmp_matches_gnu_linux_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("bmp")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("bmp")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -359,7 +359,7 @@ fn type_available_bmp_matches_gnu_linux_nil() {
 #[test]
 fn type_available_unknown() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::symbol("heic")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("heic")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -367,14 +367,14 @@ fn type_available_unknown() {
 #[test]
 fn type_available_wrong_type() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![Value::fixnum(42)]);
+    let result = builtin_image_type_available_p(&[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn type_available_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(vec![]);
+    let result = builtin_image_type_available_p(&[]);
     assert!(result.is_err());
 }
 
@@ -395,7 +395,7 @@ fn image_size_pixels() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_image_size(vec![spec, Value::T]);
+    let result = builtin_image_size(&[spec, Value::T]);
     assert!(result.is_err());
 }
 
@@ -412,21 +412,21 @@ fn image_size_chars() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_image_size(vec![spec]);
+    let result = builtin_image_size(&[spec]);
     assert!(result.is_err());
 }
 
 #[test]
 fn image_size_not_image_spec() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_size(vec![Value::fixnum(42)]);
+    let result = builtin_image_size(&[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn image_size_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_size(vec![]);
+    let result = builtin_image_size(&[]);
     assert!(result.is_err());
 }
 
@@ -447,14 +447,14 @@ fn image_mask_p_batch_errors_without_window_system() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_image_mask_p(vec![spec]);
+    let result = builtin_image_mask_p(&[spec]);
     assert!(result.is_err());
 }
 
 #[test]
 fn image_mask_p_not_image() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_mask_p(vec![Value::string("not an image")]);
+    let result = builtin_image_mask_p(&[Value::string("not an image")]);
     assert!(result.is_err());
 }
 
@@ -483,7 +483,7 @@ fn image_mask_p_resolves_image_and_reports_a_clipping_mask_on_gui_frame() {
     ]);
 
     // Recording host publishes an actual clipping-mask kind.
-    let result = builtin_image_mask_p_in_context(&mut eval, vec![spec]).unwrap();
+    let result = builtin_image_mask_p_in_context(&mut eval, &[spec]).unwrap();
 
     assert_eq!(result, Value::T);
     assert_eq!(requests.lock().expect("image requests lock").len(), 1);
@@ -510,7 +510,7 @@ fn image_mask_p_does_not_confuse_continuous_alpha_with_a_clipping_mask() {
         Value::string("alpha.png"),
     ]);
 
-    let result = builtin_image_mask_p_in_context(&mut eval, vec![spec]).unwrap();
+    let result = builtin_image_mask_p_in_context(&mut eval, &[spec]).unwrap();
 
     assert!(result.is_nil());
 }
@@ -550,7 +550,7 @@ fn put_image_requires_image_and_point() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_put_image(vec![spec, Value::fixnum(1)]);
+    let result = builtin_put_image(&[spec, Value::fixnum(1)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -568,7 +568,7 @@ fn put_image_accepts_char_point() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_put_image(vec![spec, Value::char('a')]);
+    let result = builtin_put_image(&[spec, Value::char('a')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -586,7 +586,7 @@ fn put_image_bad_point() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_put_image(vec![spec, Value::string("not a point")]);
+    let result = builtin_put_image(&[spec, Value::string("not a point")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -613,12 +613,7 @@ fn put_image_invalid_area() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_put_image(vec![
-        spec,
-        Value::fixnum(1),
-        Value::NIL,
-        Value::symbol("center"),
-    ]);
+    let result = builtin_put_image(&[spec, Value::fixnum(1), Value::NIL, Value::symbol("center")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -636,7 +631,7 @@ fn put_image_invalid_area() {
 fn put_image_not_image() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let result = builtin_put_image(vec![Value::fixnum(1), Value::fixnum(1)]);
+    let result = builtin_put_image(&[Value::fixnum(1), Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -667,7 +662,7 @@ fn insert_image_without_position_returns_true() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_insert_image(vec![spec]);
+    let result = builtin_insert_image(&[spec]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Value::T);
 }
@@ -676,7 +671,7 @@ fn insert_image_without_position_returns_true() {
 fn insert_image_not_image() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let result = builtin_insert_image(vec![Value::fixnum(42)]);
+    let result = builtin_insert_image(&[Value::fixnum(42)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -703,7 +698,7 @@ fn insert_image_invalid_area() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_insert_image(vec![spec, Value::NIL, Value::symbol("center")]);
+    let result = builtin_insert_image(&[spec, Value::NIL, Value::symbol("center")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -729,7 +724,7 @@ fn insert_image_too_many_args() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_insert_image(vec![
+    let result = builtin_insert_image(&[
         spec,
         Value::NIL,
         Value::NIL,
@@ -747,7 +742,7 @@ fn insert_image_too_many_args() {
 #[test]
 fn remove_images_no_error_for_default_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::fixnum(1), Value::fixnum(100)]);
+    let result = builtin_remove_images(&[Value::fixnum(1), Value::fixnum(100)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -755,7 +750,7 @@ fn remove_images_no_error_for_default_args() {
 #[test]
 fn remove_images_accepts_char_positions() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::char('a'), Value::char('z')]);
+    let result = builtin_remove_images(&[Value::char('a'), Value::char('z')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -763,7 +758,7 @@ fn remove_images_accepts_char_positions() {
 #[test]
 fn remove_images_bad_start() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::string("x"), Value::fixnum(100)]);
+    let result = builtin_remove_images(&[Value::string("x"), Value::fixnum(100)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -780,7 +775,7 @@ fn remove_images_bad_start() {
 #[test]
 fn remove_images_bad_end() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::fixnum(1), Value::string("x")]);
+    let result = builtin_remove_images(&[Value::fixnum(1), Value::string("x")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -797,7 +792,7 @@ fn remove_images_bad_end() {
 #[test]
 fn remove_images_bad_buffer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::fixnum(1), Value::fixnum(10), Value::fixnum(1)]);
+    let result = builtin_remove_images(&[Value::fixnum(1), Value::fixnum(10), Value::fixnum(1)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -805,7 +800,7 @@ fn remove_images_bad_buffer() {
 #[test]
 fn remove_images_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_remove_images(vec![Value::fixnum(1)]);
+    let result = builtin_remove_images(&[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -826,7 +821,7 @@ fn image_flush_rejects_non_window_frame() {
         Value::symbol("default"),
     ]);
 
-    let result = builtin_image_flush(vec![spec]);
+    let result = builtin_image_flush(&[spec]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -863,7 +858,7 @@ fn image_flush_accepts_selected_neo_window_system_frame() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_image_flush_in_context(&mut eval, vec![spec]);
+    let result = builtin_image_flush_in_context(&mut eval, &[spec]);
 
     assert!(
         result
@@ -921,7 +916,7 @@ fn image_flush_invalidates_exact_spec_across_its_face_variants() {
         Value::symbol("default"),
     ]);
     let media_generation = eval.media_generation();
-    builtin_image_flush_in_context(&mut eval, vec![spec]).unwrap();
+    builtin_image_flush_in_context(&mut eval, &[spec]).unwrap();
 
     assert!(matches!(
         invalidations
@@ -949,7 +944,7 @@ fn image_flush_all_frames() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_image_flush(vec![spec, Value::T]);
+    let result = builtin_image_flush(&[spec, Value::T]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -981,7 +976,7 @@ fn image_flush_all_frames_invalidates_spec_with_display_host() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    builtin_image_flush_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+    builtin_image_flush_in_context(&mut eval, &[spec, Value::T]).unwrap();
 
     assert!(matches!(
         invalidations
@@ -1004,7 +999,7 @@ fn image_flush_non_t_frame_errors() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_image_flush(vec![spec, Value::fixnum(1)]);
+    let result = builtin_image_flush(&[spec, Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1021,7 +1016,7 @@ fn image_flush_non_t_frame_errors() {
 #[test]
 fn image_flush_not_image() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_flush(vec![Value::fixnum(42)]);
+    let result = builtin_image_flush(&[Value::fixnum(42)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1042,21 +1037,21 @@ fn image_flush_not_image() {
 #[test]
 fn clear_image_cache_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_clear_image_cache(vec![]);
+    let result = builtin_clear_image_cache(&[]);
     assert!(result.is_err());
 }
 
 #[test]
 fn clear_image_cache_nil_filter_errors() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_clear_image_cache(vec![Value::NIL]);
+    let result = builtin_clear_image_cache(&[Value::NIL]);
     assert!(result.is_err());
 }
 
 #[test]
 fn clear_image_cache_with_filter() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_clear_image_cache(vec![Value::T]);
+    let result = builtin_clear_image_cache(&[Value::T]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -1064,7 +1059,7 @@ fn clear_image_cache_with_filter() {
 #[test]
 fn clear_image_cache_animation_cache_non_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_clear_image_cache(vec![Value::T, Value::T]);
+    let result = builtin_clear_image_cache(&[Value::T, Value::T]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1081,7 +1076,7 @@ fn clear_image_cache_animation_cache_non_list() {
 #[test]
 fn clear_image_cache_nil_second_arg_but_valid_filter() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_clear_image_cache(vec![Value::T, Value::NIL]);
+    let result = builtin_clear_image_cache(&[Value::T, Value::NIL]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -1090,7 +1085,7 @@ fn clear_image_cache_nil_second_arg_but_valid_filter() {
 fn clear_image_cache_with_animation_cache_list() {
     crate::test_utils::init_test_tracing();
     let cache_arg = Value::list(vec![Value::symbol("foo"), Value::symbol("bar")]);
-    let result = builtin_clear_image_cache(vec![Value::T, cache_arg]);
+    let result = builtin_clear_image_cache(&[Value::T, cache_arg]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -1110,9 +1105,9 @@ fn clear_image_cache_nil_filter_clears_catalog_with_gui_host() {
         ..Default::default()
     }));
 
-    builtin_clear_image_cache_in_context(&mut eval, vec![]).unwrap();
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::NIL]).unwrap();
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::T]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::NIL]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::T]).unwrap();
 
     assert_eq!(*clear_all_calls.lock().unwrap(), 3);
 }
@@ -1179,7 +1174,7 @@ fn clear_image_cache_all_invalidates_media_even_when_catalog_reports_unchanged()
     let issued_presentation = eval.begin_interaction_presentation();
     let media_before = eval.media_generation();
     let redisplay_before = eval.redisplay_generation();
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::T]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::T]).unwrap();
 
     assert_eq!(
         *clear_all_presentations.lock().unwrap(),
@@ -1206,7 +1201,7 @@ fn clear_image_cache_filename_filter_invalidates_source() {
         ..Default::default()
     }));
 
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::string("/tmp/only-this.png")])
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::string("/tmp/only-this.png")])
         .unwrap();
 
     assert!(matches!(
@@ -1226,7 +1221,7 @@ fn clear_image_cache_animation_filter_skips_image_clear() {
         ..Default::default()
     }));
     let anim = Value::list(vec![Value::symbol("anim"), Value::symbol("entry")]);
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::T, anim]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::T, anim]).unwrap();
     assert_eq!(*clear_all_calls.lock().unwrap(), 0);
 }
 
@@ -1251,7 +1246,7 @@ fn clear_image_cache_animation_filter_retires_only_its_sequence_source() {
         Value::fixnum(3),
     ]);
 
-    builtin_clear_image_cache_in_context(&mut eval, vec![Value::NIL, image]).unwrap();
+    builtin_clear_image_cache_in_context(&mut eval, &[Value::NIL, image]).unwrap();
 
     assert!(image_invalidations.lock().unwrap().is_empty());
     assert!(matches!(
@@ -1264,7 +1259,7 @@ fn clear_image_cache_animation_filter_retires_only_its_sequence_source() {
 #[test]
 fn image_cache_size_is_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_cache_size(vec![]);
+    let result = builtin_image_cache_size(&[]);
     assert_eq!(result.unwrap(), Value::fixnum(0));
 }
 
@@ -1305,10 +1300,10 @@ fn imagep_matches_image_spec_shape() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    assert!(builtin_imagep(vec![spec]).unwrap().is_truthy());
-    assert!(builtin_imagep(vec![Value::fixnum(1)]).unwrap().is_nil());
+    assert!(builtin_imagep(&[spec]).unwrap().is_truthy());
+    assert!(builtin_imagep(&[Value::fixnum(1)]).unwrap().is_nil());
     assert!(
-        builtin_imagep(vec![Value::list(vec![
+        builtin_imagep(&[Value::list(vec![
             Value::symbol("image"),
             Value::keyword("type"),
             Value::symbol("png"),
@@ -1317,7 +1312,7 @@ fn imagep_matches_image_spec_shape() {
         .is_nil()
     );
     assert!(
-        builtin_imagep(vec![Value::list(vec![
+        builtin_imagep(&[Value::list(vec![
             Value::symbol("image"),
             Value::keyword("file"),
             Value::string("x.png"),
@@ -1326,7 +1321,7 @@ fn imagep_matches_image_spec_shape() {
         .is_nil()
     );
     assert!(
-        builtin_imagep(vec![Value::list(vec![
+        builtin_imagep(&[Value::list(vec![
             Value::symbol("image"),
             Value::symbol("type"),
             Value::symbol("png"),
@@ -1386,15 +1381,11 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::string("col1"),
         Value::string("#999900"),
     )]);
-    assert!(builtin_imagep(vec![xpm_with(valid)]).unwrap().is_truthy());
-    assert!(
-        builtin_imagep(vec![xpm_with(Value::NIL)])
-            .unwrap()
-            .is_truthy()
-    );
+    assert!(builtin_imagep(&[xpm_with(valid)]).unwrap().is_truthy());
+    assert!(builtin_imagep(&[xpm_with(Value::NIL)]).unwrap().is_truthy());
     // Non-list atom, non-string car, non-string cdr, non-cons element, improper list.
     assert!(
-        builtin_imagep(vec![xpm_with(Value::string("bad"))])
+        builtin_imagep(&[xpm_with(Value::string("bad"))])
             .unwrap()
             .is_nil()
     );
@@ -1402,16 +1393,16 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::fixnum(1),
         Value::string("#999900"),
     )]);
-    assert!(builtin_imagep(vec![xpm_with(bad_car)]).unwrap().is_nil());
+    assert!(builtin_imagep(&[xpm_with(bad_car)]).unwrap().is_nil());
     let bad_cdr = Value::list(vec![Value::cons(Value::string("col1"), Value::fixnum(1))]);
-    assert!(builtin_imagep(vec![xpm_with(bad_cdr)]).unwrap().is_nil());
+    assert!(builtin_imagep(&[xpm_with(bad_cdr)]).unwrap().is_nil());
     let non_cons = Value::list(vec![Value::string("col1")]);
-    assert!(builtin_imagep(vec![xpm_with(non_cons)]).unwrap().is_nil());
+    assert!(builtin_imagep(&[xpm_with(non_cons)]).unwrap().is_nil());
     let improper = Value::cons(
         Value::cons(Value::string("col1"), Value::string("#999900")),
         Value::string("tail"),
     );
-    assert!(builtin_imagep(vec![xpm_with(improper)]).unwrap().is_nil());
+    assert!(builtin_imagep(&[xpm_with(improper)]).unwrap().is_nil());
 
     // Circular `:color-symbols` on XPM must fail without hanging.
     let circular = Value::cons(
@@ -1420,7 +1411,7 @@ fn xpm_imagep_validates_color_symbols_alist() {
     );
     circular.set_cdr(circular);
     assert!(
-        builtin_imagep(vec![xpm_with(circular)]).unwrap().is_nil(),
+        builtin_imagep(&[xpm_with(circular)]).unwrap().is_nil(),
         "circular :color-symbols on XPM must return nil"
     );
 
@@ -1437,7 +1428,7 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::NIL,
     ]);
     assert!(
-        builtin_imagep(vec![xpm_dup]).unwrap().is_nil(),
+        builtin_imagep(&[xpm_dup]).unwrap().is_nil(),
         "duplicate :color-symbols on XPM must return nil"
     );
     let xpm_dup_bad = Value::list(vec![
@@ -1452,13 +1443,13 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::string("bad"),
     ]);
     assert!(
-        builtin_imagep(vec![xpm_dup_bad]).unwrap().is_nil(),
+        builtin_imagep(&[xpm_dup_bad]).unwrap().is_nil(),
         "duplicate :color-symbols on XPM (nil + invalid) must return nil"
     );
 
     // Non-XPM specs ignore `:color-symbols` (invalid, improper, circular, duplicate all return t).
     assert!(
-        builtin_imagep(vec![png_with(Value::string("bad"))])
+        builtin_imagep(&[png_with(Value::string("bad"))])
             .unwrap()
             .is_truthy()
     );
@@ -1467,7 +1458,7 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::string("tail"),
     );
     assert!(
-        builtin_imagep(vec![png_with(png_improper)])
+        builtin_imagep(&[png_with(png_improper)])
             .unwrap()
             .is_truthy()
     );
@@ -1481,13 +1472,11 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::string("x"),
     ]);
     assert!(
-        builtin_imagep(vec![png_with(circular)])
-            .unwrap()
-            .is_truthy(),
+        builtin_imagep(&[png_with(circular)]).unwrap().is_truthy(),
         "circular :color-symbols on PNG must return t without hanging"
     );
     assert!(
-        builtin_imagep(vec![png_circular_before_type])
+        builtin_imagep(&[png_circular_before_type])
             .unwrap()
             .is_truthy(),
         "circular :color-symbols before :type png must return t without hanging"
@@ -1503,7 +1492,7 @@ fn xpm_imagep_validates_color_symbols_alist() {
         Value::keyword(":color-symbols"),
         Value::NIL,
     ]);
-    assert!(builtin_imagep(vec![png_dup]).unwrap().is_truthy());
+    assert!(builtin_imagep(&[png_dup]).unwrap().is_truthy());
 
     // Unibyte non-UTF-8 string cdr is still a valid Lisp string for GNU `xpm_valid_color_symbols_p`.
     let unibyte_cdr = Value::list(vec![Value::cons(
@@ -1513,7 +1502,7 @@ fn xpm_imagep_validates_color_symbols_alist() {
         ])),
     )]);
     assert!(
-        builtin_imagep(vec![xpm_with(unibyte_cdr)])
+        builtin_imagep(&[xpm_with(unibyte_cdr)])
             .unwrap()
             .is_truthy()
     );
@@ -1679,7 +1668,7 @@ fn xpm_color_symbols_extraction_preserves_order_and_distinguishes_requests() {
 #[test]
 fn image_metadata_non_spec_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_metadata(vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_image_metadata(&[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1695,7 +1684,7 @@ fn image_metadata_window_system_error_shape() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_image_metadata(vec![spec]);
+    let result = builtin_image_metadata(&[spec]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1721,7 +1710,7 @@ fn image_metadata_second_arg_validates_frame_designator() {
         ImageSpecKey::Scale.value(),
         Value::symbol("default"),
     ]);
-    let result = builtin_image_metadata(vec![spec, Value::T]);
+    let result = builtin_image_metadata(&[spec, Value::T]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -1758,7 +1747,7 @@ fn image_metadata_returns_nil_on_gui_frame_like_gnu() {
     // GNU image-metadata returns the decoder's lisp_data, nil for a plain
     // image; Neomacs matches that and surfaces geometry via
     // neomacs-image-extent instead.
-    let meta = builtin_image_metadata_in_context(&mut eval, vec![spec]).unwrap();
+    let meta = builtin_image_metadata_in_context(&mut eval, &[spec]).unwrap();
     assert!(
         meta.is_nil(),
         "image-metadata should be nil like GNU, got {meta:?}"
@@ -1791,7 +1780,7 @@ fn image_metadata_converts_typed_animation_metadata_at_the_lisp_boundary() {
         Value::symbol("default"),
     ]);
 
-    let metadata = builtin_image_metadata_in_context(&mut eval, vec![spec]).unwrap();
+    let metadata = builtin_image_metadata_in_context(&mut eval, &[spec]).unwrap();
     let items = list_to_vec(&metadata).expect("GNU metadata plist");
     assert_eq!(
         items,
@@ -1843,7 +1832,7 @@ fn neomacs_image_extent_returns_size_plist_on_gui_frame() {
         Value::symbol("default"),
     ]);
 
-    let meta = builtin_neomacs_image_extent_in_context(&mut eval, vec![spec]).unwrap();
+    let meta = builtin_neomacs_image_extent_in_context(&mut eval, &[spec]).unwrap();
     let items = list_to_vec(&meta).expect("extent plist");
     assert!(
         items
@@ -1880,7 +1869,7 @@ fn neomacs_image_extent_returns_size_plist_on_gui_frame() {
 #[test]
 fn image_type_png() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type(vec![Value::string("test.png")]);
+    let result = builtin_image_type(&[Value::string("test.png")]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_bare_symbol_name(), Some("png"));
 }
@@ -1888,7 +1877,7 @@ fn image_type_png() {
 #[test]
 fn image_type_svg() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type(vec![Value::string("icon.svg")]);
+    let result = builtin_image_type(&[Value::string("icon.svg")]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_bare_symbol_name(), Some("svg"));
 }
@@ -1897,21 +1886,21 @@ fn image_type_svg() {
 fn image_type_not_image() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let result = builtin_image_type(vec![Value::fixnum(42)]);
+    let result = builtin_image_type(&[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn image_type_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type(vec![]);
+    let result = builtin_image_type(&[]);
     assert!(result.is_err());
 }
 
 #[test]
 fn image_type_from_filename_extension() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type(vec![Value::string("foo.JPG")]);
+    let result = builtin_image_type(&[Value::string("foo.JPG")]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_bare_symbol_name(), Some("jpeg"));
 }
@@ -1920,7 +1909,7 @@ fn image_type_from_filename_extension() {
 fn image_type_explicit_type() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let result = builtin_image_type(vec![
+    let result = builtin_image_type(&[
         Value::string("no-extension"),
         Value::symbol("png"),
         Value::NIL,
@@ -1932,7 +1921,7 @@ fn image_type_explicit_type() {
 #[test]
 fn image_type_unknown_signals() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type(vec![Value::string("unknown.bin")]);
+    let result = builtin_image_type(&[Value::string("unknown.bin")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "unknown-image-type"
@@ -1967,7 +1956,7 @@ fn image_transforms_p_reports_the_transforms_neomacs_implements() {
         .expect("selected frame")
         .set_window_system(Some(Value::symbol("neo")));
 
-    let result = builtin_image_transforms_p(&mut eval, vec![]).expect("image-transforms-p");
+    let result = builtin_image_transforms_p(&mut eval, &[]).expect("image-transforms-p");
 
     assert_eq!(
         list_to_vec(&result).expect("capability list"),
@@ -1985,7 +1974,7 @@ fn image_transforms_p_is_nil_without_a_window_system() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
-    let result = builtin_image_transforms_p(&mut eval, vec![Value::make_frame(frame_id)])
+    let result = builtin_image_transforms_p(&mut eval, &[Value::make_frame(frame_id)])
         .expect("image-transforms-p");
 
     assert!(
@@ -2000,7 +1989,7 @@ fn image_transforms_p_with_frame() {
     // `nil` means "the selected frame"; a TTY selected frame reports nothing.
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
-    let result = builtin_image_transforms_p(&mut eval, vec![Value::NIL]);
+    let result = builtin_image_transforms_p(&mut eval, &[Value::NIL]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -2009,7 +1998,7 @@ fn image_transforms_p_with_frame() {
 fn image_transforms_p_with_non_integer_or_small_frame() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_image_transforms_p(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_image_transforms_p(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2028,7 +2017,7 @@ fn image_transforms_p_with_non_integer_or_small_frame() {
 fn image_transforms_p_too_many_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_image_transforms_p(&mut eval, vec![Value::NIL, Value::NIL]);
+    let result = builtin_image_transforms_p(&mut eval, &[Value::NIL, Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -2229,7 +2218,7 @@ fn image_size_uses_display_host_resolution_in_gui_context() {
         Value::fixnum(30),
     ]);
 
-    let result = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+    let result = builtin_image_size_in_context(&mut eval, &[spec, Value::T]).unwrap();
     assert_eq!(result.cons_car(), Value::fixnum(40));
     assert_eq!(result.cons_cdr(), Value::fixnum(30));
 
@@ -2325,11 +2314,11 @@ fn image_size_pixels_and_char_units_agree_with_logical_layout_on_hidpi() {
             Value::keyword("scale"),
             scale_val,
         ]);
-        let in_pixels = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+        let in_pixels = builtin_image_size_in_context(&mut eval, &[spec, Value::T]).unwrap();
         assert_eq!(in_pixels.cons_car(), Value::fixnum(400));
         assert_eq!(in_pixels.cons_cdr(), Value::fixnum(518));
 
-        let in_chars = builtin_image_size_in_context(&mut eval, vec![spec]).unwrap();
+        let in_chars = builtin_image_size_in_context(&mut eval, &[spec]).unwrap();
         assert_eq!(in_chars.cons_car(), Value::make_float(400.0 / 7.0));
         assert_eq!(in_chars.cons_cdr(), Value::make_float(518.0 / 14.0));
     }
@@ -2358,7 +2347,7 @@ fn image_size_includes_margin_and_relief_like_gnu() {
         Value::keyword("relief"),
         Value::fixnum(2),
     ]);
-    let result = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+    let result = builtin_image_size_in_context(&mut eval, &[spec, Value::T]).unwrap();
     assert_eq!(result.cons_car(), Value::fixnum(40 + 2 * (5 + 2)));
     assert_eq!(result.cons_cdr(), Value::fixnum(30 + 2 * (5 + 2)));
 }
@@ -2390,15 +2379,15 @@ fn image_size_pixels_nil_returns_character_units_as_floats() {
     ]);
 
     // Recording host returns 40×30 metadata.
-    let in_chars = builtin_image_size_in_context(&mut eval, vec![spec]).unwrap();
+    let in_chars = builtin_image_size_in_context(&mut eval, &[spec]).unwrap();
     assert_eq!(in_chars.cons_car(), Value::make_float(4.0)); // 40 / 10
     assert_eq!(in_chars.cons_cdr(), Value::make_float(1.5)); // 30 / 20
 
-    let explicit_nil = builtin_image_size_in_context(&mut eval, vec![spec, Value::NIL]).unwrap();
+    let explicit_nil = builtin_image_size_in_context(&mut eval, &[spec, Value::NIL]).unwrap();
     assert_eq!(explicit_nil.cons_car(), Value::make_float(4.0));
     assert_eq!(explicit_nil.cons_cdr(), Value::make_float(1.5));
 
-    let in_pixels = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+    let in_pixels = builtin_image_size_in_context(&mut eval, &[spec, Value::T]).unwrap();
     assert_eq!(in_pixels.cons_car(), Value::fixnum(40));
     assert_eq!(in_pixels.cons_cdr(), Value::fixnum(30));
 }
@@ -3051,7 +3040,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
     };
 
     let base = make_spec(vec![]);
-    let px = builtin_image_size_in_context(&mut eval, vec![base, Value::T]).unwrap();
+    let px = builtin_image_size_in_context(&mut eval, &[base, Value::T]).unwrap();
     assert_eq!(px.cons_car(), Value::fixnum(30));
     assert_eq!(px.cons_cdr(), Value::fixnum(30));
     assert_eq!(
@@ -3059,7 +3048,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
         "Cannot find image file ‘/nonexistent/missing-837.png’\n"
     );
 
-    let ch = builtin_image_size_in_context(&mut eval, vec![base]).unwrap();
+    let ch = builtin_image_size_in_context(&mut eval, &[base]).unwrap();
     assert_eq!(ch.cons_car(), Value::make_float(30.0 / 8.0));
     assert_eq!(ch.cons_cdr(), Value::make_float(30.0 / 16.0));
     assert_eq!(
@@ -3068,15 +3057,15 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
     );
 
     assert_eq!(
-        builtin_image_mask_p_in_context(&mut eval, vec![base]).unwrap(),
+        builtin_image_mask_p_in_context(&mut eval, &[base]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_image_metadata_in_context(&mut eval, vec![base]).unwrap(),
+        builtin_image_metadata_in_context(&mut eval, &[base]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_neomacs_image_extent_in_context(&mut eval, vec![base]).unwrap(),
+        builtin_neomacs_image_extent_in_context(&mut eval, &[base]).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -3086,14 +3075,14 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
 
     // Explicit fixnum :width/:height override DEFAULT_IMAGE_WIDTH/HEIGHT (including 0 and negative).
     let w50 = make_spec(vec![Value::keyword("width"), Value::fixnum(50)]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![w50, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[w50, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(50), Value::fixnum(30))
     );
 
     let h70 = make_spec(vec![Value::keyword("height"), Value::fixnum(70)]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![h70, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[h70, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(30), Value::fixnum(70))
@@ -3105,12 +3094,12 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
         Value::keyword("height"),
         Value::fixnum(0),
     ]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![zero, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[zero, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(0), Value::fixnum(0))
     );
-    let sz_ch = builtin_image_size_in_context(&mut eval, vec![zero]).unwrap();
+    let sz_ch = builtin_image_size_in_context(&mut eval, &[zero]).unwrap();
     assert_eq!(
         (sz_ch.cons_car(), sz_ch.cons_cdr()),
         (Value::make_float(0.0), Value::make_float(0.0))
@@ -3122,7 +3111,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
         Value::keyword("height"),
         Value::fixnum(-7),
     ]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![neg, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[neg, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(-5), Value::fixnum(-7))
@@ -3138,7 +3127,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
         Value::keyword("height"),
         Value::string("70"),
     ]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![non_fixnum, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[non_fixnum, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(30), Value::fixnum(30))
@@ -3157,7 +3146,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
         Value::keyword("max-height"),
         Value::fixnum(10),
     ]);
-    let sz = builtin_image_size_in_context(&mut eval, vec![attrs, Value::T]).unwrap();
+    let sz = builtin_image_size_in_context(&mut eval, &[attrs, Value::T]).unwrap();
     assert_eq!(
         (sz.cons_car(), sz.cons_cdr()),
         (Value::fixnum(30), Value::fixnum(30))
@@ -3171,7 +3160,7 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
             ImageEmbeddedMetadata::pages(3),
         ),
     ));
-    let meta = builtin_image_metadata_in_context(&mut eval, vec![base]).unwrap();
+    let meta = builtin_image_metadata_in_context(&mut eval, &[base]).unwrap();
     assert_eq!(
         list_to_vec(&meta).unwrap(),
         vec![Value::symbol("count"), Value::fixnum(3)]
@@ -3179,9 +3168,9 @@ fn failed_image_queries_return_gnu_placeholder_and_log_diagnostics() {
 
     // A typed TimedOut still signals rather than pretending 30x30.
     eval.set_display_host(Box::new(SyncOutcomeImageDisplayHost::timed_out()));
-    assert!(builtin_image_size_in_context(&mut eval, vec![base, Value::T]).is_err());
-    assert!(builtin_image_mask_p_in_context(&mut eval, vec![base]).is_err());
-    assert!(builtin_image_metadata_in_context(&mut eval, vec![base]).is_err());
+    assert!(builtin_image_size_in_context(&mut eval, &[base, Value::T]).is_err());
+    assert!(builtin_image_mask_p_in_context(&mut eval, &[base]).is_err());
+    assert!(builtin_image_metadata_in_context(&mut eval, &[base]).is_err());
 }
 
 #[test]
@@ -3230,7 +3219,7 @@ fn image_size_resolves_font_relative_svg_dimensions_on_first_query() {
         Value::cons(Value::fixnum(6), Value::symbol("cw")),
     ]);
     for _ in 0..2 {
-        let result = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+        let result = builtin_image_size_in_context(&mut eval, &[spec, Value::T]).unwrap();
         assert_eq!(result, Value::cons(Value::fixnum(38), Value::fixnum(19)));
     }
     let requests = requests.lock().unwrap();

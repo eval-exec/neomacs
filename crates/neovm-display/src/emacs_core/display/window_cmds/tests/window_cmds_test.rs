@@ -215,8 +215,8 @@ fn frame_scale_factor_reads_the_selected_frames_presented_device_scale() {
         .expect("selected frame")
         .device_scale_factor = 1.75;
 
-    let value = crate::emacs_core::frame::builtin_frame_scale_factor(&mut eval, vec![])
-        .expect("scale factor");
+    let value =
+        crate::emacs_core::frame::builtin_frame_scale_factor(&mut eval, &[]).expect("scale factor");
 
     assert_eq!(value, Value::make_float(1.75));
 }
@@ -287,9 +287,8 @@ fn active_minibuffer_window_tracks_live_minibuffer_state() {
     ev.activate_minibuffer_window_for_buffer(depth_one, LispString::from_utf8("M-x "), None)
         .expect("active minibuffer state");
 
-    let minibuffer_window = super::builtin_minibuffer_window(&mut ev, vec![]).unwrap();
-    let active_minibuffer_window =
-        super::builtin_active_minibuffer_window(&mut ev, vec![]).unwrap();
+    let minibuffer_window = super::builtin_minibuffer_window(&mut ev, &[]).unwrap();
+    let active_minibuffer_window = super::builtin_active_minibuffer_window(&mut ev, &[]).unwrap();
     assert_eq!(active_minibuffer_window, minibuffer_window);
     assert!(!active_minibuffer_window.is_nil());
 }
@@ -748,13 +747,12 @@ fn tty_text_width_keeps_the_separator_column() {
     let row = |ev: &mut Context, wid: crate::window::WindowId| {
         let window = Value::make_window(wid.0);
         let body = super::builtin_window_body_width(ev, &[window, Value::NIL]).expect("body");
-        let text = super::builtin_window_text_width(ev, vec![window, Value::NIL]).expect("text");
+        let text = super::builtin_window_text_width(ev, &[window, Value::NIL]).expect("text");
         let body_px = super::builtin_window_body_width(ev, &[window, Value::T]).expect("body px");
-        let text_px =
-            super::builtin_window_text_width(ev, vec![window, Value::T]).expect("text px");
-        let total = super::builtin_window_total_width(ev, vec![window]).expect("total");
-        let bar_w = super::builtin_window_scroll_bar_width(ev, vec![window]).expect("bar width");
-        let bar_h = super::builtin_window_scroll_bar_height(ev, vec![window]).expect("bar height");
+        let text_px = super::builtin_window_text_width(ev, &[window, Value::T]).expect("text px");
+        let total = super::builtin_window_total_width(ev, &[window]).expect("total");
+        let bar_w = super::builtin_window_scroll_bar_width(ev, &[window]).expect("bar width");
+        let bar_h = super::builtin_window_scroll_bar_height(ev, &[window]).expect("bar height");
         (body, text, body_px, text_px, total, bar_w, bar_h)
     };
     let left_row = row(&mut ev, left);
@@ -839,7 +837,7 @@ fn gui_window_body_geometry_excludes_fringes_and_margins() {
     assert_eq!(
         super::builtin_set_window_margins(
             &mut ev,
-            vec![Value::NIL, Value::fixnum(1), Value::fixnum(2)]
+            &[Value::NIL, Value::fixnum(1), Value::fixnum(2)]
         )
         .expect("set-window-margins"),
         Value::T
@@ -847,7 +845,7 @@ fn gui_window_body_geometry_excludes_fringes_and_margins() {
     assert_eq!(
         super::builtin_set_window_fringes(
             &mut ev,
-            vec![Value::NIL, Value::fixnum(8), Value::fixnum(12)]
+            &[Value::NIL, Value::fixnum(8), Value::fixnum(12)]
         )
         .expect("set-window-fringes"),
         Value::T
@@ -900,12 +898,12 @@ fn gui_window_body_geometry_excludes_fringes_and_margins() {
         Value::fixnum(740)
     );
     assert_eq!(
-        super::builtin_window_text_width(&mut ev, vec![Value::NIL, Value::T])
+        super::builtin_window_text_width(&mut ev, &[Value::NIL, Value::T])
             .expect("window-text-width"),
         Value::fixnum(740)
     );
     assert_eq!(
-        super::builtin_window_scroll_bar_width(&mut ev, vec![Value::NIL])
+        super::builtin_window_scroll_bar_width(&mut ev, &[Value::NIL])
             .expect("window-scroll-bar-width"),
         Value::fixnum(16),
         "the published 8 px scroll bar must not replace the live area"
@@ -946,11 +944,8 @@ fn gui_window_fringes_and_margins_read_new_values_before_redisplay() {
         .get_mut(fid)
         .expect("frame")
         .set_window_system(Some(Value::symbol("neo")));
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(8), Value::fixnum(8)],
-    )
-    .expect("initial margins");
+    super::builtin_set_window_margins(&mut ev, &[Value::NIL, Value::fixnum(8), Value::fixnum(8)])
+        .expect("initial margins");
     publish_selected_gui_window_regions(
         &mut ev,
         fid,
@@ -972,14 +967,11 @@ fn gui_window_fringes_and_margins_read_new_values_before_redisplay() {
 
     super::builtin_set_window_fringes(
         &mut ev,
-        vec![Value::NIL, Value::fixnum(123), Value::fixnum(45), Value::T],
+        &[Value::NIL, Value::fixnum(123), Value::fixnum(45), Value::T],
     )
     .expect("set fringes");
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(0), Value::fixnum(3)],
-    )
-    .expect("set margins");
+    super::builtin_set_window_margins(&mut ev, &[Value::NIL, Value::fixnum(0), Value::fixnum(3)])
+        .expect("set margins");
 
     // GNU reads the window's own fields, so no redisplay is needed.
     assert_eq!(
@@ -1008,16 +1000,10 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         .get_mut(fid)
         .expect("frame")
         .set_window_system(Some(Value::symbol("neo")));
-    super::builtin_set_window_fringes(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(8), Value::fixnum(12)],
-    )
-    .expect("set fringes");
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(1), Value::fixnum(2)],
-    )
-    .expect("set margins");
+    super::builtin_set_window_fringes(&mut ev, &[Value::NIL, Value::fixnum(8), Value::fixnum(12)])
+        .expect("set fringes");
+    super::builtin_set_window_margins(&mut ev, &[Value::NIL, Value::fixnum(1), Value::fixnum(2)])
+        .expect("set margins");
     // 800 - (8+12) fringes - (1+2)*8 margins - 16 default scroll bar = 740.
     publish_selected_gui_window_regions(
         &mut ev,
@@ -1044,11 +1030,8 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
     // `visual-fill-column` re-derives margins as the minibuffer activates:
     // GNU reads the window's own margin fields, so the answer must already
     // reflect 20/20. 800 - 40 cols * 8 px - fringes 20 - scroll bar 16 = 444.
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(20), Value::fixnum(20)],
-    )
-    .expect("set wide margins");
+    super::builtin_set_window_margins(&mut ev, &[Value::NIL, Value::fixnum(20), Value::fixnum(20)])
+        .expect("set wide margins");
     assert_eq!(
         super::builtin_window_body_width(&mut ev, &[Value::NIL, Value::T])
             .expect("window-body-width after margins"),
@@ -1060,17 +1043,17 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         Value::fixnum(55)
     );
     assert_eq!(
-        super::builtin_window_text_width(&mut ev, vec![Value::NIL, Value::T])
+        super::builtin_window_text_width(&mut ev, &[Value::NIL, Value::T])
             .expect("window-text-width pixelwise after margins"),
         Value::fixnum(444)
     );
     assert_eq!(
-        super::builtin_window_text_width(&mut ev, vec![Value::NIL])
+        super::builtin_window_text_width(&mut ev, &[Value::NIL])
             .expect("window-text-width columns after margins"),
         Value::fixnum(55)
     );
     assert_eq!(
-        super::builtin_window_total_width(&mut ev, vec![Value::NIL]).expect("window-total-width"),
+        super::builtin_window_total_width(&mut ev, &[Value::NIL]).expect("window-total-width"),
         Value::fixnum(100)
     );
 
@@ -1094,11 +1077,8 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
 
     // GNU `Fwindow_margins` (window.c:8491-8506) reports a zero margin
     // width as nil: (0 . 0) reads back as (nil . nil), never (0 . 0).
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(0), Value::fixnum(0)],
-    )
-    .expect("clear margins");
+    super::builtin_set_window_margins(&mut ev, &[Value::NIL, Value::fixnum(0), Value::fixnum(0)])
+        .expect("clear margins");
     assert_eq!(
         super::builtin_window_margins(&mut ev, &vec![Value::NIL]).expect("window-margins"),
         Value::cons(Value::NIL, Value::NIL)
@@ -1115,7 +1095,7 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
     assert_eq!(
         super::builtin_set_window_margins(
             &mut ev,
-            vec![Value::NIL, Value::fixnum(60), Value::fixnum(60)],
+            &[Value::NIL, Value::fixnum(60), Value::fixnum(60)],
         )
         .expect("refuse excessive margins"),
         Value::NIL
@@ -1135,7 +1115,7 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
     assert_eq!(
         super::builtin_set_window_margins(
             &mut ev,
-            vec![Value::NIL, Value::fixnum(1), Value::fixnum(1)],
+            &[Value::NIL, Value::fixnum(1), Value::fixnum(1)],
         )
         .expect("fitting margins"),
         Value::T
@@ -1158,7 +1138,7 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         Value::fixnum(0)
     );
     assert_eq!(
-        super::builtin_window_text_width(&mut ev, vec![Value::NIL])
+        super::builtin_window_text_width(&mut ev, &[Value::NIL])
             .expect("window-text-width clamped to zero"),
         Value::fixnum(0)
     );
@@ -1239,11 +1219,8 @@ fn gui_window_fringes_default_to_frame_defaults_when_reset() {
         ])
     );
 
-    super::builtin_set_window_fringes(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(0), Value::fixnum(4)],
-    )
-    .expect("set explicit fringes");
+    super::builtin_set_window_fringes(&mut ev, &[Value::NIL, Value::fixnum(0), Value::fixnum(4)])
+        .expect("set explicit fringes");
     publish_selected_gui_window_regions(&mut ev, fid, 2, regions_with_fringes(0.0, 4.0));
     assert_eq!(
         super::builtin_window_fringes(&mut ev, &vec![Value::NIL]).expect("explicit fringes"),
@@ -1255,7 +1232,7 @@ fn gui_window_fringes_default_to_frame_defaults_when_reset() {
         ])
     );
 
-    super::builtin_set_window_fringes(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL])
+    super::builtin_set_window_fringes(&mut ev, &[Value::NIL, Value::NIL, Value::NIL])
         .expect("reset fringes");
     publish_selected_gui_window_regions(&mut ev, fid, 3, regions_with_fringes(8.0, 8.0));
     assert_eq!(
@@ -1496,7 +1473,7 @@ fn get_buffer_window_list_includes_active_minibuffer_by_default() {
         .expect("active minibuffer state");
 
     let active_minibuffer =
-        super::builtin_active_minibuffer_window(&mut ev, vec![]).expect("active minibuffer");
+        super::builtin_active_minibuffer_window(&mut ev, &[]).expect("active minibuffer");
     let default_list =
         super::builtin_window_list_1(&mut ev, &vec![Value::NIL, Value::NIL, Value::NIL])
             .expect("window-list-1 with nil minibuf");
@@ -2061,7 +2038,7 @@ fn window_cursor_info_returns_last_redisplay_cursor_geometry() {
         }]);
     }
 
-    let out = super::builtin_window_cursor_info(&mut ev, vec![]).expect("window-cursor-info");
+    let out = super::builtin_window_cursor_info(&mut ev, &[]).expect("window-cursor-info");
     let items = out.as_vector_data().expect("cursor-info vector");
     assert_eq!(items.len(), 6);
     assert_eq!(items.at(0), Value::symbol("bar"));
@@ -2104,20 +2081,20 @@ fn window_cursor_info_hides_and_restores_live_cursor_geometry() {
 
     crate::emacs_core::dispnew::pure::builtin_internal_show_cursor(
         &mut ev,
-        vec![Value::NIL, Value::NIL],
+        &[Value::NIL, Value::NIL],
     )
     .expect("hide cursor");
     assert_eq!(
-        super::builtin_window_cursor_info(&mut ev, vec![]).expect("window-cursor-info"),
+        super::builtin_window_cursor_info(&mut ev, &[]).expect("window-cursor-info"),
         Value::NIL
     );
 
     crate::emacs_core::dispnew::pure::builtin_internal_show_cursor(
         &mut ev,
-        vec![Value::NIL, Value::T],
+        &[Value::NIL, Value::T],
     )
     .expect("show cursor");
-    let out = super::builtin_window_cursor_info(&mut ev, vec![]).expect("window-cursor-info");
+    let out = super::builtin_window_cursor_info(&mut ev, &[]).expect("window-cursor-info");
     let items = out.as_vector_data().expect("cursor-info vector");
     assert_eq!(items.at(0), Value::symbol("bar"));
     assert_eq!(items.at(1), Value::fixnum(11));
@@ -2380,34 +2357,25 @@ fn frame_query_builtins_report_pixel_sizes_for_gui_frames() {
     }
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_width(
-            &mut ev,
-            vec![Value::make_frame(fid.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[Value::make_frame(fid.0)])
+            .unwrap(),
         Value::fixnum(800)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_height(
-            &mut ev,
-            vec![Value::make_frame(fid.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[Value::make_frame(fid.0)])
+            .unwrap(),
         Value::fixnum(600)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, vec![Value::make_frame(fid.0)])
+        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, &[Value::make_frame(fid.0)])
             .unwrap(),
         // FRAME_PIXEL_TO_TEXT_WIDTH (src/frame.h:1804-1808): 800 - 16 px scroll-bar area
         // (the toolkit default, src/xfns.c:2393-2407) - 2x8 px fringes.
         Value::fixnum(768)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_text_height(
-            &mut ev,
-            vec![Value::make_frame(fid.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_frame_text_height(&mut ev, &[Value::make_frame(fid.0)])
+            .unwrap(),
         Value::fixnum(600)
     );
 }
@@ -2438,7 +2406,7 @@ fn frame_text_width_ignores_window_local_fringe_overrides_for_gui_frames() {
     );
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, vec![Value::make_frame(fid.0)])
+        crate::emacs_core::frame::builtin_frame_text_width(&mut ev, &[Value::make_frame(fid.0)])
             .unwrap(),
         // FRAME_PIXEL_TO_TEXT_WIDTH (src/frame.h:1804-1808): 800 - 16 px scroll-bar area
         // (the toolkit default, src/xfns.c:2393-2407) - 2x8 px fringes.
@@ -2459,19 +2427,13 @@ fn frame_query_builtins_use_internal_window_system_state() {
     }
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_width(
-            &mut ev,
-            vec![Value::make_frame(fid.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[Value::make_frame(fid.0)])
+            .unwrap(),
         Value::fixnum(800)
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_native_height(
-            &mut ev,
-            vec![Value::make_frame(fid.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_frame_native_height(&mut ev, &[Value::make_frame(fid.0)])
+            .unwrap(),
         Value::fixnum(600)
     );
 }
@@ -2483,19 +2445,19 @@ fn frame_old_selected_window_direct_wrapper_matches_batch_nil_semantics() {
     let fid = super::ensure_selected_frame_id(&mut ev);
 
     assert_eq!(
-        super::builtin_frame_old_selected_window(&mut ev, vec![]).unwrap(),
+        super::builtin_frame_old_selected_window(&mut ev, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        super::builtin_frame_old_selected_window(&mut ev, vec![Value::NIL]).unwrap(),
+        super::builtin_frame_old_selected_window(&mut ev, &[Value::NIL]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        super::builtin_frame_old_selected_window(&mut ev, vec![Value::make_frame(fid.0)]).unwrap(),
+        super::builtin_frame_old_selected_window(&mut ev, &[Value::make_frame(fid.0)]).unwrap(),
         Value::NIL
     );
 
-    let err = super::builtin_frame_old_selected_window(&mut ev, vec![Value::fixnum(999999)])
+    let err = super::builtin_frame_old_selected_window(&mut ev, &[Value::fixnum(999999)])
         .expect_err("invalid frame should signal");
     match err.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
@@ -2554,26 +2516,26 @@ fn make_terminal_frame_creates_tty_child_frame_with_gnu_geometry_semantics() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_parent(&mut ev, vec![child]).expect("frame-parent"),
+        crate::emacs_core::frame::builtin_frame_parent(&mut ev, &[child]).expect("frame-parent"),
         root
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_ancestor_p(&mut ev, vec![root, child])
+        crate::emacs_core::frame::builtin_frame_ancestor_p(&mut ev, &[root, child])
             .expect("frame-ancestor-p"),
         Value::T
     );
 
-    let position = crate::emacs_core::frame::builtin_frame_position(&mut ev, vec![child])
+    let position = crate::emacs_core::frame::builtin_frame_position(&mut ev, &[child])
         .expect("frame-position");
     assert_eq!(position.cons_car(), Value::fixnum(4));
     assert_eq!(position.cons_cdr(), Value::fixnum(2));
 
-    let edges = super::builtin_tty_frame_edges(&mut ev, vec![child]).expect("tty-frame-edges");
+    let edges = super::builtin_tty_frame_edges(&mut ev, &[child]).expect("tty-frame-edges");
     assert_eq!(
         neovm_value::value::list_to_vec(&edges).expect("edges list"),
         vec![
@@ -2599,33 +2561,33 @@ fn make_terminal_frame_creates_tty_child_frame_with_gnu_geometry_semantics() {
     );
 
     let hidden_z_order =
-        super::builtin_tty_frame_list_z_order(&mut ev, vec![root]).expect("hidden z-order");
+        super::builtin_tty_frame_list_z_order(&mut ev, &[root]).expect("hidden z-order");
     assert_eq!(
         neovm_value::value::list_to_vec(&hidden_z_order).expect("hidden z-order list"),
         vec![root]
     );
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_make_frame_visible(&mut ev, vec![child])
+        crate::emacs_core::frame::builtin_make_frame_visible(&mut ev, &[child])
             .expect("make-frame-visible"),
         child
     );
 
     let visible_z_order =
-        super::builtin_tty_frame_list_z_order(&mut ev, vec![root]).expect("visible z-order");
+        super::builtin_tty_frame_list_z_order(&mut ev, &[root]).expect("visible z-order");
     assert_eq!(
         neovm_value::value::list_to_vec(&visible_z_order).expect("visible z-order list"),
         vec![child, root]
     );
 
-    let hit = super::builtin_tty_frame_at(&mut ev, vec![Value::fixnum(5), Value::fixnum(3)])
+    let hit = super::builtin_tty_frame_at(&mut ev, &[Value::fixnum(5), Value::fixnum(3)])
         .expect("tty-frame-at");
     assert_eq!(
         neovm_value::value::list_to_vec(&hit).expect("hit list"),
         vec![child, Value::fixnum(1), Value::fixnum(1)]
     );
 
-    let border_hit = super::builtin_tty_frame_at(&mut ev, vec![Value::fixnum(4), Value::fixnum(1)])
+    let border_hit = super::builtin_tty_frame_at(&mut ev, &[Value::fixnum(4), Value::fixnum(1)])
         .expect("tty-frame-at border");
     assert_eq!(
         neovm_value::value::list_to_vec(&border_hit).expect("border hit list"),
@@ -2664,7 +2626,7 @@ fn make_terminal_frame_accepts_tty_minibuffer_window_parameter() {
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
 
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
@@ -2708,7 +2670,7 @@ fn tty_child_frame_accepts_text_pixel_size_parameters() {
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
 
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
@@ -2752,7 +2714,7 @@ fn modify_frame_parameters_accepts_text_pixel_size_on_tty_child_frame() {
         Value::cons(Value::symbol("minibuffer"), root_minibuffer_value),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let text_pixels = |n| Value::cons(Value::symbol("text-pixels"), Value::fixnum(n));
@@ -2761,7 +2723,7 @@ fn modify_frame_parameters_accepts_text_pixel_size_on_tty_child_frame() {
         Value::cons(Value::symbol("height"), text_pixels(18)),
     ]);
 
-    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, vec![child, alist])
+    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, &[child, alist])
         .expect("modify-frame-parameters");
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
     assert_eq!(child_frame.width, 91);
@@ -2811,7 +2773,7 @@ fn window_text_pixel_size_uses_supplied_child_window_frame() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_window = {
@@ -2829,7 +2791,7 @@ fn window_text_pixel_size_uses_supplied_child_window_frame() {
 
     let size = crate::emacs_core::xdisp::builtin_window_text_pixel_size_ctx(
         &mut ev,
-        vec![Value::make_window(child_window.0)],
+        &[Value::make_window(child_window.0)],
     )
     .expect("window-text-pixel-size");
     assert_eq!(size.cons_car(), Value::fixnum(4));
@@ -2867,7 +2829,7 @@ fn shared_tty_child_minibuffer_window_apis_use_owner_frame() {
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
 
-    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::frame::builtin_make_terminal_frame(&mut ev, &[params])
         .expect("make-terminal-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
@@ -2894,7 +2856,7 @@ fn shared_tty_child_minibuffer_window_apis_use_owner_frame() {
             .is_buffer()
     );
     let width =
-        super::builtin_window_total_width(&mut ev, vec![root_minibuffer_value]).expect("width");
+        super::builtin_window_total_width(&mut ev, &[root_minibuffer_value]).expect("width");
     assert!(width.as_int().is_some_and(|value| value > 0));
 }
 
@@ -2917,7 +2879,7 @@ fn x_create_frame_creates_live_frame_and_preserves_char_geometry_params() {
         Value::cons(Value::symbol("height"), Value::fixnum(25)),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -2965,7 +2927,7 @@ fn x_create_frame_creates_opening_frame_and_notifies_host() {
         Value::cons(Value::symbol("width"), Value::fixnum(80)),
         Value::cons(Value::symbol("height"), Value::fixnum(25)),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -3019,7 +2981,7 @@ fn x_create_frame_fullscreen_maximized_param_reaches_display_host() {
         Value::cons(Value::symbol("name"), Value::string("Neomacs")),
         Value::cons(Value::symbol("fullscreen"), Value::symbol("maximized")),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -3083,7 +3045,7 @@ fn x_create_frame_with_parent_frame_creates_gui_child_overlay_without_host_windo
         Value::cons(Value::symbol("no-accept-focus"), Value::T),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let child_id = crate::window::FrameId(
         created
@@ -3167,7 +3129,7 @@ fn x_create_frame_inherits_x11_window_system_symbol_from_x11_parent() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
             .as_frame_id()
@@ -3206,7 +3168,7 @@ fn x_create_frame_root_window_positions_follow_buffer_edits() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
             .as_frame_id()
@@ -3296,7 +3258,7 @@ fn x_create_frame_root_window_position_markers_survive_garbage_collection() {
             Value::make_window(parent_minibuffer.0),
         ),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
             .as_frame_id()
@@ -3309,7 +3271,7 @@ fn x_create_frame_root_window_position_markers_survive_garbage_collection() {
         .selected_window;
     super::builtin_set_window_buffer(
         &mut ev,
-        vec![
+        &[
             Value::make_window(child_window.0),
             Value::make_buffer(minibuffer),
         ],
@@ -3317,7 +3279,7 @@ fn x_create_frame_root_window_position_markers_survive_garbage_collection() {
     .expect("set child root buffer");
     super::builtin_set_window_point(
         &mut ev,
-        vec![
+        &[
             Value::make_window(child_window.0),
             Value::fixnum(input.chars().count() as i64 + 1),
         ],
@@ -3390,7 +3352,7 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
             .as_frame_id()
@@ -3453,7 +3415,7 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(
         created
             .as_frame_id()
@@ -3616,7 +3578,7 @@ fn a_default_face_font_clears_the_frame_parameter_font_request() {
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Other Family"),
@@ -3663,7 +3625,7 @@ fn a_default_face_without_a_font_keeps_the_frame_parameter_font_request() {
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Other Family"),
@@ -3704,7 +3666,7 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
         .expect("stub the absent window-minimum subr");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Explicit Family"),
@@ -3740,7 +3702,7 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
         .expect("opened font object");
     let font_attr = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::make_frame(fid.0),
@@ -3754,7 +3716,7 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::symbol("unspecified"),
@@ -3796,7 +3758,7 @@ fn set_face_attribute_height_adopts_the_realized_font_point_height() {
         .expect("stub the absent window-minimum subr");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(100),
@@ -3951,7 +3913,7 @@ fn modify_frame_parameters_font_keeps_each_frames_explicit_face() {
     // lands in the shared map.
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::symbol("unspecified"),
@@ -3961,7 +3923,7 @@ fn modify_frame_parameters_font_keeps_each_frames_explicit_face() {
     .expect("materialize the changed frame's family slot");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("Explicit Family"),
@@ -4008,7 +3970,7 @@ fn modify_frame_parameters_font_updates_a_previously_seeded_family() {
         .expect("stub the absent window-minimum subr");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(1),
@@ -4090,7 +4052,7 @@ fn modify_frame_parameters_font_honors_a_copied_default_face() {
         .expect("stub the absent window-minimum subr");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("source-face"),
             Value::keyword("family"),
             Value::string("Copied Family"),
@@ -4100,7 +4062,7 @@ fn modify_frame_parameters_font_honors_a_copied_default_face() {
     .expect("create the source face");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(1),
@@ -4116,7 +4078,7 @@ fn modify_frame_parameters_font_honors_a_copied_default_face() {
 
     crate::emacs_core::xfaces::builtin_internal_copy_lisp_face(
         &mut ev,
-        vec![
+        &[
             Value::symbol("source-face"),
             Value::symbol("default"),
             Value::T,
@@ -4137,7 +4099,7 @@ fn modify_frame_parameters_font_honors_a_copied_default_face() {
 
     crate::emacs_core::xfaces::builtin_internal_copy_lisp_face(
         &mut ev,
-        vec![
+        &[
             Value::symbol("source-face"),
             Value::symbol("default"),
             frame,
@@ -4223,7 +4185,7 @@ fn x_create_frame_accepts_text_pixel_size_on_gui_child_frame() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame"));
 
     let child = ev.frame_manager().get(child_id).expect("child frame");
@@ -4275,7 +4237,7 @@ fn modify_frame_parameters_resizes_gui_child_frame_text_pixels() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame"));
     let text_pixels = |n| Value::cons(Value::symbol("text-pixels"), Value::fixnum(n));
     let alist = Value::list(vec![
@@ -4283,7 +4245,7 @@ fn modify_frame_parameters_resizes_gui_child_frame_text_pixels() {
         Value::cons(Value::symbol("height"), text_pixels(78)),
     ]);
 
-    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, vec![created, alist])
+    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, &[created, alist])
         .expect("modify-frame-parameters");
 
     let child = ev.frame_manager().get(child_id).expect("child frame");
@@ -4336,7 +4298,7 @@ fn modify_frame_parameters_resolves_child_fractional_size_before_position() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, &vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
@@ -4347,11 +4309,11 @@ fn modify_frame_parameters_resolves_child_fractional_size_before_position() {
         Value::cons(Value::symbol("left"), Value::make_float(0.5)),
         Value::cons(Value::symbol("top"), Value::make_float(0.0)),
     ]);
-    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, vec![child, alist])
+    crate::emacs_core::frame::builtin_modify_frame_parameters(&mut ev, &[child, alist])
         .expect("modify-frame-parameters");
 
     let child_native_width =
-        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![child])
+        crate::emacs_core::frame::builtin_frame_native_width(&mut ev, &[child])
             .expect("frame-native-width");
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
     assert_eq!(
@@ -4397,10 +4359,10 @@ fn delete_frame_removes_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
-    crate::emacs_core::frame::builtin_delete_frame(&mut ev, vec![created])
+    crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[created])
         .expect("delete child frame");
 
     assert!(ev.frame_manager().get(child_id).is_none());
@@ -4440,10 +4402,10 @@ fn make_frame_invisible_removes_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
-    crate::emacs_core::frame::builtin_make_frame_invisible(&mut ev, vec![created])
+    crate::emacs_core::frame::builtin_make_frame_invisible(&mut ev, &[created])
         .expect("make child frame invisible");
 
     let child = ev
@@ -4487,12 +4449,12 @@ fn make_frame_visible_shows_gui_child_overlay_from_display_host() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
-    crate::emacs_core::frame::builtin_make_frame_invisible(&mut ev, vec![created])
+    crate::emacs_core::frame::builtin_make_frame_invisible(&mut ev, &[created])
         .expect("make child frame invisible");
-    crate::emacs_core::frame::builtin_make_frame_visible(&mut ev, vec![created])
+    crate::emacs_core::frame::builtin_make_frame_visible(&mut ev, &[created])
         .expect("make child frame visible");
 
     let child = ev
@@ -4526,7 +4488,7 @@ fn delete_frame_destroys_top_level_gui_window_from_display_host() {
     let removed_child_frames = host.removed_child_frames.clone();
     ev.set_display_host(Box::new(host));
 
-    crate::emacs_core::frame::builtin_delete_frame(&mut ev, vec![Value::make_frame(second_id.0)])
+    crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[Value::make_frame(second_id.0)])
         .expect("delete top-level gui frame");
 
     assert!(ev.frame_manager().get(first_id).is_some());
@@ -4571,10 +4533,10 @@ fn delete_parent_frame_cascades_to_gui_child_overlays() {
         Value::cons(Value::symbol("minibuffer"), Value::NIL),
     ]);
     crate::test_utils::window_cmds_host::register_startup_minibuffer_frame(&mut ev, parent_id);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let child_id = crate::window::FrameId(created.as_frame_id().expect("child frame id"));
 
-    crate::emacs_core::frame::builtin_delete_frame(&mut ev, vec![Value::make_frame(parent_id.0)])
+    crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[Value::make_frame(parent_id.0)])
         .expect("delete parent frame");
 
     assert!(ev.frame_manager().get(parent_id).is_none());
@@ -4609,7 +4571,7 @@ fn x_create_frame_reserves_tab_bar_space_above_root_window() {
         Value::cons(Value::symbol("menu-bar-lines"), Value::fixnum(0)),
         Value::cons(Value::symbol("tool-bar-lines"), Value::fixnum(0)),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -4667,7 +4629,7 @@ fn x_create_frame_realizes_the_gui_frame_make_frame_delegates_to() {
     // primitive `x-create-frame' (src/xfns.c).  DIVERGENCES.md 154 deleted the
     // Rust `make-frame' subr, whose GUI arm was one line -- a call to exactly
     // this -- so the test asks the primitive frame.el delegates to.
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -4738,7 +4700,7 @@ fn x_create_frame_prefers_display_host_primary_window_size_without_explicit_geom
         Value::cons(Value::symbol("name"), Value::string("Neomacs")),
         Value::cons(Value::symbol("title"), Value::string("Neomacs")),
     ]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
 
     let created_id = crate::window::FrameId(
         created
@@ -4858,11 +4820,8 @@ fn deleting_last_frame_on_terminal_deletes_terminal_too() {
         crate::emacs_core::terminal::pure::terminal_handle_value_for_id(7).expect("terminal 7");
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_delete_frame(
-            &mut ev,
-            vec![Value::make_frame(secondary.0)]
-        )
-        .unwrap(),
+        crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[Value::make_frame(secondary.0)])
+            .unwrap(),
         Value::NIL
     );
     assert!(
@@ -4894,7 +4853,7 @@ fn framep_returns_window_system_symbol_for_gui_frames() {
         .install_backend_less_gui_kind(WindowSystemKind::X);
 
     let result =
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![Value::make_frame(frame_id.0)])
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[Value::make_frame(frame_id.0)])
             .unwrap();
     assert_eq!(result, Value::symbol("x"));
 }
@@ -4914,7 +4873,7 @@ fn frame_live_p_returns_framep_for_a_live_gui_frame() {
     let frame = Value::make_frame(frame_id.0);
 
     let live = crate::emacs_core::frame::builtin_frame_live_p(&mut ev, &vec![frame]).unwrap();
-    let framep = crate::emacs_core::frame::builtin_framep(&mut ev, vec![frame]).unwrap();
+    let framep = crate::emacs_core::frame::builtin_framep(&mut ev, &[frame]).unwrap();
     assert_eq!(framep, Value::symbol("x"));
     assert_eq!(live, framep);
 
@@ -4945,7 +4904,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
     let text_value = Value::make_frame(text.0);
     let _ = ev.frame_manager_mut().delete_frame(text);
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![text_value]).unwrap(),
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[text_value]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -4965,7 +4924,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
     let gui_value = Value::make_frame(gui.0);
     let _ = ev.frame_manager_mut().delete_frame(gui);
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![gui_value]).unwrap(),
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[gui_value]).unwrap(),
         Value::symbol("x")
     );
     assert_eq!(
@@ -4981,7 +4940,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
     let neo_value = Value::make_frame(neo.0);
     let _ = ev.frame_manager_mut().delete_frame(neo);
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![neo_value]).unwrap(),
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[neo_value]).unwrap(),
         Value::symbol("neo")
     );
     assert_eq!(
@@ -5040,7 +4999,7 @@ fn frame_builtins_accept_frame_handle_values() {
     let frame = Value::make_frame(fid.0);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_framep(&mut ev, &[frame]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -5048,11 +5007,11 @@ fn frame_builtins_accept_frame_handle_values() {
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, &[frame]).unwrap(),
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_select_frame(&mut ev, &[frame]).unwrap(),
         Value::make_frame(fid.0)
     );
     // `select-frame-set-input-focus' is lisp/frame.el:1262 and has no Rust
@@ -5076,11 +5035,11 @@ fn iconify_top_level_tty_frame_is_a_noop() {
     let frame = Value::make_frame(fid.0);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_iconify_frame(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_iconify_frame(&mut ev, &[frame]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, &[frame]).unwrap(),
         Value::T
     );
 }
@@ -5100,11 +5059,11 @@ fn iconify_top_level_gui_frame_reports_iconified_state() {
     let frame = Value::make_frame(fid.0);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_iconify_frame(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_iconify_frame(&mut ev, &[frame]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, vec![frame]).unwrap(),
+        crate::emacs_core::frame::builtin_frame_visible_p(&mut ev, &[frame]).unwrap(),
         Value::symbol("icon")
     );
     assert_eq!(
@@ -5137,11 +5096,8 @@ fn select_frame_moves_the_binding_owner_but_not_the_current_kboard() {
         .create_frame_on_terminal("F2", 7, 800, 600, buf);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_select_frame(
-            &mut ev,
-            vec![Value::make_frame(secondary.0)]
-        )
-        .expect("select secondary frame"),
+        crate::emacs_core::frame::builtin_select_frame(&mut ev, &[Value::make_frame(secondary.0)])
+            .expect("select secondary frame"),
         Value::make_frame(secondary.0)
     );
     // GNU `do_switch_frame` leaves `current_kboard` alone; Lisp reads go to
@@ -5168,7 +5124,7 @@ fn select_frame_moves_the_binding_owner_but_not_the_current_kboard() {
         .keyboard
         .set_input_decode_map(Value::symbol("secondary-map"));
 
-    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(primary.0)])
+    crate::emacs_core::frame::builtin_select_frame(&mut ev, &[Value::make_frame(primary.0)])
         .expect("reselect primary frame");
     assert_eq!(ev.current_kboard(), ev.terminal_kboard(7));
     ev.set_current_kboard(ev.terminal_kboard(0));
@@ -5258,7 +5214,7 @@ fn single_kboard_scopes_lock_input_to_the_keyboard_they_began_with() {
         .expect("lock the secondary keyboard");
     ev.lock_input_to_single_kboard(SingleKboardScope::RecursiveEdit(secondary))
         .expect("nest on the secondary keyboard");
-    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(primary.0)])
+    crate::emacs_core::frame::builtin_select_frame(&mut ev, &[Value::make_frame(primary.0)])
         .expect("select the primary frame");
     ev.delete_kboard(inner);
     assert_eq!(ev.current_kboard(), outer, "delete_kboard hands over");
@@ -5422,28 +5378,28 @@ fn redirect_frame_focus_tracks_frame_state_and_selection_redirects() {
     let secondary = ev.frame_manager_mut().create_frame("F2", 800, 600, buf);
 
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_focus(&mut ev, vec![Value::make_frame(primary.0)])
+        crate::emacs_core::frame::builtin_frame_focus(&mut ev, &[Value::make_frame(primary.0)])
             .unwrap(),
         Value::NIL
     );
     assert_eq!(
         crate::emacs_core::frame::builtin_redirect_frame_focus(
             &mut ev,
-            vec![Value::make_frame(primary.0), Value::make_frame(primary.0)],
+            &[Value::make_frame(primary.0), Value::make_frame(primary.0)],
         )
         .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_focus(&mut ev, vec![Value::make_frame(primary.0)])
+        crate::emacs_core::frame::builtin_frame_focus(&mut ev, &[Value::make_frame(primary.0)])
             .unwrap(),
         Value::make_frame(primary.0)
     );
 
-    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(secondary.0)])
+    crate::emacs_core::frame::builtin_select_frame(&mut ev, &[Value::make_frame(secondary.0)])
         .expect("select secondary frame");
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_focus(&mut ev, vec![Value::make_frame(primary.0)])
+        crate::emacs_core::frame::builtin_frame_focus(&mut ev, &[Value::make_frame(primary.0)])
             .unwrap(),
         Value::make_frame(secondary.0)
     );
@@ -5451,13 +5407,13 @@ fn redirect_frame_focus_tracks_frame_state_and_selection_redirects() {
     assert_eq!(
         crate::emacs_core::frame::builtin_redirect_frame_focus(
             &mut ev,
-            vec![Value::make_frame(primary.0)]
+            &[Value::make_frame(primary.0)]
         )
         .unwrap(),
         Value::NIL
     );
     assert_eq!(
-        crate::emacs_core::frame::builtin_frame_focus(&mut ev, vec![Value::make_frame(primary.0)])
+        crate::emacs_core::frame::builtin_frame_focus(&mut ev, &[Value::make_frame(primary.0)])
             .unwrap(),
         Value::NIL
     );
@@ -6290,7 +6246,7 @@ fn x_create_frame_minibuffer_only_uses_root_as_minibuffer() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, &vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
@@ -6347,7 +6303,7 @@ fn x_create_frame_reads_minibuffer_from_default_frame_alist() {
         Value::symbol("name"),
         Value::string("mini"),
     )]);
-    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let created = super::builtin_x_create_frame(&mut ev, &[params]).expect("x-create-frame");
     let created_id = crate::window::FrameId(created.as_frame_id().expect("frame object"));
     let frame = ev.frame_manager().get(created_id).expect("created frame");
 
@@ -6395,19 +6351,19 @@ fn pixelwise_child_frame_resize_preserves_requested_text_pixels() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, &vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
     crate::emacs_core::frame::builtin_set_frame_size(
         &mut ev,
-        vec![child, Value::fixnum(525), Value::fixnum(374), Value::T],
+        &[child, Value::fixnum(525), Value::fixnum(374), Value::T],
     )
     .expect("first pixelwise set-frame-size");
     crate::emacs_core::frame::builtin_set_frame_size(
         &mut ev,
-        vec![child, Value::fixnum(525), Value::fixnum(374), Value::T],
+        &[child, Value::fixnum(525), Value::fixnum(374), Value::T],
     )
     .expect("second pixelwise set-frame-size");
 
@@ -6460,14 +6416,14 @@ fn set_frame_size_and_position_pixelwise_resizes_gui_child_frame() {
     let child = ev
         .with_local_display_host_opt(|ev, xf_host| {
             let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
-            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params], false)
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, &vec![params], false)
         })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
     crate::emacs_core::frame::builtin_set_frame_size_and_position_pixelwise(
         &mut ev,
-        vec![
+        &[
             child,
             Value::fixnum(525),
             Value::fixnum(374),
@@ -6558,7 +6514,7 @@ fn window_end_reads_the_atomic_record_when_a_snapshot_disagrees() {
         }]);
     }
 
-    let result = super::builtin_window_end(&mut ev, vec![]).expect("window-end");
+    let result = super::builtin_window_end(&mut ev, &[]).expect("window-end");
     assert_eq!(
         result,
         Value::fixnum(8),
@@ -6607,7 +6563,7 @@ fn window_end_record_at_eob_never_exceeds_point_max() {
             0,
         );
 
-    let result = super::builtin_window_end(&mut ev, vec![]).expect("window-end");
+    let result = super::builtin_window_end(&mut ev, &[]).expect("window-end");
     assert_eq!(result, Value::fixnum(point_max as i64));
 }
 
@@ -6642,8 +6598,7 @@ fn window_end_update_in_batch_returns_stored_end_without_estimate() {
         }
     }
 
-    let result =
-        super::builtin_window_end(&mut ev, vec![Value::NIL, Value::T]).expect("window-end");
+    let result = super::builtin_window_end(&mut ev, &[Value::NIL, Value::T]).expect("window-end");
     assert_eq!(result, Value::fixnum(point_max as i64 + 1));
 }
 
@@ -6703,8 +6658,7 @@ fn window_end_update_returns_the_query_record_without_publishing_it() {
     })
     .expect("install the layout-query handler");
 
-    let result =
-        super::builtin_window_end(&mut ev, vec![Value::NIL, Value::T]).expect("window-end");
+    let result = super::builtin_window_end(&mut ev, &[Value::NIL, Value::T]).expect("window-end");
 
     assert_eq!(
         result,
@@ -6713,8 +6667,7 @@ fn window_end_update_returns_the_query_record_without_publishing_it() {
     );
     assert_eq!(calls.get(), 1);
     assert_eq!(
-        super::builtin_window_end(&mut ev, vec![Value::NIL, Value::NIL])
-            .expect("stored window-end"),
+        super::builtin_window_end(&mut ev, &[Value::NIL, Value::NIL]).expect("stored window-end"),
         Value::fixnum(5),
         "a synchronous query must not overwrite retained redisplay state"
     );
@@ -6741,7 +6694,7 @@ fn window_end_update_signals_when_installed_layout_query_does_not_converge() {
     })
     .expect("install the layout-query handler");
 
-    let error = super::builtin_window_end(&mut ev, vec![Value::NIL, Value::T])
+    let error = super::builtin_window_end(&mut ev, &[Value::NIL, Value::T])
         .expect_err("an installed adapter failure must not return stale retained state");
     let error = error.into_kind();
     let neovm_value::error::FlowKind::Signal(signal) = error else {
@@ -6787,7 +6740,7 @@ fn window_chrome_height_queries_prefer_last_redisplay_snapshot_when_available() 
     }
 
     assert_eq!(
-        super::builtin_window_mode_line_height(&mut ev, vec![]).expect("mode-line height"),
+        super::builtin_window_mode_line_height(&mut ev, &[]).expect("mode-line height"),
         Value::fixnum(35)
     );
     assert_eq!(
@@ -6881,7 +6834,7 @@ fn window_body_pixel_edges_begin_below_rendered_header_and_tab_lines() {
 
     let posn = crate::emacs_core::xdisp::builtin_posn_at_point(
         &mut ev,
-        vec![Value::fixnum(1), Value::make_window(wid.0)],
+        &[Value::fixnum(1), Value::make_window(wid.0)],
     )
     .expect("posn-at-point");
     let posn = neovm_value::value::list_to_vec(&posn).expect("position list");
@@ -7224,7 +7177,7 @@ fn scroll_down_page_scans_buffer_once_not_once_per_screen_row() {
 
     neovm_edit::test_support::authority::reset_screen_line_scan_steps_for_test();
     neovm_edit::test_support::authority::reset_display_stop_recomputes_for_test();
-    super::builtin_scroll_down(&mut ev, vec![Value::NIL]).expect("page up from end");
+    super::builtin_scroll_down(&mut ev, &[Value::NIL]).expect("page up from end");
     let after_start = super::builtin_window_start(&mut ev, &vec![Value::make_window(window_id.0)])
         .expect("window-start after page up")
         .as_fixnum()
@@ -7394,7 +7347,8 @@ fn window_lines_pixel_dimensions_body_width(
 }
 
 fn wlpd(eval: &mut Context, args: Vec<Value>) -> Value {
-    super::builtin_window_lines_pixel_dimensions(eval, args).expect("window-lines-pixel-dimensions")
+    super::builtin_window_lines_pixel_dimensions(eval, &args)
+        .expect("window-lines-pixel-dimensions")
 }
 
 #[test]
@@ -7552,7 +7506,7 @@ fn window_lines_pixel_dimensions_refuses_what_gnu_refuses() {
     // GNU `check_integer_range (first, 0, matrix->nrows)`.
     let err = super::builtin_window_lines_pixel_dimensions(
         &mut ev,
-        vec![Value::make_window(wid.0), Value::fixnum(100)],
+        &[Value::make_window(wid.0), Value::fixnum(100)],
     )
     .expect_err("an out-of-range FIRST signals");
     match err.into_kind() {
@@ -7585,7 +7539,7 @@ fn window_lines_pixel_dimensions_refuses_what_gnu_refuses() {
     assert!(ev.frame_manager_mut().delete_window(fid, dead));
     let err = super::builtin_window_lines_pixel_dimensions(
         &mut ev,
-        vec![Value::make_window(dead.0), Value::fixnum(0)],
+        &[Value::make_window(dead.0), Value::fixnum(0)],
     )
     .expect_err("a dead window signals");
     match err.into_kind() {
@@ -7674,7 +7628,7 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
     }
 
     assert_eq!(
-        super::builtin_window_mode_line_height(&mut ev, vec![]).expect("baseline mode-line"),
+        super::builtin_window_mode_line_height(&mut ev, &[]).expect("baseline mode-line"),
         Value::fixnum(17)
     );
     assert_eq!(
@@ -7700,8 +7654,7 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
         Value::fixnum(17)
     );
     assert_eq!(
-        super::builtin_window_mode_line_height(&mut ev, vec![])
-            .expect("mode-line before redisplay"),
+        super::builtin_window_mode_line_height(&mut ev, &[]).expect("mode-line before redisplay"),
         Value::fixnum(17)
     );
     assert_eq!(
@@ -7714,7 +7667,7 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
         Value::fixnum(33)
     );
     assert_eq!(
-        super::builtin_window_text_height(&mut ev, vec![Value::NIL, Value::T])
+        super::builtin_window_text_height(&mut ev, &[Value::NIL, Value::T])
             .expect("text px before redisplay"),
         Value::fixnum(561)
     );
@@ -7727,7 +7680,7 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
         .expect("buffer")
         .set_buffer_local("mode-line-format", Value::NIL);
     assert_eq!(
-        super::builtin_window_mode_line_height(&mut ev, vec![])
+        super::builtin_window_mode_line_height(&mut ev, &[])
             .expect("cleared mode-line before redisplay"),
         Value::fixnum(0)
     );
@@ -7770,7 +7723,7 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
             .expect("presented tall mode-line");
     }
     assert_eq!(
-        super::builtin_window_mode_line_height(&mut ev, vec![]).expect("tall mode-line"),
+        super::builtin_window_mode_line_height(&mut ev, &[]).expect("tall mode-line"),
         Value::fixnum(23)
     );
     assert_eq!(
@@ -7812,20 +7765,20 @@ fn delete_other_windows_internal_non_selected_frame_uses_fset_selected_window_se
         )
         .expect("split f2 horizontally");
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2b)])
             .expect("use-time before"),
         Value::fixnum(0)
     );
 
     // Leaf kept window on non-selected frame f2: updates f2's selected window
     // without switching selected-frame, current-buffer, or bumping use-time.
-    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2b)])
+    super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(w2b)])
         .expect("delete-other-windows-internal on non-selected frame");
     assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b_f1));
     assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2b)])
             .expect("use-time after"),
         Value::fixnum(0)
     );
@@ -7864,7 +7817,7 @@ fn delete_other_windows_internal_non_selected_frame_uses_fset_selected_window_se
         .expect("internal parent of w2_left");
     assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
 
-    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(int_win)])
+    super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(int_win)])
         .expect("delete-other-windows-internal internal on non-selected frame");
     assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b_f1));
@@ -7873,7 +7826,7 @@ fn delete_other_windows_internal_non_selected_frame_uses_fset_selected_window_se
         w2_left_bottom
     );
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2_left_bottom)])
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2_left_bottom)])
             .expect("last leaf use-time stays 0 on non-selected frame"),
         Value::fixnum(0)
     );
@@ -7901,21 +7854,21 @@ fn delete_other_windows_internal_selected_frame_records_selection_and_validates_
             crate::window::SplitPlacement::BeforeTarget,
         )
         .expect("split w1");
-    let u1_before = super::builtin_window_use_time(&mut ev, vec![super::window_value(w1)])
+    let u1_before = super::builtin_window_use_time(&mut ev, &[super::window_value(w1)])
         .expect("u1 before")
         .as_fixnum()
         .expect("fixnum");
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)]).expect("u2 before"),
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2)]).expect("u2 before"),
         Value::fixnum(0)
     );
 
     // Keeping non-selected leaf w2 selects it and bumps its use-time.
-    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2)])
+    super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(w2)])
         .expect("delete-other-windows-internal w2");
     assert_eq!(ev.frame_manager().get(fid).expect("f1").selected_window, w2);
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b2));
-    let u2_after = super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)])
+    let u2_after = super::builtin_window_use_time(&mut ev, &[super::window_value(w2)])
         .expect("u2 after")
         .as_fixnum()
         .expect("fixnum");
@@ -7933,11 +7886,10 @@ fn delete_other_windows_internal_selected_frame_records_selection_and_validates_
             crate::window::SplitPlacement::AfterTarget,
         )
         .expect("split w2");
-    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2)])
+    super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(w2)])
         .expect("delete-other-windows-internal already-selected w2");
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)])
-            .expect("u2 unchanged"),
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2)]).expect("u2 unchanged"),
         Value::fixnum(u2_after)
     );
 
@@ -7946,14 +7898,14 @@ fn delete_other_windows_internal_selected_frame_records_selection_and_validates_
     assert_eq!(
         super::builtin_delete_other_windows_internal(
             &mut ev,
-            vec![super::window_value(w2), Value::NIL]
+            &[super::window_value(w2), Value::NIL]
         )
         .expect("sole window nil root is no-op"),
         Value::NIL
     );
     let same_root_err = super::builtin_delete_other_windows_internal(
         &mut ev,
-        vec![super::window_value(w2), super::window_value(w2)],
+        &[super::window_value(w2), super::window_value(w2)],
     )
     .expect_err("explicit root == window must error");
     match same_root_err.into_kind() {
@@ -7975,7 +7927,7 @@ fn delete_other_windows_internal_selected_frame_records_selection_and_validates_
         .minibuffer_window
         .expect("minibuffer window");
     let mini_err =
-        super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(mini)])
+        super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(mini)])
             .expect_err("minibuffer must error");
     match mini_err.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
@@ -8019,14 +7971,14 @@ fn delete_other_windows_internal_selected_frame_records_selection_and_validates_
         .tree()
         .parent_of(w_a)
         .expect("internal parent");
-    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(int_win)])
+    super::builtin_delete_other_windows_internal(&mut ev, &[super::window_value(int_win)])
         .expect("delete-other-windows-internal internal");
     assert_eq!(
         ev.frame_manager().get(fid).expect("f1").selected_window,
         w_b
     );
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b3));
-    let u_b = super::builtin_window_use_time(&mut ev, vec![super::window_value(w_b)])
+    let u_b = super::builtin_window_use_time(&mut ev, &[super::window_value(w_b)])
         .expect("u_b")
         .as_fixnum()
         .expect("fixnum");
@@ -8060,14 +8012,13 @@ fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without
             crate::window::SplitPlacement::AfterTarget,
         )
         .expect("split f2");
-    super::builtin_delete_window_internal(&mut ev, vec![super::window_value(w2a)])
+    super::builtin_delete_window_internal(&mut ev, &[super::window_value(w2a)])
         .expect("delete selected window on non-selected frame");
     assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b1));
     assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
-            .expect("w2b use-time"),
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w2b)]).expect("w2b use-time"),
         Value::fixnum(0)
     );
 
@@ -8085,12 +8036,12 @@ fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without
             crate::window::SplitPlacement::AfterTarget,
         )
         .expect("split f1");
-    super::builtin_delete_window_internal(&mut ev, vec![super::window_value(w1a)])
+    super::builtin_delete_window_internal(&mut ev, &[super::window_value(w1a)])
         .expect("delete globally selected window");
     assert_eq!(ev.frame_manager().get(f1).expect("f1").selected_window, w1b);
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b2));
     assert_eq!(
-        super::builtin_window_use_time(&mut ev, vec![super::window_value(w1b)])
+        super::builtin_window_use_time(&mut ev, &[super::window_value(w1b)])
             .expect("w1b use-time stays 0"),
         Value::fixnum(0)
     );
@@ -8378,7 +8329,7 @@ fn a_new_frame_window_shows_the_current_buffer_at_its_point() {
     assert_eq!(point(&ev), LispCharPos1::new(7));
     let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
     let frame =
-        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![Value::NIL])
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, &[Value::NIL])
             .expect("make-frame");
     let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
     let window_id = ev.frame_manager().get(frame_id).unwrap().selected_window;
@@ -8404,7 +8355,7 @@ fn a_new_frame_window_shows_the_current_buffer_at_its_point() {
     }
     crate::emacs_core::window_cmds::builtin_select_window(
         &mut ev,
-        vec![Value::make_window(window_id.0)],
+        &[Value::make_window(window_id.0)],
     )
     .expect("select-window");
     // Selecting the new window left the buffer's point where it was.
@@ -8431,7 +8382,7 @@ fn a_new_frame_window_start_is_restricted_to_the_buffer() {
         .set_buffer_last_window_start(probe, LispCharPos1::new(7));
     let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
     let frame =
-        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![Value::NIL])
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, &[Value::NIL])
             .expect("make-frame");
     let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
     let frame = ev.frame_manager().get(frame_id).unwrap();
@@ -8465,9 +8416,8 @@ fn a_minibuffer_only_frame_root_shows_the_minibuffer_at_its_point() {
         Value::cons(Value::symbol("minibuffer"), Value::symbol("only")),
     ]);
     let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
-    let frame =
-        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![params])
-            .expect("make-frame");
+    let frame = crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, &[params])
+        .expect("make-frame");
     let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
     let frame = ev.frame_manager().get(frame_id).unwrap();
     match frame.find_window(frame.root_window().id()) {
@@ -8564,9 +8514,8 @@ fn surrogate_minibuffer_frames(
         ),
     ]);
     let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
-    let child =
-        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, vec![params])
-            .expect("child frame");
+    let child = crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, &[params])
+        .expect("child frame");
     let child = crate::window::FrameId(child.as_frame_id().expect("child id"));
     assert_eq!(
         ev.frame_manager()
@@ -8607,7 +8556,7 @@ fn delete_frame_refuses_a_surrogate_minibuffer_frame() {
     let (f1, f2, child) = surrogate_minibuffer_frames(&mut ev);
     crate::emacs_core::frame::builtin_modify_frame_parameters(
         &mut ev,
-        vec![
+        &[
             Value::make_frame(child.0),
             Value::list(vec![Value::cons(
                 Value::symbol("parent-frame"),

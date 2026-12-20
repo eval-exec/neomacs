@@ -58,7 +58,7 @@ fn gnu_temporary_selection_preserves_clean_chrome_and_recorded_selection_marks_o
         Value::symbol("mark-for-redisplay"),
     ] {
         let (mut eval, old, new, untouched) = fixture();
-        builtin_select_window(&mut eval, vec![Value::make_window(new.0), norecord])
+        builtin_select_window(&mut eval, &[Value::make_window(new.0), norecord])
             .expect("selection");
         let marked = norecord.is_nil() || norecord.is_bare_symbol_named("mark-for-redisplay");
         assert_eq!(
@@ -76,7 +76,7 @@ fn gnu_temporary_selection_preserves_clean_chrome_and_recorded_selection_marks_o
             "selection cannot dirty the uninvolved minibuffer"
         );
         if !marked {
-            builtin_select_window(&mut eval, vec![Value::make_window(old.0), Value::T])
+            builtin_select_window(&mut eval, &[Value::make_window(old.0), Value::T])
                 .expect("temporary restoration");
             assert!(!eval.chrome_dirty().is_dirty(old));
             assert!(!eval.chrome_dirty().is_dirty(new));

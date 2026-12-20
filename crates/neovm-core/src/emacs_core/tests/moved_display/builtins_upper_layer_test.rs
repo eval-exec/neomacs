@@ -43,7 +43,7 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -61,7 +61,7 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
         .parameter("font-parameter")
         .expect("font-parameter should be set");
     assert!(
-        fontp(vec![font_parameter, Value::symbol("font-object")])
+        fontp(&[font_parameter, Value::symbol("font-object")])
             .expect("font-object check")
             .is_truthy()
     );
@@ -82,7 +82,7 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
 
     let default_font = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::make_frame(frame_id.0),
@@ -95,14 +95,14 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
         .and_then(|frame| frame.parameter("font-parameter"))
         .expect("font-parameter should retain the realized font object");
     assert!(
-        fontp(vec![default_font, Value::symbol("font-object")])
+        fontp(&[default_font, Value::symbol("font-object")])
             .expect("live default face :font type check")
             .is_truthy(),
         "GNU exposes a realized font object from a live graphical face"
     );
     assert_eq!(default_font, opened_font);
     assert_eq!(
-        font_get(vec![opened_font, Value::keyword(":family")])
+        font_get(&[opened_font, Value::keyword(":family")])
             .expect("default font family")
             .as_bare_symbol_name(),
         Some("Noto Sans Mono")
@@ -110,7 +110,7 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(":height"),
                 Value::make_frame(frame_id.0),
@@ -156,7 +156,7 @@ fn internal_set_lisp_face_attribute_eval_uses_resolved_point_height_when_font_re
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono"),
@@ -167,7 +167,7 @@ fn internal_set_lisp_face_attribute_eval_uses_resolved_point_height_when_font_re
 
     let default_font = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":font"),
             Value::make_frame(frame_id.0),
@@ -181,7 +181,7 @@ fn internal_set_lisp_face_attribute_eval_uses_resolved_point_height_when_font_re
         .expect("font-parameter should retain the realized font object");
     assert_eq!(default_font, opened_font);
     assert_eq!(
-        font_get(vec![opened_font, Value::keyword(":size")])
+        font_get(&[opened_font, Value::keyword(":size")])
             .expect("default font size")
             .as_int(),
         Some(22)
@@ -189,7 +189,7 @@ fn internal_set_lisp_face_attribute_eval_uses_resolved_point_height_when_font_re
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(":height"),
                 Value::make_frame(frame_id.0),
@@ -208,7 +208,7 @@ fn internal_set_face_height_accepts_function_height_like_gnu() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("neo-height-face"),
             Value::keyword(":height"),
             Value::symbol("identity"),
@@ -219,7 +219,7 @@ fn internal_set_face_height_accepts_function_height_like_gnu() {
 
     let stored = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("neo-height-face"),
             Value::keyword(":height"),
             Value::NIL,
@@ -266,7 +266,7 @@ fn default_face_font_attr_update_refreshes_live_frame_font_state() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("family"),
             Value::string("JetBrains Mono"),
@@ -276,7 +276,7 @@ fn default_face_font_attr_update_refreshes_live_frame_font_state() {
     .expect("set default family");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(90),
