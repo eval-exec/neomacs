@@ -70,7 +70,8 @@ pub struct PaneBlit {
     ///
     /// Equal to `bounds` for a pane drawn at natural scale. The finished
     /// window, for a window that is opening: both axes of that picture scale
-    /// into `bounds`.
+    /// into `bounds`. Zero on both axes, with [`Self::mat`] set, is a closing
+    /// card's border and shadow and contributes no quad.
     pub content_size: (f32, f32),
     pub source: PaneSource,
     /// The source picture's interpolation weight for a pane entering or leaving.
@@ -179,6 +180,16 @@ fn opening_marks(window: Rect, slot: Rect, paper: Color, opacity: f32) -> Vec<In
     marks
 }
 
+/// Whether this blit contributes a textured quad.
+///
+/// A closing card is several fitted patches plus one envelope. The envelope's
+/// sample is zero and its `mat` is the slot, so the pass draws the border and
+/// shadow once around the whole card. The patches keep their textures and
+/// carry no slot. An opening card has a real sample and still draws.
+fn draws_picture(pane: &PaneBlit) -> bool {
+    pane.mat.is_none() || pane.content_size.0 > 0.0 || pane.content_size.1 > 0.0
+}
+
 /// The overlap of `rect` and `bounds`, when it has area.
 fn clip_to(rect: Rect, bounds: Rect) -> Option<Rect> {
     let x = rect.x.max(bounds.x);
@@ -248,6 +259,11 @@ impl WgpuRenderer {
         // Quads are grouped by source, because a bind group cannot change
         // within one draw call.
         for pane in panes {
+            // The envelope is the border and shadow. Uploading it would smear
+            // one texel across the card, on top of the fitted patches.
+            if !draws_picture(pane) {
+                continue;
+            }
             // The pane's rect *is* what it draws. There is no clamp here any
             // more: the compositor clamps when it builds the placement, so the
             // quad and the interaction projection are the same rectangle by

@@ -486,8 +486,11 @@ impl PaneLayoutMorph {
 
     /// The morph to carry on with at `frame`, applying any pending retarget.
     ///
-    /// Returns `None` when the retarget leaves nothing to animate — the panes
-    /// are already where the new layout wants them, so the motion is over.
+    /// Returns `None` when the retarget leaves nothing travelling, entering,
+    /// or leaving. A card that is still scaling is one of those, even when
+    /// every surviving box is already where the new layout puts it. Settling
+    /// in that case drops the card: a close vanishes, and an open jumps to
+    /// full size.
     pub(in crate::render_thread) fn spliced(&self, frame: FrameSample) -> Option<Self> {
         let pending = self.pending.as_ref()?;
         let sample = self.motion.sample(frame);
@@ -726,7 +729,10 @@ impl PaneLayoutMorph {
         changes.sort_by_key(|change| change.window().get());
         still.sort_by_key(|pane| pane.window.get());
 
-        if !has_persisted_change(&changes) {
+        // A fresh layout with only an enter or an exit still snaps: that
+        // gate is `try_new`. Here the card is already on screen. Dropping
+        // the morph because no surviving box moved ends it on this frame.
+        if changes.is_empty() {
             return None;
         }
         // Hand the shared layout motion's speed across so the panes do not
@@ -828,6 +834,8 @@ pub(in crate::render_thread) struct PanePlacement {
     /// `None` samples `painted` at natural scale. `Some` is the finished
     /// window a pop-in scales into `bounds` on both axes, so the whole
     /// picture — text and mode line together — grows or shrinks as one.
+    /// `Some((0.0, 0.0))` with [`Self::mat`] set is the card's border and
+    /// shadow and samples nothing; the fitted patches are the picture.
     pub(in crate::render_thread) sample_size: Option<(f32, f32)>,
     /// The slot a pop-in has not yet filled, or has not yet left.
     ///
@@ -1091,6 +1099,9 @@ fn place(
         let scale = popin_scale(t, false);
         // The picture already on screen is the fitted patches, not the whole
         // source squeezed into `from`. Scale those patches around the home.
+        // The border and shadow belong to the whole card. Putting `mat` on
+        // every patch draws that border along the seam between the body and
+        // the mode line.
         let mut fitted = Vec::new();
         push_fitted(
             &mut fitted,
@@ -1102,22 +1113,41 @@ fn place(
         );
         let center_x = from.x + from.width * 0.5;
         let center_y = from.y + from.height * 0.5;
+        let mut drew_picture = false;
         for patch in fitted {
             let sample = (patch.bounds.width, patch.bounds.height);
             let drawn = scale_about(patch.bounds, center_x, center_y, scale);
             if drawn.width <= 0.0 || drawn.height <= 0.0 {
                 continue;
             }
+            drew_picture = true;
             out.push(PanePlacement {
                 window,
                 bounds: drawn,
                 painted: drawn,
                 content_origin: patch.content_origin,
                 sample_size: Some(sample),
-                mat: (scale < 1.0).then_some(from),
+                mat: None,
                 opacity: 1.0 - t,
                 source: neomacs_renderer_wgpu::PaneSource::Previous,
             });
+        }
+        if drew_picture && scale < 1.0 {
+            let card = scale_about(from, center_x, center_y, scale);
+            if card.width > 0.0 && card.height > 0.0 {
+                // No texels. The pass draws the border and shadow from
+                // `mat` and skips a sample of this size.
+                out.push(PanePlacement {
+                    window,
+                    bounds: card,
+                    painted: card,
+                    content_origin: (0.0, 0.0),
+                    sample_size: Some((0.0, 0.0)),
+                    mat: Some(from),
+                    opacity: 1.0 - t,
+                    source: neomacs_renderer_wgpu::PaneSource::Previous,
+                });
+            }
         }
         return;
     }
@@ -1282,7 +1312,8 @@ fn popin_scale(t: f32, opening: bool) -> f32 {
 /// in which case it is the largest scale the gap can hold. An axis that is
 /// tight against the gap uses the gap's edges, so the shared seam is the
 /// neighbour's edge value. The other axis stays centered in the gap. With
-/// no retreating neighbour, `gap` is `to` and this is [`popin_rect`].
+/// no retreating neighbour, `gap` is `to` and the card is that rect
+/// scaled about its center.
 fn popin_in_gap(to: Rect, gap: Rect, t: f32) -> (Rect, f32) {
     let fit_x = gap.width / to.width;
     let fit_y = gap.height / to.height;
@@ -1312,16 +1343,6 @@ fn popin_in_gap(to: Rect, gap: Rect, t: f32) -> (Rect, f32) {
         gap.y + (gap.height - height) * 0.5
     };
     (Rect::new(x, y, width, height), scale)
-}
-
-/// `home` scaled by `scale` on both axes, with the center held still.
-fn popin_rect(home: Rect, scale: f32) -> Rect {
-    scale_about(
-        home,
-        home.x + home.width * 0.5,
-        home.y + home.height * 0.5,
-        scale,
-    )
 }
 
 /// `rect` scaled by `scale` about `(center_x, center_y)`.

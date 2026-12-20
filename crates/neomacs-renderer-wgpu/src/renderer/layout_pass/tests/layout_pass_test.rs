@@ -354,6 +354,45 @@ fn a_departing_pane_reads_from_the_previous_composition() {
 }
 
 #[test]
+fn a_decoration_envelope_is_not_a_textured_quad() {
+    // The closing card's border is one blit with an empty sample. Uploading
+    // that blit would smear a texel across the fitted body and mode line.
+    let source = include_str!("../../layout_pass.rs");
+    assert!(
+        source.contains("if !draws_picture(pane)"),
+        "the envelope must not be uploaded as a quad"
+    );
+    let envelope = PaneBlit {
+        bounds: Rect::new(150.0, 56.25, 900.0, 337.5),
+        content_origin: (0.0, 0.0),
+        content_size: (0.0, 0.0),
+        source: PaneSource::Previous,
+        opacity: 0.5,
+        mat: Some(Rect::new(0.0, 0.0, 1200.0, 450.0)),
+    };
+    assert!(!draws_picture(&envelope));
+    let patch = PaneBlit {
+        bounds: Rect::new(150.0, 56.25, 900.0, 322.5),
+        content_origin: (0.0, 0.0),
+        content_size: (1200.0, 430.0),
+        source: PaneSource::Previous,
+        opacity: 0.5,
+        mat: None,
+    };
+    assert!(draws_picture(&patch));
+    let opening = PaneBlit {
+        content_size: (400.0, 600.0),
+        mat: Some(Rect::new(400.0, 0.0, 400.0, 600.0)),
+        source: PaneSource::Destination,
+        ..patch
+    };
+    assert!(
+        draws_picture(&opening),
+        "an opening card still samples its picture"
+    );
+}
+
+#[test]
 fn a_departing_pane_is_covered_by_the_panes_that_replace_it() {
     // A bind group cannot change within a draw call, so each source is its own
     // range. A closing window is drawn before the windows that stay, and those

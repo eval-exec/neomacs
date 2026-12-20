@@ -1449,6 +1449,172 @@ fn a_resizing_pane_closes_from_the_picture_already_fitted() {
 }
 
 #[test]
+fn a_retarget_onto_the_current_boxes_keeps_the_opening_card() {
+    // Halfway through C-x 3 the new window is still scaling. A layout that
+    // puts the survivor where it already is used to settle the morph, and
+    // the card jumped to full size on the next frame.
+    let origin = origin();
+    let before = [window(1, rect(0.0, 0.0, 800.0, 600.0))];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 400.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let card = placed(&morph.sample(frame_at(origin, 50), grid()), 2);
+    // The divider is halfway, at 600. The new layout leaves it there: the
+    // left window is already that size, and the right slot is the gap.
+    morph.retarget(
+        &[
+            window(1, rect(0.0, 0.0, 600.0, 600.0)),
+            window(2, rect(600.0, 0.0, 200.0, 600.0)),
+        ],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the opening card is still scaling");
+    assert!(
+        spliced.changes().any(|change| matches!(
+            change,
+            PaneChange::Entered { window, resume, .. }
+                if window == live(2) && (resume - 0.5).abs() < 1e-3
+        )),
+        "the card keeps the mix it had reached"
+    );
+    let carried = placed(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert!(
+        (carried.opacity - card.opacity).abs() < 1e-3
+            && carried.bounds.x >= 599.0
+            && carried.bounds.x + carried.bounds.width <= 801.0
+            && carried.bounds.width < 200.0,
+        "the card stays inside its slot at the old mix {:?}, not {:?}",
+        card,
+        carried
+    );
+}
+
+#[test]
+fn a_retarget_onto_the_current_boxes_keeps_the_closing_card() {
+    // A close that is already fading, and a survivor that the new layout
+    // leaves where it is, is still a morph. Settling it deletes the card
+    // with no fade.
+    let origin = origin();
+    let before = [
+        window(1, rect(0.0, 0.0, 800.0, 600.0)),
+        window(2, rect(800.0, 0.0, 400.0, 600.0)),
+    ];
+    let after = [
+        window(1, rect(0.0, 0.0, 400.0, 600.0)),
+        window(2, rect(400.0, 0.0, 800.0, 600.0)),
+    ];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    morph.retarget(
+        &[window(1, rect(0.0, 0.0, 200.0, 600.0))],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(50)),
+    );
+    let mut spliced = morph
+        .spliced(frame_at(origin, 50))
+        .expect("the survivor is still travelling");
+    let frame = frame_at(origin, 70);
+    let sample = spliced.motion.sample(frame);
+    let (from, to) = spliced
+        .changes()
+        .find_map(|change| match change {
+            PaneChange::Persisted {
+                window, from, to, ..
+            } if window == live(1) => Some((from, to)),
+            _ => None,
+        })
+        .expect("the survivor is still moving");
+    let t = sample.progress;
+    let here = rect(
+        from.x + (to.x - from.x) * t,
+        from.y + (to.y - from.y) * t,
+        (from.width + (to.width - from.width) * t).max(0.0),
+        (from.height + (to.height - from.height) * t).max(0.0),
+    );
+    let reached = spliced
+        .changes()
+        .find_map(|change| match change {
+            PaneChange::Exited { window, resume, .. } if window == live(2) => {
+                Some(shown_mix(resume, sample.content_mix.get()))
+            }
+            _ => None,
+        })
+        .expect("window 2 is closing");
+    assert!(
+        reached > 0.05 && reached < POPIN_ARRIVED,
+        "the close has started and has not arrived: {reached}"
+    );
+    spliced.retarget(
+        &[window(1, here)],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(70)),
+    );
+    let again = spliced.spliced(frame).expect("the close is still running");
+    assert!(
+        again.changes().any(|change| matches!(
+            change,
+            PaneChange::Exited { window, resume, .. }
+                if window == live(2) && (resume - reached).abs() < 1e-4
+        )),
+        "the close keeps the mix {reached} it had reached"
+    );
+}
+
+#[test]
+fn a_closing_card_with_chrome_is_decorated_once() {
+    // The fitted picture is a body and a mode line. Each of those used to
+    // carry the slot, so the pass drew a border along the seam between them.
+    let origin = origin();
+    let home = rect(0.0, 0.0, 1200.0, 450.0);
+    let change = PaneChange::Exited {
+        window: live(1),
+        from: home,
+        source: rect(0.0, 0.0, 1200.0, 600.0),
+        insets: ChromeInsets::for_test(0.0, 20.0, 0.0, 0.0),
+        resume: 0.0,
+    };
+    let mut out = Vec::new();
+    place(change, half_way(origin), &[], &mut out);
+    let pictures: Vec<_> = out
+        .iter()
+        .filter(|pane| pane.sample_size != Some((0.0, 0.0)))
+        .collect();
+    assert!(
+        pictures.len() >= 2,
+        "the body and the mode line are separate patches: {pictures:?}"
+    );
+    assert!(
+        pictures.iter().all(|pane| pane.mat.is_none()),
+        "a fitted patch does not carry the card's border"
+    );
+    let envelopes: Vec<_> = out.iter().filter(|pane| pane.mat.is_some()).collect();
+    assert_eq!(envelopes.len(), 1, "the card is decorated once");
+    let envelope = envelopes[0];
+    assert_eq!(envelope.sample_size, Some((0.0, 0.0)));
+    assert_eq!(envelope.mat, Some(home));
+    // Halfway closed is scale 0.75 of the 1200×450 home, about its center.
+    assert!(
+        (envelope.bounds.width - 900.0).abs() < 1.0
+            && (envelope.bounds.height - 337.5).abs() < 1.0
+            && (envelope.bounds.x - 150.0).abs() < 1.0,
+        "the border follows the whole card, not one patch: {:?}",
+        envelope.bounds
+    );
+    assert!(
+        pictures
+            .iter()
+            .any(|pane| (pane.bounds.height - 15.0).abs() < 1.0),
+        "the mode line is still its own patch, scaled with the card"
+    );
+}
+
+#[test]
 fn a_retarget_keeps_the_opening_card_at_the_scale_it_had_reached() {
     // Halfway through C-x 3 the new window is a 200×300 card in the right
     // 200px, half faded. A second layout that still moves the left window
