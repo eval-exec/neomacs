@@ -558,24 +558,14 @@ pub struct ShapedGlyphPosition {
     pub offset_x: f32,
 }
 
-#[cfg(target_os = "macos")]
 #[inline]
 fn macos_round_advance_px(advance: f32) -> f32 {
-    // GNU `src/macfont.m:1290, 1300, 3229` rounds every macOS glyph advance
-    // to an integer pixel via `lround(fwidth)` (half-away-from-zero, which
-    // matches `f32::round()` for non-negative advances).
-    if advance.is_finite() {
-        let rounded = advance.round();
-        if rounded == 0.0 { 0.0 } else { rounded }
-    } else {
-        advance
-    }
+    neomacs_display_protocol::font::round_integer_advance_px(advance)
 }
 
 /// Apply the realized font's contract before either measurement or rendering
 /// consumes shaping output. Geometric pen order handles RTL without changing
 /// glyph order, and equal-pen groups keep zero-width marks with their bases.
-#[cfg(target_os = "macos")]
 fn normalize_shaped_advances(
     glyphs: &mut [ShapedGlyph],
     policies: &HashMap<fontdb::ID, ResolvedFontAdvance>,
@@ -583,52 +573,51 @@ fn normalize_shaped_advances(
     if glyphs.is_empty() {
         return;
     }
-    let mut visual_order: Vec<usize> = (0..glyphs.len()).collect();
-    visual_order.sort_by(|&a, &b| {
-        glyphs[a]
-            .position
-            .pen_x
-            .total_cmp(&glyphs[b].position.pen_x)
-    });
-    // GNU `macfont_shape` (`src/macfont.m:3223-3229`) sets each glyph's width
-    // to `font->space_width * multiplier` (monospace) or `lround(gl->advance)`
-    // and its horizontal offset to `xoff = lround(gl->advance_delta)`. Glyphs
-    // are positioned at the running sum of integer widths plus `xoff`, so the
-    // painted run extent matches the sum of rounded advances.
-    let mut running_pen_x = macos_round_advance_px(glyphs[visual_order[0]].position.pen_x);
-    let mut start = 0;
-    while start < visual_order.len() {
-        let orig_pen_x = glyphs[visual_order[start]].position.pen_x;
-        let mut end = start + 1;
-        while end < visual_order.len() && glyphs[visual_order[end]].position.pen_x == orig_pen_x {
-            end += 1;
+    let use_macos_integer_grid = cfg!(target_os = "macos")
+        || policies
+            .values()
+            .any(|policy| matches!(policy, ResolvedFontAdvance::IntegerPerGlyph));
+    if use_macos_integer_grid {
+        let mut visual_order: Vec<usize> = (0..glyphs.len()).collect();
+        visual_order.sort_by(|&a, &b| {
+            glyphs[a]
+                .position
+                .pen_x
+                .total_cmp(&glyphs[b].position.pen_x)
+        });
+        // GNU `macfont_shape` (`src/macfont.m:3223-3229`) sets each glyph's width
+        // to `font->space_width * multiplier` (monospace) or `lround(gl->advance)`
+        // and its horizontal offset to `xoff = lround(gl->advance_delta)`. Glyphs
+        // are positioned at the running sum of integer widths plus `xoff`, so the
+        // painted run extent matches the sum of rounded advances.
+        let mut running_pen_x = macos_round_advance_px(glyphs[visual_order[0]].position.pen_x);
+        let mut start = 0;
+        while start < visual_order.len() {
+            let orig_pen_x = glyphs[visual_order[start]].position.pen_x;
+            let mut end = start + 1;
+            while end < visual_order.len() && glyphs[visual_order[end]].position.pen_x == orig_pen_x
+            {
+                end += 1;
+            }
+            let mut group_advance = 0.0;
+            for &index in &visual_order[start..end] {
+                let glyph = &mut glyphs[index];
+                let policy = policies.get(&glyph.font_id).copied().unwrap_or_default();
+                let advance = macos_round_advance_px(policy.resolve(glyph.x_advance));
+                let xoff = macos_round_advance_px(glyph.position.offset_x);
+                glyph.x_advance = advance;
+                glyph.position.pen_x = running_pen_x;
+                glyph.position.offset_x = xoff;
+                let x = running_pen_x + xoff;
+                glyph.x = if x == 0.0 { 0.0 } else { x };
+                group_advance += advance;
+            }
+            running_pen_x += group_advance;
+            start = end;
         }
-        let mut group_advance = 0.0;
-        for &index in &visual_order[start..end] {
-            let glyph = &mut glyphs[index];
-            let policy = policies.get(&glyph.font_id).copied().unwrap_or_default();
-            let advance = macos_round_advance_px(policy.resolve(glyph.x_advance));
-            let xoff = macos_round_advance_px(glyph.position.offset_x);
-            glyph.x_advance = advance;
-            glyph.position.pen_x = running_pen_x;
-            glyph.position.offset_x = xoff;
-            let x = running_pen_x + xoff;
-            glyph.x = if x == 0.0 { 0.0 } else { x };
-            group_advance += advance;
-        }
-        running_pen_x += group_advance;
-        start = end;
+        return;
     }
-}
 
-/// Apply the realized font's contract before either measurement or rendering
-/// consumes shaping output. Geometric pen order handles RTL without changing
-/// glyph order, and equal-pen groups keep zero-width marks with their bases.
-#[cfg(not(target_os = "macos"))]
-fn normalize_shaped_advances(
-    glyphs: &mut [ShapedGlyph],
-    policies: &HashMap<fontdb::ID, ResolvedFontAdvance>,
-) {
     if !policies
         .values()
         .any(|policy| matches!(policy, ResolvedFontAdvance::MonospaceCells(_)))
@@ -660,7 +649,9 @@ fn normalize_shaped_advances(
             glyph.position.pen_x = pen_x + advance_correction;
             let x = glyph.position.pen_x + glyph.position.offset_x;
             glyph.x = match policy {
-                ResolvedFontAdvance::MonospaceCells(_) => x.round(),
+                ResolvedFontAdvance::MonospaceCells(_) | ResolvedFontAdvance::IntegerPerGlyph => {
+                    x.round()
+                }
                 ResolvedFontAdvance::PerGlyph | ResolvedFontAdvance::FixedCell(_) => {
                     cosmic_text::SubpixelBin::new(x).0 as f32
                 }
@@ -845,6 +836,7 @@ enum LayoutFontSource {
 }
 
 fn resolved_font_advance(
+    backend: neomacs_display_protocol::font::FontBackendKind,
     spacing: neomacs_display_protocol::font::FixedFontSpacing,
     metrics: Option<crate::font::probe::FontPxMetrics>,
     replay: &FontReplay,
@@ -861,6 +853,11 @@ fn resolved_font_advance(
                 ResolvedFontAdvance::fixed_cell(metrics.max_width as f32)
             }
         },
+        _ if backend == neomacs_display_protocol::font::FontBackendKind::CoreText
+            || cfg!(target_os = "macos") =>
+        {
+            ResolvedFontAdvance::IntegerPerGlyph
+        }
         _ => ResolvedFontAdvance::PerGlyph,
     }
 }
@@ -3503,7 +3500,7 @@ impl FontMetricsService {
     fn device_glyph_advance(&self, materialized: &LayoutFontHandle, ch: char) -> Option<f32> {
         use crate::font::probe::{DeviceGlyphProbe, ExactDeviceFontRequest};
         match materialized.font.glyph_advance {
-            ResolvedFontAdvance::PerGlyph => {}
+            ResolvedFontAdvance::PerGlyph | ResolvedFontAdvance::IntegerPerGlyph => {}
             ResolvedFontAdvance::FixedCell(_) | ResolvedFontAdvance::MonospaceCells(_) => {
                 return None;
             }
@@ -4042,14 +4039,24 @@ impl FontMetricsService {
 
         for run in buffer.layout_runs() {
             if let Some(glyph) = run.glyphs.first() {
+                let width = if cfg!(target_os = "macos") {
+                    macos_round_advance_px(glyph.w)
+                } else {
+                    glyph.w
+                };
                 return (
                     Some(glyph.physical((0.0, 0.0), 1.0).cache_key.font_id),
-                    glyph.w,
+                    width,
                 );
             }
         }
 
-        (None, font_size * 0.6)
+        let fallback = if cfg!(target_os = "macos") {
+            macos_round_advance_px(font_size * 0.6)
+        } else {
+            font_size * 0.6
+        };
+        (None, fallback)
     }
 
     /// Shape a run of `text` with the given face attributes and return its
@@ -4751,7 +4758,7 @@ impl FontMetricsService {
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
         let opened_ascii_advances = self.probe_opened_font_ascii_advances(&identity, font_size);
         let replay = FontReplay::Swash { asset };
-        let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
+        let glyph_advance = resolved_font_advance(identity.backend, spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
         let font = self.font_instances.intern(identity, replay, font_size, || {
             FontInstanceProperties {
@@ -4817,6 +4824,7 @@ impl FontMetricsService {
         let selector_slant = matched.slant();
         let replay = opened.replay();
         let glyph_advance = resolved_font_advance(
+            identity.backend,
             matched.metadata.fixed_spacing_policy(),
             Some(px_metrics),
             &replay,
@@ -5486,7 +5494,7 @@ impl FontMetricsService {
             })
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
         let replay = FontReplay::Swash { asset };
-        let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
+        let glyph_advance = resolved_font_advance(identity.backend, spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
         let font =
             self.font_instances
@@ -5522,8 +5530,10 @@ impl FontMetricsService {
         } else if first_glyph_id == 0 && notdef_shortcut_eligible_char(ch) {
             self.populate_fontdb_coverage();
             let face_key = self.realized_face_font_cache_key(selection);
-            self.notdef_fallback_cache
-                .insert(face_key, (Some(handle.clone()), first_glyph_w));
+            self.notdef_fallback_cache.insert(
+                face_key,
+                (Some(handle.clone()), glyph_advance.resolve(first_glyph_w)),
+            );
         }
         Some(handle)
     }
@@ -5868,7 +5878,7 @@ impl FontMetricsService {
             .and_then(|matched| matched.weight())
             .unwrap_or(file_weight);
         let replay = swash_file_replay(&identity)?;
-        let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
+        let glyph_advance = resolved_font_advance(identity.backend, spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
         Some(self.font_instances.intern(identity, replay, font_size, || {
             FontInstanceProperties {
@@ -5955,10 +5965,16 @@ impl FontMetricsService {
             .layout_runs()
             .find_map(|run| run.glyphs.iter().next().map(|glyph| glyph.w))
             .unwrap_or(font_size * 0.6);
-        #[cfg(target_os = "macos")]
-        return macos_round_advance_px(measured);
-        #[cfg(not(target_os = "macos"))]
-        measured
+        let coretext_rounded = cfg!(target_os = "macos")
+            || resolved.platform.as_ref().is_some_and(|matched| {
+                matched.identity.backend
+                    == neomacs_display_protocol::font::FontBackendKind::CoreText
+            });
+        if coretext_rounded {
+            macos_round_advance_px(measured)
+        } else {
+            measured
+        }
     }
 
     /// Build the semantic shaping request for a character.
@@ -6274,7 +6290,12 @@ impl FontMetricsService {
                 )
             });
         if self.font_system.db().is_empty() {
-            widths.fill(font_size * 0.6);
+            let fallback = if cfg!(target_os = "macos") {
+                macos_round_advance_px(glyph_advance.resolve(font_size * 0.6))
+            } else {
+                glyph_advance.resolve(font_size * 0.6)
+            };
+            widths.fill(fallback);
             return widths;
         }
         let line_height = font_size * 1.3;
@@ -6310,7 +6331,12 @@ impl FontMetricsService {
                 .find_map(|run| run.glyphs.iter().next().map(|glyph| glyph.w))
                 .unwrap_or(font_size * 0.6)
         };
-        let space_width = measured_primary_space.unwrap_or_else(shaped_space_width);
+        let raw_space_width = measured_primary_space.unwrap_or_else(shaped_space_width);
+        let space_width = if cfg!(target_os = "macos") {
+            macos_round_advance_px(glyph_advance.resolve(raw_space_width))
+        } else {
+            glyph_advance.resolve(raw_space_width)
+        };
         // Control chars (0-31) and DEL (127) get space width
         widths[..32].fill(space_width);
         widths[127] = space_width;
@@ -6327,7 +6353,7 @@ impl FontMetricsService {
                 continue;
             }
             if ch == ' ' {
-                widths[cp as usize] = glyph_advance.resolve(space_width);
+                widths[cp as usize] = space_width;
                 continue;
             }
             let mut buffer = Buffer::new_empty(metrics);
