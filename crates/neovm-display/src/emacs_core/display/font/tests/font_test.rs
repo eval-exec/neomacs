@@ -3936,7 +3936,7 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     let pattern = Value::string("-SRC-Hack-regular-normal-normal-*-13-*-*-*-*-0-iso10646-1");
     let names = x_list_fonts(
         &mut eval,
-        vec![pattern, Value::NIL, Value::NIL, Value::fixnum(1)],
+        &[pattern, Value::NIL, Value::NIL, Value::fixnum(1)],
     )
     .unwrap();
     let names = list_to_vec(&names).unwrap();
@@ -3961,7 +3961,7 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     );
     let names = x_list_fonts(
         &mut eval,
-        vec![Value::string("*"), Value::NIL, Value::NIL, Value::fixnum(1)],
+        &[Value::string("*"), Value::NIL, Value::NIL, Value::fixnum(1)],
     )
     .unwrap();
     let names = list_to_vec(&names).unwrap();
@@ -4005,7 +4005,7 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     assert!(
         x_list_fonts(
             &mut eval,
-            vec![Value::string(
+            &[Value::string(
                 "-SRC-Hack-unknown-normal-normal-*-13-*-*-*-*-0-iso10646-1"
             )]
         )
@@ -4466,7 +4466,7 @@ fn x_list_fonts_terminal_frame_skips_the_process_wide_catalog() {
             other => panic!("expected {predicate}, got {other:?}"),
         }
     }
-    assert!(x_list_fonts(&mut eval, vec![Value::string("-invalid-")]).is_err());
+    assert!(x_list_fonts(&mut eval, &[Value::string("-invalid-")]).is_err());
     assert!(queries.borrow().is_empty());
 }
 
@@ -4495,13 +4495,13 @@ fn x_list_fonts_tty_designator_defaults_to_selected_frame_and_clears_face() {
     }));
     x_list_fonts(
         &mut eval,
-        vec![Value::string("*"), Value::NIL, Value::make_frame(gui.0)],
+        &[Value::string("*"), Value::NIL, Value::make_frame(gui.0)],
     )
     .unwrap();
     assert_eq!(queries.borrow().last().unwrap().specification.frame_id, gui);
     x_list_fonts(
         &mut eval,
-        vec![Value::string("*"), Value::NIL, Value::make_frame(tty.0)],
+        &[Value::string("*"), Value::NIL, Value::make_frame(tty.0)],
     )
     .unwrap();
     assert_eq!(
@@ -4512,7 +4512,7 @@ fn x_list_fonts_tty_designator_defaults_to_selected_frame_and_clears_face() {
     eval.frame_manager_mut().select_frame(gui);
     x_list_fonts(
         &mut eval,
-        vec![
+        &[
             Value::string("*"),
             Value::T,
             Value::make_frame(tty.0),

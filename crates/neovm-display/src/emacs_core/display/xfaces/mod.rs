@@ -124,9 +124,18 @@ fn rehydrate_alternative_font_alists(eval: &mut neovm_eval::emacs_core::eval::Co
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_face_hash_table(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_face_hash_table_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_face_hash_table_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     crate::emacs_core::display::expect_args_range("frame--face-hash-table", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4077,9 +4086,18 @@ fn normalize_face_attr_for_set_with_eval(
 /// `(internal-lisp-face-p FACE &optional FRAME)` -- return a face descriptor
 /// vector for known faces, nil otherwise.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_lisp_face_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_lisp_face_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_lisp_face_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("internal-lisp-face-p", &args, 1)?;
     expect_max_args("internal-lisp-face-p", &args, 2)?;
@@ -4115,9 +4133,18 @@ pub fn builtin_internal_lisp_face_p(
 /// Eval-backed version of `internal-make-lisp-face` that also ensures the face
 /// exists in the evaluator's `FaceTable`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_make_lisp_face(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_make_lisp_face_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_make_lisp_face_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("internal-make-lisp-face", &args, 1)?;
     expect_max_args("internal-make-lisp-face", &args, 2)?;
@@ -4175,9 +4202,18 @@ pub fn builtin_internal_make_lisp_face(
 /// The copied Lisp vector remains authoritative; redisplay derives its
 /// runtime representation after observing `face_change_count`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_copy_lisp_face(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_copy_lisp_face_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_copy_lisp_face_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-copy-lisp-face", &args, 4)?;
     let _ = require_symbol_face_name(&args[0])?;
@@ -4280,9 +4316,18 @@ pub fn builtin_internal_copy_lisp_face(
 /// deliberately does not materialize the display-facing `FaceTable` or a
 /// per-frame runtime face: redisplay owns those derived representations.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_set_lisp_face_attribute(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_set_lisp_face_attribute_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_set_lisp_face_attribute_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     // Pure logic (FACE_ATTR_STATE storage + validation)
@@ -4933,9 +4978,18 @@ fn lisp_value_to_face_attr_resolved(
     }
 }
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_get_lisp_face_attribute(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_get_lisp_face_attribute_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_get_lisp_face_attribute_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("internal-get-lisp-face-attribute", &args, 2)?;
@@ -5054,9 +5108,18 @@ pub fn builtin_internal_lisp_face_attribute_values(args: Vec<Value>) -> EvalResu
 /// FACE1 and FACE2 resolve to equal face attributes in the selected frame or in
 /// default face definitions when FRAME is t.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_lisp_face_equal_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_lisp_face_equal_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_lisp_face_equal_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("internal-lisp-face-equal-p", &args, 2)?;
     expect_max_args("internal-lisp-face-equal-p", &args, 3)?;
@@ -5177,9 +5240,18 @@ fn lface_vectors_equal(
 /// `(internal-lisp-face-empty-p FACE &optional FRAME)` -- return t if FACE has
 /// only unspecified attributes in selected/default face definitions.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_lisp_face_empty_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_lisp_face_empty_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_lisp_face_empty_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("internal-lisp-face-empty-p", &args, 1)?;
@@ -5196,9 +5268,18 @@ pub fn builtin_internal_lisp_face_empty_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_merge_in_global_face(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_merge_in_global_face_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_merge_in_global_face_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("internal-merge-in-global-face", &args, 2)?;
@@ -5315,9 +5396,18 @@ pub(crate) fn builtin_merge_face_attribute(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_merge_face_attribute_with_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_merge_face_attribute_with_eval_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_merge_face_attribute_with_eval_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("merge-face-attribute", &args, 3)?;
     Ok(merge_face_attribute_impl(Some(eval), &args))
@@ -5646,9 +5736,18 @@ pub fn builtin_color_values_from_color_spec(args: Vec<Value>) -> EvalResult {
 /// `(color-gray-p COLOR &optional FRAME)` -- t if COLOR resolves to equal RGB
 /// channels, nil otherwise.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_color_gray_p(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_color_gray_p_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_color_gray_p_slice(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("color-gray-p", &args, 1)?;
     expect_max_args("color-gray-p", &args, 2)?;
@@ -5843,9 +5942,18 @@ fn color_distance_metric(lhs: (i64, i64, i64), rhs: (i64, i64, i64)) -> i64 {
 /// `(color-distance COLOR1 COLOR2 &optional FRAME METRIC)` -- return a
 /// perceptual distance between colors. Mirrors GNU `Fcolor_distance`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_color_distance(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_color_distance_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_color_distance_slice(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("color-distance", &args, 2)?;
     expect_max_args("color-distance", &args, 4)?;

@@ -1230,7 +1230,13 @@ pub(crate) fn builtin_image_size(args: Vec<Value>) -> EvalResult {
 /// fails (`img->load_failed_p`, `src/image.c:3573-3583`), logs the diagnostic
 /// and reads GNU's failed geometry from `FailedImage` without signalling.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_image_size_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_image_size_in_context_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-size", &args, 1)?;
     expect_max_args("image-size", &args, 3)?;
 
@@ -1408,7 +1414,13 @@ fn require_image_window_system_frame(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_image_mask_p_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_image_mask_p_in_context_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-mask-p", &args, 1)?;
     expect_max_args("image-mask-p", &args, 2)?;
 
@@ -1588,7 +1600,13 @@ pub(crate) fn builtin_image_flush(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_image_flush_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_image_flush_in_context_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("image-flush", &args, 1)?;
     expect_max_args("image-flush", &args, 2)?;
 
@@ -1669,7 +1687,16 @@ pub(crate) fn builtin_clear_image_cache(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_clear_image_cache_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_clear_image_cache_in_context_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     expect_max_args("clear-image-cache", &args, 2)?;
 
     if args.len() == 2 {
@@ -1779,7 +1806,7 @@ pub(crate) fn builtin_image_cache_size(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("image-cache-size", &args, 0)?;
     let bytes = eval.image_host_cache_size_bytes()?.unwrap_or(0);
     Ok(Value::fixnum(bytes.max(0)))
@@ -1871,7 +1898,13 @@ fn image_embedded_metadata_to_lisp(
 /// `lookup_image` caching side effect) and return only decoder-owned metadata.
 /// Dimensions remain on the Neomacs-specific `neomacs-image-extent` API.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_image_metadata_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_image_metadata_in_context_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("image-metadata", &args, 1, 2)?;
     if !is_image_spec(&args[0]) {
         return Ok(Value::NIL);
@@ -1928,7 +1961,16 @@ pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -
 /// Fimage_size pixel space (differs from layout under :scale default on
 /// HiDPI). Returns nil for non-image specs or unresolved images.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_neomacs_image_extent_in_context_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_image_extent_in_context_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args_range("neomacs-image-extent", &args, 1, 2)?;
 
     if !is_image_spec(&args[0]) {
@@ -2105,9 +2147,18 @@ impl ImageTransform {
 /// native transforms and reports nil. A window-system frame reports the list
 /// of transforms the build can perform — never `t`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_image_transforms_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_image_transforms_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_image_transforms_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_max_args("image-transforms-p", &args, 1)?;

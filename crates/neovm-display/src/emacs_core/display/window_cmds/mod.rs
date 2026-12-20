@@ -78,9 +78,18 @@ fn lisp_char_pos_from_one_based_usize(pos: usize) -> LispCharPos1 {
 // Moved down from the evaluator builtins (stage-4 K2 display): this is
 // redisplay/window behaviour, not a Lisp-only entry.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_resize_mini_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_resize_mini_window_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_resize_mini_window_internal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("resize-mini-window-internal", &args, 1)?;
     // GNU spells this `CHECK_LIVE_WINDOW (window)' (`src/window.c'): WINDOW is
@@ -223,9 +232,18 @@ pub(crate) fn validate_split_window_target(
 /// (per-window normal_lines/cols storage and a deleted-window
 /// revival registry).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_split_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_split_window_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_split_window_internal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("split-window-internal", &args, 4, 5)?;
     // GNU checks OLD before PIXEL-SIZE (`src/window.c`):
@@ -381,7 +399,7 @@ fn decode_valid_window_id(
 #[doc(hidden)]
 pub fn builtin_coordinates_in_window_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("coordinates-in-window-p", &args, 2)?;
     // GNU decodes WINDOW before it `CHECK_CONS`es COORDINATES.
@@ -485,7 +503,7 @@ pub fn builtin_coordinates_in_window_p(
 #[doc(hidden)]
 pub fn builtin_window_old_body_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-body-pixel-width", &args, 1)?;
     let _ = decode_live_window_id(eval, args.first())?;
@@ -496,7 +514,7 @@ pub fn builtin_window_old_body_pixel_width(
 #[doc(hidden)]
 pub fn builtin_window_old_body_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-body-pixel-height", &args, 1)?;
     let _ = decode_live_window_id(eval, args.first())?;
@@ -508,7 +526,7 @@ pub fn builtin_window_old_body_pixel_height(
 #[doc(hidden)]
 pub fn builtin_window_old_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-pixel-width", &args, 1)?;
     let _ = decode_valid_window_id(eval, args.first())?;
@@ -519,7 +537,7 @@ pub fn builtin_window_old_pixel_width(
 #[doc(hidden)]
 pub fn builtin_window_old_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-old-pixel-height", &args, 1)?;
     let _ = decode_valid_window_id(eval, args.first())?;
@@ -553,9 +571,18 @@ pub fn builtin_window_old_pixel_height(
 /// whose redisplay has not run since the last change -- gives nil, GNU's "no
 /// information available".
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_lines_pixel_dimensions(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_lines_pixel_dimensions_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_lines_pixel_dimensions_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("window-lines-pixel-dimensions", &args, 0, 6)?;
     // GNU decodes WINDOW before it looks at any other argument, so a dead or
@@ -751,7 +778,7 @@ fn check_row_index(value: &Value, range: std::ops::RangeInclusive<i64>) -> Resul
 #[doc(hidden)]
 pub fn builtin_window_new_pixel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-pixel", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -764,7 +791,7 @@ pub fn builtin_window_new_pixel(
 #[doc(hidden)]
 pub fn builtin_window_new_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-total", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -777,7 +804,7 @@ pub fn builtin_window_new_total(
 #[doc(hidden)]
 pub fn builtin_window_new_normal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-new-normal", &args, 1)?;
     let window = decode_valid_window_id(eval, args.first())?;
@@ -791,7 +818,7 @@ pub fn builtin_window_new_normal(
 #[doc(hidden)]
 pub fn builtin_set_window_new_pixel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-pixel", &args, 2)?;
     expect_max_args("set-window-new-pixel", &args, 3)?;
@@ -850,7 +877,7 @@ pub fn builtin_set_window_new_pixel(
 #[doc(hidden)]
 pub fn builtin_set_window_new_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-total", &args, 2)?;
     expect_max_args("set-window-new-total", &args, 3)?;
@@ -885,7 +912,7 @@ pub fn builtin_set_window_new_total(
 #[doc(hidden)]
 pub fn builtin_set_window_new_normal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-new-normal", &args, 1)?;
     expect_max_args("set-window-new-normal", &args, 2)?;
@@ -1798,12 +1825,12 @@ pub(crate) fn window_line_wrap(
         None => return wrapped,
     };
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let window_cols = window_total_width_impl(frames, &mut buffers, vec![window_value(wid)])
+    let window_cols = window_total_width_impl(frames, &mut buffers, &[window_value(wid)])
         .ok()
         .and_then(|value| value.as_fixnum())
         .unwrap_or(0);
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let root_cols = window_total_width_impl(frames, &mut buffers, vec![window_value(root_wid)])
+    let root_cols = window_total_width_impl(frames, &mut buffers, &[window_value(root_wid)])
         .ok()
         .and_then(|value| value.as_fixnum())
         .unwrap_or(window_cols);
@@ -2005,7 +2032,7 @@ pub fn builtin_selected_window(
 #[doc(hidden)]
 pub fn builtin_old_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("old-selected-window", &args, 0)?;
     let fid = ensure_selected_frame_id(eval);
@@ -2038,7 +2065,7 @@ pub fn builtin_old_selected_window(
 #[doc(hidden)]
 pub fn builtin_frame_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-selected-window", &args, 1)?;
@@ -2066,9 +2093,18 @@ pub fn builtin_frame_selected_window(
 /// callers that branch on the previous selection always took the
 /// "no previous selection" path.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frame_old_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_old_selected_window_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_old_selected_window_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-old-selected-window", &args, 1)?;
@@ -2117,9 +2153,18 @@ fn tty_frame_edges_value(frame: &crate::window::Frame) -> Value {
 
 /// `(tty-frame-edges &optional FRAME TYPE)` -> native terminal frame edges.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_frame_edges_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_frame_edges_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-edges", &args, 2)?;
     let fid = resolve_frame_id(
@@ -2308,7 +2353,7 @@ pub(crate) fn gui_frame_edges_value(
 #[doc(hidden)]
 pub fn builtin_neomacs_frame_edges(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("neomacs-frame-edges", &args, 2)?;
     gui_frame_edges_value(eval, args.first(), args.get(1))
@@ -2478,7 +2523,7 @@ pub(crate) fn install_neomacs_frame_geometry_origin() {
 #[doc(hidden)]
 pub fn builtin_tty_frame_geometry(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-geometry", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2512,9 +2557,18 @@ pub fn builtin_tty_frame_geometry(
 
 /// `(tty-frame-list-z-order &optional FRAME)` -> topmost first.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_frame_list_z_order(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_frame_list_z_order_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_frame_list_z_order_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("tty-frame-list-z-order", &args, 1)?;
     let fid = resolve_frame_id(
@@ -2536,9 +2590,18 @@ pub fn builtin_tty_frame_list_z_order(
 
 /// `(tty-frame-at X Y)` -> (FRAME CX CY), respecting TTY child-frame z-order.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_tty_frame_at(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tty_frame_at_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_tty_frame_at_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("tty-frame-at", &args, 2)?;
     let (Some(x), Some(y)) = (args[0].as_fixnum(), args[1].as_fixnum()) else {
@@ -2592,7 +2655,7 @@ pub fn builtin_tty_frame_at(
 #[doc(hidden)]
 pub fn builtin_set_frame_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-frame-selected-window", &args, 2)?;
     expect_max_args("set-frame-selected-window", &args, 3)?;
@@ -2659,7 +2722,7 @@ pub fn builtin_set_frame_selected_window(
 #[doc(hidden)]
 pub fn builtin_frame_first_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-first-window", &args, 1)?;
@@ -2700,9 +2763,18 @@ pub fn builtin_frame_root_window(
 }
 /// `(minibuffer-window &optional FRAME)` -> minibuffer window of FRAME.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_minibuffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_minibuffer_window_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_minibuffer_window_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("minibuffer-window", &args, 1)?;
@@ -2724,7 +2796,7 @@ pub fn builtin_minibuffer_window(
 #[doc(hidden)]
 pub fn builtin_window_minibuffer_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-minibuffer-p", &args, 1)?;
@@ -2744,7 +2816,7 @@ pub fn builtin_window_minibuffer_p(
 #[doc(hidden)]
 pub fn builtin_minibuffer_selected_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("minibuffer-selected-window", &args, 0)?;
     Ok(eval
@@ -2755,9 +2827,18 @@ pub fn builtin_minibuffer_selected_window(
 
 /// `(active-minibuffer-window)` -> nil in batch.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_active_minibuffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_active_minibuffer_window_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_active_minibuffer_window_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("active-minibuffer-window", &args, 0)?;
     Ok(active_minibuffer_window_id(eval)
@@ -2835,7 +2916,7 @@ pub fn builtin_window_buffer(
 #[doc(hidden)]
 pub fn builtin_window_display_table(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-display-table", &args, 1)?;
@@ -2852,7 +2933,7 @@ pub fn builtin_window_display_table(
 #[doc(hidden)]
 pub fn builtin_set_window_display_table(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-display-table", &args, 2)?;
@@ -2871,7 +2952,7 @@ pub fn builtin_set_window_display_table(
 #[doc(hidden)]
 pub fn builtin_window_cursor_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-cursor-type", &args, 1)?;
@@ -2899,9 +2980,18 @@ pub fn builtin_window_cursor_type(
 /// (e.g. a number, a random symbol, a cons with a non-integer
 /// width) look correct until the renderer hit them.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_cursor_type(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_cursor_type_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_cursor_type_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-cursor-type", &args, 2)?;
@@ -2928,9 +3018,18 @@ pub fn builtin_set_window_cursor_type(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_cursor_info(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_cursor_info_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_cursor_info_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-cursor-info", &args, 1)?;
@@ -3008,7 +3107,7 @@ pub fn builtin_window_parameter(
 #[doc(hidden)]
 pub fn builtin_set_window_parameter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("set-window-parameter", &args, 3)?;
@@ -3063,7 +3162,7 @@ pub fn builtin_set_window_parameter(
 #[doc(hidden)]
 pub fn builtin_window_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-parameters", &args, 1)?;
@@ -3080,7 +3179,7 @@ pub fn builtin_window_parameters(
 #[doc(hidden)]
 pub fn builtin_window_parent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-parent", &args, 1)?;
@@ -3100,7 +3199,7 @@ pub fn builtin_window_parent(
 #[doc(hidden)]
 pub fn builtin_window_top_child(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-top-child", &args, 1)?;
@@ -3123,7 +3222,7 @@ pub fn builtin_window_top_child(
 #[doc(hidden)]
 pub fn builtin_window_left_child(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-left-child", &args, 1)?;
@@ -3146,7 +3245,7 @@ pub fn builtin_window_left_child(
 #[doc(hidden)]
 pub fn builtin_window_next_sibling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-next-sibling", &args, 1)?;
@@ -3166,7 +3265,7 @@ pub fn builtin_window_next_sibling(
 #[doc(hidden)]
 pub fn builtin_window_prev_sibling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-prev-sibling", &args, 1)?;
@@ -3195,7 +3294,7 @@ pub fn builtin_window_prev_sibling(
 #[doc(hidden)]
 pub fn builtin_window_normal_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-normal-size", &args, 2)?;
@@ -3327,9 +3426,18 @@ fn query_window_end(
 
 /// `(window-end &optional WINDOW UPDATE)` -> integer position.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_end(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_end_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_end_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-end", &args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -3348,9 +3456,18 @@ pub fn builtin_window_end(
 }
 /// `(window-point &optional WINDOW)` -> integer position.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_point_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_point_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-point", &args, 1)?;
@@ -3380,9 +3497,18 @@ pub fn builtin_window_point(
 }
 /// `(set-window-start WINDOW POS &optional NOFORCE)` -> POS.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_start(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_start_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_start_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-start", &args, 2)?;
     expect_max_args("set-window-start", &args, 3)?;
@@ -3468,9 +3594,18 @@ fn set_window_force_start(window: &mut Window, force: bool) {
 
 /// `(set-window-point WINDOW POS)` -> POS.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_point_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_point_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-point", &args, 2)?;
@@ -3566,9 +3701,18 @@ pub fn builtin_set_window_point(
 }
 /// `(window-use-time &optional WINDOW)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_use_time(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_use_time_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_use_time_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-use-time", &args, 1)?;
@@ -3585,7 +3729,7 @@ pub fn builtin_window_use_time(
 #[doc(hidden)]
 pub fn builtin_window_bump_use_time(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-bump-use-time", &args, 1)?;
@@ -3629,7 +3773,7 @@ pub fn builtin_window_bump_use_time(
 #[doc(hidden)]
 pub fn builtin_window_old_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-old-point", &args, 1)?;
@@ -3676,7 +3820,7 @@ pub fn builtin_window_old_point(
 #[doc(hidden)]
 pub fn builtin_window_old_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-old-buffer", &args, 1)?;
@@ -3699,7 +3843,7 @@ pub fn builtin_window_old_buffer(
 #[doc(hidden)]
 pub fn builtin_window_prev_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-prev-buffers", &args, 1)?;
@@ -3716,7 +3860,7 @@ pub fn builtin_window_prev_buffers(
 #[doc(hidden)]
 pub fn builtin_window_next_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-next-buffers", &args, 1)?;
@@ -3733,7 +3877,7 @@ pub fn builtin_window_next_buffers(
 #[doc(hidden)]
 pub fn builtin_set_window_prev_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-prev-buffers", &args, 2)?;
@@ -3752,7 +3896,7 @@ pub fn builtin_set_window_prev_buffers(
 #[doc(hidden)]
 pub fn builtin_set_window_next_buffers(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-next-buffers", &args, 2)?;
@@ -3772,7 +3916,7 @@ pub fn builtin_set_window_next_buffers(
 #[doc(hidden)]
 pub fn builtin_window_discard_buffer_from_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-discard-buffer-from-window", &args, 2)?;
@@ -3799,7 +3943,7 @@ pub fn builtin_window_discard_buffer_from_window(
 #[doc(hidden)]
 pub fn builtin_combine_windows(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("combine-windows", &args, 2)?;
@@ -3834,7 +3978,7 @@ pub fn builtin_combine_windows(
 #[doc(hidden)]
 pub fn builtin_uncombine_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("uncombine-window", &args, 1)?;
@@ -3862,7 +4006,7 @@ pub fn builtin_uncombine_window(
 #[doc(hidden)]
 pub fn builtin_window_left_column(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-left-column", &args, 1)?;
@@ -3877,7 +4021,7 @@ pub fn builtin_window_left_column(
 #[doc(hidden)]
 pub fn builtin_window_top_line(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-top-line", &args, 1)?;
@@ -4016,7 +4160,7 @@ pub fn builtin_window_hscroll(
 #[doc(hidden)]
 pub fn builtin_set_window_hscroll(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-hscroll", &args, 2)?;
@@ -4072,7 +4216,7 @@ fn default_scroll_columns_in_state(frames: &FrameManager, fid: FrameId, wid: Win
 #[doc(hidden)]
 pub fn builtin_scroll_left(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("scroll-left", &args, 2)?;
@@ -4125,7 +4269,7 @@ pub fn builtin_scroll_left(
 #[doc(hidden)]
 pub fn builtin_scroll_right(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("scroll-right", &args, 2)?;
@@ -4228,9 +4372,18 @@ pub fn builtin_set_window_vscroll(
 }
 /// `(set-window-margins WINDOW LEFT-WIDTH &optional RIGHT-WIDTH)` -> changed-p.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_margins(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_margins_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_margins_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-margins", &args, 2)?;
@@ -4314,9 +4467,18 @@ pub fn builtin_window_fringes(
 }
 /// `(set-window-fringes WINDOW LEFT &optional RIGHT OUTSIDE-MARGINS PERSISTENT)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_fringes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_fringes_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_fringes_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-fringes", &args, 2)?;
@@ -4389,9 +4551,18 @@ pub fn builtin_window_scroll_bars(
 /// `(set-window-scroll-bars WINDOW &optional WIDTH VERTICAL-TYPE HEIGHT HORIZONTAL-TYPE PERSISTENT)`.
 /// Missing type slots are NIL (no bar); T explicitly selects the frame default.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_scroll_bars(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_scroll_bars_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_scroll_bars_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("set-window-scroll-bars", &args, 1)?;
@@ -4437,9 +4608,18 @@ pub fn builtin_set_window_scroll_bars(
 
 /// `(window-scroll-bar-width &optional WINDOW)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_scroll_bar_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_scroll_bar_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_scroll_bar_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-width", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4454,9 +4634,18 @@ pub fn builtin_window_scroll_bar_width(
 
 /// `(window-scroll-bar-height &optional WINDOW)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_scroll_bar_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_scroll_bar_height_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_scroll_bar_height_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-height", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4470,9 +4659,18 @@ pub fn builtin_window_scroll_bar_height(
 }
 /// `(window-mode-line-height &optional WINDOW)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_mode_line_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_mode_line_height_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_mode_line_height_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-mode-line-height", &args, 1)?;
@@ -4701,9 +4899,18 @@ pub fn builtin_window_body_width(
 }
 /// `(window-text-height &optional WINDOW PIXELWISE)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_text_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_text_height_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_text_height_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4730,9 +4937,18 @@ pub fn builtin_window_text_height(
 }
 /// `(window-text-width &optional WINDOW PIXELWISE)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_text_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_text_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_text_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -4764,7 +4980,7 @@ pub fn builtin_window_text_width(
 #[doc(hidden)]
 pub fn builtin_window_total_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     window_total_height_impl(frames, &mut buffers, args)
@@ -4773,9 +4989,9 @@ pub fn builtin_window_total_height(
 pub(crate) fn window_total_height_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_max_args("window-total-height", &args, 2)?;
+    expect_max_args("window-total-height", args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, buffers);
     let window = decode_valid_window_in_state(frames, buffers, args.first())?;
     let w = get_window(frames, window)?;
@@ -4795,9 +5011,18 @@ pub(crate) fn window_total_height_impl(
 ///
 /// Works for both leaf and internal windows, matching GNU Emacs.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_total_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_total_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_total_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     window_total_width_impl(frames, &mut buffers, args)
@@ -4806,9 +5031,9 @@ pub fn builtin_window_total_width(
 pub(crate) fn window_total_width_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_max_args("window-total-width", &args, 2)?;
+    expect_max_args("window-total-width", args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, buffers);
     let window = decode_valid_window_in_state(frames, buffers, args.first())?;
     let w = get_window(frames, window)?;
@@ -4828,7 +5053,7 @@ pub(crate) fn window_total_width_impl(
 #[doc(hidden)]
 pub fn builtin_window_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-list", &args, 3)?;
@@ -5021,9 +5246,18 @@ pub fn builtin_window_list_1(
 ///
 /// Search the GNU `ALL-FRAMES` scope for a window showing the requested buffer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_buffer_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_get_buffer_window_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_buffer_window_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("get-buffer-window", &args, 2)?;
     let fid = ensure_selected_frame_id(eval);
@@ -5105,7 +5339,7 @@ pub fn builtin_window_dedicated_p(
 #[doc(hidden)]
 pub fn builtin_set_window_dedicated_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-dedicated-p", &args, 2)?;
@@ -5146,7 +5380,7 @@ pub fn builtin_set_window_dedicated_p(
 #[doc(hidden)]
 pub fn builtin_windowp(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let frames = &eval.frame_manager();
     expect_args("windowp", &args, 1)?;
@@ -5188,7 +5422,7 @@ pub fn builtin_window_live_p(
 #[doc(hidden)]
 pub fn builtin_window_at(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-at", &args, 2)?;
@@ -5376,9 +5610,18 @@ pub(crate) fn split_window_internal_impl_in_state_with_normal(
 /// compatibility surface we mirror the observable error behavior used by the
 /// vm-compat coverage corpus.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_window_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_delete_window_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_window_internal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("delete-window-internal", &args, 1)?;
@@ -5472,9 +5715,18 @@ pub fn builtin_delete_window_internal(
 /// Replace ROOT with its descendant WINDOW, defaulting ROOT to WINDOW's frame
 /// root.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_other_windows_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_delete_other_windows_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_other_windows_internal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("delete-other-windows-internal", &args, 2)?;
     let (fid, keep_wid, root_wid, explicit_root, is_minibuffer, is_ancestor) = {
@@ -5769,9 +6021,18 @@ fn window_displays_buffer(frames: &FrameManager, window_id: WindowId, buffer_id:
 
 /// `(select-window WINDOW &optional NORECORD)` -> WINDOW.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_select_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_select_window_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_select_window_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("select-window", &args, 1)?;
     expect_max_args("select-window", &args, 2)?;
@@ -5932,7 +6193,7 @@ pub(crate) fn select_window(
 #[doc(hidden)]
 pub fn builtin_other_window_for_scrolling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("other-window-for-scrolling", &args, 0)?;
@@ -5958,7 +6219,7 @@ pub fn builtin_other_window_for_scrolling(
 #[doc(hidden)]
 pub fn builtin_next_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("next-window", &args, 3)?;
@@ -5978,7 +6239,7 @@ pub fn builtin_next_window(
 #[doc(hidden)]
 pub fn builtin_previous_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("previous-window", &args, 3)?;
@@ -6049,9 +6310,18 @@ impl WindowBufferDisplayEffect {
 
 /// `(set-window-buffer WINDOW BUFFER-OR-NAME &optional KEEP-MARGINS)` -> nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_window_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_set_window_buffer_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_window_buffer_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("set-window-buffer", &args, 2)?;
     expect_max_args("set-window-buffer", &args, 3)?;
@@ -6331,7 +6601,7 @@ pub fn builtin_set_window_buffer(
 #[doc(hidden)]
 pub fn builtin_neomacs_record_window_navigation_intent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("neomacs--record-window-navigation-intent", &args, 1)?;
     expect_max_args("neomacs--record-window-navigation-intent", &args, 2)?;
@@ -6346,7 +6616,7 @@ pub fn builtin_neomacs_record_window_navigation_intent(
 #[doc(hidden)]
 pub fn builtin_neomacs_record_frame_navigation_intent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("neomacs--record-frame-navigation-intent", &args, 1)?;
     expect_max_args("neomacs--record-frame-navigation-intent", &args, 2)?;
@@ -7373,9 +7643,18 @@ fn run_scroll_command(
 /// Mirror GNU Emacs Fscroll_up (window.c): move point forward by ARG lines
 /// (or a windowful if nil).  Signals end-of-buffer if already at end.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_scroll_up(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_scroll_up_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_scroll_up_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("scroll-up", &args, 1)?;
     run_scroll_command(eval, args.first().cloned(), 1)
@@ -7385,9 +7664,18 @@ pub fn builtin_scroll_up(
 /// Mirror GNU Emacs Fscroll_down (window.c): move point backward by ARG lines
 /// (or a windowful if nil).  Signals beginning-of-buffer if already at start.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_scroll_down(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_scroll_down_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_scroll_down_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("scroll-down", &args, 1)?;
     run_scroll_command(eval, args.first().cloned(), -1)
@@ -8233,9 +8521,18 @@ fn plan_scroll_by_screen_lines(
 /// point appears at the center of the window, or at line ARG from the
 /// top (or bottom if ARG is negative).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_recenter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_recenter_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_recenter_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     use crate::emacs_core::xdisp::motion::recenter::{RecenterTarget, resolve};
 
@@ -8516,9 +8813,9 @@ fn recenter_backward_origin(
 pub fn selected_frame_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args("selected-frame", &args, 0)?;
+    expect_args("selected-frame", args, 0)?;
     let fid = ensure_selected_frame_id_in_state(frames, buffers);
     Ok(Value::make_frame(fid.0))
 }
@@ -8638,19 +8935,19 @@ pub(crate) fn make_frame_plain(
     args: Vec<Value>,
 ) -> EvalResult {
     let root = NewFrameRootBuffer::choose(buffers, HiddenBufferPolicy::Avoid);
-    make_frame_plain_on_terminal(frames, buffers, args, root, 0, 800, 600)
+    make_frame_plain_on_terminal(frames, buffers, &args, root, 0, 800, 600)
 }
 
 pub(crate) fn make_frame_plain_on_terminal(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
     root: NewFrameRootBuffer,
     terminal_id: u64,
     default_width: u32,
     default_height: u32,
 ) -> EvalResult {
-    expect_max_args("make-frame", &args, 1)?;
+    expect_max_args("make-frame", args, 1)?;
     let mut width = default_width;
     let mut height = default_height;
     let mut requested_width = None;
@@ -9066,15 +9363,25 @@ fn current_gui_frame_metrics_in_state(frames: &FrameManager) -> GuiFrameMetrics 
 /// binary decide whether to adopt the existing primary window or create a
 /// new top-level OS window for it.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_x_create_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    mut args: Vec<Value>,
+    args: Vec<Value>,
+) -> EvalResult {
+    builtin_x_create_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_x_create_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    expect_args("x-create-frame", &args, 1)?;
+    expect_args("x-create-frame", args, 1)?;
+    let mut parameters = args[0];
     // GNU gui_display_get_arg resolves frame alist, default-frame-alist,
     // then the display resource. Keep explicit nil distinct from absence.
-    let explicit = parse_gui_frame_params(args.first());
+    let explicit = parse_gui_frame_params(Some(&parameters));
     let defaults_value = eval.eval_symbol_by_id(intern("default-frame-alist")).ok();
     let defaults = parse_gui_frame_params(defaults_value.as_ref());
     let display = explicit
@@ -9085,7 +9392,7 @@ pub fn builtin_x_create_frame(
     // The parsed parameters are read after this check, which hops on a
     // worker (S3b.1 hop-roots): root their lists.
     eval.routed_host_hop(
-        &[args[0], defaults_value.unwrap_or(Value::NIL)][..],
+        &[parameters, defaults_value.unwrap_or(Value::NIL)][..],
         |eval| super::display::ensure_daemon_graphical_connection(eval, display),
     )?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
@@ -9108,7 +9415,7 @@ pub fn builtin_x_create_frame(
                         .is_some_and(|value| value.is_truthy());
                 Value::fixnum(i64::from(enabled))
             });
-            args[0] = Value::cons(Value::cons(symbol, value), args[0]);
+            parameters = Value::cons(Value::cons(symbol, value), parameters);
         }
     }
     // GNU reads these through `gui_display_get_arg`, which falls back to
@@ -9125,7 +9432,7 @@ pub fn builtin_x_create_frame(
         if !explicit.all.contains_key(&key)
             && let Some(value) = defaults.all.get(&key)
         {
-            args[0] = Value::cons(Value::cons(Value::symbol(name), *value), args[0]);
+            parameters = Value::cons(Value::cons(Value::symbol(name), *value), parameters);
         }
     }
     let font_key = intern("font");
@@ -9137,13 +9444,12 @@ pub fn builtin_x_create_frame(
             // GNU `x_default_font_parameter` reads the `font` resource of the
             // display the frame opens on (`src/xfns.c`); any open connection
             // serves the same resource database here.
-            // ARGS[0] holds freshly consed defaults across this resource
+            // `parameters` holds freshly consed defaults across this resource
             // query, which hops on a worker (S3b.1 hop-roots).
-            let parameters = args[0];
             let resource = eval.routed_host_hop(&parameters, |eval| {
-                super::display::builtin_x_get_resource(
+                super::display::builtin_x_get_resource_slice(
                     eval,
-                    vec![Value::string("font"), Value::string("Font")],
+                    &[Value::string("font"), Value::string("Font")],
                 )
             })?;
             (!resource.is_nil()).then_some(resource)
@@ -9151,7 +9457,7 @@ pub fn builtin_x_create_frame(
             None
         };
         if let Some(font) = font {
-            args[0] = Value::cons(Value::cons(Value::symbol("font"), font), args[0]);
+            parameters = Value::cons(Value::cons(Value::symbol("font"), font), parameters);
         }
     }
     tracing::debug!(
@@ -9161,9 +9467,8 @@ pub fn builtin_x_create_frame(
     // another frame. Apply them before inheriting geometry. The opening GUI
     // frame obtains its own font and dimensions from the host below.
     eval.sync_pending_resize_events();
-    // ARGS[0] now holds freshly consed defaults: parse and validate alpha ONCE
+    // `parameters` now holds freshly consed defaults: parse and validate alpha ONCE
     // before hopping to the host, and keep `parameters` rooted across all hops.
-    let parameters = args[0];
     let parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
     // GNU resolves the minibuffer before anything else about the new frame
@@ -10685,9 +10990,18 @@ impl MinibufferChildFrame {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_window_bottom_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_window_bottom_divider_width_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_window_bottom_divider_width_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-bottom-divider-width", &args, 1)?;
     let (fid, wid) = resolve_window_id_with_pred(eval, args.first(), WindowDomain::Live)?;
@@ -10706,7 +11020,7 @@ pub fn builtin_window_bottom_divider_width(
 #[doc(hidden)]
 pub fn builtin_window_right_divider_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("window-right-divider-width", &args, 1)?;
     let (fid, wid) = resolve_window_id_with_pred(eval, args.first(), WindowDomain::Live)?;
@@ -10761,7 +11075,7 @@ pub(crate) fn check_window_id_in_state(
 #[doc(hidden)]
 pub fn builtin_window_combination_limit(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("window-combination-limit", &args, 1)?;
@@ -10786,7 +11100,7 @@ pub fn builtin_window_combination_limit(
 #[doc(hidden)]
 pub fn builtin_set_window_combination_limit(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("set-window-combination-limit", &args, 2)?;
@@ -10819,7 +11133,7 @@ pub fn builtin_set_window_combination_limit(
 #[doc(hidden)]
 pub fn builtin_window_resize_apply(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-resize-apply", &args, 2)?;
@@ -10893,7 +11207,7 @@ pub fn builtin_window_resize_apply(
 #[doc(hidden)]
 pub fn builtin_window_resize_apply_total(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-resize-apply-total", &args, 2)?;
@@ -10975,9 +11289,18 @@ pub fn builtin_window_resize_apply_total(
 /// trigger through the existing chrome/menu boundary. This does not widen
 /// the independently scoped body invalidation.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_force_window_update(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_force_window_update_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_force_window_update_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("force-window-update", &args, 1)?;
     let target = if let Some(object) = args.first().filter(|value| !value.is_nil()) {

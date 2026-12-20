@@ -11,7 +11,13 @@ use neovm_value::value::Value;
 
 /// `(select-frame FRAME &optional NORECORD)` -> frame.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_select_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_select_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_select_frame_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("select-frame", &args, 1)?;
     expect_max_args("select-frame", &args, 2)?;
     let frame = args[0];

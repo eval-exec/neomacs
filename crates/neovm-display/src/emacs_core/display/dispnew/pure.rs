@@ -81,9 +81,18 @@ fn resolve_internal_show_cursor_window_id(
 ///
 /// Accepts live frame designators in addition to nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_redraw_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_redraw_frame_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_redraw_frame_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("redraw-frame", &args, 0, 1)?;
     if let Some(frame) = args.first()
@@ -109,9 +118,9 @@ pub fn builtin_redraw_frame(
 /// (redraw-display) -> nil
 pub(crate) fn builtin_redraw_display(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    expect_args("redraw-display", &args, 0)?;
+    expect_args("redraw-display", args, 0)?;
     eval.request_menu_bar_rebuild(
         neovm_eval::emacs_core::eval::MenuBarRebuildReason::FullFrameRedraw,
     );
@@ -120,12 +129,21 @@ pub(crate) fn builtin_redraw_display(
 
 /// Context dispatch preserves the common argument/error boundary and sends
 /// explicit redraws to every GNU frame_redisplay_p target under either policy.
-#[cold]
-#[inline(never)]
 #[doc(hidden)]
+#[inline]
 pub fn builtin_redraw_display_in_context(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_redraw_display_in_context_slice(eval, &args)
+}
+
+#[cold]
+#[inline(never)]
+#[doc(hidden)]
+pub fn builtin_redraw_display_in_context_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let result = builtin_redraw_display(eval, args)?;
     crate::emacs_core::window_cmds::ensure_selected_frame_id(eval);
@@ -223,9 +241,18 @@ pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
 ///
 /// Accepts live frame designators for the optional TERMINAL argument.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_send_string_to_terminal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_send_string_to_terminal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_send_string_to_terminal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("send-string-to-terminal", &args, 1, 2)?;
     // GNU writes SBYTES raw, "without alteration" -- internal encoding bytes,
@@ -262,9 +289,18 @@ pub fn builtin_send_string_to_terminal(
 ///
 /// Accepts live window designators in addition to nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_show_cursor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_show_cursor_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_show_cursor_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-show-cursor", &args, 2)?;
     expect_window_designator_eval(eval, &args[0])?;
@@ -280,9 +316,18 @@ pub fn builtin_internal_show_cursor(
 ///
 /// Accepts live window designators in addition to nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_show_cursor_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_show_cursor_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_show_cursor_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("internal-show-cursor-p", &args, 0, 1)?;
     if let Some(window) = args.first() {

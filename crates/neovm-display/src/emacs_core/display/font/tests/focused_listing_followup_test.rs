@@ -155,7 +155,7 @@ fn focused_listing_face_metrics_follow_current_buffer_remapping_and_restore() {
     let query = |eval: &mut Context, face| {
         x_list_fonts(
             eval,
-            vec![Value::string("Hack-13"), face, Value::NIL, Value::fixnum(1)],
+            &[Value::string("Hack-13"), face, Value::NIL, Value::fixnum(1)],
         )
         .unwrap()
     };

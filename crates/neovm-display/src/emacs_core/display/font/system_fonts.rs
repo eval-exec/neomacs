@@ -20,13 +20,13 @@ fn system_font(eval: &mut Context, role: SystemFontRole) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_font_get_system_font(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_font_get_system_font(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("font-get-system-font", &args, 0)?;
     system_font(eval, SystemFontRole::Monospace)
 }
 
 #[doc(hidden)]
-pub fn builtin_font_get_system_normal_font(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_font_get_system_normal_font(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("font-get-system-normal-font", &args, 0)?;
     system_font(eval, SystemFontRole::Application)
 }

@@ -8354,7 +8354,7 @@ fn a_new_frame_avoids_a_hidden_current_buffer_unless_exposed() {
         let frame = crate::emacs_core::window_cmds::make_frame_plain_on_terminal(
             frames,
             &mut buffers,
-            vec![Value::NIL],
+            &[Value::NIL],
             root,
             0,
             800,

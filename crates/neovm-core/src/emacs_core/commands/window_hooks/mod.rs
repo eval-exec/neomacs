@@ -159,7 +159,7 @@ pub(crate) fn builtin_run_window_configuration_change_hook(
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let frame = match args.first().copied().unwrap_or(Value::NIL).kind() {
         ValueKind::Nil => {
-            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
         }
         _value => args.first().copied().unwrap_or(Value::NIL),
     };
@@ -1121,13 +1121,13 @@ pub(crate) fn builtin_current_window_configuration(
         )?;
         if frame.is_nil() {
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+            crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
         } else {
             *frame
         }
     } else {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, vec![])?
+        crate::emacs_core::window_cmds::selected_frame_impl(frames, &mut buffers, &[])?
     };
 
     if !frame.is_frame() {
