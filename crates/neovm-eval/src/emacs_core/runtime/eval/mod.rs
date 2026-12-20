@@ -5344,11 +5344,8 @@ pub(crate) fn parse_eval_lexical_arg(arg: Option<Value>) -> Result<(bool, Option
     Ok((true, Some(arg)))
 }
 
-fn lexical_binding_in_buffer(
-    vars: VariableView<'_>,
-    buf: Option<&neovm_edit::buffer::Buffer>,
-) -> bool {
-    vars.value_in_buffer(buf, lexical_binding_symbol())
+fn lexical_binding_default(vars: VariableView<'_>) -> bool {
+    vars.value_without_buffer(BufferlessAccess::ExplicitDefault, lexical_binding_symbol())
         .is_some_and(|v| v.is_truthy())
 }
 
@@ -6502,12 +6499,11 @@ impl Context {
     #[doc(hidden)]
     pub fn clear_top_level_eval_state(&mut self) {
         self.unbind_to(0);
-        self.lexenv =
-            if lexical_binding_in_buffer(self.variables(), self.edit.buffers.current_buffer()) {
-                top_level_lexenv_sentinel()
-            } else {
-                Value::NIL
-            };
+        self.lexenv = if lexical_binding_default(self.variables()) {
+            top_level_lexenv_sentinel()
+        } else {
+            Value::NIL
+        };
         self.condition_stack.clear();
         self.depth = 0;
         // Named-call resolution is a runtime memoization layer, not part of
