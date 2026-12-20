@@ -40,6 +40,17 @@ fn leaf_ids_are_dense_and_stable() {
         (LeafId::Puthash, "puthash"),
         (LeafId::Remhash, "remhash"),
         (LeafId::HashTableCount, "hash-table-count"),
+        (LeafId::HashTableP, "hash-table-p"),
+        (LeafId::HashTableTest, "hash-table-test"),
+        (LeafId::HashTableSize, "hash-table-size"),
+        (LeafId::HashTableWeakness, "hash-table-weakness"),
+        (LeafId::SxhashEq, "sxhash-eq"),
+        (LeafId::SxhashEql, "sxhash-eql"),
+        (LeafId::SxhashEqual, "sxhash-equal"),
+        (
+            LeafId::SxhashEqualIncludingProperties,
+            "sxhash-equal-including-properties",
+        ),
     ];
     assert_eq!(golden.len(), LeafId::COUNT);
     assert_eq!(LEAVES.len(), LeafId::COUNT);

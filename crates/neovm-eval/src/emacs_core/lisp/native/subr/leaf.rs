@@ -259,12 +259,21 @@ pub enum LeafId {
     Puthash,
     Remhash,
     HashTableCount,
+    /// Pure 1-arg hash-table metadata and `sxhash-*` Bcall leaves.
+    HashTableP,
+    HashTableTest,
+    HashTableSize,
+    HashTableWeakness,
+    SxhashEq,
+    SxhashEql,
+    SxhashEqual,
+    SxhashEqualIncludingProperties,
 }
 
 impl LeafId {
     /// Number of leaves: the length of [`LEAVES`].
     #[doc(hidden)]
-    pub const COUNT: usize = LeafId::HashTableCount as usize + 1;
+    pub const COUNT: usize = LeafId::SxhashEqualIncludingProperties as usize + 1;
 
     /// The index into [`LEAVES`].
     #[doc(hidden)]
@@ -363,6 +372,14 @@ pub(crate) static LEAVES: [&LeafSpec; LeafId::COUNT] = {
         &l::PUTHASH,
         &l::REMHASH,
         &l::HASH_TABLE_COUNT,
+        &l::HASH_TABLE_P,
+        &l::HASH_TABLE_TEST,
+        &l::HASH_TABLE_SIZE,
+        &l::HASH_TABLE_WEAKNESS,
+        &l::SXHASH_EQ,
+        &l::SXHASH_EQL,
+        &l::SXHASH_EQUAL,
+        &l::SXHASH_EQUAL_INCLUDING_PROPERTIES,
     ]
 };
 

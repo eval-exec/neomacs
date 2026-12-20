@@ -162,3 +162,38 @@ fn repeated_equal_hash_of_a_raw_symbol_skips_name_validation() {
     assert_eq!(symbol_equal_hash_name_validations(), 0);
     assert_eq!(crate::intern::resolve_sym_lisp_string_registry_reads(), 0);
 }
+
+#[test]
+fn sxhash_equal_hashes_equal_interpreted_lambdas_identically() {
+    crate::test_utils::init_test_tracing();
+    let sym = Value::symbol("sxhash-lambda-body-sym");
+    let pos_sym = positioned(sym, 17);
+    let make_fn = |body_sym: Value| {
+        Value::make_lambda(crate::value::LambdaData {
+            params: crate::value::LambdaParams::simple(vec![crate::intern::intern("x")]).into(),
+            body: vec![Value::list(vec![body_sym, Value::symbol("x")])],
+            env: Some(Value::list(vec![Value::cons(
+                Value::symbol("k"),
+                Value::fixnum(1),
+            )])),
+            docstring: None,
+            doc_form: None,
+            interactive: None,
+        })
+    };
+    let a = make_fn(sym);
+    let b = make_fn(sym);
+    let c = make_fn(pos_sym);
+    assert_ne!(a.bits(), b.bits());
+    assert!(crate::value::equal_value(&a, &b, 0));
+    assert_eq!(
+        sxhash_for(&a, HashTableTest::Equal, SymbolMode::Bare),
+        sxhash_for(&b, HashTableTest::Equal, SymbolMode::Bare),
+        "distinct equal interpreted closures must produce identical sxhash-equal"
+    );
+    assert_eq!(
+        sxhash_for(&a, HashTableTest::Equal, SymbolMode::Positioned),
+        sxhash_for(&c, HashTableTest::Equal, SymbolMode::Positioned),
+        "positioned symbols inside closures hash identically in Positioned mode"
+    );
+}

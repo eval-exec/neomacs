@@ -47,6 +47,14 @@ fn leaf_opcode(id: LeafId) -> Option<Op> {
         | LeafId::Puthash
         | LeafId::Remhash
         | LeafId::HashTableCount
+        | LeafId::HashTableP
+        | LeafId::HashTableTest
+        | LeafId::HashTableSize
+        | LeafId::HashTableWeakness
+        | LeafId::SxhashEq
+        | LeafId::SxhashEql
+        | LeafId::SxhashEqual
+        | LeafId::SxhashEqualIncludingProperties
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue

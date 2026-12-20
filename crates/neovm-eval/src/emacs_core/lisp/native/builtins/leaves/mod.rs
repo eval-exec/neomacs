@@ -139,6 +139,148 @@ pub(crate) fn hash_table_count(_ctx: &Context, table: Value) -> LeafResult {
     Ok(builtin_hash_table_count_1(table)?)
 }
 
+/// `(hash-table-p OBJECT)`: pure tag check, never signals.
+#[doc(hidden)]
+pub static HASH_TABLE_P: LeafSpec = LeafSpec::new(
+    LeafId::HashTableP,
+    "hash-table-p",
+    LeafEntry::L1(hash_table_p),
+    LeafShape::Bcall,
+    Effects::READ_HEAP,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn hash_table_p(_ctx: &Context, object: Value) -> LeafResult {
+    Ok(Value::bool_val(object.is_hash_table()))
+}
+
+/// `(hash-table-test TABLE)`: pure read of `LispHashTable::test`.
+#[doc(hidden)]
+pub static HASH_TABLE_TEST: LeafSpec = LeafSpec::new(
+    LeafId::HashTableTest,
+    "hash-table-test",
+    LeafEntry::L1(hash_table_test),
+    LeafShape::Bcall,
+    READS,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn hash_table_test(_ctx: &Context, table: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_hash_table_test_1(table)?)
+}
+
+/// `(hash-table-size TABLE)`: pure read of `LispHashTable::size`.
+#[doc(hidden)]
+pub static HASH_TABLE_SIZE: LeafSpec = LeafSpec::new(
+    LeafId::HashTableSize,
+    "hash-table-size",
+    LeafEntry::L1(hash_table_size),
+    LeafShape::Bcall,
+    READS,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn hash_table_size(_ctx: &Context, table: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_hash_table_size_1(table)?)
+}
+
+/// `(hash-table-weakness TABLE)`: pure read of `LispHashTable::weakness`.
+#[doc(hidden)]
+pub static HASH_TABLE_WEAKNESS: LeafSpec = LeafSpec::new(
+    LeafId::HashTableWeakness,
+    "hash-table-weakness",
+    LeafEntry::L1(hash_table_weakness),
+    LeafShape::Bcall,
+    READS,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn hash_table_weakness(_ctx: &Context, table: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_hash_table_weakness_1(table)?)
+}
+
+/// `(sxhash-eq OBJ)`: pure `eq` hash honoring `symbols-with-pos-enabled`.
+#[doc(hidden)]
+pub static SXHASH_EQ: LeafSpec = LeafSpec::new(
+    LeafId::SxhashEq,
+    "sxhash-eq",
+    LeafEntry::L1(sxhash_eq),
+    LeafShape::Bcall,
+    Effects::READ_HEAP,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn sxhash_eq(ctx: &Context, obj: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_sxhash_eq_with_mode_1(
+        obj,
+        ctx.symbol_mode(),
+    )?)
+}
+
+/// `(sxhash-eql OBJ)`: pure `eql` hash honoring `symbols-with-pos-enabled`.
+#[doc(hidden)]
+pub static SXHASH_EQL: LeafSpec = LeafSpec::new(
+    LeafId::SxhashEql,
+    "sxhash-eql",
+    LeafEntry::L1(sxhash_eql),
+    LeafShape::Bcall,
+    Effects::READ_HEAP,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn sxhash_eql(ctx: &Context, obj: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_sxhash_eql_with_mode_1(
+        obj,
+        ctx.symbol_mode(),
+    )?)
+}
+
+/// `(sxhash-equal OBJ)`: bounded structural hash honoring `symbols-with-pos-enabled`.
+#[doc(hidden)]
+pub static SXHASH_EQUAL: LeafSpec = LeafSpec::new(
+    LeafId::SxhashEqual,
+    "sxhash-equal",
+    LeafEntry::L1(sxhash_equal),
+    LeafShape::Bcall,
+    Effects::READ_HEAP,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn sxhash_equal(ctx: &Context, obj: Value) -> LeafResult {
+    Ok(neovm_value::hashtab::builtin_sxhash_equal_with_mode_1(
+        obj,
+        ctx.symbol_mode(),
+    )?)
+}
+
+/// `(sxhash-equal-including-properties OBJ)`: bounded structural hash with string text properties.
+#[doc(hidden)]
+pub static SXHASH_EQUAL_INCLUDING_PROPERTIES: LeafSpec = LeafSpec::new(
+    LeafId::SxhashEqualIncludingProperties,
+    "sxhash-equal-including-properties",
+    LeafEntry::L1(sxhash_equal_including_properties),
+    LeafShape::Bcall,
+    Effects::READ_HEAP,
+    &[],
+    Containment::Catch,
+);
+
+pub(crate) fn sxhash_equal_including_properties(ctx: &Context, obj: Value) -> LeafResult {
+    Ok(
+        neovm_value::hashtab::builtin_sxhash_equal_including_properties_with_mode_1(
+            obj,
+            ctx.symbol_mode(),
+        )?,
+    )
+}
+
 /// `(plist-get PLIST PROP &optional PREDICATE)`: `builtin_plist_get_3`'s
 /// `eq` walk; a PREDICATE is called through funcall, so it bounces.
 #[doc(hidden)]

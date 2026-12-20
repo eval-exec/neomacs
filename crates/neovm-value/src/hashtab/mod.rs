@@ -236,6 +236,42 @@ fn emacs_sxhash_overlay(value: &Value, depth: usize, symbol_mode: SymbolMode) ->
     Some(hash)
 }
 
+fn emacs_sxhash_lambda(value: &Value, depth: usize, symbol_mode: SymbolMode) -> u64 {
+    const LAMBDA_SXHASH_TAG: u64 = 0x4c41_4d42;
+    let Some(slots) = value.closure_slots() else {
+        return LAMBDA_SXHASH_TAG;
+    };
+    let arglist = slots
+        .get(crate::tagged::header::CLOSURE_ARGLIST)
+        .unwrap_or(Value::NIL);
+    let body = slots
+        .get(crate::tagged::header::CLOSURE_CODE)
+        .unwrap_or(Value::NIL);
+    let env = slots
+        .get(crate::tagged::header::CLOSURE_CONSTANTS)
+        .unwrap_or(Value::NIL);
+    let doc = slots
+        .get(crate::tagged::header::CLOSURE_DOC_STRING)
+        .unwrap_or(Value::NIL);
+
+    let mut hash = sxhash_combine(
+        LAMBDA_SXHASH_TAG,
+        emacs_sxhash_obj_with_fallback(&arglist, depth + 1, symbol_mode),
+    );
+    hash = sxhash_combine(
+        hash,
+        emacs_sxhash_obj_with_fallback(&body, depth + 1, symbol_mode),
+    );
+    hash = sxhash_combine(
+        hash,
+        emacs_sxhash_obj_with_fallback(&env, depth + 1, symbol_mode),
+    );
+    sxhash_combine(
+        hash,
+        emacs_sxhash_obj_with_fallback(&doc, depth + 1, symbol_mode),
+    )
+}
+
 fn emacs_sxhash_obj(value: &Value, depth: usize, symbol_mode: SymbolMode) -> Option<u64> {
     if depth > SXHASH_MAX_DEPTH {
         return Some(0);
@@ -244,6 +280,14 @@ fn emacs_sxhash_obj(value: &Value, depth: usize, symbol_mode: SymbolMode) -> Opt
     match value.kind() {
         ValueKind::Fixnum(n) => Some(n as u64),
         ValueKind::Float => Some(value.xfloat().to_bits()),
+        // GNU `src/fns.c:5511` (`case Lisp_Symbol: return XHASH (obj)`):
+        // symbols (including `nil`/`t`) and subrs are `equal` iff `eq`.
+        ValueKind::Nil
+        | ValueKind::T
+        | ValueKind::Symbol(_)
+        | ValueKind::Subr(_)
+        | ValueKind::Unbound
+        | ValueKind::Unknown => Some(value.bits() as u64),
         ValueKind::String => Some(emacs_hash_char_array(
             value
                 .as_lisp_string()
@@ -251,21 +295,49 @@ fn emacs_sxhash_obj(value: &Value, depth: usize, symbol_mode: SymbolMode) -> Opt
                 .as_bytes(),
         )),
         ValueKind::Cons => Some(emacs_sxhash_list(value, depth, symbol_mode)),
-        ValueKind::Veclike(VecLikeType::Vector)
-        | ValueKind::Veclike(VecLikeType::Record)
-        | ValueKind::Veclike(VecLikeType::TsNode)
-        | ValueKind::Veclike(VecLikeType::CharTable)
-        | ValueKind::Veclike(VecLikeType::SubCharTable) => {
-            emacs_sxhash_structural_pseudovector(value, depth, symbol_mode)
-        }
-        ValueKind::Veclike(VecLikeType::ByteCode) => {
-            crate::value::bytecode_semantics().sxhash(value, depth, symbol_mode)
-        }
-        ValueKind::Veclike(VecLikeType::Bignum) => sxhash_bignum(value),
-        ValueKind::Veclike(VecLikeType::BoolVector) => sxhash_bool_vector(value),
-        ValueKind::Veclike(VecLikeType::Marker) => emacs_sxhash_marker(value),
-        ValueKind::Veclike(VecLikeType::Overlay) => emacs_sxhash_overlay(value, depth, symbol_mode),
-        _ => None,
+        ValueKind::Veclike(kind) => match kind {
+            VecLikeType::Vector
+            | VecLikeType::Record
+            | VecLikeType::TsNode
+            | VecLikeType::CharTable
+            | VecLikeType::SubCharTable => {
+                emacs_sxhash_structural_pseudovector(value, depth, symbol_mode)
+            }
+            VecLikeType::ByteCode => {
+                crate::value::bytecode_semantics().sxhash(value, depth, symbol_mode)
+            }
+            VecLikeType::Lambda => Some(emacs_sxhash_lambda(value, depth, symbol_mode)),
+            VecLikeType::Bignum => sxhash_bignum(value),
+            VecLikeType::BoolVector => sxhash_bool_vector(value),
+            VecLikeType::Marker => emacs_sxhash_marker(value),
+            VecLikeType::Overlay => emacs_sxhash_overlay(value, depth, symbol_mode),
+            // GNU `src/fns.c:5558-5560`: all remaining pseudovector types are
+            // `equal` iff `eq`, so hash by identity bits without SipHash.
+            VecLikeType::Finalizer
+            | VecLikeType::SymbolWithPos
+            | VecLikeType::UserPtr
+            | VecLikeType::Process
+            | VecLikeType::Frame
+            | VecLikeType::Window
+            | VecLikeType::Buffer
+            | VecLikeType::HashTable
+            | VecLikeType::Obarray
+            | VecLikeType::Terminal
+            | VecLikeType::WindowConfiguration
+            | VecLikeType::Subr
+            | VecLikeType::Xwidget
+            | VecLikeType::XwidgetView
+            | VecLikeType::Thread
+            | VecLikeType::Mutex
+            | VecLikeType::CondVar
+            | VecLikeType::ModuleFunction
+            | VecLikeType::Sqlite
+            | VecLikeType::Font
+            | VecLikeType::Macro
+            | VecLikeType::Timer
+            | VecLikeType::SurfaceHandle
+            | VecLikeType::VideoHandle => Some(value.bits() as u64),
+        },
     }
 }
 
@@ -535,16 +607,20 @@ fn sxhash_emacs_uint_for(value: &Value, test: HashTableTest, symbol_mode: Symbol
     let value = &symbol_mode.unwrap(*value);
     match test {
         HashTableTest::Equal => emacs_sxhash_obj_with_fallback(value, 0, symbol_mode),
-        HashTableTest::Eq | HashTableTest::Eql => match value.kind() {
+        // GNU `src/fns.c:4766-4776`: `sxhash_eq` hashes object identity bits
+        // (`XHASH(k) ^ XTYPE(k)`), and `sxhash_eql` hashes floats and bignums
+        // by value and everything else by identity. Zero SipHash / `to_hash_key`.
+        HashTableTest::Eq => match value.kind() {
             ValueKind::Fixnum(n) => sxhash_eq_fixnum_uint(n as u64),
-            ValueKind::Float if matches!(test, HashTableTest::Eql) => value.xfloat().to_bits(),
-            // GNU `sxhash_eql` hashes floats and bignums by value (full
-            // `sxhash`); only `eq` uses object identity for bignums.
-            ValueKind::Veclike(VecLikeType::Bignum) if matches!(test, HashTableTest::Eql) => {
-                sxhash_bignum(value)
-                    .unwrap_or_else(|| fallback_sxhash_emacs_uint(value, test, symbol_mode))
+            _ => value.bits() as u64,
+        },
+        HashTableTest::Eql => match value.kind() {
+            ValueKind::Fixnum(n) => sxhash_eq_fixnum_uint(n as u64),
+            ValueKind::Float => value.xfloat().to_bits(),
+            ValueKind::Veclike(VecLikeType::Bignum) => {
+                sxhash_bignum(value).unwrap_or(value.bits() as u64)
             }
-            _ => fallback_sxhash_emacs_uint(value, test, symbol_mode),
+            _ => value.bits() as u64,
         },
     }
 }

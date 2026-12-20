@@ -624,6 +624,54 @@ bcall_trampoline!(
     leaves::hash_table_count,
     1
 );
+bcall_trampoline!(
+    neovm_leaf_bcall_hash_table_p,
+    leaves::HASH_TABLE_P,
+    leaves::hash_table_p,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_hash_table_test,
+    leaves::HASH_TABLE_TEST,
+    leaves::hash_table_test,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_hash_table_size,
+    leaves::HASH_TABLE_SIZE,
+    leaves::hash_table_size,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_hash_table_weakness,
+    leaves::HASH_TABLE_WEAKNESS,
+    leaves::hash_table_weakness,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_sxhash_eq,
+    leaves::SXHASH_EQ,
+    leaves::sxhash_eq,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_sxhash_eql,
+    leaves::SXHASH_EQL,
+    leaves::sxhash_eql,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_sxhash_equal,
+    leaves::SXHASH_EQUAL,
+    leaves::sxhash_equal,
+    1
+);
+bcall_trampoline!(
+    neovm_leaf_bcall_sxhash_equal_including_properties,
+    leaves::SXHASH_EQUAL_INCLUDING_PROPERTIES,
+    leaves::sxhash_equal_including_properties,
+    1
+);
 
 /// A Bcall leaf's trampoline address.
 pub(crate) fn bcall_trampoline(id: LeafId) -> Option<*const u8> {
@@ -632,6 +680,16 @@ pub(crate) fn bcall_trampoline(id: LeafId) -> Option<*const u8> {
         LeafId::Puthash => neovm_leaf_bcall_puthash as *const u8,
         LeafId::Remhash => neovm_leaf_bcall_remhash as *const u8,
         LeafId::HashTableCount => neovm_leaf_bcall_hash_table_count as *const u8,
+        LeafId::HashTableP => neovm_leaf_bcall_hash_table_p as *const u8,
+        LeafId::HashTableTest => neovm_leaf_bcall_hash_table_test as *const u8,
+        LeafId::HashTableSize => neovm_leaf_bcall_hash_table_size as *const u8,
+        LeafId::HashTableWeakness => neovm_leaf_bcall_hash_table_weakness as *const u8,
+        LeafId::SxhashEq => neovm_leaf_bcall_sxhash_eq as *const u8,
+        LeafId::SxhashEql => neovm_leaf_bcall_sxhash_eql as *const u8,
+        LeafId::SxhashEqual => neovm_leaf_bcall_sxhash_equal as *const u8,
+        LeafId::SxhashEqualIncludingProperties => {
+            neovm_leaf_bcall_sxhash_equal_including_properties as *const u8
+        }
         LeafId::PlistGet => neovm_leaf_bcall_plist_get as *const u8,
         LeafId::GetCharProperty => neovm_leaf_bcall_get_char_property as *const u8,
         LeafId::BufferLocalValue => neovm_leaf_bcall_buffer_local_value as *const u8,
@@ -756,6 +814,14 @@ pub(crate) fn bare_trampoline(id: LeafId) -> Option<*const u8> {
         | LeafId::Puthash
         | LeafId::Remhash
         | LeafId::HashTableCount
+        | LeafId::HashTableP
+        | LeafId::HashTableTest
+        | LeafId::HashTableSize
+        | LeafId::HashTableWeakness
+        | LeafId::SxhashEq
+        | LeafId::SxhashEql
+        | LeafId::SxhashEqual
+        | LeafId::SxhashEqualIncludingProperties
         | LeafId::PlistGet
         | LeafId::GetCharProperty
         | LeafId::BufferLocalValue
