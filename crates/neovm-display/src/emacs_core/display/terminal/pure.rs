@@ -2075,9 +2075,18 @@ pub fn builtin_resume_tty_slice(
 /// tests), hooks still run and OS suspend/subshell is skipped rather than
 /// aborting on a null `CURTTY()` as GNU does in `--batch`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_suspend_emacs(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_suspend_emacs_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_suspend_emacs_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("suspend-emacs", &args, 0, 1)?;
     // GNU `keyboard.c:12446`: `if (tty_list && tty_list->next)` counts every

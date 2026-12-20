@@ -1407,7 +1407,16 @@ pub(crate) fn builtin_ccl_program_p_impl(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ccl_program_p_impl_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+    builtin_ccl_program_p_impl_with_symbols_slice(&args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_ccl_program_p_impl_with_symbols_slice(
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_args("ccl-program-p", &args, 1)?;
     let is_program = resolve_ccl_program_designator(&args[0], mode)
         .is_some_and(|program| is_valid_ccl_program(&program, mode));
@@ -1425,7 +1434,13 @@ pub(crate) fn builtin_ccl_execute_impl(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ccl_execute_impl_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+    builtin_ccl_execute_impl_with_symbols_slice(&args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_ccl_execute_impl_with_symbols_slice(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("ccl-execute", &args, 2)?;
     if !args[1].is_vector() {
         return Err(signal(
@@ -1523,8 +1538,17 @@ pub(crate) fn builtin_ccl_execute_on_string_impl(args: Vec<Value>) -> EvalResult
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ccl_execute_on_string_impl_with_symbols(
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_ccl_execute_on_string_impl_with_symbols_slice(&args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_ccl_execute_on_string_impl_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("ccl-execute-on-string", &args, 3)?;
@@ -1606,8 +1630,17 @@ pub(crate) fn builtin_register_ccl_program_impl(args: Vec<Value>) -> EvalResult 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_register_ccl_program_impl_with_symbols(
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_register_ccl_program_impl_with_symbols_slice(&args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_register_ccl_program_impl_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("register-ccl-program", &args, 2)?;
@@ -1650,8 +1683,17 @@ pub(crate) fn builtin_register_code_conversion_map_impl(args: Vec<Value>) -> Eva
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_register_code_conversion_map_impl_with_symbols(
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_register_code_conversion_map_impl_with_symbols_slice(&args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_register_code_conversion_map_impl_with_symbols_slice(
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("register-code-conversion-map", &args, 2)?;

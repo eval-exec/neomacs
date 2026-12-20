@@ -55,7 +55,13 @@ fn expect_min_max_args(
 /// Otherwise returns nil.  Unless RAW is non-nil, string results are passed
 /// through `substitute-command-keys`, matching GNU Emacs.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_documentation(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_documentation_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_documentation_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let raw = args.get(1).is_some_and(|v| v.is_truthy());
     // `bool try_reload = documentation_dynamic_reload;` (`src/doc.c:353`), read
     // ONCE before the `retry:` label so the retry cannot loop.
@@ -914,9 +920,18 @@ fn startup_doc_quote_style_raw(doc: &str) -> String {
 /// - unless RAW is non-nil, string results are passed through
 ///   `substitute-command-keys`
 #[doc(hidden)]
+#[inline]
 pub fn builtin_documentation_property(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_documentation_property_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_documentation_property_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let raw = args.get(2).is_some_and(|v| v.is_truthy());
     // `bool try_reload = documentation_dynamic_reload;` (`src/doc.c:415`), then
@@ -1101,9 +1116,18 @@ fn snarf_doc_path_invalid(filename: &str) -> bool {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_snarf_documentation(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_snarf_documentation_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_snarf_documentation_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("Snarf-documentation", &args, 1)?;
     let filename = match args[0].as_utf8_str() {

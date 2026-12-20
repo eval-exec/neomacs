@@ -267,23 +267,47 @@ pub(crate) fn builtin_aset_args_in_vm_context_slot(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_vector_in_context(
     context: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    make_vector(args).map_err(|failure| failure.into_flow_in_context(context))
+    builtin_make_vector_in_context_slice(context, &args)
 }
 
 #[doc(hidden)]
+pub fn builtin_make_vector_in_context_slice(
+    context: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    make_vector_slice(args).map_err(|failure| failure.into_flow_in_context(context))
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn builtin_make_bool_vector_in_context(
     context: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    neovm_value::boolvec::make_bool_vector(args)
+    builtin_make_bool_vector_in_context_slice(context, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_bool_vector_in_context_slice(
+    context: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    neovm_value::boolvec::make_bool_vector_slice(args)
         .map_err(|failure| failure.into_flow_in_context(context))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 fn make_vector(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+    make_vector_slice(&args)
+}
+
+fn make_vector_slice(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_args("make-vector", &args, 2)?;
     let len = expect_wholenump(&args[0])? as usize;
     // GNU alloc.c:3399-3400 rejects unrepresentable vector storage and

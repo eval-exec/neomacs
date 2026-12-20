@@ -455,7 +455,13 @@ pub fn builtin_byteorder(args: Vec<Value>) -> EvalResult {
 }
 
 /// `(assoc-string KEY ALIST &optional CASE-FOLD)` -> first matching cell.
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 pub(crate) fn builtin_assoc_string(args: Vec<Value>) -> EvalResult {
+    builtin_assoc_string_slice(&args)
+}
+
+pub(crate) fn builtin_assoc_string_slice(args: &[Value]) -> EvalResult {
     expect_min_args("assoc-string", &args, 2)?;
     expect_max_args("assoc-string", &args, 3)?;
     let key = args[0];
@@ -496,18 +502,26 @@ pub fn builtin_assoc_string_in_state(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_assoc_string_in_state_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_assoc_string_in_state_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     if args.get(2).is_some_and(|value| value.is_truthy())
         && crate::emacs_core::fns::compare_strings_parity_enabled()
     {
         assoc_string_with_current_case_table(ctx, args)
     } else {
-        builtin_assoc_string(args)
+        builtin_assoc_string_slice(args)
     }
 }
 
 fn assoc_string_with_current_case_table(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("assoc-string", &args, 2)?;
     expect_max_args("assoc-string", &args, 3)?;
@@ -644,7 +658,13 @@ fn expect_uid_arg(val: &Value) -> Result<i64, Flow> {
 
 /// `(user-login-name &optional UID)` -> string or nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_user_login_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_user_login_name_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_user_login_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("user-login-name", &args, 1)?;
     if let Some(uid_arg) = args.first().filter(|uid| !uid.is_nil()) {
         let uid = expect_uid_arg(uid_arg)?;
@@ -666,9 +686,18 @@ pub fn builtin_user_login_name(ctx: &mut super::eval::Context, args: Vec<Value>)
 
 /// `(user-real-login-name)` -> string.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_user_real_login_name(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_user_real_login_name_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_user_real_login_name_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("user-real-login-name", &args, 0)?;
     if ctx
@@ -682,7 +711,13 @@ pub fn builtin_user_real_login_name(
 
 /// `(user-full-name &optional UID-OR-LOGIN)` -> string or nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_user_full_name_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_user_full_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("user-full-name", &args, 1)?;
     if let Some(target) = args.first() {
         if target.is_nil() {
@@ -734,7 +769,13 @@ pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: Vec<Value>) 
 /// GNU editfns.c:1283 — the zero-argument function observes the same
 /// Lisp-owned runtime identity used by `frame-title-format`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_system_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_system_name_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_system_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("system-name", &args, 0)?;
     super::runtime_identity::refresh_system_name(ctx);
     ctx.eval_symbol_by_id(neovm_value::intern::intern("system-name"))
@@ -776,7 +817,13 @@ pub(crate) fn builtin_emacs_version(args: Vec<Value>) -> EvalResult {
 
 /// `(emacs-pid)` -> integer.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_emacs_pid(args: Vec<Value>) -> EvalResult {
+    builtin_emacs_pid_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_emacs_pid_slice(args: &[Value]) -> EvalResult {
     expect_args("emacs-pid", &args, 0)?;
     Ok(Value::fixnum(std::process::id() as i64))
 }
@@ -842,7 +889,13 @@ pub(crate) fn builtin_garbage_collect_stats() -> EvalResult {
 /// `(memory-use-counts)` -> list of runtime allocation counters:
 /// `(CONS FLOATS VECTOR-CELLS SYMBOLS STRING-CHARS INTERVALS STRINGS)`.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_memory_use_counts(args: Vec<Value>) -> EvalResult {
+    builtin_memory_use_counts_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_memory_use_counts_slice(args: &[Value]) -> EvalResult {
     expect_args("memory-use-counts", &args, 0)?;
     let counts = Value::memory_use_counts_snapshot();
     Ok(Value::list(
@@ -888,7 +941,13 @@ fn arena_layout_value(stats: &neovm_value::tagged::gc::ArenaLayoutStats) -> Valu
 /// memory owned by registries, evaluator/display state, allocator metadata,
 /// and nested payloads that do not live in the tagged heap's arenas.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_heap_layout_stats(args: Vec<Value>) -> EvalResult {
+    builtin_neomacs_heap_layout_stats_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_heap_layout_stats_slice(args: &[Value]) -> EvalResult {
     expect_args("neomacs--heap-layout-stats", &args, 0)?;
     // SAFETY: closes open allocation regions and computes read-only arena
     // layout stats; never collects, sweeps, re-enters `with_tagged_heap`,

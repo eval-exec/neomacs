@@ -248,7 +248,7 @@ pub struct TerminalHooks {
     handle_value: fn() -> Value,
     delete_noelisp: fn(&mut Context, u64) -> EvalResult,
     frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
-    suspend_emacs: fn(&mut Context, Vec<Value>) -> EvalResult,
+    suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
     print_handle: fn(&Value) -> Option<String>,
     configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
     park_carrier_tls: fn(),
@@ -280,7 +280,7 @@ impl TerminalHooks {
         handle_value: fn() -> Value,
         delete_noelisp: fn(&mut Context, u64) -> EvalResult,
         frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
-        suspend_emacs: fn(&mut Context, Vec<Value>) -> EvalResult,
+        suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
         print_handle: fn(&Value) -> Option<String>,
         configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
         park_carrier_tls: fn(),
@@ -703,7 +703,7 @@ impl TerminalHooks {
     }
 
     #[doc(hidden)]
-    pub fn suspend_emacs(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn suspend_emacs(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.suspend_emacs
     }
 
@@ -1254,7 +1254,7 @@ pub fn delete_terminal_noelisp_owned(
 
 /// Suspend Emacs and reset/re-initialize active TTY modes through the display
 /// terminal owner (GNU `Fsuspend_emacs`, `src/keyboard.c:12427`).
-pub(crate) fn suspend_emacs(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn suspend_emacs(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().terminal().suspend_emacs())(ctx, args)
 }
 

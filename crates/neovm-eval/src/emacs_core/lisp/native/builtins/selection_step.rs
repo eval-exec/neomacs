@@ -110,7 +110,7 @@ fn selection_text(name: &'static str, args: &[Value]) -> Result<Option<String>, 
 #[cold]
 fn routed_set(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     name: &'static str,
     request: impl FnOnce(Option<String>) -> SelectionRequest,
 ) -> EvalResult {
@@ -157,7 +157,7 @@ fn selection_reply_to_lisp(value: SelectionValueReply) -> EvalResult {
 #[cold]
 fn routed_text(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
     name: &'static str,
     clipboard: bool,
     request: SelectionRequest,
@@ -179,7 +179,7 @@ fn routed_text(
 }
 
 #[cold]
-fn routed_owner(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
+fn routed_owner(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-primary-selection-owner", &args, 0)?;
     match ctx.green_host_selection(SelectionRequest::PrimaryOwner) {
         Ok(SelectionReply::Owner(owner)) => Ok(Value::symbol(match owner {
@@ -195,10 +195,7 @@ fn routed_owner(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) ->
 }
 
 #[cold]
-fn routed_selection_get(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+fn routed_selection_get(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     let request = host_selection_get_request(ctx, &args)?;
     if let SelectionRequest::SelectionGet { selection, query } = &request {
         let selection =
@@ -219,10 +216,7 @@ fn routed_selection_get(
 }
 
 #[cold]
-fn routed_selection_set(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+fn routed_selection_set(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     let request = host_selection_set_request(ctx, &args)?;
     match ctx.green_host_selection(request) {
         Ok(SelectionReply::Set) => Ok(Value::NIL),
@@ -235,7 +229,7 @@ fn routed_selection_set(
 #[cold]
 fn routed_selection_exists(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let request = host_selection_exists_request(ctx, &args)?;
     match ctx.green_host_selection(request) {
@@ -249,7 +243,7 @@ fn routed_selection_exists(
 #[cold]
 fn routed_selection_owner(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let request = host_selection_owner_request(ctx, &args)?;
     match ctx.green_host_selection(request) {
@@ -264,7 +258,7 @@ fn routed_selection_owner(
 pub(super) fn clipboard_set(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         // The serial and local lowerings both call the direct body: the local
@@ -285,7 +279,7 @@ pub(super) fn clipboard_set(
 pub(super) fn clipboard_get(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         // The serial and local lowerings both call the direct body: the local
@@ -307,7 +301,7 @@ pub(super) fn clipboard_get(
 pub(super) fn primary_selection_set(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         // The serial and local lowerings both call the direct body: the local
@@ -328,7 +322,7 @@ pub(super) fn primary_selection_set(
 pub(super) fn primary_selection_get(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         // The serial and local lowerings both call the direct body: the local
@@ -350,7 +344,7 @@ pub(super) fn primary_selection_get(
 pub(super) fn primary_selection_owner(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         // The serial and local lowerings both call the direct body: the local
@@ -366,7 +360,7 @@ pub(super) fn primary_selection_owner(
 pub(super) fn selection_get(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
@@ -382,7 +376,7 @@ pub(super) fn selection_get(
 pub(super) fn selection_set(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
@@ -398,7 +392,7 @@ pub(super) fn selection_set(
 pub(super) fn selection_exists(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
@@ -414,7 +408,7 @@ pub(super) fn selection_exists(
 pub(super) fn selection_owner(
     installer: SelectionInstaller,
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
@@ -525,14 +519,14 @@ mod tests {
     fn inline_serial_clipboard_matches_the_direct_body() {
         let mut direct_ctx = Context::new(crate::test_utils::unit_runtime());
         super::super::reset_stubs_thread_locals();
-        let direct = super::super::direct_neomacs_clipboard_set(&mut direct_ctx, vec![Value::NIL]);
+        let direct = super::super::direct_neomacs_clipboard_set(&mut direct_ctx, &[Value::NIL]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = Context::new(crate::test_utils::unit_runtime());
         super::super::reset_stubs_thread_locals();
         let via = clipboard_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::NIL],
+            &[Value::NIL],
         )
         .into_direct();
         assert_same_batch(direct, via);
@@ -540,26 +534,26 @@ mod tests {
         let _parked_step_ctx = step_ctx.park_for_test();
         let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
         super::super::reset_stubs_thread_locals();
-        let direct = super::super::direct_neomacs_clipboard_get(&mut direct_ctx, vec![]);
+        let direct = super::super::direct_neomacs_clipboard_get(&mut direct_ctx, &[]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
         super::super::reset_stubs_thread_locals();
-        let via = clipboard_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
-            .into_direct();
+        let via =
+            clipboard_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[]).into_direct();
         assert_same_batch(direct, via);
 
         let _parked_step_ctx = step_ctx.park_for_test();
         let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
         super::super::reset_stubs_thread_locals();
         let direct =
-            super::super::direct_neomacs_primary_selection_set(&mut direct_ctx, vec![Value::NIL]);
+            super::super::direct_neomacs_primary_selection_set(&mut direct_ctx, &[Value::NIL]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
         super::super::reset_stubs_thread_locals();
         let via = primary_selection_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::NIL],
+            &[Value::NIL],
         )
         .into_direct();
         assert_same_batch(direct, via);
@@ -567,36 +561,34 @@ mod tests {
         let _parked_step_ctx = step_ctx.park_for_test();
         let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
         super::super::reset_stubs_thread_locals();
-        let direct = super::super::direct_neomacs_primary_selection_get(&mut direct_ctx, vec![]);
+        let direct = super::super::direct_neomacs_primary_selection_get(&mut direct_ctx, &[]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
         super::super::reset_stubs_thread_locals();
-        let via =
-            primary_selection_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
-                .into_direct();
-        assert_same_batch(direct, via);
-
-        let _parked_step_ctx = step_ctx.park_for_test();
-        let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
-        super::super::reset_stubs_thread_locals();
-        let direct = super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, vec![]);
-        let _parked_direct_ctx = direct_ctx.park_for_test();
-        let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
-        super::super::reset_stubs_thread_locals();
-        let via =
-            primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
-                .into_direct();
-        assert_same_batch(direct, via);
-
-        let _parked_step_ctx = step_ctx.park_for_test();
-        let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
-        super::super::reset_stubs_thread_locals();
-        let direct = super::super::direct_neomacs_clipboard_set(&mut direct_ctx, vec![]);
-        let _parked_direct_ctx = direct_ctx.park_for_test();
-        let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
-        super::super::reset_stubs_thread_locals();
-        let via = clipboard_set(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
+        let via = primary_selection_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[])
             .into_direct();
+        assert_same_batch(direct, via);
+
+        let _parked_step_ctx = step_ctx.park_for_test();
+        let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
+        super::super::reset_stubs_thread_locals();
+        let direct = super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, &[]);
+        let _parked_direct_ctx = direct_ctx.park_for_test();
+        let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
+        super::super::reset_stubs_thread_locals();
+        let via = primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[])
+            .into_direct();
+        assert_same_batch(direct, via);
+
+        let _parked_step_ctx = step_ctx.park_for_test();
+        let mut direct_ctx = _parked_direct_ctx.resume_for_test().expect("resume direct");
+        super::super::reset_stubs_thread_locals();
+        let direct = super::super::direct_neomacs_clipboard_set(&mut direct_ctx, &[]);
+        let _parked_direct_ctx = direct_ctx.park_for_test();
+        let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
+        super::super::reset_stubs_thread_locals();
+        let via =
+            clipboard_set(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[]).into_direct();
         assert_same_batch(direct, via);
     }
 
@@ -706,24 +698,22 @@ mod tests {
         let mut direct_ctx = Context::new(crate::test_utils::unit_runtime());
 
         super::super::reset_stubs_thread_locals();
-        let direct_set = super::super::direct_neomacs_clipboard_set(
-            &mut direct_ctx,
-            vec![Value::symbol("clip")],
-        );
+        let direct_set =
+            super::super::direct_neomacs_clipboard_set(&mut direct_ctx, &[Value::symbol("clip")]);
         let direct_cached = super::super::cached_clipboard_text();
-        let direct_get = super::super::direct_neomacs_clipboard_get(&mut direct_ctx, vec![]);
+        let direct_get = super::super::direct_neomacs_clipboard_get(&mut direct_ctx, &[]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = Context::new(crate::test_utils::unit_runtime());
         super::super::reset_stubs_thread_locals();
         let via_set = clipboard_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::symbol("clip")],
+            &[Value::symbol("clip")],
         )
         .into_direct();
         let via_cached = super::super::cached_clipboard_text();
-        let via_get = clipboard_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
-            .into_direct();
+        let via_get =
+            clipboard_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[]).into_direct();
         assert!(direct_cached.is_some());
         assert_eq!(direct_cached, via_cached);
         assert_same_batch(direct_set, via_set);
@@ -734,28 +724,27 @@ mod tests {
         super::super::reset_stubs_thread_locals();
         let direct_set = super::super::direct_neomacs_primary_selection_set(
             &mut direct_ctx,
-            vec![Value::symbol("prim")],
+            &[Value::symbol("prim")],
         );
         let direct_owner =
-            super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, vec![]);
+            super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, &[]);
         let direct_cached = super::super::cached_primary_selection_text();
-        let direct_get =
-            super::super::direct_neomacs_primary_selection_get(&mut direct_ctx, vec![]);
+        let direct_get = super::super::direct_neomacs_primary_selection_get(&mut direct_ctx, &[]);
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
         super::super::reset_stubs_thread_locals();
         let via_set = primary_selection_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::symbol("prim")],
+            &[Value::symbol("prim")],
         )
         .into_direct();
         let via_owner =
-            primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
+            primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[])
                 .into_direct();
         let via_cached = super::super::cached_primary_selection_text();
         let via_get =
-            primary_selection_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
+            primary_selection_get(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[])
                 .into_direct();
         assert!(direct_cached.is_some());
         assert_eq!(direct_cached, via_cached);
@@ -772,12 +761,12 @@ mod tests {
         super::super::reset_stubs_thread_locals();
         let direct_set = super::super::direct_neomacs_primary_selection_set(
             &mut direct_ctx,
-            vec![Value::symbol("prim")],
+            &[Value::symbol("prim")],
         );
         let direct_clear =
-            super::super::direct_neomacs_primary_selection_set(&mut direct_ctx, vec![Value::NIL]);
+            super::super::direct_neomacs_primary_selection_set(&mut direct_ctx, &[Value::NIL]);
         let direct_owner =
-            super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, vec![]);
+            super::super::direct_neomacs_primary_selection_owner(&mut direct_ctx, &[]);
         let direct_cached = super::super::cached_primary_selection_text();
         let _parked_direct_ctx = direct_ctx.park_for_test();
         let mut step_ctx = _parked_step_ctx.resume_for_test().expect("resume step");
@@ -785,17 +774,17 @@ mod tests {
         let via_set = primary_selection_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::symbol("prim")],
+            &[Value::symbol("prim")],
         )
         .into_direct();
         let via_clear = primary_selection_set(
             SelectionInstaller::InlineSerialMain,
             &mut step_ctx,
-            vec![Value::NIL],
+            &[Value::NIL],
         )
         .into_direct();
         let via_owner =
-            primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, vec![])
+            primary_selection_owner(SelectionInstaller::InlineSerialMain, &mut step_ctx, &[])
                 .into_direct();
         let via_cached = super::super::cached_primary_selection_text();
         assert_eq!(direct_cached, None);
@@ -857,16 +846,16 @@ mod tests {
 
     fn perform_on_host(op: SelectionOp, ctx: &mut Context, args: Vec<Value>) -> EvalResult {
         match op {
-            SelectionOp::ClipboardSet => super::super::direct_neomacs_clipboard_set(ctx, args),
-            SelectionOp::ClipboardGet => super::super::direct_neomacs_clipboard_get(ctx, args),
+            SelectionOp::ClipboardSet => super::super::direct_neomacs_clipboard_set(ctx, &args),
+            SelectionOp::ClipboardGet => super::super::direct_neomacs_clipboard_get(ctx, &args),
             SelectionOp::PrimarySet => {
-                super::super::direct_neomacs_primary_selection_set(ctx, args)
+                super::super::direct_neomacs_primary_selection_set(ctx, &args)
             }
             SelectionOp::PrimaryGet => {
-                super::super::direct_neomacs_primary_selection_get(ctx, args)
+                super::super::direct_neomacs_primary_selection_get(ctx, &args)
             }
             SelectionOp::PrimaryOwner => {
-                super::super::direct_neomacs_primary_selection_owner(ctx, args)
+                super::super::direct_neomacs_primary_selection_owner(ctx, &args)
             }
         }
     }
@@ -874,19 +863,21 @@ mod tests {
     fn serial_lower(op: SelectionOp, ctx: &mut Context, args: Vec<Value>) -> EvalResult {
         match op {
             SelectionOp::ClipboardSet => {
-                clipboard_set(SelectionInstaller::InlineSerialMain, ctx, args).into_direct()
+                clipboard_set(SelectionInstaller::InlineSerialMain, ctx, &args).into_direct()
             }
             SelectionOp::ClipboardGet => {
-                clipboard_get(SelectionInstaller::InlineSerialMain, ctx, args).into_direct()
+                clipboard_get(SelectionInstaller::InlineSerialMain, ctx, &args).into_direct()
             }
             SelectionOp::PrimarySet => {
-                primary_selection_set(SelectionInstaller::InlineSerialMain, ctx, args).into_direct()
+                primary_selection_set(SelectionInstaller::InlineSerialMain, ctx, &args)
+                    .into_direct()
             }
             SelectionOp::PrimaryGet => {
-                primary_selection_get(SelectionInstaller::InlineSerialMain, ctx, args).into_direct()
+                primary_selection_get(SelectionInstaller::InlineSerialMain, ctx, &args)
+                    .into_direct()
             }
             SelectionOp::PrimaryOwner => {
-                primary_selection_owner(SelectionInstaller::InlineSerialMain, ctx, args)
+                primary_selection_owner(SelectionInstaller::InlineSerialMain, ctx, &args)
                     .into_direct()
             }
         }
@@ -921,14 +912,14 @@ mod tests {
     }
 
     fn prime_clipboard(ctx: &mut Context) {
-        match super::super::direct_neomacs_clipboard_set(ctx, vec![Value::symbol("clip")]) {
+        match super::super::direct_neomacs_clipboard_set(ctx, &[Value::symbol("clip")]) {
             Ok(_) => {}
             Err(_) => panic!("prime clipboard"),
         }
     }
 
     fn prime_primary(ctx: &mut Context) {
-        match super::super::direct_neomacs_primary_selection_set(ctx, vec![Value::symbol("prim")]) {
+        match super::super::direct_neomacs_primary_selection_set(ctx, &[Value::symbol("prim")]) {
             Ok(_) => {}
             Err(_) => panic!("prime primary"),
         }

@@ -301,8 +301,6 @@ pub use data::copy_bool_vector;
 #[doc(hidden)]
 pub use data::is_bool_vector;
 #[doc(hidden)]
-pub use data::make_bool_vector;
-#[doc(hidden)]
 pub use data::nreverse_bool_vector;
 #[doc(hidden)]
 pub use data::reverse_bool_vector;
@@ -318,6 +316,8 @@ pub use data::{
     builtin_bool_vector_subsetp, builtin_bool_vector_subsetp_slice, builtin_bool_vector_union,
     builtin_bool_vector_union_slice,
 };
+#[doc(hidden)]
+pub use data::{make_bool_vector, make_bool_vector_slice};
 
 #[cfg(test)]
 #[path = "tests/zeroed_storage_test.rs"]

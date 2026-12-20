@@ -416,7 +416,7 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::terminal.frame_terminal");
             }
 
-            pub(crate) fn terminal_suspend_emacs(_ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+            pub(crate) fn terminal_suspend_emacs(_ctx: &mut Context, args: &[Value]) -> EvalResult {
                 neovm_value::error::expect_args_range("suspend-emacs", &args, 0, 1)?;
                 if let Some(&stuff) = args.first()
                     && !stuff.is_nil()

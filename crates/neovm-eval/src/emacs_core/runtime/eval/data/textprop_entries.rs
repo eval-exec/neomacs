@@ -45,11 +45,20 @@ pub fn builtin_get_char_property_3(
 
 /// (get-char-property-and-overlay POS PROP &optional OBJECT)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_char_property_and_overlay(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_with_window_lookup(
+    builtin_get_char_property_and_overlay_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_char_property_and_overlay_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_with_window_lookup_slice(
         eval.variables(),
         &eval.edit.buffers,
         crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(

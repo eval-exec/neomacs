@@ -56,7 +56,13 @@ pub fn builtin_identity(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_prefix_numeric_value(args: Vec<Value>) -> EvalResult {
+    builtin_prefix_numeric_value_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_prefix_numeric_value_slice(args: &[Value]) -> EvalResult {
     expect_args("prefix-numeric-value", &args, 1)?;
     let numeric = neovm_value::prefix::prefix_numeric_value(&args[0]);
     Ok(Value::fixnum(numeric))
@@ -603,7 +609,13 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_message_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_message_box_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_message_box_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("message-box", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -617,7 +629,13 @@ pub fn builtin_message_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_message_or_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_message_or_box_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_message_or_box_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("message-or-box", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -637,7 +655,13 @@ pub fn builtin_current_message(ctx: &mut super::eval::Context, args: &[Value]) -
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_daemonp_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_daemonp_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("daemonp", &args, 0)?;
     Ok(ctx.daemon.as_ref().map_or(Value::NIL, |daemon| {
         daemon
@@ -648,7 +672,16 @@ pub fn builtin_daemonp(ctx: &mut super::eval::Context, args: Vec<Value>) -> Eval
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_daemon_initialized_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_daemon_initialized_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("daemon-initialized", &args, 0)?;
     let error = |message: &str| signal("error", vec![Value::string(message)]);
     let after_init = ctx
@@ -674,7 +707,13 @@ pub fn builtin_daemon_initialized(ctx: &mut super::eval::Context, args: Vec<Valu
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_documentation_stringp(args: Vec<Value>) -> EvalResult {
+    builtin_documentation_stringp_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_documentation_stringp_slice(args: &[Value]) -> EvalResult {
     expect_args("documentation-stringp", &args, 1)?;
     let is_compiled_ref = match args[0].kind() {
         ValueKind::Cons => {
@@ -690,15 +729,30 @@ pub fn builtin_documentation_stringp(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_flush_standard_output(args: Vec<Value>) -> EvalResult {
+    builtin_flush_standard_output_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_flush_standard_output_slice(args: &[Value]) -> EvalResult {
     expect_args("flush-standard-output", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_force_mode_line_update(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_force_mode_line_update_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_force_mode_line_update_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("force-mode-line-update", &args, 1)?;
     let target = if args.first().is_some_and(|value| value.is_truthy()) {
@@ -737,9 +791,18 @@ pub fn builtin_force_mode_line_update(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_internal_run_time(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_get_internal_run_time_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_internal_run_time_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("get-internal-run-time", &args, 0)?;
 
@@ -822,9 +885,18 @@ fn process_run_time() -> Result<Option<(i64, i64)>, neovm_value::error::Flow> {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_invocation_directory(
     ctx: &mut super::super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_invocation_directory_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_invocation_directory_slice(
+    ctx: &mut super::super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("invocation-directory", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-directory"))?;
@@ -832,9 +904,18 @@ pub fn builtin_invocation_directory(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_invocation_name(
     ctx: &mut super::super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_invocation_name_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_invocation_name_slice(
+    ctx: &mut super::super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("invocation-name", &args, 0)?;
     let value = ctx.eval_symbol_by_id(neovm_value::intern::intern("invocation-name"))?;
@@ -842,7 +923,13 @@ pub fn builtin_invocation_name(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_secure_hash_algorithms(args: Vec<Value>) -> EvalResult {
+    builtin_secure_hash_algorithms_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_secure_hash_algorithms_slice(args: &[Value]) -> EvalResult {
     expect_args("secure-hash-algorithms", &args, 0)?;
     Ok(Value::list(vec![
         Value::symbol("md5"),

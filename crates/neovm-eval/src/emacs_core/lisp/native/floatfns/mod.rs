@@ -67,7 +67,13 @@ fn extract_fixnum(val: &Value) -> Result<i64, Flow> {
 
 /// (copysign X1 X2) -- copy sign of X2 to magnitude of X1
 #[doc(hidden)]
+#[inline]
 pub fn builtin_copysign(args: Vec<Value>) -> EvalResult {
+    builtin_copysign_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_copysign_slice(args: &[Value]) -> EvalResult {
     expect_args("copysign", &args, 2)?;
     let x1 = extract_float(&args[0])?;
     let x2 = extract_float(&args[1])?;
@@ -79,7 +85,13 @@ pub fn builtin_copysign(args: Vec<Value>) -> EvalResult {
 /// Decomposes X into significand * 2^exponent where 0.5 <= |significand| < 1.
 /// Uses the C `frexp` convention that Emacs follows.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_frexp(args: Vec<Value>) -> EvalResult {
+    builtin_frexp_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_frexp_slice(args: &[Value]) -> EvalResult {
     expect_args("frexp", &args, 1)?;
     let x = extract_number(&args[0])?;
 
@@ -120,7 +132,13 @@ pub fn builtin_frexp(args: Vec<Value>) -> EvalResult {
 
 /// (ldexp SIGNIFICAND EXPONENT) -- return SIGNIFICAND * 2^EXPONENT
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ldexp(args: Vec<Value>) -> EvalResult {
+    builtin_ldexp_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ldexp_slice(args: &[Value]) -> EvalResult {
     expect_args("ldexp", &args, 2)?;
     let exponent = extract_fixnum(&args[1])?;
     let significand = extract_number(&args[0])?;
@@ -146,7 +164,13 @@ pub fn builtin_ldexp(args: Vec<Value>) -> EvalResult {
 /// Returns the integer exponent from frexp, minus 1 (matching Emacs behavior).
 /// For X = 0, returns negative infinity (like Emacs).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_logb(args: Vec<Value>) -> EvalResult {
+    builtin_logb_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_logb_slice(args: &[Value]) -> EvalResult {
     expect_args("logb", &args, 1)?;
     // GNU src/floatfns.c:313-331 preserves integer precision and extracts
     // float exponents instead of taking a rounded logarithm.
@@ -204,7 +228,13 @@ pub fn builtin_logb(args: Vec<Value>) -> EvalResult {
 
 /// (fceiling X) -- smallest integer not less than X, as a float
 #[doc(hidden)]
+#[inline]
 pub fn builtin_fceiling(args: Vec<Value>) -> EvalResult {
+    builtin_fceiling_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_fceiling_slice(args: &[Value]) -> EvalResult {
     expect_args("fceiling", &args, 1)?;
     let x = extract_float(&args[0])?;
     Ok(Value::make_float(x.ceil()))
@@ -212,7 +242,13 @@ pub fn builtin_fceiling(args: Vec<Value>) -> EvalResult {
 
 /// (ffloor X) -- largest integer not greater than X, as a float
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ffloor(args: Vec<Value>) -> EvalResult {
+    builtin_ffloor_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ffloor_slice(args: &[Value]) -> EvalResult {
     expect_args("ffloor", &args, 1)?;
     let x = extract_float(&args[0])?;
     Ok(Value::make_float(x.floor()))
@@ -220,7 +256,13 @@ pub fn builtin_ffloor(args: Vec<Value>) -> EvalResult {
 
 /// (fround X) -- nearest integer to X, as a float (banker's rounding)
 #[doc(hidden)]
+#[inline]
 pub fn builtin_fround(args: Vec<Value>) -> EvalResult {
+    builtin_fround_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_fround_slice(args: &[Value]) -> EvalResult {
     expect_args("fround", &args, 1)?;
     let x = extract_float(&args[0])?;
     Ok(Value::make_float(x.round_ties_even()))
@@ -228,7 +270,13 @@ pub fn builtin_fround(args: Vec<Value>) -> EvalResult {
 
 /// (ftruncate X) -- round X toward zero, as a float
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ftruncate(args: Vec<Value>) -> EvalResult {
+    builtin_ftruncate_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ftruncate_slice(args: &[Value]) -> EvalResult {
     expect_args("ftruncate", &args, 1)?;
     let x = extract_float(&args[0])?;
     Ok(Value::make_float(x.trunc()))

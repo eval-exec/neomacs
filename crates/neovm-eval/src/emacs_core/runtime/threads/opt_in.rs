@@ -10,7 +10,7 @@
 //! [`NMutatorEntryError::Unavailable`] until E6-P.2. `Gen1Admission::check`
 //! stays at era construction.
 
-use super::{builtin_make_thread, expect_args, expect_thread_id};
+use super::{builtin_make_thread_slice, expect_args, expect_thread_id};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_entry::live_admission::SpawnParallelError;
 use neovm_value::error::EvalResult;
@@ -112,7 +112,16 @@ fn admit_parallel(eval: &Context) -> Result<ParallelAdmission, NMutatorEntryErro
 /// call `neomacs-make-parallel-thread` remain untouched (zero keeper threads,
 /// legacy JIT intact).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_neomacs_make_parallel_thread_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_make_parallel_thread_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     match admit_parallel(eval) {
         Ok(_admission) => match eval.spawn_parallel_opt_in_thread(&args) {
             Ok(handle) => Ok(handle),
@@ -122,10 +131,10 @@ pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>
                     ?reason,
                     "neomacs-make-parallel-thread spawn refused; falling back to make-thread"
                 );
-                builtin_make_thread(eval, args)
+                builtin_make_thread_slice(eval, args)
             }
         },
-        Err(NMutatorEntryError::Unavailable) => builtin_make_thread(eval, args),
+        Err(NMutatorEntryError::Unavailable) => builtin_make_thread_slice(eval, args),
     }
 }
 
@@ -133,7 +142,13 @@ pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>
 /// parallel execution. An execution hint only; a thread's semantics do not
 /// depend on it.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_neomacs_thread_parallel_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_thread_parallel_p_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-thread-parallel-p", &args, 1)?;
     let id = expect_thread_id(&eval.threads, &args[0])?;
     Ok(Value::bool_val(eval.is_thread_parallel_admitted(id)))
@@ -174,7 +189,13 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 ///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_neomacs_parallel_stats_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_parallel_stats_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-parallel-stats", &args, 0)?;
     let Some(stats) = eval.parallel_turn_stats_snapshot() else {
         return Ok(Value::NIL);
