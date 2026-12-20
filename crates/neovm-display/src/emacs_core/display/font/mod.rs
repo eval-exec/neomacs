@@ -5464,7 +5464,7 @@ pub(crate) fn font_at(
         if let Some(matched) =
             resolve_font_match(eval, frame_id, character, &face, None, preferred_charset)?
         {
-            return Ok(opened_font_from_resolved_match(&face, &matched));
+            return Ok(realized_face_font_object(eval, frame_id, &face, &matched));
         }
         return Ok(Value::NIL);
     }
@@ -5527,7 +5527,7 @@ pub(crate) fn font_at(
         realized_fontset,
         preferred_charset,
     )? {
-        return Ok(opened_font_from_resolved_match(&face, &matched));
+        return Ok(realized_face_font_object(eval, frame_id, &face, &matched));
     }
     Ok(Value::NIL)
 }
@@ -5829,7 +5829,7 @@ fn composition_font_or_frame_at_with_pass(
             }
             return None;
         };
-        let obj_key = realized_font_object_key(&matched);
+        let obj_key = realized_font_object_key(face_ref, &matched);
         let font_object =
             realized_face_font_object_with_key(eval, frame_id, face_ref, &matched, obj_key.clone());
         cache.resolved_fonts.insert(lookup_key, Some(obj_key));
@@ -6198,7 +6198,7 @@ pub(crate) fn realized_face_font_object(
     face: &RuntimeFace,
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
 ) -> Value {
-    let key = realized_font_object_key(matched);
+    let key = realized_font_object_key(face, matched);
     realized_face_font_object_with_key(eval, frame_id, face, matched, key)
 }
 
@@ -6227,12 +6227,28 @@ fn realized_face_font_object_with_key(
     font_object
 }
 
-fn realized_font_object_key(matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch) -> String {
+fn realized_font_object_key(
+    face: &RuntimeFace,
+    matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
+) -> String {
     let font = &matched.font;
-    format!(
-        "{}@{}:{}",
-        font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
-    )
+    match face.height {
+        None => format!(
+            "{}@{}:{}",
+            font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
+        ),
+        Some(FaceHeight::Absolute(tenths)) => format!(
+            "{}@{}:{}:h=a{tenths}",
+            font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
+        ),
+        Some(FaceHeight::Relative(scale)) => format!(
+            "{}@{}:{}:h=r{:016x}",
+            font.resolved.identity.stable_key,
+            font.metrics.pixel_size,
+            font.resolved.family,
+            scale.to_bits()
+        ),
+    }
 }
 
 /// GNU Ffont_info has distinct opening semantics for these four inputs.
