@@ -405,10 +405,10 @@ use strum::{EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use super::font::{
     FONT_SPEC_TAG, FrameFontRealization, default_face_font_attr_affects_frame_font,
-    face_remapping_for_current_buffer, font_name_value, font_spec_from_name, font_string_text,
-    font_value_fields, font_value_text, font_vector_get_flexible, frame_device_designator_p,
-    frame_id_from_designator, frame_parameter_for_face_attribute, is_font, is_font_entity,
-    is_font_spec, live_frame_designator_in_state, live_frame_font_attribute_fallback,
+    font_name_value, font_spec_from_name, font_string_text, font_value_fields, font_value_text,
+    font_vector_get_flexible, frame_device_designator_p, frame_id_from_designator,
+    frame_parameter_for_face_attribute, is_font, is_font_entity, is_font_spec,
+    live_frame_designator_in_state, live_frame_font_attribute_fallback,
     publish_face_attribute_to_frame_parameter, realized_face_font_object,
     replace_alternative_font_family_alist, replace_alternative_font_registry_alist,
     resolve_font_match, sync_live_default_face_font_state,
@@ -6234,9 +6234,6 @@ pub fn builtin_face_font(
     }
 
     let resolved_face = resolve_face_name_for_domain(eval, &args[0], false)?;
-    let remapping = face_remapping_for_current_buffer(eval);
-    let face = FrameFaceView::new(eval, frame_id, false)
-        .resolve_named_with_remapping(resolved_face.symbol(), &remapping);
     let character = if let Some(character) = args.get(2).filter(|value| !value.is_nil()) {
         let code = neovm_eval::emacs_core::builtins::expect_character_code(character)? as u32;
         let Some(ch) = neovm_value::emacs_char::EmacsChar::from_code(code) else {
@@ -6249,17 +6246,51 @@ pub fn builtin_face_font(
         // an XLFD pixel size; fabricating a name corrupts window-font-*.
         neovm_value::emacs_char::EmacsChar::from_char('M')
     };
+    let remapping_value = super::font::face_remapping_value_for_current_buffer(eval);
+    let cache_stamp = if remapping_value.is_nil() {
+        let stamp = super::font::frame_font_query_stamp(eval, frame_id);
+        if let Some(stamp) = stamp.as_ref()
+            && let Some(cached) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                frame.face_realization.font_query_cache.get_face_font(
+                    stamp,
+                    resolved_face.0,
+                    character.code(),
+                )
+            })
+        {
+            return Ok(cached);
+        }
+        stamp
+    } else {
+        None
+    };
+    let remapping = if remapping_value.is_nil() {
+        FaceRemapping::new()
+    } else {
+        FaceRemapping::from_lisp_with_colors(&remapping_value, &eval.live_platform_colors_arc())
+    };
+    let face = FrameFaceView::new(eval, frame_id, false)
+        .resolve_named_with_remapping(resolved_face.symbol(), &remapping);
     // Named `face-font` has no buffer position, so it stays on the implicit
     // fontset. Reuse the frame's realized font object cache instead of
     // allocating a throwaway font object and OTF capability cons tree per call.
-    Ok(
-        resolve_font_match(eval, frame_id, character, &face, None, None)?
-            .and_then(|matched| {
-                let font_object = realized_face_font_object(eval, frame_id, &face, &matched);
-                font_name_value(&font_object)
-            })
-            .unwrap_or(Value::NIL),
-    )
+    let font_name = resolve_font_match(eval, frame_id, character, &face, None, None)?
+        .and_then(|matched| {
+            let font_object = realized_face_font_object(eval, frame_id, &face, &matched);
+            font_name_value(&font_object)
+        })
+        .unwrap_or(Value::NIL);
+    if let Some(stamp) = cache_stamp
+        && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+    {
+        frame.face_realization.font_query_cache.insert_face_font(
+            &stamp,
+            resolved_face.0,
+            character.code(),
+            font_name,
+        );
+    }
+    Ok(font_name)
 }
 
 /// `(internal-face-x-get-resource RESOURCE CLASS &optional FRAME)` -- validate

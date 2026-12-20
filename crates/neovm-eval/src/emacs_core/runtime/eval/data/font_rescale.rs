@@ -138,6 +138,50 @@ impl FontRescaleRules {
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
+
+    /// Returns `true` when `value` is a proper string-pattern alist whose
+    /// entries match `self.rules` 1-to-1 in order with identical byte/multibyte
+    /// patterns and bit-identical float ratios.
+    ///
+    /// Inspecting the live cons chain directly makes the cached `Arc` immune to
+    /// in-place `setcar`/`setcdr` mutations while avoiding all heap allocation
+    /// for the common default `'(("-cdac$" . 1.3))` and user string-pattern
+    /// rescale alists.
+    fn matches_pattern_alist(&self, mut tail: Value) -> bool {
+        for rule in &self.rules {
+            let FontRescaleMatcher::Pattern { bytes, multibyte } = &rule.matcher else {
+                return false;
+            };
+            if !tail.is_cons() {
+                return false;
+            }
+            let entry = tail.cons_car();
+            if !entry.is_cons() {
+                return false;
+            }
+            let key = entry.cons_car();
+            let Some(ratio) = entry.cons_cdr().as_float() else {
+                return false;
+            };
+            if ratio.to_bits() != rule.ratio.to_bits() {
+                return false;
+            }
+            let Some(string) = key.as_lisp_string() else {
+                return false;
+            };
+            if string.is_multibyte() != *multibyte || string.as_bytes() != bytes.as_slice() {
+                return false;
+            }
+            tail = tail.cons_cdr();
+        }
+        tail.is_nil()
+    }
+}
+
+#[inline]
+fn face_font_rescale_alist_sym() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("face-font-rescale-alist"))
 }
 
 /// Capture the live `face-font-rescale-alist` binding for one open request.
@@ -149,36 +193,56 @@ pub fn capture_face_font_rescale_rules(
     eval: &crate::emacs_core::eval::Context,
 ) -> FontRescaleRules {
     let value = eval
-        .builtin_var_value_by_name("face-font-rescale-alist")
+        .builtin_var_value_cached(face_font_rescale_alist_sym())
         .unwrap_or(Value::NIL);
     FontRescaleRules::capture(value)
 }
 
 /// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`],
 /// reusing one process-wide empty instance whenever the variable is `nil` or
-/// parses to no rules so downstream `Arc::ptr_eq` caches stay warm with zero
-/// per-call allocation.
+/// parses to no rules, and reusing a per-thread cached `Arc` when the live
+/// string-pattern alist matches structurally (so downstream `Arc::ptr_eq`
+/// caches stay warm with zero per-call allocation while remaining 100% immune
+/// to `let`-bindings and in-place `setcar`/`setcdr` mutations).
 pub fn capture_face_font_rescale_rules_arc(
     eval: &crate::emacs_core::eval::Context,
 ) -> std::sync::Arc<FontRescaleRules> {
     static EMPTY: std::sync::OnceLock<std::sync::Arc<FontRescaleRules>> =
         std::sync::OnceLock::new();
+    thread_local! {
+        static LAST_PATTERN_ALIST: std::cell::RefCell<Option<std::sync::Arc<FontRescaleRules>>> =
+            const { std::cell::RefCell::new(None) };
+    }
     let empty = || {
         std::sync::Arc::clone(
             EMPTY.get_or_init(|| std::sync::Arc::new(FontRescaleRules::default())),
         )
     };
-    let Some(value) = eval.builtin_var_value_by_name("face-font-rescale-alist") else {
+    let Some(value) = eval.builtin_var_value_cached(face_font_rescale_alist_sym()) else {
         return empty();
     };
     if value.is_nil() {
         return empty();
     }
+    if let Some(cached) = LAST_PATTERN_ALIST.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|rules| rules.matches_pattern_alist(value))
+            .map(std::sync::Arc::clone)
+    }) {
+        return cached;
+    }
     let captured = FontRescaleRules::capture(value);
     if captured.is_empty() {
         empty()
     } else {
-        std::sync::Arc::new(captured)
+        let arc = std::sync::Arc::new(captured);
+        if arc.matches_pattern_alist(value) {
+            LAST_PATTERN_ALIST.with(|slot| {
+                *slot.borrow_mut() = Some(std::sync::Arc::clone(&arc));
+            });
+        }
+        arc
     }
 }
 

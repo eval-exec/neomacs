@@ -701,6 +701,7 @@ impl Context {
     #[doc(hidden)]
     #[inline]
     pub fn clear_display_host(&mut self) {
+        super::data::face::bump_font_cache_generation();
         self.display_host = None;
     }
 

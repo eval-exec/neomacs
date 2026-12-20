@@ -4078,6 +4078,7 @@ dependencies = [
  "tracing-test",
  "ttf-parser",
  "winapi",
+ "windows-sys 0.61.2",
  "wio",
  "yeslogic-fontconfig-sys",
 ]

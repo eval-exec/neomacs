@@ -167,6 +167,7 @@ impl FrameFaceRealizationCacheInternalExt for FrameFaceRealizationCache {
         self.dirty_definitions.clear();
         self.definitions_all_dirty = false;
         self.opened_font_objects.clear();
+        self.font_query_cache.clear();
     }
 }
 
@@ -188,6 +189,7 @@ impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
         self.default_predecessor = None;
         self.default_lookup_position = DefaultLookupPosition::Shadowed;
         self.opened_font_objects.clear();
+        self.font_query_cache.clear();
     }
 
     /// Test-only raw replacement fault seam; unavailable in production.
@@ -311,6 +313,7 @@ impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
         self.root_lease = None;
         self.definitions_all_dirty = true;
         self.opened_font_objects.clear();
+        self.font_query_cache.clear();
     }
 
     /// Carry an unchanged source through a frame-local global-counter bump.

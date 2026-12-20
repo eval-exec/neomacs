@@ -1226,6 +1226,7 @@ impl Context {
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
+        super::data::face::bump_font_cache_generation();
         let _ = host.set_visual_config(self.visual_config().clone());
         // A dump or an earlier init form can set the variable before the
         // native host exists. Reattachment must inherit its current value.

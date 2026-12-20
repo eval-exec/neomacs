@@ -3939,6 +3939,14 @@ pub(crate) fn clear_font_cache_slice(
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("clear-font-cache", &args, 0)?;
+    neovm_eval::emacs_core::eval::data::face::bump_font_cache_generation();
+    let frame_ids: Vec<FrameId> = eval.frame_manager().frame_list();
+    for fid in frame_ids {
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.face_realization.opened_font_objects.clear();
+            frame.face_realization.font_query_cache.clear();
+        }
+    }
     eval.font_host(neovm_eval::emacs_core::eval::font_host::FontHostRequest::ClearFontCache)?;
     Ok(Value::NIL)
 }
@@ -4243,7 +4251,9 @@ fn face_remapping_for_buffer(
     }
 }
 
-fn face_remapping_value_for_current_buffer(eval: &neovm_eval::emacs_core::eval::Context) -> Value {
+pub(crate) fn face_remapping_value_for_current_buffer(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> Value {
     eval.edit
         .buffers
         .current_buffer()
@@ -6392,6 +6402,63 @@ pub(crate) fn font_info(
     font_info_slice(eval, &args)
 }
 
+#[inline]
+fn current_iso639_language_sym() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("current-iso639-language"))
+}
+
+/// Compute the complete invalidation stamp gating per-frame `face-font` and
+/// `font-info(NAME)` O(1) caches on `frame_id`.
+pub(crate) fn frame_font_query_stamp(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+) -> Option<neovm_eval::emacs_core::eval::data::face::FrameFontQueryStamp> {
+    let lang_value = eval
+        .builtin_var_value_cached(current_iso639_language_sym())
+        .unwrap_or(Value::NIL);
+    if lang_value.is_cons() && super::fontset::refresh_current_iso639_language(eval) {
+        neovm_eval::emacs_core::eval::data::face::bump_font_cache_generation();
+    }
+    let use_default_font_for_symbols = eval
+        .builtin_var_value_cached(neovm_value::intern::WellKnown::UseDefaultFontForSymbols.id())
+        .is_none_or(|value| !value.is_nil());
+    let char_script_table_bits = eval
+        .builtin_var_value_cached(neovm_value::intern::WellKnown::CharScriptTable.id())
+        .map(Value::bits);
+    let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+    let frame = eval.frame_manager().get(frame_id)?;
+    let frame_fontsize_bits = frame
+        .fixed_parameter(crate::window::FrameQueryParam::Fontsize)
+        .and_then(|value| match value.kind() {
+            ValueKind::Fixnum(points) => Some((points as f64).to_bits()),
+            ValueKind::Float => Some(value.xfloat().to_bits()),
+            _ => None,
+        });
+    let font_backend_bits = frame
+        .known_parameter(crate::window::FrameParam::FontBackend)
+        .map_or_else(|| Value::NIL.bits(), Value::bits);
+    let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+        .get()
+        .to_bits();
+    Some(
+        neovm_eval::emacs_core::eval::data::face::FrameFontQueryStamp {
+            face_change_count: eval.face_change_count(),
+            fontset_generation: super::fontset::fontset_generation(),
+            char_script_table_generation: super::fontset::char_script_table_generation(),
+            char_script_table_bits,
+            font_cache_generation: neovm_eval::emacs_core::eval::data::face::font_cache_generation(
+            ),
+            device_scale_bits,
+            frame_fontsize_bits,
+            font_backend_bits,
+            use_default_font_for_symbols,
+            current_iso639_language_bits: lang_value.bits(),
+            rescale_rules,
+        },
+    )
+}
+
 pub(crate) fn font_info_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
@@ -6408,11 +6475,12 @@ pub(crate) fn font_info_slice(
 
     let frame_id = WindowSystemFrame::decode(eval, args.get(1))?.id();
 
-    let (entity, size) = match target {
+    let (entity, size, named_cache_key) = match target {
         FontInfoTarget::Opened(opened) => return Ok(opened.info_vector()),
         FontInfoTarget::Entity(entity) => (
             entity,
             FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO),
+            None,
         ),
         FontInfoTarget::Spec(spec) => {
             // GNU font_matching_entity replaces all three style slots with
@@ -6429,12 +6497,34 @@ pub(crate) fn font_info_slice(
             (
                 match_font_spec_request(eval, request)?,
                 FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO),
+                None,
             )
         }
         FontInfoTarget::Named(name) => {
+            let stamp = frame_font_query_stamp(eval, frame_id);
+            if let (Some(stamp), Some(name_str)) = (stamp.as_ref(), name.as_utf8_str())
+                && let Some(slots) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                    frame
+                        .face_realization
+                        .font_query_cache
+                        .get_named_font_info(stamp, name_str)
+                })
+            {
+                return Ok(Value::vector(slots.to_vec()));
+            }
             // Share the GNU font-name parser with font-spec, including
             // fontconfig/Pango names and XLFD pixel/point units.
             let text = font_string_text(&name).expect("validated font name");
+            if let Some(stamp) = stamp.as_ref()
+                && let Some(slots) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                    frame
+                        .face_realization
+                        .font_query_cache
+                        .get_named_font_info(stamp, &text)
+                })
+            {
+                return Ok(Value::vector(slots.to_vec()));
+            }
             let spec = font_spec_from_name(&text)?
                 .ok_or_else(|| signal("error", vec![Value::string("Invalid font name"), name]))?;
             let size = named_font_opening_size(
@@ -6448,10 +6538,22 @@ pub(crate) fn font_info_slice(
                 font_spec_resolve_request(eval, &spec, Some(&Value::make_frame(frame_id.0)))?;
             request.selection = neovm_eval::emacs_core::eval::FontSpecSelection::OpenBySpec;
             let entity = match_font_spec_request(eval, request)?;
-            (entity, size)
+            (entity, size, stamp.map(|stamp| (stamp, text)))
         }
     };
-    Ok(font_info_vector_for_entity(eval, frame_id, &entity, size)?.unwrap_or(Value::NIL))
+    let result = font_info_vector_for_entity(eval, frame_id, &entity, size)?;
+    if let (Some((stamp, text)), Some(info_vec)) = (named_cache_key, result)
+        && let Some(elems) = info_vec.as_vector_data()
+        && elems.len() == 14
+        && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+    {
+        let slots = std::array::from_fn(|idx| elems.at(idx));
+        frame
+            .face_realization
+            .font_query_cache
+            .insert_named_font_info(&stamp, text, slots);
+    }
+    Ok(result.unwrap_or(Value::NIL))
 }
 
 #[inline]

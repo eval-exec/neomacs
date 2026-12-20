@@ -6163,3 +6163,227 @@ fn an_object_whose_driver_reports_the_request_keeps_its_rendered_strike() {
         "the XLFD pixel and point fields are `*`: {name}"
     );
 }
+
+#[test]
+fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
+    crate::test_utils::init_test_tracing();
+
+    struct CountingFontQueryHost {
+        char_resolve_calls: Rc<RefCell<usize>>,
+        spec_resolve_calls: Rc<RefCell<usize>>,
+        metrics_probe_calls: Rc<RefCell<usize>>,
+    }
+
+    impl DisplayHost for CountingFontQueryHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resolve_font_for_char(
+            &mut self,
+            request: FontResolveRequest,
+        ) -> Result<Option<ResolvedFontMatch>, String> {
+            *self.char_resolve_calls.borrow_mut() += 1;
+            let px = request
+                .face
+                .height
+                .and_then(|h| match h {
+                    FaceHeight::Absolute(tenths) => Some((tenths / 10).max(8) as u32),
+                    FaceHeight::Relative(_) => None,
+                })
+                .unwrap_or(14);
+            let px_i32 = px as i32;
+            let metrics = FontPxProbeResult {
+                pixel_size: px,
+                height: px_i32 + 2,
+                ascent: px_i32,
+                descent: 2,
+                max_width: (px_i32 / 2).max(1),
+                space_width: (px_i32 / 2).max(1),
+                average_width: (px_i32 / 2).max(1),
+            };
+            let font = neovm_eval::emacs_core::eval::test_resolved_opened_font(
+                "CacheMono",
+                Some("fixture"),
+                Some("iso10646-1"),
+                request.face.weight.unwrap_or(FontWeight::NORMAL),
+                request.face.slant.unwrap_or(FontSlant::Normal),
+                request.face.width.unwrap_or(FontWidth::Normal),
+                Some("/fixture/cachemono.ttf"),
+                metrics,
+                None,
+            );
+            Ok(Some(ResolvedFontMatch {
+                glyph_code: Some(65),
+                font,
+            }))
+        }
+
+        fn resolve_font_for_spec(
+            &mut self,
+            _request: FontSpecResolveRequest,
+        ) -> Result<Option<ResolvedFontSpecMatch>, String> {
+            *self.spec_resolve_calls.borrow_mut() += 1;
+            Ok(Some(ResolvedFontSpecMatch {
+                coverage_handle: None,
+                driver: None,
+                foundry: Some(LispString::from_utf8("fixture")),
+                family: LispString::from_utf8("CacheMono"),
+                registry: Some(LispString::from_utf8("iso10646-1")),
+                file: Some(LispString::from_utf8("/fixture/cachemono.ttf")),
+                weight: Some(FontWeight::NORMAL),
+                slant: Some(FontSlant::Normal),
+                width: Some(FontWidth::Normal),
+                postscript_name: None,
+                spacing: Some(100),
+                size: None,
+            }))
+        }
+
+        fn probe_font_entity_metrics(
+            &mut self,
+            request: FontEntityMetricsRequest,
+        ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics>, String>
+        {
+            *self.metrics_probe_calls.borrow_mut() += 1;
+            let px = match request.size {
+                FontOpeningSize::Pixels(px) => px.get(),
+                FontOpeningSize::NamedDefault {
+                    frame_fontsize: Some(points),
+                } => points.get().round().max(1.0) as u32,
+                _ => 14,
+            };
+            let px_i32 = px as i32;
+            Ok(Some(
+                neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics {
+                    driver_pixel_size: neovm_eval::emacs_core::eval::DriverPixelSize::opened_strike(
+                        px,
+                    ),
+                    metrics: FontPxProbeResult {
+                        pixel_size: px,
+                        height: px_i32 + 2,
+                        ascent: px_i32,
+                        descent: 2,
+                        max_width: (px_i32 / 2).max(1),
+                        space_width: (px_i32 / 2).max(1),
+                        average_width: (px_i32 / 2).max(1),
+                    },
+                    file: Some(LispString::from_utf8("/fixture/cachemono.ttf")),
+                    capability: None,
+                },
+            ))
+        }
+    }
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let fid = ensure_selected_gui_frame(&mut eval);
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        frame.set_parameter(Value::symbol("fontsize"), Value::fixnum(14));
+    }
+    let char_calls = Rc::new(RefCell::new(0usize));
+    let spec_calls = Rc::new(RefCell::new(0usize));
+    let probe_calls = Rc::new(RefCell::new(0usize));
+    eval.set_display_host(Box::new(CountingFontQueryHost {
+        char_resolve_calls: Rc::clone(&char_calls),
+        spec_resolve_calls: Rc::clone(&spec_calls),
+        metrics_probe_calls: Rc::clone(&probe_calls),
+    }));
+
+    // 1. Repeated `(face-font 'default)` hits the per-frame O(1) cache.
+    let ff1 = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font #1");
+    let ff2 = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font #2");
+    assert_eq!(ff1, ff2);
+    assert_eq!(
+        *char_calls.borrow(),
+        1,
+        "steady-state (face-font 'default) must hit frame cache without calling DisplayHost"
+    );
+
+    // 2. Repeated `(font-info NAME)` hits the per-frame O(1) cache and returns a fresh vector.
+    let fi1 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #1");
+    let fi2 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #2");
+    assert_eq!(
+        fi1.as_vector_data().unwrap().at(0),
+        fi2.as_vector_data().unwrap().at(0)
+    );
+    assert_eq!(*spec_calls.borrow(), 1);
+    assert_eq!(*probe_calls.borrow(), 1);
+    fi1.set_vector_slot(0, Value::string("MUTATED"));
+    let fi3 = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info #3");
+    assert_ne!(
+        fi3.as_vector_data().unwrap().at(0),
+        Value::string("MUTATED"),
+        "cached (font-info NAME) must always materialize a fresh vector"
+    );
+    assert_eq!(*probe_calls.borrow(), 1);
+
+    // 3. `face-font-rescale-alist` Arc cache reuses Arc on steady state and
+    //    invalidates immediately on in-place `setcdr` mutation (as well as
+    //    invalidating FrameFontQueryCache).
+    eval.eval_str("(setq face-font-rescale-alist '((\"-cdac$\" . 1.3)))")
+        .expect("set rescale alist");
+    let r1 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    let r2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&r1, &r2),
+        "unchanged string-pattern face-font-rescale-alist must reuse the cached Arc"
+    );
+    let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font under rescale");
+    let calls_before_mutate = *char_calls.borrow();
+    eval.eval_str("(setcdr (car face-font-rescale-alist) 1.5)")
+        .expect("in-place setcdr");
+    let r3 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&r2, &r3),
+        "in-place setcdr on face-font-rescale-alist must invalidate the cached Arc"
+    );
+    assert_eq!(r3.rules()[0].ratio, 1.5);
+    let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font after rescale setcdr");
+    assert_eq!(
+        *char_calls.borrow(),
+        calls_before_mutate + 1,
+        "in-place rescale mutation must rotate FrameFontQueryStamp"
+    );
+
+    // 4. Changing frame `fontsize` invalidates `(font-info NAME)` cache.
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        frame.set_parameter(Value::symbol("fontsize"), Value::fixnum(20));
+    }
+    let fi_resized =
+        font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info after fontsize");
+    assert_eq!(
+        fi_resized.as_vector_data().unwrap().at(2),
+        Value::fixnum(20)
+    );
+    assert_eq!(*probe_calls.borrow(), 2);
+
+    // 5. `(clear-font-cache)` invalidates both `face-font` and `font-info(NAME)` caches.
+    let char_before_clear = *char_calls.borrow();
+    let probe_before_clear = *probe_calls.borrow();
+    assert!(clear_font_cache(&mut eval, vec![]).unwrap().is_nil());
+    let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font after clear");
+    let _ = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info after clear");
+    assert_eq!(*char_calls.borrow(), char_before_clear + 1);
+    assert_eq!(*probe_calls.borrow(), probe_before_clear + 1);
+}

@@ -146,7 +146,9 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
     let first = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
     let original_time = std::fs::metadata(&font.path).unwrap().modified().unwrap();
     let replacement = Fixture::new(&sfnt(0, b"calt"));
-    std::fs::File::open(&replacement.path)
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&replacement.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();
@@ -154,9 +156,11 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
     let second = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
     assert_ne!(first, second);
     assert_eq!(second.gsub[0].lang_syses[0].features, ["calt"]);
-    // Same inode, same length, and restored mtime: ctime still invalidates.
+    // Same inode/file-index, same length, and restored mtime: ctime / NTFS ChangeTime still invalidates.
     std::fs::write(&font.path, sfnt(0, b"liga")).unwrap();
-    std::fs::File::open(&font.path)
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&font.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();
