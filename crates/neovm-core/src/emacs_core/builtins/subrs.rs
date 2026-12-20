@@ -197,7 +197,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-buffer-create",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_get_buffer_create_slice(ctx, args)
+            builtin_get_buffer_create(ctx, args)
         },
         FixedMin2::One
     )));
@@ -205,7 +205,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-buffer",
         |ctx, a0| {
             let args = &[a0][..];
-            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
+            builtin_get_buffer(&mut ctx.edit.buffers, args)
         },
         FixedMin1::One
     )));
@@ -215,7 +215,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-file-buffer",
         |ctx, a0| {
             let args = &[a0][..];
-            builtin_get_file_buffer_slice(ctx, args)
+            builtin_get_file_buffer(ctx, args)
         },
         FixedMin1::One
     )));
@@ -266,7 +266,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "insert",
-        |ctx, args| builtin_insert_slice(ctx, args),
+        |ctx, args| builtin_insert(ctx, args),
         0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -297,7 +297,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "kill-all-local-variables",
             |ctx, a0| {
                 let args = &[a0][..];
-                builtin_kill_all_local_variables_slice(ctx, args)
+                builtin_kill_all_local_variables(ctx, args)
             },
             FixedMin1::Zero
         ))
@@ -312,9 +312,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("r")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("erase-buffer", |ctx| {
-            crate::emacs_core::editfns::builtin_erase_buffer_slice(ctx, &[])
-        }))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
+            "erase-buffer",
+            crate::emacs_core::editfns::builtin_erase_buffer,
+        ))
         .disabled_command()
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("*")),
     );
@@ -1309,7 +1310,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "ntake",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_ntake_slice(args)
+            builtin_ntake(args)
         },
         FixedMin2::Two
     )));

@@ -1204,13 +1204,13 @@ mod unit_runtime {
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
         };
         use neovm_edit::emacs_core::editfns::{
-            builtin_delete_region_2, builtin_erase_buffer_slice, builtin_following_char_0,
+            builtin_delete_region_2, builtin_erase_buffer, builtin_following_char_0,
         };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_erase_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_erase_buffer_slice(ctx, args)
+        fn bind_erase_buffer(ctx: &mut Context) -> EvalResult {
+            builtin_erase_buffer(ctx)
         }
         fn bind_delete_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_delete_region_2(ctx, start, end)
@@ -1221,7 +1221,7 @@ mod unit_runtime {
 
         Some(match name {
             "bobp" => crate::emacs_core::builtins::buffer_subrs::BOBP_SUBR,
-            "erase-buffer" => SubrSpec::fixed0("erase-buffer", |ctx| bind_erase_buffer(ctx, &[]))
+            "erase-buffer" => SubrSpec::fixed0("erase-buffer", bind_erase_buffer)
                 .disabled_command()
                 .interactive(BuiltinInteractiveSpec::String("*")),
             "delete-region" => {
@@ -1902,7 +1902,7 @@ mod unit_runtime {
         let init = Value::fixnum(29);
         let table = actual_fn(&mut context, purpose, init).expect("registered constructor body");
         assert!(is_char_table(&table));
-        assert_eq!(builtin_char_table_subtype(vec![table]).unwrap(), purpose);
+        assert_eq!(builtin_char_table_subtype(table).unwrap(), purpose);
         assert_eq!(char_table_default(&table), init);
         assert_eq!(ct_ref(&table, 65), init);
         assert_eq!(char_table_extra_slot_value(&table, 0), Some(init));
@@ -2432,7 +2432,7 @@ mod unit_runtime {
         let table = actual_fn(&mut context).expect("registered standard syntax body");
         assert!(is_char_table(&table));
         assert_eq!(
-            builtin_char_table_subtype(vec![table]).unwrap(),
+            builtin_char_table_subtype(table).unwrap(),
             Value::symbol("syntax-table")
         );
         let again = actual_fn(&mut context).expect("registered cached standard syntax");
@@ -3449,25 +3449,24 @@ mod unit_runtime {
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
         };
         use neovm_edit::emacs_core::buffer::{
-            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer_create_slice,
-            builtin_get_buffer_slice, builtin_get_file_buffer_slice, builtin_goto_char_1,
-            builtin_insert_byte_slice, builtin_insert_slice,
-            builtin_kill_all_local_variables_slice, builtin_narrow_to_region_2,
-            builtin_ntake_slice, builtin_point_0, builtin_point_max_0, builtin_point_min_0,
-            builtin_set_buffer_1, builtin_widen_0,
+            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer,
+            builtin_get_buffer_create, builtin_get_file_buffer, builtin_goto_char_1,
+            builtin_insert, builtin_insert_byte, builtin_kill_all_local_variables,
+            builtin_narrow_to_region_2, builtin_ntake, builtin_point_0, builtin_point_max_0,
+            builtin_point_min_0, builtin_set_buffer_1, builtin_widen_0,
         };
         use neovm_edit::emacs_core::navigation::{builtin_bolp_0, builtin_forward_char_1};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_get_buffer_create(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_buffer_create_slice(ctx, args)
+            builtin_get_buffer_create(ctx, args)
         }
         fn bind_get_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
+            builtin_get_buffer(&mut ctx.edit.buffers, args)
         }
         fn bind_get_file_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_file_buffer_slice(ctx, args)
+            builtin_get_file_buffer(ctx, args)
         }
         fn bind_current_buffer(ctx: &mut Context) -> EvalResult {
             builtin_current_buffer_0(&mut ctx.edit.buffers)
@@ -3494,19 +3493,19 @@ mod unit_runtime {
             builtin_goto_char_1(ctx, arg)
         }
         fn bind_insert(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_insert_slice(ctx, args)
+            builtin_insert(ctx, args)
         }
         fn bind_insert_byte(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_insert_byte_slice(ctx, args)
+            builtin_insert_byte(ctx, args)
         }
         fn bind_kill_all_local_variables(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_kill_all_local_variables_slice(ctx, args)
+            builtin_kill_all_local_variables(ctx, args)
         }
         fn bind_narrow_to_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_narrow_to_region_2(ctx, start, end)
         }
         fn bind_ntake(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_ntake_slice(args)
+            builtin_ntake(args)
         }
 
         Some(match name {
@@ -3696,7 +3695,7 @@ mod unit_runtime {
         let indirect_id = indirect.as_buffer_id().expect("indirect buffer result");
         assert_eq!(context.buffer_manager().current_buffer_id(), Some(base_id));
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![indirect]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[indirect]).unwrap(),
             base
         );
         assert!(
@@ -3737,7 +3736,7 @@ mod unit_runtime {
         )
         .unwrap();
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![second]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[second]).unwrap(),
             base
         );
 

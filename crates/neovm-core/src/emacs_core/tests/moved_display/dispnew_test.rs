@@ -448,7 +448,7 @@ fn force_window_update_buffer_name_reports_shown_and_unknown_names_stay_nil() {
     let mut eval = crate::test_utils::new_context();
     let shown = neovm_edit::emacs_core::buffer::builtin_get_buffer_create(
         &mut eval,
-        vec![Value::string("neo-fwu-shown")],
+        &[Value::string("neo-fwu-shown")],
     )
     .unwrap();
     let w1_value =
@@ -483,7 +483,7 @@ fn force_window_update_undisplayed_buffer_or_dead_window_marks_nothing() {
     let fx = force_window_update_fixture(&mut eval);
     let hidden = neovm_edit::emacs_core::buffer::builtin_get_buffer_create(
         &mut eval,
-        vec![Value::string("neo-fwu-hidden")],
+        &[Value::string("neo-fwu-hidden")],
     )
     .unwrap();
     let before = eval.body_redisplay_revision(fx.window_a_id, fx.buffer_a);

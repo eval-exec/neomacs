@@ -126,7 +126,7 @@ fn extract_char_code(value: &Value, _fn_name: &str) -> Result<i64, Flow> {
 }
 
 fn make_empty_category_set() -> EvalResult {
-    super::chartable::builtin_make_bool_vector(vec![Value::fixnum(128), Value::NIL])
+    super::chartable::builtin_make_bool_vector(Value::fixnum(128), Value::NIL)
 }
 
 /// GNU `copy_category_set`: `Fcopy_sequence` of the bool-vector.
@@ -244,7 +244,7 @@ fn is_category_table_value_with_symbols(value: &Value, mode: SymbolMode) -> Resu
     if !is_char_table.is_truthy() {
         return Ok(false);
     }
-    let subtype = super::chartable::builtin_char_table_subtype(vec![*value])?;
+    let subtype = super::chartable::builtin_char_table_subtype(*value)?;
     Ok(subtype.is_symbol_named("category-table", mode))
 }
 

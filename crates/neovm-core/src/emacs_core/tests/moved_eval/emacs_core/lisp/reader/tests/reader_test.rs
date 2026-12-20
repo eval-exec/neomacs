@@ -62,14 +62,13 @@ fn install_mouse_help_echo_snapshot_with_value(eval: &mut Context, help: Value) 
         let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
         buf.insert("abc");
     }
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("help-echo"),
-            help,
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("help-echo"),
+        help,
+        Value::NIL,
     )
     .expect("put help-echo property");
 
@@ -3826,15 +3825,13 @@ fn display_update_for_mouse_movement_respects_help_echo_inhibit_substitution() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let help = Value::string("\\[save-buffer]");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut ev,
-        vec![
-            Value::fixnum(0),
-            Value::fixnum(1),
-            Value::symbol("help-echo-inhibit-substitution"),
-            Value::T,
-            help,
-        ],
+        Value::fixnum(0),
+        Value::fixnum(1),
+        Value::symbol("help-echo-inhibit-substitution"),
+        Value::T,
+        help,
     )
     .expect("put help-echo-inhibit-substitution property");
     let frame = install_mouse_help_echo_snapshot_with_value(&mut ev, help);

@@ -94,7 +94,7 @@ fn erase_buffer_widens_before_deleting_current_contents() {
         &dynamic,
         &mut buffers,
         Some(&permit),
-        vec![],
+        &[],
     );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 
@@ -203,11 +203,9 @@ fn translate_region_accepts_real_char_table_translation_table() {
     )
     .expect("set translation table entry");
 
-    let changed = builtin_translate_region_internal(
-        &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(4), table],
-    )
-    .expect("translate region through real char-table");
+    let changed =
+        builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(4), table)
+            .expect("translate region through real char-table");
 
     assert_eq!(changed, Value::fixnum(1));
     let buf = eval.edit.buffers.get(current).expect("current buffer");
@@ -259,11 +257,9 @@ fn translate_region_keeps_point_char_position_when_char_grows() {
         )
         .expect("set translation table entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(5), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(5), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(4));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");
@@ -318,11 +314,9 @@ fn translate_region_advances_point_by_char_delta_for_growing_vector() {
         )
         .expect("set translation table vector entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(5), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(5), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(8));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");
@@ -393,11 +387,9 @@ fn translate_region_clamps_point_inside_shrinking_multi_char_source() {
         )
         .expect("set translation table multi-char entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(9), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(9), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(2));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");

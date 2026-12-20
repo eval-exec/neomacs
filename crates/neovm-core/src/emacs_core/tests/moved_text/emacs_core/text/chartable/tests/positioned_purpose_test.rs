@@ -20,7 +20,7 @@ fn positioned_char_table_purpose_classification_follows_mode_and_preserves_value
         );
     }
     assert_eq!(
-        builtin_char_table_subtype(vec![table]).unwrap().bits(),
+        builtin_char_table_subtype(table).unwrap().bits(),
         purpose.bits()
     );
 }

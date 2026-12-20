@@ -90,7 +90,7 @@ fn logcount_positive() {
     install_test_runtime();
 
     // 7 = 0b111 → 3 bits
-    let result = builtin_logcount(vec![Value::fixnum(7)]).unwrap();
+    let result = builtin_logcount(Value::fixnum(7)).unwrap();
     assert_eq!(result, Value::fixnum(3));
 }
 
@@ -99,7 +99,7 @@ fn logcount_zero() {
     crate::test_utils::init_test_tracing();
     install_test_runtime();
 
-    let result = builtin_logcount(vec![Value::fixnum(0)]).unwrap();
+    let result = builtin_logcount(Value::fixnum(0)).unwrap();
     assert_eq!(result, Value::fixnum(0));
 }
 
@@ -109,11 +109,11 @@ fn logcount_negative() {
     install_test_runtime();
 
     // -1 = all 1s → !(-1) = 0 → count_ones = 0
-    let result = builtin_logcount(vec![Value::fixnum(-1)]).unwrap();
+    let result = builtin_logcount(Value::fixnum(-1)).unwrap();
     assert_eq!(result, Value::fixnum(0));
 
     // -2 = ...1110 → !(-2) = 1 → count_ones = 1
-    let result = builtin_logcount(vec![Value::fixnum(-2)]).unwrap();
+    let result = builtin_logcount(Value::fixnum(-2)).unwrap();
     assert_eq!(result, Value::fixnum(1));
 }
 
@@ -123,16 +123,13 @@ fn logcount_bignum_matches_gnu_integer_path() {
     install_test_runtime();
 
     let big = Value::make_integer(Integer::from(1u64) << 100u32);
-    assert_eq!(builtin_logcount(vec![big]).unwrap(), Value::fixnum(1));
+    assert_eq!(builtin_logcount(big).unwrap(), Value::fixnum(1));
 
     let mut negative_big = Integer::from(1);
     negative_big <<= 100;
     negative_big = -negative_big;
     let negative = Value::make_integer(negative_big);
-    assert_eq!(
-        builtin_logcount(vec![negative]).unwrap(),
-        Value::fixnum(100)
-    );
+    assert_eq!(builtin_logcount(negative).unwrap(), Value::fixnum(100));
 }
 
 #[test]
@@ -140,7 +137,7 @@ fn logcount_wrong_type() {
     crate::test_utils::init_test_tracing();
     install_test_runtime();
 
-    assert!(builtin_logcount(vec![Value::NIL]).is_err());
+    assert!(builtin_logcount(Value::NIL).is_err());
 }
 
 fn install_test_runtime() {

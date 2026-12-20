@@ -19,24 +19,23 @@ fn fillarray_vector_is_in_place() {
 #[test]
 fn fillarray_bool_vector_preserves_layout_and_sets_bits() {
     crate::test_utils::init_test_tracing();
-    let bv =
-        crate::emacs_core::chartable::builtin_make_bool_vector(vec![Value::fixnum(4), Value::NIL])
-            .unwrap();
+    let bv = crate::emacs_core::chartable::builtin_make_bool_vector(Value::fixnum(4), Value::NIL)
+        .unwrap();
     let out =
         crate::emacs_core::builtins::builtin_fillarray(vec![bv, Value::symbol("non-nil")]).unwrap();
     assert_eq!(out, bv);
     assert_eq!(
-        crate::emacs_core::chartable::builtin_bool_vector_p(vec![bv]).unwrap(),
+        crate::emacs_core::chartable::builtin_bool_vector_p(bv).unwrap(),
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::chartable::builtin_bool_vector_count_population(vec![bv]).unwrap(),
+        crate::emacs_core::chartable::builtin_bool_vector_count_population(bv).unwrap(),
         Value::fixnum(4)
     );
 
     crate::emacs_core::builtins::builtin_fillarray(vec![bv, Value::NIL]).unwrap();
     assert_eq!(
-        crate::emacs_core::chartable::builtin_bool_vector_count_population(vec![bv]).unwrap(),
+        crate::emacs_core::chartable::builtin_bool_vector_count_population(bv).unwrap(),
         Value::fixnum(0)
     );
 }
@@ -62,7 +61,7 @@ fn fillarray_char_table_preserves_shape_and_updates_default_slot() {
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap(),
+        crate::emacs_core::chartable::builtin_char_table_subtype(table).unwrap(),
         Value::symbol("syntax-table")
     );
     assert_eq!(
@@ -95,9 +94,9 @@ fn reverse_unibyte_raw_string_preserves_bytes() {
 #[test]
 fn reverse_multibyte_raw_string_preserves_emacs_chars() {
     crate::test_utils::init_test_tracing();
-    let input = crate::emacs_core::misc::builtin_string_as_multibyte(vec![Value::heap_string(
+    let input = crate::emacs_core::misc::builtin_string_as_multibyte(Value::heap_string(
         crate::heap_types::LispString::from_unibyte(vec![0xFF, b'A']),
-    )])
+    ))
     .unwrap();
     let out = crate::emacs_core::builtins::builtin_reverse(vec![input]).unwrap();
     let ls = out.as_lisp_string().expect("string result");
@@ -114,7 +113,7 @@ fn reverse_multibyte_raw_string_preserves_emacs_chars() {
 #[test]
 fn reverse_bool_vector_preserves_layout_and_reverses_bits() {
     crate::test_utils::init_test_tracing();
-    let bv = crate::emacs_core::chartable::builtin_bool_vector(vec![
+    let bv = crate::emacs_core::chartable::builtin_bool_vector(&[
         Value::T,
         Value::NIL,
         Value::T,
@@ -123,7 +122,7 @@ fn reverse_bool_vector_preserves_layout_and_reverses_bits() {
     .unwrap();
     let out = crate::emacs_core::builtins::builtin_reverse(vec![bv]).unwrap();
     assert_eq!(
-        crate::emacs_core::chartable::builtin_bool_vector_p(vec![out]).unwrap(),
+        crate::emacs_core::chartable::builtin_bool_vector_p(out).unwrap(),
         Value::T
     );
     assert_ne!(out.bits(), bv.bits(), "reverse returns a fresh bool-vector");
@@ -166,7 +165,7 @@ fn nreverse_bool_vector_preserves_layout_and_reverses_bits_in_place() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.setup_thread_locals();
-    let bv = crate::emacs_core::chartable::builtin_bool_vector(vec![
+    let bv = crate::emacs_core::chartable::builtin_bool_vector(&[
         Value::T,
         Value::NIL,
         Value::T,

@@ -12,7 +12,6 @@
 
 use crate::error::LispCondition;
 use crate::error::{EvalResult, Flow, signal};
-use crate::error::{expect_args, expect_max_args, expect_min_args};
 use crate::tagged::header::BoolVectorObj;
 use crate::value::*;
 use std::alloc::Layout;
@@ -171,12 +170,6 @@ fn wrong_length_argument(a: &BoolVectorView, b: &BoolVectorView, c: Option<usize
     signal(LispCondition::WrongLengthArgument, data)
 }
 
-/// The optional destination of the set operations: GNU's `NILP (dest)`
-/// means "allocate", and an omitted argument is nil.
-fn optional_arg(args: &[Value], index: usize) -> Value {
-    args.get(index).copied().unwrap_or(Value::NIL)
-}
-
 // ---------------------------------------------------------------------------
 // Builtins
 // ---------------------------------------------------------------------------
@@ -307,17 +300,11 @@ pub use data::reverse_bool_vector;
 #[doc(hidden)]
 pub use data::{
     builtin_bool_vector, builtin_bool_vector_count_consecutive,
-    builtin_bool_vector_count_consecutive_slice, builtin_bool_vector_count_population,
-    builtin_bool_vector_count_population_slice, builtin_bool_vector_exclusive_or,
-    builtin_bool_vector_exclusive_or_slice, builtin_bool_vector_intersection,
-    builtin_bool_vector_intersection_slice, builtin_bool_vector_not, builtin_bool_vector_not_slice,
-    builtin_bool_vector_p, builtin_bool_vector_set_difference,
-    builtin_bool_vector_set_difference_slice, builtin_bool_vector_slice,
-    builtin_bool_vector_subsetp, builtin_bool_vector_subsetp_slice, builtin_bool_vector_union,
-    builtin_bool_vector_union_slice,
+    builtin_bool_vector_count_population, builtin_bool_vector_exclusive_or,
+    builtin_bool_vector_intersection, builtin_bool_vector_not, builtin_bool_vector_p,
+    builtin_bool_vector_set_difference, builtin_bool_vector_subsetp, builtin_bool_vector_union,
+    make_bool_vector,
 };
-#[doc(hidden)]
-pub use data::{make_bool_vector, make_bool_vector_slice};
 
 #[cfg(test)]
 #[path = "tests/zeroed_storage_test.rs"]

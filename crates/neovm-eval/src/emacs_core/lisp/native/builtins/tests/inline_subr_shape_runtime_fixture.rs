@@ -715,7 +715,7 @@ fn assert_core_make_char_table_matches_canonical_descriptor(context: &mut Contex
     let init = Value::fixnum(17);
     let table = actual_fn(context, purpose, init).expect("core constructor body");
     assert!(is_char_table(&table));
-    assert_eq!(builtin_char_table_subtype(vec![table]).unwrap(), purpose);
+    assert_eq!(builtin_char_table_subtype(table).unwrap(), purpose);
     assert_eq!(char_table_default(&table), init);
     assert_eq!(ct_ref(&table, 65), init);
     let defaulted = context
@@ -769,7 +769,7 @@ fn assert_core_standard_syntax_table_matches_canonical_descriptor(context: &mut 
     let table = actual_fn(context).expect("core standard syntax body");
     assert!(is_char_table(&table));
     assert_eq!(
-        builtin_char_table_subtype(vec![table]).unwrap(),
+        builtin_char_table_subtype(table).unwrap(),
         Value::symbol("syntax-table")
     );
     let again = actual_fn(context).expect("core cached standard syntax");
@@ -1873,7 +1873,7 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     let indirect_id = indirect.as_buffer_id().expect("indirect buffer result");
     assert_eq!(context.buffer_manager().current_buffer_id(), Some(base_id));
     assert_eq!(
-        builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![indirect]).unwrap(),
+        builtin_buffer_base_buffer(context.buffer_manager_mut(), &[indirect]).unwrap(),
         base
     );
     assert!(
@@ -1914,7 +1914,7 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     )
     .unwrap();
     assert_eq!(
-        builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![second]).unwrap(),
+        builtin_buffer_base_buffer(context.buffer_manager_mut(), &[second]).unwrap(),
         base
     );
 

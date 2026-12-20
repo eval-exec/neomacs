@@ -398,7 +398,7 @@ fn shadow_lookup_for_describe(eval: &mut Context, shadow: Value, key: Value) -> 
 }
 
 fn insert_describe_text(eval: &mut Context, text: &str) -> EvalResult {
-    crate::emacs_core::buffer::builtin_insert(eval, vec![Value::string(text)])
+    crate::emacs_core::buffer::builtin_insert(eval, &[Value::string(text)])
 }
 
 /// GNU `describe_key_maybe_fontify` with `keymap_p` true: the key description,
@@ -418,7 +418,7 @@ fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalRe
             description,
         ],
     )?;
-    crate::emacs_core::buffer::builtin_insert(eval, vec![description])
+    crate::emacs_core::buffer::builtin_insert(eval, &[description])
 }
 
 /// How one `describe-bindings` section participates in shadowing, which is the

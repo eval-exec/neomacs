@@ -159,14 +159,14 @@ fn extract_rectangle_loads_from_gnu_rect_el() {
 #[test]
 fn extract_rectangle_line_returns_string() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_extract_rectangle_line(vec![Value::fixnum(1), Value::fixnum(3)]).unwrap();
+    let result = builtin_extract_rectangle_line(&[Value::fixnum(1), Value::fixnum(3)]).unwrap();
     assert_eq!(result.as_utf8_str(), Some(""));
 }
 
 #[test]
 fn extract_rectangle_line_with_line_argument() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_extract_rectangle_line(vec![
+    let result = builtin_extract_rectangle_line(&[
         Value::fixnum(1),
         Value::fixnum(3),
         Value::string("abcdef"),
@@ -178,7 +178,7 @@ fn extract_rectangle_line_with_line_argument() {
 #[test]
 fn extract_rectangle_line_swapped_columns() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_extract_rectangle_line(vec![
+    let result = builtin_extract_rectangle_line(&[
         Value::fixnum(3),
         Value::fixnum(1),
         Value::string("abcdef"),
@@ -190,7 +190,7 @@ fn extract_rectangle_line_swapped_columns() {
 #[test]
 fn extract_rectangle_line_preserves_raw_unibyte_bytes() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_extract_rectangle_line(vec![
+    let result = builtin_extract_rectangle_line(&[
         Value::fixnum(0),
         Value::fixnum(2),
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
@@ -209,7 +209,7 @@ fn extract_rectangle_line_preserves_raw_unibyte_bytes() {
 fn extract_rectangle_line_negative_column_errors() {
     crate::test_utils::init_test_tracing();
     assert!(
-        builtin_extract_rectangle_line(vec![
+        builtin_extract_rectangle_line(&[
             Value::fixnum(-1),
             Value::fixnum(1),
             Value::string("abc"),
@@ -221,10 +221,10 @@ fn extract_rectangle_line_negative_column_errors() {
 #[test]
 fn extract_rectangle_line_validates_args() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_extract_rectangle_line(vec![]).is_err());
-    assert!(builtin_extract_rectangle_line(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_extract_rectangle_line(&[]).is_err());
+    assert!(builtin_extract_rectangle_line(&[Value::fixnum(1)]).is_err());
     assert!(
-        builtin_extract_rectangle_line(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)])
+        builtin_extract_rectangle_line(&[Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)])
             .is_err()
     );
 }

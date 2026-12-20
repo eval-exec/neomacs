@@ -560,18 +560,18 @@ fn test_builtin_bookmark_set_and_jump() {
     set_current_buffer_file(&mut eval, "/tmp/test.el");
 
     // bookmark-set
-    let result = builtin_bookmark_set(&mut eval, vec![Value::string("my-bookmark")]);
+    let result = builtin_bookmark_set(&mut eval, &[Value::string("my-bookmark")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
     // bookmark-jump returns alist
-    let result = builtin_bookmark_jump(&mut eval, vec![Value::string("my-bookmark")]);
+    let result = builtin_bookmark_jump(&mut eval, &[Value::string("my-bookmark")]);
     assert!(result.is_ok());
     let alist = result.unwrap();
     assert!(alist.is_list());
 
     // bookmark-jump on nonexistent -> error
-    let result = builtin_bookmark_jump(&mut eval, vec![Value::string("nope")]);
+    let result = builtin_bookmark_jump(&mut eval, &[Value::string("nope")]);
     assert!(result.is_err());
 }
 
@@ -582,20 +582,18 @@ fn test_builtin_bookmark_jump_permissive_designators() {
     let mut eval = crate::test_utils::new_context();
 
     // nil designator is a dedicated error in GNU Emacs.
-    let nil_result = builtin_bookmark_jump(&mut eval, vec![Value::NIL]);
+    let nil_result = builtin_bookmark_jump(&mut eval, &[Value::NIL]);
     assert!(nil_result.is_err());
 
     // Non-string designators are tolerated and return nil.
-    let int_result = builtin_bookmark_jump(&mut eval, vec![Value::fixnum(1)]);
+    let int_result = builtin_bookmark_jump(&mut eval, &[Value::fixnum(1)]);
     assert!(int_result.unwrap().is_nil());
 
-    let list_result =
-        builtin_bookmark_jump(&mut eval, vec![Value::list(vec![Value::symbol("foo")])]);
+    let list_result = builtin_bookmark_jump(&mut eval, &[Value::list(vec![Value::symbol("foo")])]);
     assert!(list_result.unwrap().is_nil());
 
     // Optional second argument is accepted.
-    let missing_with_flag =
-        builtin_bookmark_jump(&mut eval, vec![Value::string("missing"), Value::T]);
+    let missing_with_flag = builtin_bookmark_jump(&mut eval, &[Value::string("missing"), Value::T]);
     assert!(missing_with_flag.is_err());
 }
 
@@ -607,26 +605,26 @@ fn test_builtin_bookmark_delete() {
     set_current_buffer_file(&mut eval, "/tmp/delete.el");
 
     // Set a bookmark
-    builtin_bookmark_set(&mut eval, vec![Value::string("del-me")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("del-me")]).unwrap();
 
     // Delete it (returns nil) and verify side effect.
-    let result = builtin_bookmark_delete(&mut eval, vec![Value::string("del-me")]);
+    let result = builtin_bookmark_delete(&mut eval, &[Value::string("del-me")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
     assert!(eval.bookmarks().get(&bm_str("del-me")).is_none());
 
     // Delete again -> nil (not found).
-    let result = builtin_bookmark_delete(&mut eval, vec![Value::string("del-me")]);
+    let result = builtin_bookmark_delete(&mut eval, &[Value::string("del-me")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
     // Non-string payloads are accepted and return nil.
-    let result = builtin_bookmark_delete(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_bookmark_delete(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
     // Optional second argument is accepted.
-    let result = builtin_bookmark_delete(&mut eval, vec![Value::fixnum(1), Value::T]);
+    let result = builtin_bookmark_delete(&mut eval, &[Value::fixnum(1), Value::T]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -639,10 +637,10 @@ fn test_builtin_bookmark_delete_accepts_raw_unibyte_name() {
     set_current_buffer_file(&mut eval, "/tmp/raw-bookmark.el");
     let raw_name = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
 
-    builtin_bookmark_set(&mut eval, vec![raw_name]).expect("set raw bookmark");
+    builtin_bookmark_set(&mut eval, &[raw_name]).expect("set raw bookmark");
     assert_eq!(eval.bookmarks().all_names().len(), 1);
 
-    builtin_bookmark_delete(&mut eval, vec![raw_name]).expect("delete raw bookmark");
+    builtin_bookmark_delete(&mut eval, &[raw_name]).expect("delete raw bookmark");
     assert!(eval.bookmarks().all_names().is_empty());
 }
 
@@ -653,12 +651,12 @@ fn test_builtin_bookmark_rename() {
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/rename.el");
 
-    builtin_bookmark_set(&mut eval, vec![Value::string("old-name")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("old-name")]).unwrap();
 
     // Rename
     let result = builtin_bookmark_rename(
         &mut eval,
-        vec![Value::string("old-name"), Value::string("new-name")],
+        &[Value::string("old-name"), Value::string("new-name")],
     );
     assert!(result.is_ok());
 
@@ -673,20 +671,20 @@ fn test_builtin_bookmark_rename_permissive_designators() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/rename-permissive.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("old-name")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("old-name")]).unwrap();
 
     // One-arg calls fall back to prompt behavior in batch mode and error.
-    let one_arg = builtin_bookmark_rename(&mut eval, vec![Value::string("old-name")]);
+    let one_arg = builtin_bookmark_rename(&mut eval, &[Value::string("old-name")]);
     assert!(one_arg.is_err());
 
     // Non-cons old payloads signal wrong-type in this compatibility path.
-    let ints = builtin_bookmark_rename(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]);
+    let ints = builtin_bookmark_rename(&mut eval, &[Value::fixnum(1), Value::fixnum(2)]);
     assert!(ints.is_err());
 
     // Cons/list old payloads with non-string NEW are tolerated and return nil.
     let list_ok = builtin_bookmark_rename(
         &mut eval,
-        vec![
+        &[
             Value::list(vec![Value::symbol("a")]),
             Value::list(vec![Value::symbol("b")]),
         ],
@@ -696,7 +694,7 @@ fn test_builtin_bookmark_rename_permissive_designators() {
     // Cons/list old payloads with string NEW error on invalid bookmark designator.
     let list_str = builtin_bookmark_rename(
         &mut eval,
-        vec![
+        &[
             Value::list(vec![Value::symbol("a")]),
             Value::string("new-name"),
         ],
@@ -706,7 +704,7 @@ fn test_builtin_bookmark_rename_permissive_designators() {
     // String path still renames when the source bookmark exists.
     let rename_ok = builtin_bookmark_rename(
         &mut eval,
-        vec![Value::string("old-name"), Value::string("new-name")],
+        &[Value::string("old-name"), Value::string("new-name")],
     );
     assert!(rename_ok.is_ok());
     assert!(eval.bookmarks().get(&bm_str("old-name")).is_none());
@@ -719,10 +717,10 @@ fn test_builtin_bookmark_all_names() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/all-names.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("z-bookmark")]).unwrap();
-    builtin_bookmark_set(&mut eval, vec![Value::string("a-bookmark")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("z-bookmark")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("a-bookmark")]).unwrap();
 
-    let result = builtin_bookmark_all_names(&mut eval, vec![]).unwrap();
+    let result = builtin_bookmark_all_names(&mut eval, &[]).unwrap();
     let names = neovm_value::value::list_to_vec(&result).unwrap();
     assert_eq!(names.len(), 2);
     assert_eq!(names[0].as_utf8_str(), Some("a-bookmark"));
@@ -735,12 +733,12 @@ fn test_builtin_bookmark_get_filename() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/file.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("with-file")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("with-file")]).unwrap();
 
-    let found = builtin_bookmark_get_filename(&mut eval, vec![Value::string("with-file")]).unwrap();
+    let found = builtin_bookmark_get_filename(&mut eval, &[Value::string("with-file")]).unwrap();
     assert_eq!(found.as_utf8_str(), Some("/tmp/file.el"));
 
-    let missing = builtin_bookmark_get_filename(&mut eval, vec![Value::string("missing")]).unwrap();
+    let missing = builtin_bookmark_get_filename(&mut eval, &[Value::string("missing")]).unwrap();
     assert!(missing.is_nil());
 }
 
@@ -750,12 +748,12 @@ fn test_builtin_bookmark_get_position() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/position.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("at-point")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("at-point")]).unwrap();
 
-    let found = builtin_bookmark_get_position(&mut eval, vec![Value::string("at-point")]).unwrap();
+    let found = builtin_bookmark_get_position(&mut eval, &[Value::string("at-point")]).unwrap();
     assert_eq!(found.as_int(), Some(1));
 
-    let missing = builtin_bookmark_get_position(&mut eval, vec![Value::string("missing")]).unwrap();
+    let missing = builtin_bookmark_get_position(&mut eval, &[Value::string("missing")]).unwrap();
     assert!(missing.is_nil());
 }
 
@@ -776,9 +774,9 @@ fn test_builtin_bookmark_set_stores_lisp_char_position() {
         assert_eq!(buffer.point_lisp_char_pos().as_i64(), 2);
     }
 
-    builtin_bookmark_set(&mut eval, vec![Value::string("multibyte")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("multibyte")]).unwrap();
 
-    let found = builtin_bookmark_get_position(&mut eval, vec![Value::string("multibyte")])
+    let found = builtin_bookmark_get_position(&mut eval, &[Value::string("multibyte")])
         .expect("bookmark-get-position");
     assert_eq!(found.as_int(), Some(2));
 }
@@ -789,19 +787,17 @@ fn test_builtin_bookmark_get_annotation() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/annotation.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("with-note")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("with-note")]).unwrap();
     builtin_bookmark_set_annotation(
         &mut eval,
-        vec![Value::string("with-note"), Value::string("note")],
+        &[Value::string("with-note"), Value::string("note")],
     )
     .unwrap();
 
-    let found =
-        builtin_bookmark_get_annotation(&mut eval, vec![Value::string("with-note")]).unwrap();
+    let found = builtin_bookmark_get_annotation(&mut eval, &[Value::string("with-note")]).unwrap();
     assert_eq!(found.as_utf8_str(), Some("note"));
 
-    let missing =
-        builtin_bookmark_get_annotation(&mut eval, vec![Value::string("missing")]).unwrap();
+    let missing = builtin_bookmark_get_annotation(&mut eval, &[Value::string("missing")]).unwrap();
     assert!(missing.is_nil());
 }
 
@@ -825,9 +821,9 @@ fn bookmark_record_key_domain_matches_gnu_bookmark_props() {
         Value::cons(Value::symbol("annotation"), Value::string("note")),
     ]);
     let mut eval = crate::test_utils::new_context();
-    let filename = builtin_bookmark_get_filename(&mut eval, vec![record]).unwrap();
-    let position = builtin_bookmark_get_position(&mut eval, vec![record]).unwrap();
-    let annotation = builtin_bookmark_get_annotation(&mut eval, vec![record]).unwrap();
+    let filename = builtin_bookmark_get_filename(&mut eval, &[record]).unwrap();
+    let position = builtin_bookmark_get_position(&mut eval, &[record]).unwrap();
+    let annotation = builtin_bookmark_get_annotation(&mut eval, &[record]).unwrap();
 
     assert_eq!(filename.as_utf8_str(), Some("/tmp/record.el"));
     assert_eq!(position.as_int(), Some(42));
@@ -840,21 +836,21 @@ fn test_builtin_bookmark_set_annotation() {
 
     let mut eval = crate::test_utils::new_context();
     set_current_buffer_file(&mut eval, "/tmp/set-annotation.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("entry")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("entry")]).unwrap();
 
     let set_result = builtin_bookmark_set_annotation(
         &mut eval,
-        vec![Value::string("entry"), Value::string("note")],
+        &[Value::string("entry"), Value::string("note")],
     )
     .unwrap();
     assert_eq!(set_result.as_utf8_str(), Some("note"));
 
-    let got = builtin_bookmark_get_annotation(&mut eval, vec![Value::string("entry")]).unwrap();
+    let got = builtin_bookmark_get_annotation(&mut eval, &[Value::string("entry")]).unwrap();
     assert_eq!(got.as_utf8_str(), Some("note"));
 
     let missing = builtin_bookmark_set_annotation(
         &mut eval,
-        vec![Value::string("missing"), Value::string("note")],
+        &[Value::string("missing"), Value::string("note")],
     )
     .unwrap();
     assert!(missing.is_nil());
@@ -878,7 +874,7 @@ fn bookmark_save_load_preserves_raw_unibyte_file_path() {
     ));
 
     set_current_buffer_file(&mut eval, "/raw-file.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("raw-bm")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("raw-bm")]).unwrap();
 
     if neovm_value::system_vocab::platform_facts::RAW_BYTE_FILENAMES
         == neovm_value::system_vocab::platform_facts::RawByteFilenames::Rejected
@@ -888,7 +884,7 @@ fn bookmark_save_load_preserves_raw_unibyte_file_path() {
         // (lisp/bookmark.el:1708-1735), so a file system that refuses the
         // raw-byte name leaves the observable Lisp result nil and writes
         // nothing; measured with GNU 31.1 on macOS.
-        let result = builtin_bookmark_save(&mut eval, vec![Value::NIL, path_val])
+        let result = builtin_bookmark_save(&mut eval, &[Value::NIL, path_val])
             .expect("bookmark-save catches the file-error like GNU");
         assert!(result.is_nil());
         assert!(
@@ -898,14 +894,14 @@ fn bookmark_save_load_preserves_raw_unibyte_file_path() {
         return;
     }
 
-    builtin_bookmark_save(&mut eval, vec![Value::NIL, path_val]).expect("save to raw path");
+    builtin_bookmark_save(&mut eval, &[Value::NIL, path_val]).expect("save to raw path");
     assert!(
         os_path.exists(),
         "bookmark file was not written to the raw-byte path {os_path:?}"
     );
 
     *eval.bookmarks_mut() = BookmarkManager::new();
-    builtin_bookmark_load(&mut eval, vec![path_val]).expect("load from raw path");
+    builtin_bookmark_load(&mut eval, &[path_val]).expect("load from raw path");
     assert!(eval.bookmarks().get(&bm_str("raw-bm")).is_some());
 
     let _ = std::fs::remove_file(&os_path);
@@ -919,21 +915,21 @@ fn test_builtin_bookmark_save_load() {
     let save_file = "/tmp/neovm-bookmark-save-load.data";
 
     set_current_buffer_file(&mut eval, "/file1.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("bm1")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("bm1")]).unwrap();
     set_current_buffer_file(&mut eval, "/file2.el");
-    builtin_bookmark_set(&mut eval, vec![Value::string("bm2")]).unwrap();
+    builtin_bookmark_set(&mut eval, &[Value::string("bm2")]).unwrap();
 
     // Save to an explicit file path.
     let result = builtin_bookmark_save(
         &mut eval,
-        vec![Value::NIL, Value::string(save_file.to_string())],
+        &[Value::NIL, Value::string(save_file.to_string())],
     );
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
     // Clear and load
     *eval.bookmarks_mut() = BookmarkManager::new();
-    let result = builtin_bookmark_load(&mut eval, vec![Value::string(save_file.to_string())]);
+    let result = builtin_bookmark_load(&mut eval, &[Value::string(save_file.to_string())]);
     assert!(result.is_ok());
     let load_message = result.unwrap();
     assert_eq!(
@@ -957,7 +953,7 @@ fn test_builtin_bookmark_save_load() {
     // NO-MSG suppresses the loading message.
     let result = builtin_bookmark_load(
         &mut eval,
-        vec![Value::string(save_file.to_string()), Value::NIL, Value::T],
+        &[Value::string(save_file.to_string()), Value::NIL, Value::T],
     );
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
@@ -970,24 +966,21 @@ fn test_wrong_arg_count() {
     let mut eval = crate::test_utils::new_context();
 
     // bookmark-set needs between 1 and 2 args.
-    let result = builtin_bookmark_set(&mut eval, vec![]);
+    let result = builtin_bookmark_set(&mut eval, &[]);
     assert!(result.is_err());
-    let result = builtin_bookmark_set(
-        &mut eval,
-        vec![Value::string("name"), Value::NIL, Value::NIL],
-    );
+    let result = builtin_bookmark_set(&mut eval, &[Value::string("name"), Value::NIL, Value::NIL]);
     assert!(result.is_err());
 
     // bookmark-jump requires at least one argument.
-    let result = builtin_bookmark_jump(&mut eval, vec![]);
+    let result = builtin_bookmark_jump(&mut eval, &[]);
     assert!(result.is_err());
 
     // bookmark-delete requires at least one argument.
-    let result = builtin_bookmark_delete(&mut eval, vec![]);
+    let result = builtin_bookmark_delete(&mut eval, &[]);
     assert!(result.is_err());
 
     // bookmark-rename with one arg errors in batch mode.
-    let result = builtin_bookmark_rename(&mut eval, vec![Value::string("x")]);
+    let result = builtin_bookmark_rename(&mut eval, &[Value::string("x")]);
     assert!(result.is_err());
 }
 

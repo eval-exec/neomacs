@@ -284,20 +284,12 @@ pub fn builtin_make_vector_in_context_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_make_bool_vector_in_context(
     context: &mut super::eval::Context,
-    args: Vec<Value>,
+    length: Value,
+    init: Value,
 ) -> EvalResult {
-    builtin_make_bool_vector_in_context_slice(context, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_bool_vector_in_context_slice(
-    context: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    neovm_value::boolvec::make_bool_vector_slice(args)
+    neovm_value::boolvec::make_bool_vector(length, init)
         .map_err(|failure| failure.into_flow_in_context(context))
 }
 

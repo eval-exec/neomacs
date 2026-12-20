@@ -44,14 +44,13 @@ fn unchanged_root_lookups_do_not_reextract_buffer_source() {
         "a clean parser should take GNU's O(1) fast path"
     );
 
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(2),
-            Value::symbol("face"),
-            Value::symbol("bold"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+        Value::NIL,
     )
     .expect("add a text property");
     builtin_treesit_parser_root_node(&mut eval, vec![parser])
@@ -78,9 +77,9 @@ fn tracked_character_edit_reparses_once_and_updates_source() {
     reset_treesit_reparse_count();
     builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial parse");
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(10)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(10))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert one digit");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -116,9 +115,9 @@ fn inhibited_modification_hooks_do_not_hide_character_edits_from_parser() {
     eval.obarray
         .set_symbol_value("inhibit-modification-hooks", Value::T);
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(10)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(10))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert with Lisp modification hooks inhibited");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -238,9 +237,9 @@ hidden"##,
         .expect("narrow to the JSON object");
     builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial narrowed parse");
 
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(18)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(18))
         .expect("move before the closing brace");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert into narrowed parser input");
 
     let parser_id = runtime::parser_id(parser).expect("parser id");
@@ -293,9 +292,9 @@ fn an_edit_inside_a_temporary_narrowing_keeps_the_tree_and_its_changed_region_sm
         .buffers
         .narrow_buffer_to_emacs_byte_range(buffer_id, EmacsByteRange::from_usize(9, 15))
         .expect("narrow to the middle pair");
-    neovm_edit::emacs_core::buffer::builtin_goto_char(&mut eval, vec![Value::fixnum(16)])
+    neovm_edit::emacs_core::buffer::builtin_goto_char_1(&mut eval, Value::fixnum(16))
         .expect("move to the end of the narrowed region");
-    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, vec![Value::string("0")])
+    neovm_edit::emacs_core::buffer::builtin_insert(&mut eval, &[Value::string("0")])
         .expect("insert inside the narrowing");
     eval.edit
         .buffers

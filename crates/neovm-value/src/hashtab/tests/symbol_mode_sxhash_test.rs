@@ -13,22 +13,21 @@ fn sxhash_positioned_builtin_modes_are_explicit() {
     let symbol = Value::symbol("sxhash-positioned-builtin");
     let first = positioned(symbol, 3);
     let second = positioned(symbol, 9);
-    let hashes: [fn(Vec<Value>, SymbolMode) -> EvalResult; 4] = [
-        builtin_sxhash_eq_with_mode,
-        builtin_sxhash_eql_with_mode,
-        builtin_sxhash_equal_with_mode,
-        builtin_sxhash_equal_including_properties_with_mode,
+    let hashes: [fn(Value, SymbolMode) -> EvalResult; 4] = [
+        builtin_sxhash_eq_with_mode_1,
+        builtin_sxhash_eql_with_mode_1,
+        builtin_sxhash_equal_with_mode_1,
+        builtin_sxhash_equal_including_properties_with_mode_1,
     ];
     for hash in hashes {
-        let bare = hash(vec![symbol], SymbolMode::Positioned).unwrap();
-        assert_eq!(hash(vec![first], SymbolMode::Positioned).unwrap(), bare);
-        assert_eq!(hash(vec![second], SymbolMode::Positioned).unwrap(), bare);
+        let bare = hash(symbol, SymbolMode::Positioned).unwrap();
+        assert_eq!(hash(first, SymbolMode::Positioned).unwrap(), bare);
+        assert_eq!(hash(second, SymbolMode::Positioned).unwrap(), bare);
         // Bare-mode SWPs remain opaque objects; do not globally strip positions.
         assert_eq!(
-            hash(vec![first], SymbolMode::Bare).unwrap(),
-            hash(vec![first], SymbolMode::Bare).unwrap()
+            hash(first, SymbolMode::Bare).unwrap(),
+            hash(first, SymbolMode::Bare).unwrap()
         );
-        assert!(hash(vec![], SymbolMode::Positioned).is_err());
     }
 }
 

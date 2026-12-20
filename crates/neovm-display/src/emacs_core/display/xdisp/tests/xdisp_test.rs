@@ -2677,14 +2677,13 @@ impl ImageProbe {
             .set_buffer_local_property(buf_id, "truncate-lines", Value::T)
             .expect("enable truncation in measured buffer");
         for (start, end, spec) in self.display_runs {
-            neovm_edit::emacs_core::textprop::builtin_put_text_property(
+            neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
                 &mut eval,
-                vec![
-                    Value::fixnum(start),
-                    Value::fixnum(end),
-                    Value::symbol("display"),
-                    spec,
-                ],
+                Value::fixnum(start),
+                Value::fixnum(end),
+                Value::symbol("display"),
+                spec,
+                Value::NIL,
             )
             .expect("put display property");
         }
@@ -2978,14 +2977,13 @@ fn window_text_pixel_size_ignores_images_on_a_terminal_frame() {
         let buffer = eval.edit.buffers.get_mut(buf_id).expect("buffer");
         buffer.insert("ab cd\n");
     }
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            image_display_spec(200, 80, &[]),
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        image_display_spec(200, 80, &[]),
+        Value::NIL,
     )
     .expect("put display property");
     let size = builtin_window_text_pixel_size_ctx(
@@ -3026,14 +3024,13 @@ fn test_window_text_pixel_size_honors_display_align_to_column() {
         Value::symbol(":align-to"),
         Value::fixnum(80),
     ]);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            spec,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        spec,
+        Value::NIL,
     )
     .expect("put display align-to property");
 
@@ -3079,14 +3076,13 @@ fn test_window_text_pixel_size_honors_display_align_to_plus_left() {
             Value::fixnum(80),
         ]),
     ]);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            spec,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        spec,
+        Value::NIL,
     )
     .expect("put display align-to (+ left N) property");
 
@@ -3120,14 +3116,13 @@ fn test_window_text_pixel_size_honors_display_space_width() {
         Value::symbol(":width"),
         Value::fixnum(20),
     ]);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(4),
-            Value::symbol("display"),
-            spec,
-        ],
+        Value::fixnum(3),
+        Value::fixnum(4),
+        Value::symbol("display"),
+        spec,
+        Value::NIL,
     )
     .expect("put display :width property");
 
@@ -3449,7 +3444,7 @@ fn test_window_text_pixel_size_measures_overlay_before_string_at_point_max() {
     // mirroring `(make-overlay (point-max) (point-max) nil t t)`.
     let overlay = neovm_edit::emacs_core::buffer::builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![
+        &[
             Value::fixnum(point_max),
             Value::fixnum(point_max),
             Value::NIL,
@@ -3460,7 +3455,7 @@ fn test_window_text_pixel_size_measures_overlay_before_string_at_point_max() {
     .expect("make candidates overlay");
     neovm_edit::emacs_core::buffer::builtin_overlay_put(
         &mut eval,
-        vec![overlay, Value::symbol("before-string"), before_string],
+        &[overlay, Value::symbol("before-string"), before_string],
     )
     .expect("set before-string");
 
@@ -4181,37 +4176,34 @@ fn window_text_pixel_size_logs_invalid_named_face_property_runs() {
         .get_mut(buf_id)
         .expect("buffer")
         .insert("prefix alpha attrs layered");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(8),
-            Value::fixnum(13),
-            Value::symbol("face"),
-            Value::symbol("missing-face"),
-        ],
+        Value::fixnum(8),
+        Value::fixnum(13),
+        Value::symbol("face"),
+        Value::symbol("missing-face"),
+        Value::NIL,
     )
     .expect("put missing face property");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(14),
-            Value::fixnum(19),
-            Value::symbol("face"),
-            Value::list(vec![Value::keyword(":weight"), Value::symbol("bold")]),
-        ],
+        Value::fixnum(14),
+        Value::fixnum(19),
+        Value::symbol("face"),
+        Value::list(vec![Value::keyword(":weight"), Value::symbol("bold")]),
+        Value::NIL,
     )
     .expect("put valid face attribute plist");
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         &mut eval,
-        vec![
-            Value::fixnum(20),
-            Value::fixnum(27),
-            Value::symbol("face"),
-            Value::list(vec![
-                Value::symbol("bold"),
-                Value::symbol("other-missing-face"),
-            ]),
-        ],
+        Value::fixnum(20),
+        Value::fixnum(27),
+        Value::symbol("face"),
+        Value::list(vec![
+            Value::symbol("bold"),
+            Value::symbol("other-missing-face"),
+        ]),
+        Value::NIL,
     )
     .expect("put layered face references");
 
@@ -8449,14 +8441,13 @@ fn declining_fontification_hook_advances_by_gnu_property_stops() {
     for index in 0..8i64 {
         let start = index * 151 + 1;
         let end = start + 150;
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                Value::symbol("p640"),
-                Value::fixnum(index),
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            Value::symbol("p640"),
+            Value::fixnum(index),
+            Value::NIL,
         )
         .expect("put the p640 text property");
     }
@@ -9632,14 +9623,13 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
             .get_mut(buf_id)
             .expect("buffer")
             .insert(text);
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                sym("display"),
-                spec,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            sym("display"),
+            spec,
+            Value::NIL,
         )
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
@@ -9733,12 +9723,12 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
             .insert("hello");
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(3)],
+            &[Value::fixnum(1), Value::fixnum(3)],
         )
         .expect("make-overlay");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![ov, sym("display"), left_arrow],
+            &[ov, sym("display"), left_arrow],
         )
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
@@ -9781,12 +9771,12 @@ fn test_window_text_pixel_size_consumes_fringe_display_specs() {
         );
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(1)],
+            &[Value::fixnum(1), Value::fixnum(1)],
         )
         .expect("make-overlay");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![ov, sym("before-string"), before],
+            &[ov, sym("before-string"), before],
         )
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
@@ -9830,14 +9820,13 @@ fn test_window_text_pixel_size_models_display_strings() {
             .get_mut(buf_id)
             .expect("buffer")
             .insert(text);
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                sym("display"),
-                spec,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            sym("display"),
+            spec,
+            Value::NIL,
         )
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
@@ -9972,12 +9961,12 @@ fn test_window_text_pixel_size_models_display_strings() {
             .insert("hello");
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(3)],
+            &[Value::fixnum(1), Value::fixnum(3)],
         )
         .expect("make-overlay");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![ov, sym("display"), xy_then_fringe],
+            &[ov, sym("display"), xy_then_fringe],
         )
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10018,12 +10007,12 @@ fn test_window_text_pixel_size_models_display_strings() {
         );
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(1)],
+            &[Value::fixnum(1), Value::fixnum(1)],
         )
         .expect("make-overlay");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![ov, sym("before-string"), before],
+            &[ov, sym("before-string"), before],
         )
         .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10066,14 +10055,13 @@ fn test_window_text_pixel_size_models_margin_display_specs() {
             .get_mut(buf_id)
             .expect("buffer")
             .insert(text);
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                sym("display"),
-                spec,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            sym("display"),
+            spec,
+            Value::NIL,
         )
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10195,14 +10183,13 @@ fn test_window_text_pixel_size_honors_invisible_inside_display_strings() {
             let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
             buf.set_buffer_local("buffer-invisibility-spec", invis_spec);
         }
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                sym("display"),
-                spec,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            sym("display"),
+            spec,
+            Value::NIL,
         )
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10310,14 +10297,13 @@ fn test_window_text_pixel_size_newline_display_string_at_from() {
             .get_mut(buf_id)
             .expect("buffer")
             .insert(text);
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             &mut eval,
-            vec![
-                Value::fixnum(prop_start),
-                Value::fixnum(prop_end),
-                sym("display"),
-                Value::string(disp),
-            ],
+            Value::fixnum(prop_start),
+            Value::fixnum(prop_end),
+            sym("display"),
+            Value::string(disp),
+            Value::NIL,
         )
         .expect("put-text-property");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10390,10 +10376,10 @@ fn test_window_text_pixel_size_newline_overlay_string_at_from() {
         }
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(ov_start), Value::fixnum(ov_end)],
+            &[Value::fixnum(ov_start), Value::fixnum(ov_end)],
         )
         .expect("make-overlay");
-        neovm_edit::emacs_core::buffer::builtin_overlay_put(&mut eval, vec![ov, sym(prop), ov_str])
+        neovm_edit::emacs_core::buffer::builtin_overlay_put(&mut eval, &[ov, sym(prop), ov_str])
             .expect("overlay-put");
         let res = builtin_window_text_pixel_size_ctx(
             &mut eval,
@@ -10686,32 +10672,32 @@ fn test_window_text_pixel_size_newline_overlay_string_at_from() {
             .insert("hello");
         let o1 = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(1)],
+            &[Value::fixnum(1), Value::fixnum(1)],
         )
         .expect("o1");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![o1, sym("priority"), Value::fixnum(1)],
+            &[o1, sym("priority"), Value::fixnum(1)],
         )
         .expect("prio1");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![o1, sym("before-string"), Value::string("AB\n")],
+            &[o1, sym("before-string"), Value::string("AB\n")],
         )
         .expect("bstr1");
         let o2 = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(1), Value::fixnum(1)],
+            &[Value::fixnum(1), Value::fixnum(1)],
         )
         .expect("o2");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![o2, sym("priority"), Value::fixnum(2)],
+            &[o2, sym("priority"), Value::fixnum(2)],
         )
         .expect("prio2");
         neovm_edit::emacs_core::buffer::builtin_overlay_put(
             &mut eval,
-            vec![o2, sym("before-string"), Value::string("ZZ")],
+            &[o2, sym("before-string"), Value::string("ZZ")],
         )
         .expect("bstr2");
         let res = builtin_window_text_pixel_size_ctx(
@@ -10764,14 +10750,13 @@ fn window_text_pixel_size_hotpath_textget_fallbacks_and_from_defer() {
                     end: i64,
                     prop: &'static str,
                     val: Value| {
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                Value::symbol(prop),
-                val,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            Value::symbol(prop),
+            val,
+            Value::NIL,
         )
         .expect("put-text-property");
     };
@@ -10779,12 +10764,12 @@ fn window_text_pixel_size_hotpath_textget_fallbacks_and_from_defer() {
         |eval: &mut neovm_eval::emacs_core::eval::Context, start: i64, end: i64, s: Value| {
             let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
                 &mut eval.edit.buffers,
-                vec![Value::fixnum(start), Value::fixnum(end)],
+                &[Value::fixnum(start), Value::fixnum(end)],
             )
             .expect("make-overlay");
             neovm_edit::emacs_core::buffer::builtin_overlay_put(
                 eval,
-                vec![ov, Value::symbol("before-string"), s],
+                &[ov, Value::symbol("before-string"), s],
             )
             .expect("overlay-put");
         };
@@ -11026,14 +11011,13 @@ fn window_text_pixel_size_from_rewind_f5_and_nits() {
                     end: i64,
                     prop: &'static str,
                     val: Value| {
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                Value::symbol(prop),
-                val,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            Value::symbol(prop),
+            val,
+            Value::NIL,
         )
         .expect("put-text-property");
     };
@@ -11043,15 +11027,12 @@ fn window_text_pixel_size_from_rewind_f5_and_nits() {
                   props: &[(&'static str, Value)]| {
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(start), Value::fixnum(end)],
+            &[Value::fixnum(start), Value::fixnum(end)],
         )
         .expect("make-overlay");
         for &(k, v) in props {
-            neovm_edit::emacs_core::buffer::builtin_overlay_put(
-                eval,
-                vec![ov, Value::symbol(k), v],
-            )
-            .expect("overlay-put");
+            neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, &[ov, Value::symbol(k), v])
+                .expect("overlay-put");
         }
     };
 
@@ -11288,14 +11269,13 @@ fn window_text_pixel_size_display_before_invisible_and_tty_fringe() {
                     end: i64,
                     prop: &'static str,
                     val: Value| {
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             eval,
-            vec![
-                Value::fixnum(start),
-                Value::fixnum(end),
-                Value::symbol(prop),
-                val,
-            ],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            Value::symbol(prop),
+            val,
+            Value::NIL,
         )
         .expect("put-text-property");
     };
@@ -11305,15 +11285,12 @@ fn window_text_pixel_size_display_before_invisible_and_tty_fringe() {
                   props: &[(&'static str, Value)]| {
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(start), Value::fixnum(end)],
+            &[Value::fixnum(start), Value::fixnum(end)],
         )
         .expect("make-overlay");
         for &(k, v) in props {
-            neovm_edit::emacs_core::buffer::builtin_overlay_put(
-                eval,
-                vec![ov, Value::symbol(k), v],
-            )
-            .expect("overlay-put");
+            neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, &[ov, Value::symbol(k), v])
+                .expect("overlay-put");
         }
     };
 
@@ -11449,9 +11426,13 @@ fn window_text_pixel_size_unified_tty_fringe_when_and_space_list() {
                     end: i64,
                     name: &'static str,
                     value: Value| {
-        neovm_edit::emacs_core::textprop::builtin_put_text_property(
+        neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
             eval,
-            vec![Value::fixnum(start), Value::fixnum(end), sym(name), value],
+            Value::fixnum(start),
+            Value::fixnum(end),
+            sym(name),
+            value,
+            Value::NIL,
         )
         .expect("put-text-property");
     };
@@ -11461,11 +11442,11 @@ fn window_text_pixel_size_unified_tty_fringe_when_and_space_list() {
                   props: &[(&'static str, Value)]| {
         let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
             &mut eval.edit.buffers,
-            vec![Value::fixnum(start), Value::fixnum(end)],
+            &[Value::fixnum(start), Value::fixnum(end)],
         )
         .expect("make-overlay");
         for &(k, v) in props {
-            neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, vec![ov, sym(k), v])
+            neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, &[ov, sym(k), v])
                 .expect("overlay-put");
         }
     };
@@ -11910,14 +11891,13 @@ fn x_limit_put_prop(
     name: &'static str,
     value: Value,
 ) {
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         eval,
-        vec![
-            Value::fixnum(start),
-            Value::fixnum(end),
-            Value::symbol(name),
-            value,
-        ],
+        Value::fixnum(start),
+        Value::fixnum(end),
+        Value::symbol(name),
+        value,
+        Value::NIL,
     )
     .expect("put-text-property");
 }
@@ -11930,11 +11910,11 @@ fn x_limit_add_ov(
 ) {
     let ov = neovm_edit::emacs_core::buffer::builtin_make_overlay(
         &mut eval.edit.buffers,
-        vec![Value::fixnum(start), Value::fixnum(end)],
+        &[Value::fixnum(start), Value::fixnum(end)],
     )
     .expect("make-overlay");
     for &(k, v) in props {
-        neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, vec![ov, Value::symbol(k), v])
+        neovm_edit::emacs_core::buffer::builtin_overlay_put(eval, &[ov, Value::symbol(k), v])
             .expect("overlay-put");
     }
 }

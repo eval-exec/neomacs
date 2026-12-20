@@ -706,13 +706,6 @@ pub fn builtin_hash_table_test_1(table_val: Value) -> EvalResult {
     }
 }
 
-/// (hash-table-test TABLE) -> symbol
-#[doc(hidden)]
-pub fn builtin_hash_table_test(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-test", &args, 1)?;
-    builtin_hash_table_test_1(args[0])
-}
-
 /// `(hash-table-size TABLE)` -- zero-allocation 1-arg entry point.
 #[inline]
 #[doc(hidden)]
@@ -727,13 +720,6 @@ pub fn builtin_hash_table_size_1(table_val: Value) -> EvalResult {
             vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
-}
-
-/// (hash-table-size TABLE) -> integer
-#[doc(hidden)]
-pub fn builtin_hash_table_size(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-size", &args, 1)?;
-    builtin_hash_table_size_1(args[0])
 }
 
 /// `(hash-table-rehash-size TABLE)` -- zero-allocation 1-arg entry point.
@@ -752,13 +738,6 @@ pub fn builtin_hash_table_rehash_size_1(table_val: Value) -> EvalResult {
     }
 }
 
-/// (hash-table-rehash-size TABLE) -> float
-#[doc(hidden)]
-pub fn builtin_hash_table_rehash_size(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-rehash-size", &args, 1)?;
-    builtin_hash_table_rehash_size_1(args[0])
-}
-
 /// `(hash-table-rehash-threshold TABLE)` -- zero-allocation 1-arg entry point.
 /// Matches GNU Emacs 31.1 `Fhash_table_rehash_threshold` (`src/fns.c:5838`).
 #[inline]
@@ -773,13 +752,6 @@ pub fn builtin_hash_table_rehash_threshold_1(table_val: Value) -> EvalResult {
             vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
-}
-
-/// (hash-table-rehash-threshold TABLE) -> float
-#[doc(hidden)]
-pub fn builtin_hash_table_rehash_threshold(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-rehash-threshold", &args, 1)?;
-    builtin_hash_table_rehash_threshold_1(args[0])
 }
 
 /// `(hash-table-weakness TABLE)` -- zero-allocation 1-arg entry point.
@@ -799,13 +771,6 @@ pub fn builtin_hash_table_weakness_1(table_val: Value) -> EvalResult {
             vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
-}
-
-/// (hash-table-weakness TABLE) -> nil | symbol
-#[doc(hidden)]
-pub fn builtin_hash_table_weakness(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-weakness", &args, 1)?;
-    builtin_hash_table_weakness_1(args[0])
 }
 
 /// `(copy-hash-table TABLE)` -- zero-allocation 1-arg entry point.
@@ -831,21 +796,13 @@ pub fn builtin_copy_hash_table_1(table_val: Value) -> EvalResult {
     }
 }
 
-/// (copy-hash-table TABLE) -> new hash table with same entries
-#[doc(hidden)]
-pub fn builtin_copy_hash_table(args: Vec<Value>) -> EvalResult {
-    expect_args("copy-hash-table", &args, 1)?;
-    builtin_copy_hash_table_1(args[0])
-}
-
 /// (hash-table-keys TABLE) -> list of keys
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_hash_table_keys(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-keys", &args, 1)?;
-    match args[0].kind() {
+pub(crate) fn builtin_hash_table_keys(table_val: Value) -> EvalResult {
+    match table_val.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            let table = args[0].as_hash_table().unwrap();
+            let table = table_val.as_hash_table().unwrap();
             let keys: Vec<Value> = table
                 .data
                 .entries_in_slot_order()
@@ -855,7 +812,7 @@ pub(crate) fn builtin_hash_table_keys(args: Vec<Value>) -> EvalResult {
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
 }
@@ -863,11 +820,10 @@ pub(crate) fn builtin_hash_table_keys(args: Vec<Value>) -> EvalResult {
 /// (hash-table-values TABLE) -> list of values
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_hash_table_values(args: Vec<Value>) -> EvalResult {
-    expect_args("hash-table-values", &args, 1)?;
-    match args[0].kind() {
+pub(crate) fn builtin_hash_table_values(table_val: Value) -> EvalResult {
+    match table_val.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
-            let table = args[0].as_hash_table().unwrap();
+            let table = table_val.as_hash_table().unwrap();
             let values: Vec<Value> = table
                 .data
                 .entries_in_slot_order()
@@ -877,7 +833,7 @@ pub(crate) fn builtin_hash_table_values(args: Vec<Value>) -> EvalResult {
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("hash-table-p"), args[0]],
+            vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
 }
@@ -893,13 +849,6 @@ pub fn builtin_sxhash_eq_with_mode_1(obj: Value, symbol_mode: SymbolMode) -> Eva
     )))
 }
 
-/// `(sxhash-eq OBJECT)` -- hash OBJECT according to `eq` semantics.
-#[doc(hidden)]
-pub fn builtin_sxhash_eq_with_mode(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
-    expect_args("sxhash-eq", &args, 1)?;
-    builtin_sxhash_eq_with_mode_1(args[0], symbol_mode)
-}
-
 /// `(sxhash-eql OBJECT)` -- zero-allocation 1-arg entry point.
 #[inline]
 #[doc(hidden)]
@@ -911,13 +860,6 @@ pub fn builtin_sxhash_eql_with_mode_1(obj: Value, symbol_mode: SymbolMode) -> Ev
     )))
 }
 
-/// `(sxhash-eql OBJECT)` -- hash OBJECT according to `eql` semantics.
-#[doc(hidden)]
-pub fn builtin_sxhash_eql_with_mode(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
-    expect_args("sxhash-eql", &args, 1)?;
-    builtin_sxhash_eql_with_mode_1(args[0], symbol_mode)
-}
-
 /// `(sxhash-equal OBJECT)` -- zero-allocation 1-arg entry point.
 #[inline]
 #[doc(hidden)]
@@ -927,13 +869,6 @@ pub fn builtin_sxhash_equal_with_mode_1(obj: Value, symbol_mode: SymbolMode) -> 
         HashTableTest::Equal,
         symbol_mode,
     )))
-}
-
-/// `(sxhash-equal OBJECT)` -- hash OBJECT according to `equal` semantics.
-#[doc(hidden)]
-pub fn builtin_sxhash_equal_with_mode(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
-    expect_args("sxhash-equal", &args, 1)?;
-    builtin_sxhash_equal_with_mode_1(args[0], symbol_mode)
 }
 
 /// `(sxhash-equal-including-properties OBJECT)` -- zero-allocation 1-arg entry point.
@@ -948,41 +883,29 @@ pub fn builtin_sxhash_equal_including_properties_with_mode_1(
     )))
 }
 
-/// `(sxhash-equal-including-properties OBJECT)` -- hash OBJECT like
-/// `equal-including-properties`. NeoVM currently has no text properties, so
-/// this matches `sxhash-equal`.
-#[doc(hidden)]
-pub fn builtin_sxhash_equal_including_properties_with_mode(
-    args: Vec<Value>,
-    symbol_mode: SymbolMode,
-) -> EvalResult {
-    expect_args("sxhash-equal-including-properties", &args, 1)?;
-    builtin_sxhash_equal_including_properties_with_mode_1(args[0], symbol_mode)
-}
-
 // Bare adapters are available only to existing low-level unit tests.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_sxhash_eq(args: Vec<Value>) -> EvalResult {
-    builtin_sxhash_eq_with_mode(args, SymbolMode::Bare)
+pub(crate) fn builtin_sxhash_eq(obj: Value) -> EvalResult {
+    builtin_sxhash_eq_with_mode_1(obj, SymbolMode::Bare)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_sxhash_eql(args: Vec<Value>) -> EvalResult {
-    builtin_sxhash_eql_with_mode(args, SymbolMode::Bare)
+pub(crate) fn builtin_sxhash_eql(obj: Value) -> EvalResult {
+    builtin_sxhash_eql_with_mode_1(obj, SymbolMode::Bare)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_sxhash_equal(args: Vec<Value>) -> EvalResult {
-    builtin_sxhash_equal_with_mode(args, SymbolMode::Bare)
+pub(crate) fn builtin_sxhash_equal(obj: Value) -> EvalResult {
+    builtin_sxhash_equal_with_mode_1(obj, SymbolMode::Bare)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_sxhash_equal_including_properties(args: Vec<Value>) -> EvalResult {
-    builtin_sxhash_equal_including_properties_with_mode(args, SymbolMode::Bare)
+pub(crate) fn builtin_sxhash_equal_including_properties(obj: Value) -> EvalResult {
+    builtin_sxhash_equal_including_properties_with_mode_1(obj, SymbolMode::Bare)
 }
 
 /// `(internal--hash-table-index-size TABLE)` -- zero-allocation 1-arg entry point.
@@ -1001,13 +924,6 @@ pub fn builtin_internal_hash_table_index_size_1(table_val: Value) -> EvalResult 
             vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
-}
-
-/// `(internal--hash-table-index-size TABLE)` -- report hash index width.
-#[doc(hidden)]
-pub fn builtin_internal_hash_table_index_size(args: Vec<Value>) -> EvalResult {
-    expect_args("internal--hash-table-index-size", &args, 1)?;
-    builtin_internal_hash_table_index_size_1(args[0])
 }
 
 /// `(internal--hash-table-buckets TABLE)` -- zero-allocation 1-arg entry point.
@@ -1042,19 +958,6 @@ where
     }
 }
 
-/// `(internal--hash-table-buckets TABLE)` -- return non-empty bucket alists.
-///
-/// `sort_key` orders a bucket by a caller-provided stable key: the Lisp
-/// builtin passes the printer, so this value-layer module never names it.
-#[doc(hidden)]
-pub fn builtin_internal_hash_table_buckets<K>(args: Vec<Value>, sort_key: K) -> EvalResult
-where
-    K: Fn(&Value) -> String,
-{
-    expect_args("internal--hash-table-buckets", &args, 1)?;
-    builtin_internal_hash_table_buckets_1(args[0], sort_key)
-}
-
 /// `(internal--hash-table-histogram TABLE)` -- zero-allocation 1-arg entry point.
 #[doc(hidden)]
 pub fn builtin_internal_hash_table_histogram_1(table_val: Value) -> EvalResult {
@@ -1083,14 +986,6 @@ pub fn builtin_internal_hash_table_histogram_1(table_val: Value) -> EvalResult {
             vec![Value::symbol("hash-table-p"), table_val],
         )),
     }
-}
-
-/// `(internal--hash-table-histogram TABLE)` -- return (bucket-size . count)
-/// alist for non-empty buckets.
-#[doc(hidden)]
-pub fn builtin_internal_hash_table_histogram(args: Vec<Value>) -> EvalResult {
-    expect_args("internal--hash-table-histogram", &args, 1)?;
-    builtin_internal_hash_table_histogram_1(args[0])
 }
 
 // ---------------------------------------------------------------------------

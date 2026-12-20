@@ -209,10 +209,10 @@ fn current_column_and_indentation_handle_unibyte_raw_bytes() {
         &neovm_value::heap_types::LispString::from_unibyte(vec![b' ', b'\t', 0xFF, b'a']),
     );
 
-    let current_column = current_column(&mut ev, vec![]).expect("current-column");
+    let current_column = current_column(&mut ev).expect("current-column");
     assert_eq!(current_column, Value::fixnum(13));
 
-    let current_indentation = current_indentation(&mut ev, vec![]).expect("current-indentation");
+    let current_indentation = current_indentation(&mut ev).expect("current-indentation");
     assert_eq!(current_indentation, Value::fixnum(8));
 }
 
@@ -233,12 +233,12 @@ fn move_to_column_handles_unibyte_raw_byte_display_width() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    let reached = move_to_column(&mut ev, vec![Value::fixnum(9)]).expect("move-to-column");
+    let reached = move_to_column(&mut ev, Value::fixnum(9), Value::NIL).expect("move-to-column");
     assert_eq!(reached, Value::fixnum(12));
 
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 3);
-    let current_column = current_column(&mut ev, vec![]).expect("current-column");
+    let current_column = current_column(&mut ev).expect("current-column");
     assert_eq!(current_column, Value::fixnum(12));
 }
 
@@ -246,7 +246,7 @@ fn move_to_column_handles_unibyte_raw_byte_display_width() {
 fn eval_move_to_column_wholenump_validation() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let err = move_to_column(&mut ev, vec![Value::string("x")]).unwrap_err();
+    let err = move_to_column(&mut ev, Value::string("x"), Value::NIL).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -273,7 +273,7 @@ fn eval_move_to_column_force_subset() {
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
 
-    let first = move_to_column(&mut ev, vec![Value::fixnum(10), Value::T]).expect("force eol");
+    let first = move_to_column(&mut ev, Value::fixnum(10), Value::T).expect("force eol");
     assert_eq!(first, Value::fixnum(10));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 6);
@@ -301,7 +301,7 @@ fn eval_move_to_column_force_subset() {
     ev.edit
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
-    let second = move_to_column(&mut ev, vec![Value::fixnum(5), Value::T]).expect("split tab");
+    let second = move_to_column(&mut ev, Value::fixnum(5), Value::T).expect("split tab");
     assert_eq!(second, Value::fixnum(5));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 5);
@@ -334,8 +334,7 @@ fn eval_move_to_column_force_subset() {
     ev.edit
         .buffers
         .goto_buffer_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(0));
-    let third =
-        move_to_column(&mut ev, vec![Value::fixnum(4), Value::T]).expect("split tab with spaces");
+    let third = move_to_column(&mut ev, Value::fixnum(4), Value::T).expect("split tab with spaces");
     assert_eq!(third, Value::fixnum(4));
     let buffer = ev.edit.buffers.get(buffer_id).expect("buffer");
     assert_eq!(buffer.point_emacs_byte_pos().get(), 4);
@@ -578,26 +577,20 @@ fn wrong_arg_count_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     // current-indentation takes no args
-    assert!(current_indentation(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(eval.eval_str("(current-indentation 1)").is_err());
     // indent-to requires at least 1 arg
-    assert!(indent_to(&mut eval, vec![]).is_err());
+    assert!(eval.eval_str("(indent-to)").is_err());
     // indent-to accepts at most 2 args
-    assert!(
-        indent_to(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]
-        )
-        .is_err()
-    );
+    assert!(eval.eval_str("(indent-to 1 2 3)").is_err());
     // current-column takes no args
-    assert!(current_column(&mut eval, vec![Value::fixnum(1)]).is_err());
+    assert!(eval.eval_str("(current-column 1)").is_err());
 }
 
 #[test]
 fn indent_to_rejects_non_integer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    assert!(indent_to(&mut eval, vec![Value::string("foo")]).is_err());
+    assert!(indent_to(&mut eval, Value::string("foo"), Value::NIL).is_err());
 }
 
 #[test]

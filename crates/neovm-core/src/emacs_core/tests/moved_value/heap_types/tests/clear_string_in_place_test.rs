@@ -41,7 +41,7 @@ fn clear_string_replaces_supplied_count_proof_with_byte_count() {
         );
         let owner = heap.alloc_string(payload);
 
-        assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
+        assert!(builtin_clear_string(&[owner]).unwrap().is_nil());
 
         let cleared = owner.as_lisp_string().unwrap();
         assert_eq!(

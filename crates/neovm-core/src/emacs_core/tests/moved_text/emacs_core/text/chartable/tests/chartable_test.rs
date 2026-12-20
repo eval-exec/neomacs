@@ -543,7 +543,7 @@ fn char_table_extra_slot_preserves_data() {
 fn char_table_subtype() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("syntax-table"), Value::NIL);
-    let st = builtin_char_table_subtype(vec![ct]).unwrap();
+    let st = builtin_char_table_subtype(ct).unwrap();
     assert!(st.is_bare_symbol_named("syntax-table"));
 }
 
@@ -1380,7 +1380,7 @@ fn non_nil_child_default_overrides_parent_lookup() {
 #[test]
 fn make_bool_vector_basic() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(5), Value::NIL]).unwrap();
+    let bv = builtin_make_bool_vector(Value::fixnum(5), Value::NIL).unwrap();
     assert!(is_bool_vector(&bv));
     assert!(!is_char_table(&bv));
 }
@@ -1388,17 +1388,12 @@ fn make_bool_vector_basic() {
 #[test]
 fn bool_vector_constructor_from_rest_args() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_bool_vector(vec![
-        Value::T,
-        Value::NIL,
-        Value::fixnum(0),
-        Value::symbol("x"),
-    ])
-    .unwrap();
+    let bv =
+        builtin_bool_vector(&[Value::T, Value::NIL, Value::fixnum(0), Value::symbol("x")]).unwrap();
     assert!(is_bool_vector(&bv));
     assert_bv_bits(&bv, &[true, false, true, true]);
 
-    let empty = builtin_bool_vector(vec![]).unwrap();
+    let empty = builtin_bool_vector(&[]).unwrap();
     assert!(is_bool_vector(&empty));
     assert_bv_bits(&empty, &[]);
 }
@@ -1406,29 +1401,25 @@ fn bool_vector_constructor_from_rest_args() {
 #[test]
 fn make_bool_vector_all_true() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(4), Value::T]).unwrap();
-    let count = builtin_bool_vector_count_population(vec![bv]).unwrap();
+    let bv = builtin_make_bool_vector(Value::fixnum(4), Value::T).unwrap();
+    let count = builtin_bool_vector_count_population(bv).unwrap();
     assert!(count.is_fixnum());
 }
 
 #[test]
 fn make_bool_vector_all_false() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(4), Value::NIL]).unwrap();
-    let count = builtin_bool_vector_count_population(vec![bv]).unwrap();
+    let bv = builtin_make_bool_vector(Value::fixnum(4), Value::NIL).unwrap();
+    let count = builtin_bool_vector_count_population(bv).unwrap();
     assert!(count.is_fixnum());
 }
 
 #[test]
 fn bool_vector_p_predicate() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(3), Value::NIL]).unwrap();
-    assert!(builtin_bool_vector_p(vec![bv]).unwrap().is_t());
-    assert!(
-        builtin_bool_vector_p(vec![Value::fixnum(0)])
-            .unwrap()
-            .is_nil()
-    );
+    let bv = builtin_make_bool_vector(Value::fixnum(3), Value::NIL).unwrap();
+    assert!(builtin_bool_vector_p(bv).unwrap().is_t());
+    assert!(builtin_bool_vector_p(Value::fixnum(0)).unwrap().is_nil());
 }
 
 #[test]
@@ -1437,7 +1428,7 @@ fn bool_vector_intersection() {
     // a = [1, 1, 0, 0], b = [1, 0, 1, 0] -> AND = [1, 0, 0, 0]
     let a = make_bv(&[true, true, false, false]);
     let b = make_bv(&[true, false, true, false]);
-    let result = builtin_bool_vector_intersection(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_intersection(a, b, Value::NIL).unwrap();
     assert_bv_bits(&result, &[true, false, false, false]);
 }
 
@@ -1446,7 +1437,7 @@ fn bool_vector_union() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, true, false, false]);
     let b = make_bv(&[true, false, true, false]);
-    let result = builtin_bool_vector_union(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_union(a, b, Value::NIL).unwrap();
     assert_bv_bits(&result, &[true, true, true, false]);
 }
 
@@ -1455,7 +1446,7 @@ fn bool_vector_exclusive_or() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, true, false, false]);
     let b = make_bv(&[true, false, true, false]);
-    let result = builtin_bool_vector_exclusive_or(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_exclusive_or(a, b, Value::NIL).unwrap();
     assert_bv_bits(&result, &[false, true, true, false]);
 }
 
@@ -1463,7 +1454,7 @@ fn bool_vector_exclusive_or() {
 fn bool_vector_not() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, false, true, false]);
-    let result = builtin_bool_vector_not(vec![a]).unwrap();
+    let result = builtin_bool_vector_not(a, Value::NIL).unwrap();
     assert_bv_bits(&result, &[false, true, false, true]);
 }
 
@@ -1472,7 +1463,7 @@ fn bool_vector_not_into_dest() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[false, false, true]);
     let dest = make_bv(&[false, false, false]);
-    let result = builtin_bool_vector_not(vec![a, dest]).unwrap();
+    let result = builtin_bool_vector_not(a, dest).unwrap();
     assert_eq!(result, dest);
     assert_bv_bits(&dest, &[true, true, false]);
 }
@@ -1482,7 +1473,7 @@ fn bool_vector_set_difference() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, true, false, true]);
     let b = make_bv(&[false, true, true, false]);
-    let result = builtin_bool_vector_set_difference(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_set_difference(a, b, Value::NIL).unwrap();
     assert_bv_bits(&result, &[true, false, false, true]);
 }
 
@@ -1491,11 +1482,11 @@ fn bool_vector_count_consecutive() {
     crate::test_utils::init_test_tracing();
     let bv = make_bv(&[true, true, false, false, true, true]);
     let count_true_start =
-        builtin_bool_vector_count_consecutive(vec![bv, Value::T, Value::fixnum(0)]).unwrap();
+        builtin_bool_vector_count_consecutive(bv, Value::T, Value::fixnum(0)).unwrap();
     let count_false_middle =
-        builtin_bool_vector_count_consecutive(vec![bv, Value::NIL, Value::fixnum(2)]).unwrap();
+        builtin_bool_vector_count_consecutive(bv, Value::NIL, Value::fixnum(2)).unwrap();
     let count_true_mismatch =
-        builtin_bool_vector_count_consecutive(vec![bv, Value::T, Value::fixnum(2)]).unwrap();
+        builtin_bool_vector_count_consecutive(bv, Value::T, Value::fixnum(2)).unwrap();
     assert!(count_true_start.is_fixnum());
     assert!(count_false_middle.is_fixnum());
     assert!(count_true_mismatch.is_fixnum());
@@ -1506,7 +1497,7 @@ fn bool_vector_subsetp_true() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, false, false]);
     let b = make_bv(&[true, true, false]);
-    let result = builtin_bool_vector_subsetp(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_subsetp(a, b).unwrap();
     assert!(result.is_t());
 }
 
@@ -1515,7 +1506,7 @@ fn bool_vector_subsetp_false() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, false, true]);
     let b = make_bv(&[true, true, false]);
-    let result = builtin_bool_vector_subsetp(vec![a, b]).unwrap();
+    let result = builtin_bool_vector_subsetp(a, b).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1523,23 +1514,23 @@ fn bool_vector_subsetp_false() {
 fn bool_vector_count_population_mixed() {
     crate::test_utils::init_test_tracing();
     let bv = make_bv(&[true, false, true, true, false]);
-    let count = builtin_bool_vector_count_population(vec![bv]).unwrap();
+    let count = builtin_bool_vector_count_population(bv).unwrap();
     assert!(count.is_fixnum());
 }
 
 #[test]
 fn bool_vector_empty() {
     crate::test_utils::init_test_tracing();
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(0), Value::NIL]).unwrap();
+    let bv = builtin_make_bool_vector(Value::fixnum(0), Value::NIL).unwrap();
     assert!(is_bool_vector(&bv));
-    let count = builtin_bool_vector_count_population(vec![bv]).unwrap();
+    let count = builtin_bool_vector_count_population(bv).unwrap();
     assert!(count.is_fixnum());
 }
 
 #[test]
 fn bool_vector_negative_length() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_make_bool_vector(vec![Value::fixnum(-1), Value::NIL]);
+    let result = builtin_make_bool_vector(Value::fixnum(-1), Value::NIL);
     match result
         .expect_err("negative make-bool-vector length should signal")
         .into_kind()
@@ -1558,7 +1549,7 @@ fn bool_vector_negative_length() {
 #[test]
 fn bool_vector_wrong_type_signals() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_bool_vector_count_population(vec![Value::fixnum(0)]);
+    let result = builtin_bool_vector_count_population(Value::fixnum(0));
     assert!(result.is_err());
 }
 
@@ -1567,7 +1558,7 @@ fn bool_vector_mismatched_length() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, false]);
     let b = make_bv(&[true]);
-    let result = builtin_bool_vector_intersection(vec![a, b]);
+    let result = builtin_bool_vector_intersection(a, b, Value::NIL);
     assert!(result.is_err());
 }
 
@@ -1577,7 +1568,7 @@ fn bool_vector_intersection_into_dest() {
     let a = make_bv(&[true, true, false]);
     let b = make_bv(&[false, true, true]);
     let dest = make_bv(&[false, false, false]);
-    let result = builtin_bool_vector_intersection(vec![a, b, dest]).unwrap();
+    let result = builtin_bool_vector_intersection(a, b, dest).unwrap();
     // Result should be the same object as dest.
     assert_bv_bits(&result, &[false, true, false]);
     // Dest should have been mutated.
@@ -1590,7 +1581,7 @@ fn bool_vector_union_into_dest() {
     let a = make_bv(&[true, false, false]);
     let b = make_bv(&[false, true, false]);
     let dest = make_bv(&[false, false, false]);
-    let result = builtin_bool_vector_union(vec![a, b, dest]).unwrap();
+    let result = builtin_bool_vector_union(a, b, dest).unwrap();
     assert_eq!(result, dest);
     assert_bv_bits(&dest, &[true, true, false]);
 }
@@ -1601,16 +1592,16 @@ fn bool_vector_binops_treat_explicit_nil_dest_as_fresh() {
     let a = make_bv(&[true, true, false, false]);
     let b = make_bv(&[true, false, true, false]);
 
-    let union = builtin_bool_vector_union(vec![a, b, Value::NIL]).unwrap();
+    let union = builtin_bool_vector_union(a, b, Value::NIL).unwrap();
     assert_bv_bits(&union, &[true, true, true, false]);
 
-    let inter = builtin_bool_vector_intersection(vec![a, b, Value::NIL]).unwrap();
+    let inter = builtin_bool_vector_intersection(a, b, Value::NIL).unwrap();
     assert_bv_bits(&inter, &[true, false, false, false]);
 
-    let xor = builtin_bool_vector_exclusive_or(vec![a, b, Value::NIL]).unwrap();
+    let xor = builtin_bool_vector_exclusive_or(a, b, Value::NIL).unwrap();
     assert_bv_bits(&xor, &[false, true, true, false]);
 
-    let diff = builtin_bool_vector_set_difference(vec![a, b, Value::NIL]).unwrap();
+    let diff = builtin_bool_vector_set_difference(a, b, Value::NIL).unwrap();
     assert_bv_bits(&diff, &[false, true, false, false]);
 }
 
@@ -1618,7 +1609,7 @@ fn bool_vector_binops_treat_explicit_nil_dest_as_fresh() {
 fn bool_vector_not_treats_explicit_nil_dest_as_fresh() {
     crate::test_utils::init_test_tracing();
     let a = make_bv(&[true, false, true, false]);
-    let result = builtin_bool_vector_not(vec![a, Value::NIL]).unwrap();
+    let result = builtin_bool_vector_not(a, Value::NIL).unwrap();
     assert_bv_bits(&result, &[false, true, false, true]);
 }
 
@@ -1628,7 +1619,7 @@ fn bool_vector_union_into_unchanged_dest_returns_nil() {
     let a = make_bv(&[true, false, true]);
     let b = make_bv(&[false, true, true]);
     let dest = make_bv(&[true, true, true]);
-    let result = builtin_bool_vector_union(vec![a, b, dest]).unwrap();
+    let result = builtin_bool_vector_union(a, b, dest).unwrap();
     assert_eq!(result, Value::NIL);
     assert_bv_bits(&dest, &[true, true, true]);
 }
@@ -1637,7 +1628,7 @@ fn bool_vector_union_into_unchanged_dest_returns_nil() {
 fn is_predicates_disjoint() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("test"), Value::NIL);
-    let bv = builtin_make_bool_vector(vec![Value::fixnum(3), Value::NIL]).unwrap();
+    let bv = builtin_make_bool_vector(Value::fixnum(3), Value::NIL).unwrap();
     let v = Value::vector(vec![Value::fixnum(1)]);
     assert!(is_char_table(&ct));
     assert!(!is_bool_vector(&ct));
@@ -1650,11 +1641,12 @@ fn is_predicates_disjoint() {
 #[test]
 fn bool_vector_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_make_bool_vector(vec![]).is_err());
-    assert!(builtin_bool_vector_p(vec![]).is_err());
-    assert!(builtin_bool_vector_subsetp(vec![Value::NIL]).is_err());
-    assert!(builtin_bool_vector_not(vec![]).is_err());
-    assert!(builtin_bool_vector_not(vec![Value::NIL, Value::NIL, Value::NIL]).is_err());
+    let mut eval = crate::test_utils::new_context();
+    assert!(eval.eval_str("(make-bool-vector)").is_err());
+    assert!(eval.eval_str("(bool-vector-p)").is_err());
+    assert!(eval.eval_str("(bool-vector-subsetp nil)").is_err());
+    assert!(eval.eval_str("(bool-vector-not)").is_err());
+    assert!(eval.eval_str("(bool-vector-not nil nil nil)").is_err());
 }
 
 #[test]

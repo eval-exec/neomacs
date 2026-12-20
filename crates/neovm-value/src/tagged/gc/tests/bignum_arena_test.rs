@@ -644,7 +644,7 @@ fn bignum_value_exact_after_slot_reuse() {
     assert!(crate::value::equal_value(&b, &b_twin, 0));
     assert!(!crate::value::eql_value(&b, &a_twin));
     let sxhash = |v: TaggedValue| {
-        crate::hashtab::builtin_sxhash_equal(vec![v])
+        crate::hashtab::builtin_sxhash_equal(v)
             .expect("sxhash-equal of a bignum")
             .as_fixnum()
     };

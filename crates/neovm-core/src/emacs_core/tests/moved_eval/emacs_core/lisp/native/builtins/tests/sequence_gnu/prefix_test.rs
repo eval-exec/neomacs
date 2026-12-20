@@ -37,7 +37,7 @@ fn prefix_count_is_validated_before_the_list() {
     // new count-decoding type whose behavior it verifies.
     for (name, prefix) in [
         ("take", builtin_take as PrefixBuiltin),
-        ("ntake", builtin_ntake as PrefixBuiltin),
+        ("ntake", (|args| builtin_ntake(&args)) as PrefixBuiltin),
     ] {
         let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
         let result = prefix(vec![positive, list]).expect("positive bignum retains the full list");
