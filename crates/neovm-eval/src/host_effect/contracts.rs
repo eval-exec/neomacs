@@ -1161,6 +1161,14 @@ pub enum PlatformHostRequest {
     /// Enumerate macOS `NSColorList` entries (`[NSColorList availableColorLists]`,
     /// GNU `src/nsterm.m:2280-2294`) once per Cocoa connection open.
     NsColorListEntries,
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    MouseAbsolutePixelPosition { frame_id: u64 },
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame_id`'s display/screen, matching GNU
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    SetMouseAbsolutePixelPosition { frame_id: u64, x: i64, y: i64 },
     /// `ns-get-resource` (macOS defaults database read).
     #[cfg(target_os = "macos")]
     NsGetResource { name: String },
@@ -1200,6 +1208,11 @@ pub enum PlatformHostReply {
     LogicalColors(Vec<(String, (u8, u8, u8))>),
     /// macOS `NSColorList` entries for Cocoa `x-open-connection`.
     NsColorListEntries(Vec<NsColorListEntry>),
+    /// Live OS pointer position in Emacs display coordinates, or `None` when
+    /// the host does not provide a live OS pointer query.
+    AbsolutePointerPosition(Option<(i64, i64)>),
+    /// Whether the host performed a native cursor warp.
+    AbsolutePointerWarped(bool),
     /// Selected path (or `None` on cancel) for `ns-read-file-name`.
     #[cfg(target_os = "macos")]
     FileName(Option<String>),

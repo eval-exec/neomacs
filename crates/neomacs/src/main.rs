@@ -2543,6 +2543,50 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             tracing::warn!("{err}");
         }
     }
+
+    #[cfg(target_os = "macos")]
+    fn mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+    ) -> Option<(i64, i64)> {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::QueryMouseAbsolutePixelPosition {
+                frame,
+                reply: reply_tx,
+            }),
+            "failed to query macOS absolute mouse position",
+        )
+        .ok()?;
+        reply_rx.recv().ok().flatten()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        x: i64,
+        y: i64,
+    ) -> bool {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        if self
+            .send_render_command(
+                RenderCommand::Window(WindowCommand::SetMouseAbsolutePixelPosition {
+                    frame,
+                    x,
+                    y,
+                    reply: reply_tx,
+                }),
+                "failed to warp macOS mouse cursor",
+            )
+            .is_err()
+        {
+            return false;
+        }
+        reply_rx.recv().unwrap_or(false)
+    }
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);
     }

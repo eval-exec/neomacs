@@ -680,6 +680,23 @@ pub trait DisplayHost {
 
     #[cfg(target_os = "macos")]
     fn ns_show_panel(&mut self, _panel: neomacs_display_protocol::NsPanelKind) {}
+
+    /// Query the live OS pointer position in Emacs display coordinates relative
+    /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
+    /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).
+    ///
+    /// Returning `None` asks the caller to fall back to the frame-local pointer
+    /// snapshot plus the frame's native origin.
+    fn mouse_absolute_pixel_position(&mut self, _frame_id: FrameId) -> Option<(i64, i64)> {
+        None
+    }
+
+    /// Warp the live OS pointer to Emacs display coordinates `(x, y)` relative
+    /// to `frame_id`'s display/screen, matching GNU
+    /// `ns-set-mouse-absolute-pixel-position` (`src/nsfns.m:3684-3724`).
+    fn set_mouse_absolute_pixel_position(&mut self, _frame_id: FrameId, _x: i64, _y: i64) -> bool {
+        false
+    }
     fn set_gui_resource_database(&mut self, _resources: &str) {}
 
     /// Record the session's graphical window identity (`x-resource-name` /

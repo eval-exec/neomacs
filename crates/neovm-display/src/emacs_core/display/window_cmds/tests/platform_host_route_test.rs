@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 struct PlatformState {
     gui_queries: RefCell<Vec<GuiResourceQuery>>,
+    pointer_pos: RefCell<Option<(i64, i64)>>,
+    pointer_warps: RefCell<Vec<(neovm_value::display_vocab::FrameId, i64, i64)>>,
     #[cfg(target_os = "macos")]
     ns_resources: RefCell<BTreeMap<String, String>>,
     #[cfg(target_os = "macos")]
@@ -35,6 +37,8 @@ impl PlatformState {
     fn new() -> Self {
         Self {
             gui_queries: RefCell::new(Vec::new()),
+            pointer_pos: RefCell::new(Some((753, 524))),
+            pointer_warps: RefCell::new(Vec::new()),
             #[cfg(target_os = "macos")]
             ns_resources: RefCell::new(BTreeMap::new()),
             #[cfg(target_os = "macos")]
@@ -72,6 +76,22 @@ impl DisplayHost for PlatformRecordingHost {
             ("emacs.empty", "Emacs.Empty") => Some(String::new()),
             _ => None,
         }
+    }
+    fn mouse_absolute_pixel_position(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Option<(i64, i64)> {
+        *self.state.pointer_pos.borrow()
+    }
+    fn set_mouse_absolute_pixel_position(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+        x: i64,
+        y: i64,
+    ) -> bool {
+        self.state.pointer_warps.borrow_mut().push((frame_id, x, y));
+        *self.state.pointer_pos.borrow_mut() = Some((x, y));
+        true
     }
     #[cfg(target_os = "macos")]
     fn ns_resource(&self, name: &str) -> Option<String> {
@@ -346,4 +366,39 @@ fn a_quit_during_a_workers_ns_read_file_name_hop_is_delivered() {
         eval_printed(&mut ev, form),
         r#"(answered "/tmp/picked.txt")"#
     );
+}
+
+/// Issue #1142: `neomacs-mouse-absolute-pixel-position` must query the live
+/// display host even before any pointer-motion event reaches the frame, and
+/// `neomacs-set-mouse-absolute-pixel-position` must forward the warp to the
+/// host (both on main and from a Green worker thread). When the host returns
+/// `None`, the builtin falls back to the frame-local snapshot + native origin.
+#[test]
+fn mouse_absolute_pixel_position_queries_and_warps_live_host_on_main_and_worker() {
+    let form = r#"(let ((before (neomacs-mouse-absolute-pixel-position)))
+                    (neomacs-set-mouse-absolute-pixel-position 910 420)
+                    (list before (neomacs-mouse-absolute-pixel-position)))"#;
+
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, form);
+    assert_eq!(on_main, "((753 . 524) (910 . 420))");
+    assert_eq!(main_state.pointer_warps.borrow().len(), 1);
+    assert_eq!(main_state.pointer_warps.borrow()[0].1, 910);
+    assert_eq!(main_state.pointer_warps.borrow()[0].2, 420);
+
+    // When the host stops reporting a live position, the builtin falls back to
+    // the frame-local snapshot updated by `neomacs-set-mouse-absolute-pixel-position`.
+    *main_state.pointer_pos.borrow_mut() = None;
+    assert_eq!(
+        eval_printed(&mut main_ev, "(neomacs-mouse-absolute-pixel-position)"),
+        "(910 . 420)"
+    );
+    drop(main_ev);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(form));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(worker_state.pointer_warps.borrow().len(), 1);
+    assert_eq!(worker_state.pointer_warps.borrow()[0].1, 910);
+    assert_eq!(worker_state.pointer_warps.borrow()[0].2, 420);
 }
