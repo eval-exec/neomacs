@@ -20,6 +20,7 @@ use crate::emacs_core::kill_buffer::builtin_kill_buffer_slice;
 // is keyed by the registrar module path).
 #[cfg(test)]
 use crate::emacs_core::subr::SubrBatch;
+use crate::emacs_core::subr::{FixedMin7, FixedMin8};
 use neovm_system::emacs_core::stages::SubrSegment;
 
 /// Localized declaration batches, in their current startup order.
@@ -177,42 +178,52 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         .register_ordinary_eval(ctx)
         .register_fboundp(ctx);
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage01);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "run-window-configuration-change-hook",
-        NativeFn::ContextSlice(
-            crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook_slice
-        ),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| {
+            crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook_slice(
+                ctx,
+                &[a0],
+            )
+        },
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "run-window-scroll-functions",
-        NativeFn::ContextSlice(
-            crate::emacs_core::window_hooks::builtin_run_window_scroll_functions
-        ),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::window_hooks::builtin_run_window_scroll_functions(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "get-buffer-create",
-        NativeFn::ContextSlice(|ctx, args| builtin_get_buffer_create_slice(ctx, args)),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            builtin_get_buffer_create_slice(ctx, args)
+        },
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-buffer",
-        NativeFn::ContextSlice(|ctx, args| builtin_get_buffer_slice(&mut ctx.edit.buffers, args)),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| {
+            let args = &[a0][..];
+            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_terminal_shader_video_xwidget(ctx);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::MAKE_INDIRECT_BUFFER_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-file-buffer",
-        NativeFn::ContextSlice(|ctx, args| builtin_get_file_buffer_slice(ctx, args)),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| {
+            let args = &[a0][..];
+            builtin_get_file_buffer_slice(ctx, args)
+        },
+        FixedMin1::One
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "kill-buffer",
-            NativeFn::ContextSlice(builtin_kill_buffer_slice),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| builtin_kill_buffer_slice(ctx, &[a0]),
+            FixedMin1::Zero
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::String("bKill buffer: "),
@@ -265,24 +276,30 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         },
         FixedMin3::Two,
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "replace-region-contents",
-        NativeFn::ContextSlice(builtin_replace_region_contents_slice),
-        SubrArity::new(3, Some(6)),
+        |ctx, a0, a1, a2, a3, a4, a5| builtin_replace_region_contents_slice(
+            ctx,
+            &[a0, a1, a2, a3, a4, a5]
+        ),
+        FixedMin6::Three
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "set-buffer-multibyte",
-            NativeFn::ContextSlice(builtin_set_buffer_multibyte_slice),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| builtin_set_buffer_multibyte_slice(ctx, &[a0]),
+            FixedMin1::One
         ))
         .requires_eval_state(),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "kill-all-local-variables",
-            NativeFn::ContextSlice(|ctx, args| builtin_kill_all_local_variables_slice(ctx, args)),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| {
+                let args = &[a0][..];
+                builtin_kill_all_local_variables_slice(ctx, args)
+            },
+            FixedMin1::Zero
         ))
         .requires_eval_state(),
     );
@@ -295,11 +312,9 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("r")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "erase-buffer",
-            NativeFn::ContextSlice(crate::emacs_core::editfns::builtin_erase_buffer_slice),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("erase-buffer", |ctx| {
+            crate::emacs_core::editfns::builtin_erase_buffer_slice(ctx, &[])
+        }))
         .disabled_command()
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("*")),
     );
@@ -317,15 +332,15 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
                 neovm_eval::emacs_core::eval::interactive_registry::WIDEN_INTERACTIVE_SPEC,
             ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "buffer-list",
-        NativeFn::ContextSlice(builtin_buffer_list_slice),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| builtin_buffer_list_slice(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "other-buffer",
-        NativeFn::ContextSlice(builtin_other_buffer_slice),
-        SubrArity::new(0, Some(3)),
+        |ctx, a0, a1, a2| builtin_other_buffer_slice(ctx, &[a0, a1, a2]),
+        FixedMin3::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-after",
@@ -335,81 +350,92 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::COMMAND_MODES_SUBR);
     crate::emacs_core::display_subrs::register_format_mode_line(ctx);
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "new-fontset",
-            NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_new_fontset),
-            SubrArity::new(2, Some(2)),
+            |ctx, a0, a1| crate::emacs_core::display_entries::builtin_new_fontset(ctx, &[a0, a1]),
+            FixedMin2::Two
         ))
         .requires_eval_state(),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
             "set-fontset-font",
-            NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_set_fontset_font),
-            SubrArity::new(3, Some(5)),
+            |ctx, a0, a1, a2, a3, a4| crate::emacs_core::display_entries::builtin_set_fontset_font(
+                ctx,
+                &[a0, a1, a2, a3, a4]
+            ),
+            FixedMin5::Three
         ))
         .requires_eval_state(),
     );
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage02);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "file-name-completion",
-        NativeFn::ContextSlice(crate::emacs_core::dired::builtin_file_name_completion_slice),
-        SubrArity::new(2, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::dired::builtin_file_name_completion_slice(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::Two
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage03);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::SLEEP_FOR_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::SET_SYNTAX_TABLE_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "forward-comment",
-        NativeFn::ContextSlice(crate::emacs_core::syntax_entries::builtin_forward_comment_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::syntax_entries::builtin_forward_comment_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "backward-prefix-chars",
-        NativeFn::ContextSlice(crate::emacs_core::syntax_entries::builtin_backward_prefix_chars),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::syntax_entries::builtin_backward_prefix_chars(ctx, &[])
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "forward-word",
-            NativeFn::ContextSlice(crate::emacs_core::syntax_entries::builtin_forward_word),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| crate::emacs_core::syntax_entries::builtin_forward_word(ctx, &[a0]),
+            FixedMin1::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("^p")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "start-kbd-macro",
-            NativeFn::ContextSlice(crate::emacs_core::kmacro::builtin_start_kbd_macro_slice),
-            SubrArity::new(1, Some(2)),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_start_kbd_macro_slice(ctx, &[a0, a1]),
+            FixedMin2::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("P")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "end-kbd-macro",
-            NativeFn::ContextSlice(crate::emacs_core::kmacro::builtin_end_kbd_macro_slice),
-            SubrArity::new(0, Some(2)),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_end_kbd_macro_slice(ctx, &[a0, a1]),
+            FixedMin2::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "call-last-kbd-macro",
-            NativeFn::ContextSlice(crate::emacs_core::kmacro::builtin_call_last_kbd_macro_slice),
-            SubrArity::new(0, Some(2)),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_call_last_kbd_macro_slice(
+                ctx,
+                &[a0, a1]
+            ),
+            FixedMin2::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "execute-kbd-macro",
-        NativeFn::ContextSlice(crate::emacs_core::kmacro::builtin_execute_kbd_macro_slice),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::kmacro::builtin_execute_kbd_macro_slice(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "store-kbd-macro-event",
-        NativeFn::ContextSlice(crate::emacs_core::kmacro::builtin_store_kbd_macro_event_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::kmacro::builtin_store_kbd_macro_event_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::buffer_subrs::BOBP_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
@@ -431,10 +457,13 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // `symbol-file' is not here: it is a `defun' at lisp/subr.el:3351 that
     // walks `load-history' (DIVERGENCES.md 152).
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "downcase-region",
-            NativeFn::ContextSlice(crate::emacs_core::casefiddle_entries::builtin_downcase_region),
-            SubrArity::new(2, Some(3)),
+            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_downcase_region(
+                ctx,
+                &[a0, a1, a2]
+            ),
+            FixedMin3::Two
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::Form(
@@ -443,12 +472,13 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         ),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "upcase-region",
-            NativeFn::ContextSlice(
-                crate::emacs_core::casefiddle_entries::builtin_upcase_region_slice
+            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_upcase_region_slice(
+                ctx,
+                &[a0, a1, a2]
             ),
-            SubrArity::new(2, Some(3)),
+            FixedMin3::Two
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::Form(
@@ -457,12 +487,13 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         ),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "capitalize-region",
-            NativeFn::ContextSlice(
-                crate::emacs_core::casefiddle_entries::builtin_capitalize_region
+            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_capitalize_region(
+                ctx,
+                &[a0, a1, a2]
             ),
-            SubrArity::new(2, Some(3)),
+            FixedMin3::Two
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::Form(
@@ -471,87 +502,92 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         ),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "downcase-word",
-            NativeFn::ContextSlice(crate::emacs_core::casefiddle_entries::builtin_downcase_word),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_downcase_word(ctx, &[a0]),
+            FixedMin1::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "upcase-word",
-            NativeFn::ContextSlice(crate::emacs_core::casefiddle_entries::builtin_upcase_word),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_upcase_word(ctx, &[a0]),
+            FixedMin1::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "capitalize-word",
-            NativeFn::ContextSlice(
-                crate::emacs_core::casefiddle_entries::builtin_capitalize_word_slice
+            |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_capitalize_word_slice(
+                ctx,
+                &[a0]
             ),
-            SubrArity::new(1, Some(1)),
+            FixedMin1::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
     crate::emacs_core::display_subrs::register_selected_window(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "current-window-configuration",
-        NativeFn::ContextSlice(
-            crate::emacs_core::window_hooks::builtin_current_window_configuration_slice
+        |ctx, a0| crate::emacs_core::window_hooks::builtin_current_window_configuration_slice(
+            ctx,
+            &[a0]
         ),
-        SubrArity::new(0, Some(1)),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-window-configuration",
-        NativeFn::ContextSlice(crate::emacs_core::window_hooks::builtin_set_window_configuration),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::window_hooks::builtin_set_window_configuration(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::One
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "old-selected-frame",
-            NativeFn::ContextSlice(builtin_old_selected_frame_slice),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("old-selected-frame", |ctx| {
+            builtin_old_selected_frame_slice(ctx, &[])
+        }))
         .placeholder(NoEvalPlaceholder::Nil),
     );
     crate::emacs_core::display_subrs::register_selected_frame(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "mouse-pixel-position",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_mouse_pixel_position_slice
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::display_entries::builtin_mouse_pixel_position_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "mouse-position",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_mouse_position_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::display_entries::builtin_mouse_position_slice(ctx, &[])
     )));
     crate::emacs_core::display_subrs::register_next_frame(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-id",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_id),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_frame_id(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-root-frame",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_root_frame),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_frame_root_frame(ctx, &[a0]),
+        FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_x_open_connection(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "call-interactively",
-        NativeFn::ContextSlice(crate::emacs_core::interactive::builtin_call_interactively),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::interactive::builtin_call_interactively(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::COMMANDP_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "command-remapping",
-        NativeFn::ContextSlice(crate::emacs_core::interactive::builtin_command_remapping),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::interactive::builtin_command_remapping(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::One
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -565,161 +601,182 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             ),
         ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "key-binding",
-        NativeFn::ContextSlice(crate::emacs_core::interactive::builtin_key_binding_slice),
-        SubrArity::new(1, Some(4)),
+        |ctx, a0, a1, a2, a3| crate::emacs_core::interactive::builtin_key_binding_slice(
+            ctx,
+            &[a0, a1, a2, a3]
+        ),
+        FixedMin4::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "where-is-internal",
-        NativeFn::ContextSlice(crate::emacs_core::interactive::builtin_where_is_internal_slice),
-        SubrArity::new(1, Some(5)),
+        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::interactive::builtin_where_is_internal_slice(
+            ctx,
+            &[a0, a1, a2, a3, a4]
+        ),
+        FixedMin5::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "this-command-keys",
-        NativeFn::ContextSlice(crate::emacs_core::interactive::builtin_this_command_keys_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::interactive::builtin_this_command_keys_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "read",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_slice),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_read_slice(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "read-from-minibuffer",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_from_minibuffer_slice),
-        SubrArity::new(1, Some(7)),
+        |ctx, a0, a1, a2, a3, a4, a5, a6| {
+            crate::emacs_core::minibuffer::builtin_read_from_minibuffer_slice(
+                ctx,
+                &[a0, a1, a2, a3, a4, a5, a6],
+            )
+        },
+        FixedMin7::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "read-string",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_string_slice),
-        SubrArity::new(1, Some(5)),
+        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::minibuffer::builtin_read_string_slice(
+            ctx,
+            &[a0, a1, a2, a3, a4]
+        ),
+        FixedMin5::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed8(
         "completing-read",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_completing_read_slice),
-        SubrArity::new(2, Some(8)),
+        |ctx, a0, a1, a2, a3, a4, a5, a6, a7| {
+            crate::emacs_core::minibuffer::builtin_completing_read_slice(
+                ctx,
+                &[a0, a1, a2, a3, a4, a5, a6, a7],
+            )
+        },
+        FixedMin8::Two
     )));
     // `read-number' is not here: it is a `defun' at lisp/subr.el:3725 over
     // `read-from-minibuffer', and GNU's "n" interactive code letter reaches
     // it through the function cell (src/callint.c:645) (DIVERGENCES.md 152).
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "read-buffer",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_buffer_slice),
-        SubrArity::new(1, Some(4)),
+        |ctx, a0, a1, a2, a3| crate::emacs_core::minibuffer::builtin_read_buffer_slice(
+            ctx,
+            &[a0, a1, a2, a3]
+        ),
+        FixedMin4::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-command",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_command_slice),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_command_slice(ctx, &[a0, a1]),
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-variable",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_variable_slice),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_variable_slice(ctx, &[a0, a1]),
+        FixedMin2::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::TRY_COMPLETION_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::ALL_COMPLETIONS_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::TEST_COMPLETION_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "completion--flex-cost-gotoh",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_flex_cost_gotoh_slice),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_flex_cost_gotoh_slice(ctx, &[a0, a1]),
+        FixedMin2::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "input-pending-p",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_input_pending_p_slice),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_input_pending_p_slice(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "discard-input",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_discard_input_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::keyboard::builtin_discard_input_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "current-input-mode",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_current_input_mode_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::keyboard::builtin_current_input_mode_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "set-input-mode",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_set_input_mode_slice),
-        SubrArity::new(3, Some(4)),
+        |ctx, a0, a1, a2, a3| crate::emacs_core::keyboard::builtin_set_input_mode_slice(
+            ctx,
+            &[a0, a1, a2, a3]
+        ),
+        FixedMin4::Three
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-input-interrupt-mode",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_set_input_interrupt_mode_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_set_input_interrupt_mode_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
     // Keyboard audit Finding 16: register insert-special-event
     // (mirrors GNU `Finsert_special_event` at
     // `src/keyboard.c:12060`). Routes to the same unread queue
     // helper as `unread-command-events`, since neomacs treats
     // every Lisp-side event push the same way.
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "insert-special-event",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_insert_special_event),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_insert_special_event(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "read-key-sequence",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_read_key_sequence_slice),
-        SubrArity::new(1, Some(6)),
+        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::keyboard::builtin_read_key_sequence_slice(
+            ctx,
+            &[a0, a1, a2, a3, a4, a5]
+        ),
+        FixedMin6::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "read-key-sequence-vector",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_read_key_sequence_vector_slice),
-        SubrArity::new(1, Some(6)),
+        |ctx, a0, a1, a2, a3, a4, a5| {
+            crate::emacs_core::keyboard::builtin_read_key_sequence_vector_slice(
+                ctx,
+                &[a0, a1, a2, a3, a4, a5],
+            )
+        },
+        FixedMin6::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "minibufferp",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_minibufferp_ctx_slice),
-        SubrArity::new(0, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_minibufferp_ctx_slice(ctx, &[a0, a1]),
+        FixedMin2::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-contents",
-        NativeFn::ContextSlice(
-            crate::emacs_core::minibuffer::builtin_minibuffer_contents_ctx_slice
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_ctx_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-contents-no-properties",
-        NativeFn::ContextSlice(
-            crate::emacs_core::minibuffer::builtin_minibuffer_contents_no_properties_ctx_slice,
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_no_properties_ctx_slice(
+            ctx,
+            &[]
+        )
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-depth",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_minibuffer_depth_ctx_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_depth_ctx_slice(ctx, &[])
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "exit-recursive-edit",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_exit_recursive_edit_slice
-            ),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("exit-recursive-edit", |ctx| {
+            crate::emacs_core::minibuffer::builtin_exit_recursive_edit_slice(ctx, &[])
+        }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "abort-recursive-edit",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_abort_recursive_edit_slice
-            ),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("abort-recursive-edit", |ctx| {
+            crate::emacs_core::minibuffer::builtin_abort_recursive_edit_slice(ctx, &[])
+        }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::COPY_MARKER_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-char-exclusive",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_read_char_exclusive_slice),
-        SubrArity::new(0, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char_exclusive_slice(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "following-char",
@@ -727,45 +784,49 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     crate::emacs_core::display_subrs::register_face_font(ctx);
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage04);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-attributes",
-        NativeFn::ContextSlice(crate::emacs_core::dired::builtin_file_attributes_slice),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes_slice(ctx, &[a0, a1]),
+        FixedMin2::One
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage05);
     crate::emacs_core::display_subrs::register_frame_parameter(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-char",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_read_char_slice),
-        SubrArity::new(0, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char_slice(ctx, &[a0, a1, a2]),
+        FixedMin3::Zero
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "minibuffer-innermost-command-loop-p",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_minibuffer_innermost_command_loop_p_ctx_slice,
-            ),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| {
+                crate::emacs_core::minibuffer::builtin_minibuffer_innermost_command_loop_p_ctx_slice(
+                    ctx,
+                    &[a0],
+                )
+            },
+            FixedMin1::Zero
         ))
         .requires_eval_state(),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "recursive-edit",
-            NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_recursive_edit_slice),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("recursive-edit", |ctx| {
+            crate::emacs_core::minibuffer::builtin_recursive_edit_slice(ctx, &[])
+        }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-event",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_read_event_slice),
-        SubrArity::new(0, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_event_slice(ctx, &[a0, a1, a2]),
+        FixedMin3::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "expt",
-        NativeFn::ContextSlice(|_ctx, args| builtin_expt_slice(args)),
-        SubrArity::new(2, Some(2)),
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            builtin_expt_slice(args)
+        },
+        FixedMin2::Two
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::IDENTITY_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
@@ -773,224 +834,252 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         NativeFn::ContextSlice(|_ctx, args| builtin_propertize_slice(args)),
         SubrArity::new(1, None),
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "capitalize",
-        NativeFn::ContextSlice(crate::emacs_core::casefiddle_entries::builtin_capitalize_in_state),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_capitalize_in_state(ctx, &[a0]),
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_internal_lisp_face_p(ctx);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::COPY_SYNTAX_TABLE_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::STANDARD_SYNTAX_TABLE_SUBR);
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage06);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "group-gid",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::identity_commands::builtin_group_gid_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "group-real-gid",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::identity_commands::builtin_group_real_gid_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     crate::emacs_core::display_subrs::register_set_frame_size_and_position_pixelwise(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "mouse-position-in-root-frame",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_mouse_position_in_root_frame
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::display_entries::builtin_mouse_position_in_root_frame(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-load-color-file",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_x_load_color_file_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "display--update-for-mouse-movement",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement_slice
-        ),
-        SubrArity::new(3, Some(3)),
+        |ctx, a0, a1, a2| {
+            crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement_slice(
+                ctx,
+                &[a0, a1, a2],
+            )
+        },
+        FixedMin3::Three
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage07);
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "describe-buffer-bindings",
-            NativeFn::ContextSlice(
-                crate::emacs_core::keymap::builtin_describe_buffer_bindings_slice
+            |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_describe_buffer_bindings_slice(
+                ctx,
+                &[a0, a1, a2]
             ),
-            SubrArity::new(1, Some(3)),
+            FixedMin3::One
         ))
         .requires_eval_state(),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "face-attributes-as-vector",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_face_attributes_as_vector_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_font_get_system_font(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "fontset-font",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_fontset_font),
-        SubrArity::new(2, Some(3)),
-    )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "frame--set-was-invisible",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_frame_set_was_invisible_slice
+        |ctx, a0, a1, a2| crate::emacs_core::display_entries::builtin_fontset_font(
+            ctx,
+            &[a0, a1, a2]
         ),
-        SubrArity::new(2, Some(2)),
+        FixedMin3::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
+        "frame--set-was-invisible",
+        |ctx, a0, a1| crate::emacs_core::display_entries::builtin_frame_set_was_invisible_slice(
+            ctx,
+            &[a0, a1]
+        ),
+        FixedMin2::Two
+    )));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "frame-after-make-frame",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_after_make_frame),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::display_entries::builtin_frame_after_make_frame(
+            ctx,
+            &[a0, a1]
+        ),
+        FixedMin2::Two
     )));
     crate::emacs_core::display_subrs::register_frame_ancestor_p(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-font-cache",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_font_cache),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_frame_font_cache(ctx, &[a0]),
+        FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_frame_internal_border_width(ctx);
     crate::emacs_core::display_subrs::register_frame_right_divider_width(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-scroll-bar-height",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_scroll_bar_height),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_frame_scroll_bar_height(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-scroll-bar-width",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_frame_scroll_bar_width),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_frame_scroll_bar_width(ctx, &[a0]),
+        FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_frame_window_state_change(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "gnutls-available-p",
-        NativeFn::ContextSlice(|_ctx, args| gnutls::builtin_gnutls_available_p(args)),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            gnutls::builtin_gnutls_available_p(args)
+        }
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage08);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "gnutls-ciphers",
-        NativeFn::ContextSlice(|_ctx, args| gnutls::builtin_gnutls_ciphers(args)),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            gnutls::builtin_gnutls_ciphers(args)
+        }
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage09);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "gnutls-digests",
-        NativeFn::ContextSlice(|_ctx, args| gnutls::builtin_gnutls_digests(args)),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            gnutls::builtin_gnutls_digests(args)
+        }
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "gnutls-error-fatalp",
-        NativeFn::ContextSlice(gnutls::builtin_gnutls_error_fatalp_with_ctx),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| gnutls::builtin_gnutls_error_fatalp_with_ctx(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "gnutls-error-string",
-        NativeFn::ContextSlice(gnutls::builtin_gnutls_error_string_with_ctx),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| gnutls::builtin_gnutls_error_string_with_ctx(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "gnutls-errorp",
-        NativeFn::ContextSlice(|ctx, args| gnutls::builtin_gnutls_errorp_slice(
-            args,
-            ctx.symbol_mode()
-        )),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| {
+            let args = &[a0][..];
+            gnutls::builtin_gnutls_errorp_slice(args, ctx.symbol_mode())
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "gnutls-format-certificate",
-        NativeFn::ContextSlice(|_ctx, args| gnutls::builtin_gnutls_format_certificate_slice(args)),
-        SubrArity::new(1, Some(1)),
+        |_ctx, a0| {
+            let args = &[a0][..];
+            gnutls::builtin_gnutls_format_certificate_slice(args)
+        },
+        FixedMin1::One
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage10);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "gnutls-hash-digest",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
             gnutls::builtin_gnutls_hash_digest_slice(args, ctx.symbol_mode())
-        }),
-        SubrArity::new(2, Some(2)),
+        },
+        FixedMin2::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "gnutls-hash-mac",
-        NativeFn::ContextSlice(|ctx, args| gnutls::builtin_gnutls_hash_mac_slice(
-            args,
-            ctx.symbol_mode()
-        )),
-        SubrArity::new(3, Some(3)),
+        |ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
+            gnutls::builtin_gnutls_hash_mac_slice(args, ctx.symbol_mode())
+        },
+        FixedMin3::Three
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "gnutls-macs",
-        NativeFn::ContextSlice(|_ctx, args| gnutls::builtin_gnutls_macs(args)),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            gnutls::builtin_gnutls_macs(args)
+        }
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage11);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "gnutls-peer-status-warning-describe",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             gnutls::builtin_gnutls_peer_status_warning_describe_slice(args, ctx.symbol_mode())
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "gnutls-symmetric-decrypt",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2, a3, a4| {
+            let args = &[a0, a1, a2, a3, a4][..];
             gnutls::builtin_gnutls_symmetric_decrypt(args, ctx.symbol_mode())
-        }),
-        SubrArity::new(4, Some(5)),
+        },
+        FixedMin5::Four
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "gnutls-symmetric-encrypt",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2, a3, a4| {
+            let args = &[a0, a1, a2, a3, a4][..];
             gnutls::builtin_gnutls_symmetric_encrypt_slice(args, ctx.symbol_mode())
-        }),
-        SubrArity::new(4, Some(5)),
+        },
+        FixedMin5::Four
     )));
     crate::emacs_core::display_subrs::register_handle_switch_frame(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "help--describe-vector",
-        NativeFn::ContextSlice(crate::emacs_core::keymap::builtin_help_describe_vector_slice),
-        SubrArity::new(7, Some(7)),
+        |ctx, a0, a1, a2, a3, a4, a5, a6| {
+            crate::emacs_core::keymap::builtin_help_describe_vector_slice(
+                ctx,
+                &[a0, a1, a2, a3, a4, a5, a6],
+            )
+        },
+        FixedMin7::Seven
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "init-image-library",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display_entries::builtin_init_image_library(args, ctx.symbol_mode())
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "internal-set-lisp-face-attribute-from-resource",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_internal_set_lisp_face_attribute_from_resource),
-        SubrArity::new(3, Some(4)),
-    )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4("internal-set-lisp-face-attribute-from-resource", |ctx, a0, a1, a2, a3| crate::emacs_core::display_entries::builtin_internal_set_lisp_face_attribute_from_resource(ctx, &[a0, a1, a2, a3]), FixedMin4::Three)));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "dump-emacs-portable",
-        NativeFn::ContextSlice(
-            crate::emacs_core::system_entries::builtin_dump_emacs_portable_slice
+        |ctx, a0, a1| crate::emacs_core::system_entries::builtin_dump_emacs_portable_slice(
+            ctx,
+            &[a0, a1]
         ),
-        SubrArity::new(1, Some(2)),
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "keymap--get-keyelt",
-        NativeFn::ContextSlice(crate::emacs_core::keymap::builtin_keymap_get_keyelt),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::keymap::builtin_keymap_get_keyelt(ctx, &[a0, a1]),
+        FixedMin2::Two
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "lower-frame",
-            NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_lower_frame_slice),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| crate::emacs_core::display_entries::builtin_lower_frame_slice(ctx, &[a0]),
+            FixedMin1::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
@@ -1004,60 +1093,74 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         NativeFn::ContextSlice(|_ctx, args| builtin_make_closure(args)),
         SubrArity::new(1, None),
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "make-temp-file-internal",
-        NativeFn::ContextSlice(
-            crate::emacs_core::system_entries::builtin_make_temp_file_internal_slice
-        ),
-        SubrArity::new(4, Some(4)),
+        |ctx, a0, a1, a2, a3| {
+            crate::emacs_core::system_entries::builtin_make_temp_file_internal_slice(
+                ctx,
+                &[a0, a1, a2, a3],
+            )
+        },
+        FixedMin4::Four
     )));
     // `memory-limit' is not here: it is a `defun' at lisp/subr.el:3574 over
     // `process-attributes', which IS registered (src/process.c)
     // (DIVERGENCES.md 152).
     crate::emacs_core::display_subrs::register_make_frame_invisible(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "menu-bar-menu-at-x-y",
-        NativeFn::ContextSlice(crate::emacs_core::keymap::builtin_menu_bar_menu_at_x_y_slice),
-        SubrArity::new(2, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_menu_bar_menu_at_x_y_slice(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "module-load",
-        NativeFn::ContextSlice(crate::emacs_core::system_entries::builtin_module_load),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::system_entries::builtin_module_load(ctx, &[a0]),
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "obarray-make",
-        NativeFn::ContextSlice(|_ctx, args| builtin_obarray_make_slice(args)),
-        SubrArity::new(0, Some(1)),
+        |_ctx, a0| {
+            let args = &[a0][..];
+            builtin_obarray_make_slice(args)
+        },
+        FixedMin1::Zero
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "open-dribble-file",
-            NativeFn::ContextSlice(crate::emacs_core::system_entries::builtin_open_dribble_file),
-            SubrArity::new(1, Some(1)),
+            |ctx, a0| crate::emacs_core::system_entries::builtin_open_dribble_file(ctx, &[a0]),
+            FixedMin1::One
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::String("FOpen dribble file: "),
         ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "play-sound-internal",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::sound::builtin_play_sound_internal_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "query-fontset",
-        NativeFn::ContextSlice(|ctx, args| builtin_query_fontset_slice(ctx, args)),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            builtin_query_fontset_slice(ctx, args)
+        },
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "read-positioning-symbols",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::minibuffer::builtin_read_impl_slice(ctx, args, true)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_neomacs_frame_snapshot(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
@@ -1065,18 +1168,21 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         NativeFn::ContextSlice(|_ctx, args| builtin_record_slice(args)),
         SubrArity::new(1, None),
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "reconsider-frame-fonts",
-        NativeFn::ContextSlice(builtin_reconsider_frame_fonts_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| builtin_reconsider_frame_fonts_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "redirect-debugging-output",
-            NativeFn::ContextSlice(
-                crate::emacs_core::system_entries::builtin_redirect_debugging_output_slice
-            ),
-            SubrArity::new(1, Some(2)),
+            |ctx, a0, a1| {
+                crate::emacs_core::system_entries::builtin_redirect_debugging_output_slice(
+                    ctx,
+                    &[a0, a1],
+                )
+            },
+            FixedMin2::One
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::String(
@@ -1087,51 +1193,57 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_redirect_frame_focus(ctx);
     crate::emacs_core::display_subrs::register_resize_mini_window_internal(ctx);
     crate::emacs_core::display_subrs::register_set_frame_window_state_change(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-mouse-pixel-position",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_set_mouse_pixel_position
+        |ctx, a0, a1, a2| crate::emacs_core::display_entries::builtin_set_mouse_pixel_position(
+            ctx,
+            &[a0, a1, a2]
         ),
-        SubrArity::new(3, Some(3)),
+        FixedMin3::Three
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-mouse-position",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_set_mouse_position),
-        SubrArity::new(3, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::display_entries::builtin_set_mouse_position(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::Three
     )));
     crate::emacs_core::display_subrs::register_set_window_new_normal(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tool-bar-pixel-width",
-        NativeFn::ContextSlice(builtin_tool_bar_pixel_width_slice),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| builtin_tool_bar_pixel_width_slice(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tty-display-pixel-height",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display_entries::builtin_tty_display_pixel_height
-        ),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_tty_display_pixel_height(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tty-display-pixel-width",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_tty_display_pixel_width),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::display_entries::builtin_tty_display_pixel_width(ctx, &[a0]),
+        FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_tty_frame_at(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "unicode-property-table-internal",
-        NativeFn::ContextSlice(
-            crate::emacs_core::chartable_entries::builtin_unicode_property_table_internal_slice
-        ),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| {
+            crate::emacs_core::chartable_entries::builtin_unicode_property_table_internal_slice(
+                ctx,
+                &[a0],
+            )
+        },
+        FixedMin1::One
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "xw-color-defined-p",
-            NativeFn::ContextSlice(|ctx, args| {
+            |ctx, a0, a1| {
+                let args = &[a0, a1][..];
                 crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx_slice(ctx, args)
-            }),
-            SubrArity::new(1, Some(2)),
+            },
+            FixedMin2::One
         ))
         .placeholder(NoEvalPlaceholder::Nil),
     );
@@ -1141,12 +1253,13 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // `tty-color-translate'.  Registering the graphical arm under the generic
     // name skipped that dispatch.
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "xw-color-values",
-            NativeFn::ContextSlice(|ctx, args| {
+            |ctx, a0, a1| {
+                let args = &[a0, a1][..];
                 crate::emacs_core::xfaces::builtin_xw_color_values_ctx_slice(ctx, args)
-            }),
-            SubrArity::new(1, Some(2)),
+            },
+            FixedMin2::One
         ))
         .placeholder(NoEvalPlaceholder::Nil),
     );
@@ -1154,10 +1267,13 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // and dispatches the same way: `xw-color-values' (above, a C DEFUN) or
     // `tty-color-values'.
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "xw-display-color-p",
-            NativeFn::ContextSlice(|ctx, args| builtin_xw_display_color_p_ctx_slice(ctx, args)),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| {
+                let args = &[a0][..];
+                builtin_xw_display_color_p_ctx_slice(ctx, args)
+            },
+            FixedMin1::Zero
         ))
         .placeholder(NoEvalPlaceholder::Nil),
     );
@@ -1183,172 +1299,166 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         SubrArity::new(0, None),
     )));
     crate::emacs_core::display_subrs::register_window_discard_buffer_from_window(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "remember-mouse-glyph",
-        NativeFn::ContextSlice(crate::emacs_core::display_entries::builtin_remember_mouse_glyph),
-        SubrArity::new(3, Some(3)),
+        |ctx, a0, a1, a2| crate::emacs_core::display_entries::builtin_remember_mouse_glyph(
+            ctx,
+            &[a0, a1, a2]
+        ),
+        FixedMin3::Three
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "ntake",
-        NativeFn::ContextSlice(|_ctx, args| builtin_ntake_slice(args)),
-        SubrArity::new(2, Some(2)),
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            builtin_ntake_slice(args)
+        },
+        FixedMin2::Two
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage13);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "window-configuration-p",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::window_hooks::builtin_window_configuration_p(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "window-configuration-frame",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::window_hooks::builtin_window_configuration_frame(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "window-configuration-equal-p",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::window_hooks::builtin_window_configuration_equal_p(args)
-        }),
-        SubrArity::new(2, Some(2)),
+        },
+        FixedMin2::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-input-meta-mode",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::keyboard::builtin_set_input_meta_mode_slice(args)
-        }),
-        SubrArity::new(1, Some(2)),
+        },
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-output-flow-control",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::keyboard::builtin_set_output_flow_control_slice(args)
-        }),
-        SubrArity::new(1, Some(2)),
+        },
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-quit-char",
-        NativeFn::ContextSlice(crate::emacs_core::keyboard::builtin_set_quit_char_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_set_quit_char_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "top-level",
-            NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_top_level_slice),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("top-level", |ctx| {
+            crate::emacs_core::minibuffer::builtin_top_level_slice(ctx, &[])
+        }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     crate::emacs_core::display_subrs::register_window_text_pixel_size(ctx);
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage14);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "directory-files-and-attributes",
-        NativeFn::ContextSlice(
-            crate::emacs_core::dired::builtin_directory_files_and_attributes_slice
-        ),
-        SubrArity::new(1, Some(6)),
+        |ctx, a0, a1, a2, a3, a4, a5| {
+            crate::emacs_core::dired::builtin_directory_files_and_attributes_slice(
+                ctx,
+                &[a0, a1, a2, a3, a4, a5],
+            )
+        },
+        FixedMin6::One
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage15);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-name-all-completions",
-        NativeFn::ContextSlice(crate::emacs_core::dired::builtin_file_name_all_completions_slice),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_name_all_completions_slice(
+            ctx,
+            &[a0, a1]
+        ),
+        FixedMin2::Two
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage16);
     crate::emacs_core::display_subrs::register_active_minibuffer_window(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "minor-mode-key-binding",
-        NativeFn::ContextSlice(
-            crate::emacs_core::interactive::builtin_minor_mode_key_binding_slice
+        |ctx, a0, a1| crate::emacs_core::interactive::builtin_minor_mode_key_binding_slice(
+            ctx,
+            &[a0, a1]
         ),
-        SubrArity::new(1, Some(2)),
+        FixedMin2::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "this-command-keys-vector",
-        NativeFn::ContextSlice(
-            crate::emacs_core::interactive::builtin_this_command_keys_vector_slice
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::interactive::builtin_this_command_keys_vector_slice(ctx, &[])
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "this-single-command-keys",
-            NativeFn::ContextSlice(
-                crate::emacs_core::interactive::builtin_this_single_command_keys_slice
-            ),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("this-single-command-keys", |ctx| {
+            crate::emacs_core::interactive::builtin_this_single_command_keys_slice(ctx, &[])
+        }))
         .placeholder(NoEvalPlaceholder::Nil),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
             "this-single-command-raw-keys",
-            NativeFn::ContextSlice(
-                crate::emacs_core::interactive::builtin_this_single_command_raw_keys_slice,
-            ),
-            SubrArity::new(0, Some(0)),
+            |ctx| crate::emacs_core::interactive::builtin_this_single_command_raw_keys_slice(
+                ctx,
+                &[]
+            )
         ))
         .placeholder(NoEvalPlaceholder::Nil),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "clear-this-command-keys",
-        NativeFn::ContextSlice(
-            crate::emacs_core::interactive::builtin_clear_this_command_keys_slice
-        ),
-        SubrArity::new(0, Some(1)),
+        |ctx, a0| crate::emacs_core::interactive::builtin_clear_this_command_keys_slice(ctx, &[a0]),
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "waiting-for-user-input-p",
-        NativeFn::ContextSlice(
-            crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx_slice
-        ),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx_slice(ctx, &[])
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-prompt",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_minibuffer_prompt_ctx_slice),
-        SubrArity::new(0, Some(0)),
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_prompt_ctx_slice(ctx, &[])
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "minibuffer-prompt-end",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_minibuffer_prompt_end_ctx_slice
-            ),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("minibuffer-prompt-end", |ctx| {
+            crate::emacs_core::minibuffer::builtin_minibuffer_prompt_end_ctx_slice(ctx, &[])
+        }))
         .requires_eval_state(),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "innermost-minibuffer-p",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_innermost_minibuffer_p_ctx
-            ),
-            SubrArity::new(0, Some(1)),
+            |ctx, a0| crate::emacs_core::minibuffer::builtin_innermost_minibuffer_p_ctx(ctx, &[a0]),
+            FixedMin1::Zero
         ))
         .requires_eval_state(),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
-            "abort-minibuffers",
-            NativeFn::ContextSlice(
-                crate::emacs_core::minibuffer::builtin_abort_minibuffers_ctx_slice
-            ),
-            SubrArity::new(0, Some(0)),
-        ))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("abort-minibuffers", |ctx| {
+            crate::emacs_core::minibuffer::builtin_abort_minibuffers_ctx_slice(ctx, &[])
+        }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "upcase-initials-region",
-            NativeFn::ContextSlice(
-                crate::emacs_core::casefiddle_entries::builtin_upcase_initials_region
+            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_upcase_initials_region(
+                ctx,
+                &[a0, a1, a2]
             ),
-            SubrArity::new(2, Some(3)),
+            FixedMin3::Two
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::Form(
@@ -1380,18 +1490,24 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         NativeFn::ContextSlice(|_ctx, args| builtin_logand_slice(args)),
         SubrArity::new(0, None),
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "ash",
-        NativeFn::ContextSlice(|_ctx, args| builtin_ash_slice(args)),
-        SubrArity::new(2, Some(2)),
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            builtin_ash_slice(args)
+        },
+        FixedMin2::Two
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::types::BUFFERP_SUBR);
 
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::REVERSE_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "make-list",
-        NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::misc::builtin_make_list_slice(args)),
-        SubrArity::new(2, Some(2)),
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
+            crate::emacs_core::misc::builtin_make_list_slice(args)
+        },
+        FixedMin2::Two
     )));
 
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::SUBSTRING_SUBR);
@@ -1407,141 +1523,157 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::NUMBER_TO_STRING_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::STRING_TO_MULTIBYTE_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-unibyte",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::misc::builtin_string_to_unibyte_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::collections::HASH_TABLE_COUNT_SUBR);
 
     // -- Float / math / conversion --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "float",
-        NativeFn::ContextSlice(|_ctx, args| builtin_float(args)),
-        SubrArity::new(1, Some(1)),
+        |_ctx, a0| {
+            let args = &[a0][..];
+            builtin_float(args)
+        },
+        FixedMin1::One
     )));
 
     // -- File I/O --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-attributes-lessp",
-        NativeFn::ContextSlice(crate::emacs_core::dired::builtin_file_attributes_lessp_slice),
-        SubrArity::new(2, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes_lessp_slice(ctx, &[a0, a1]),
+        FixedMin2::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-users",
-        NativeFn::ContextSlice(
-            |_ctx, args| crate::emacs_core::dired::builtin_system_users_slice(args)
-        ),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            crate::emacs_core::dired::builtin_system_users_slice(args)
+        }
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-groups",
-        NativeFn::ContextSlice(
-            |_ctx, args| crate::emacs_core::dired::builtin_system_groups_slice(args)
-        ),
-        SubrArity::new(0, Some(0)),
+        |_ctx| {
+            let args = &[][..];
+            crate::emacs_core::dired::builtin_system_groups_slice(args)
+        }
     )));
 
     // -- User / editfns --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "user-uid",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::identity_commands::builtin_user_uid_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "user-real-uid",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::identity_commands::builtin_user_real_uid_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
 
     // -- Time/date --
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage17);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "format-time-string",
-        NativeFn::ContextSlice(
-            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context_slice,
-        ),
-        SubrArity::new(1, Some(3)),
+        |ctx, a0, a1, a2| {
+            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context_slice(
+                ctx,
+                &[a0, a1, a2],
+            )
+        },
+        FixedMin3::One
     )));
 
     // -- Case/char --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "upcase-initials",
-        NativeFn::ContextSlice(
-            crate::emacs_core::casefiddle_entries::builtin_upcase_initials_in_state
+        |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_upcase_initials_in_state(
+            ctx,
+            &[a0]
         ),
-        SubrArity::new(1, Some(1)),
+        FixedMin1::One
     )));
 
     // -- Font/face --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-lisp-face-attribute-values",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_internal_lisp_face_attribute_values_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_internal_lisp_face_equal_p(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "face-attribute-relative-p",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::xfaces::face_attribute_relative_p(&args, ctx.symbol_mode())
-        }),
-        SubrArity::new(2, Some(2)),
+        },
+        FixedMin2::Two
     )));
     crate::emacs_core::display_subrs::register_merge_face_attribute(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "color-supported-p",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::xfaces::builtin_color_supported_p_slice(ctx, args)
-        }),
-        SubrArity::new(1, Some(3)),
+        },
+        FixedMin3::One
     )));
     crate::emacs_core::display_subrs::register_color_distance(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "color-values-from-color-spec",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_color_values_from_color_spec_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "internal-face-x-get-resource",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::xfaces::builtin_internal_face_x_get_resource_slice(ctx, args)
-        }),
-        SubrArity::new(2, Some(3)),
+        },
+        FixedMin3::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-set-font-selection-order",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_internal_set_font_selection_order_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-set-alternative-font-family-alist",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist_slice(
                 ctx, args,
             )
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-set-alternative-font-registry-alist",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xfaces::builtin_internal_set_alternative_font_registry_alist_slice(
                 args,
             )
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_internal_copy_lisp_face(ctx);
 
@@ -1556,21 +1688,22 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // `buffer-file-coding-system-explicit' and marks the buffer modified
     // (DIVERGENCES.md 152).
 
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "yes-or-no-p",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_yes_or_no_p_slice),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_yes_or_no_p_slice(ctx, &[a0]),
+        FixedMin1::One
     )));
 
     // -- Dispnew --
     crate::emacs_core::display_subrs::register_redraw_display(ctx);
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "open-termscript",
-            NativeFn::ContextSlice(|_ctx, args| {
+            |_ctx, a0| {
+                let args = &[a0][..];
                 crate::emacs_core::dispnew::pure::builtin_open_termscript_slice(args)
-            }),
-            SubrArity::new(1, Some(1)),
+            },
+            FixedMin1::One
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::String(
@@ -1578,324 +1711,360 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             ),
         ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "ding",
-        NativeFn::ContextSlice(
-            |_ctx, args| crate::emacs_core::dispnew::pure::builtin_ding_slice(args)
-        ),
-        SubrArity::new(0, Some(1)),
+        |_ctx, a0| {
+            let args = &[a0][..];
+            crate::emacs_core::dispnew::pure::builtin_ding_slice(args)
+        },
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "frame--z-order-lessp",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::dispnew::pure::builtin_frame_z_order_lessp_slice(args)
-        }),
-        SubrArity::new(2, Some(2)),
+        },
+        FixedMin2::Two
     )));
     crate::emacs_core::display_subrs::register_force_window_update(ctx);
 
     // -- Display/terminal --
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-export-frames",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_export_frames_slice(args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-backspace-delete-keys-p",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
     #[cfg(not(target_os = "macos"))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "x-change-window-property",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3, a4, a5, a6| {
+            let args = &[a0, a1, a2, a3, a4, a5, a6][..];
             crate::emacs_core::display::builtin_x_change_window_property_slice(args)
-        }),
-        SubrArity::new(2, Some(7)),
+        },
+        FixedMin7::Two
     )));
     crate::emacs_core::display_subrs::register_x_focus_frame(ctx);
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-get-local-selection",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_get_local_selection_slice(args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-get-modifier-masks",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_get_modifier_masks_slice(args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "x-get-selection-internal",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3| {
+            let args = &[a0, a1, a2, a3][..];
             crate::emacs_core::display::builtin_x_get_selection_internal_slice(args)
-        }),
-        SubrArity::new(2, Some(4)),
+        },
+        FixedMin4::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-display-list",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::display::builtin_x_display_list_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "x-disown-selection-internal",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::display::builtin_x_disown_selection_internal_slice(args)
-        }),
-        SubrArity::new(1, Some(3)),
+        },
+        FixedMin3::One
     )));
     #[cfg(not(target_os = "macos"))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "x-delete-window-property",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::display::builtin_x_delete_window_property_slice(args)
-        }),
-        SubrArity::new(1, Some(3)),
+        },
+        FixedMin3::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-frame-edges",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_frame_edges_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-frame-geometry",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_frame_geometry_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-frame-list-z-order",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_frame_list_z_order_slice(args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "x-frame-restack",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::display::builtin_x_frame_restack_slice(args)
-        }),
-        SubrArity::new(2, Some(3)),
+        },
+        FixedMin3::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-family-fonts",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_family_fonts_slice(args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-get-atom-name",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_get_atom_name_eval_slice(ctx, args)
-        }),
-        SubrArity::new(1, Some(2)),
+        },
+        FixedMin2::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-mouse-absolute-pixel-position",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx| {
+            let args = &[][..];
             crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "x-own-selection-internal",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::display::builtin_x_own_selection_internal_slice(args)
-        }),
-        SubrArity::new(2, Some(3)),
+        },
+        FixedMin3::Two
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-parse-geometry",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_parse_geometry_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_x_popup_dialog(ctx);
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-register-dnd-atom",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_register_dnd_atom_slice(args)
-        }),
-        SubrArity::new(1, Some(2)),
+        },
+        FixedMin2::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-selection-exists-p",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_selection_exists_p_slice(args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-selection-owner-p",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_selection_owner_p_slice(args)
-        }),
-        SubrArity::new(0, Some(2)),
+        },
+        FixedMin2::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-hide-tip",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx| {
+            let args = &[][..];
             crate::emacs_core::display::builtin_x_hide_tip_eval_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-internal-focus-input-context",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_internal_focus_input_context_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-send-client-message",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3, a4, a5| {
+            let args = &[a0, a1, a2, a3, a4, a5][..];
             crate::emacs_core::display::builtin_x_send_client_message_slice(args)
-        }),
-        SubrArity::new(6, Some(6)),
+        },
+        FixedMin6::Six
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-show-tip",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2, a3, a4, a5| {
+            let args = &[a0, a1, a2, a3, a4, a5][..];
             crate::emacs_core::display::builtin_x_show_tip_eval_slice(ctx, args)
-        }),
-        SubrArity::new(1, Some(6)),
+        },
+        FixedMin6::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-set-mouse-absolute-pixel-position",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1| {
+            let args = &[a0, a1][..];
             crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position_slice(ctx, args)
-        }),
-        SubrArity::new(2, Some(2)),
+        },
+        FixedMin2::Two
     )));
     #[cfg(not(target_os = "macos"))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-synchronize",
-        NativeFn::ContextSlice(crate::emacs_core::display::builtin_x_synchronize_slice),
-        SubrArity::new(1, Some(2)),
+        |ctx, a0, a1| crate::emacs_core::display::builtin_x_synchronize_slice(ctx, &[a0, a1]),
+        FixedMin2::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-translate-coordinates",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3, a4, a5| {
+            let args = &[a0, a1, a2, a3, a4, a5][..];
             crate::emacs_core::display::builtin_x_translate_coordinates_slice(args)
-        }),
-        SubrArity::new(1, Some(6)),
+        },
+        FixedMin6::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "x-uses-old-gtk-dialog",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::display::builtin_x_uses_old_gtk_dialog_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     #[cfg(not(target_os = "macos"))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "x-window-property",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3, a4, a5| {
+            let args = &[a0, a1, a2, a3, a4, a5][..];
             crate::emacs_core::display::builtin_x_window_property_slice(args)
-        }),
-        SubrArity::new(1, Some(6)),
+        },
+        FixedMin6::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "x-window-property-attributes",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::display::builtin_x_window_property_attributes_slice(args)
-        }),
-        SubrArity::new(1, Some(3)),
+        },
+        FixedMin3::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-wm-set-size-hint",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::display::builtin_x_wm_set_size_hint_slice(args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "terminal-list",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx| {
+            let args = &[][..];
             crate::emacs_core::terminal::pure::builtin_terminal_list_slice(args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
     crate::emacs_core::display_subrs::register_delete_terminal(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "imagep",
-        NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::image::builtin_imagep_slice(args)),
-        SubrArity::new(1, Some(1)),
+        |_ctx, a0| {
+            let args = &[a0][..];
+            crate::emacs_core::image::builtin_imagep_slice(args)
+        },
+        FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_image_transforms_p(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "move-point-visually",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xdisp::builtin_move_point_visually_slice(args)
-        }),
-        SubrArity::new(1, Some(1)),
+        },
+        FixedMin1::One
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "lookup-image-map",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2| {
+            let args = &[a0, a1, a2][..];
             crate::emacs_core::xdisp::builtin_lookup_image_map_slice(args)
-        }),
-        SubrArity::new(3, Some(3)),
+        },
+        FixedMin3::Three
     )));
     crate::emacs_core::display_subrs::register_current_bidi_paragraph_direction(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "bidi-resolved-levels",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0| {
+            let args = &[a0][..];
             crate::emacs_core::xdisp::builtin_bidi_resolved_levels_slice(args)
-        }),
-        SubrArity::new(0, Some(1)),
+        },
+        FixedMin1::Zero
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "bidi-find-overridden-directionality",
-        NativeFn::ContextSlice(|_ctx, args| {
+        |_ctx, a0, a1, a2, a3| {
+            let args = &[a0, a1, a2, a3][..];
             crate::emacs_core::xdisp::builtin_bidi_find_overridden_directionality_slice(args)
-        }),
-        SubrArity::new(3, Some(4)),
+        },
+        FixedMin4::Three
     )));
     crate::emacs_core::display_subrs::register_move_to_window_line(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "long-line-optimizations-p",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx| {
+            let args = &[][..];
             crate::emacs_core::xdisp::builtin_long_line_optimizations_p_slice(ctx, args)
-        }),
-        SubrArity::new(0, Some(0)),
+        }
     )));
 
     // -- Native compilation compatibility --
@@ -1907,17 +2076,21 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // `#ifdef HAVE_DBUS`.
 
     // -- Lread --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-coding-system",
-        NativeFn::ContextSlice(crate::emacs_core::minibuffer::builtin_read_coding_system_slice),
-        SubrArity::new(1, Some(2)),
-    )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
-        "read-non-nil-coding-system",
-        NativeFn::ContextSlice(
-            crate::emacs_core::minibuffer::builtin_read_non_nil_coding_system_slice
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_coding_system_slice(
+            ctx,
+            &[a0, a1]
         ),
-        SubrArity::new(1, Some(1)),
+        FixedMin2::One
+    )));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "read-non-nil-coding-system",
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_read_non_nil_coding_system_slice(
+            ctx,
+            &[a0]
+        ),
+        FixedMin1::One
     )));
 
     // -- Base64/hash --

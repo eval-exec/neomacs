@@ -146,25 +146,29 @@ fn assert_core_classification_matches_canonical_descriptors(context: &mut Contex
         assert!(expected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
         match (name, expected.function(), actual.function) {
-            (
-                "commandp",
-                Some(SubrFn::ManySlice(expected_fn)),
-                Some(SubrFn::ManySlice(actual_fn)),
-            ) => {
+            ("commandp", Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) => {
                 assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
-                assert_eq!(actual_fn(context, &[command]).unwrap(), Value::T);
+                assert_eq!(actual_fn(context, command, Value::NIL).unwrap(), Value::T);
                 assert_eq!(
-                    actual_fn(context, &[Value::symbol("forward-char")]).unwrap(),
+                    actual_fn(context, Value::symbol("forward-char"), Value::NIL).unwrap(),
                     Value::T
                 );
                 let keyboard_macro = Value::string("x");
-                assert_eq!(actual_fn(context, &[keyboard_macro]).unwrap(), Value::T);
                 assert_eq!(
-                    actual_fn(context, &[keyboard_macro, Value::T]).unwrap(),
+                    actual_fn(context, keyboard_macro, Value::NIL).unwrap(),
+                    Value::T
+                );
+                assert_eq!(
+                    actual_fn(context, keyboard_macro, Value::T).unwrap(),
                     Value::NIL
                 );
-                assert_eq!(actual_fn(context, &[Value::fixnum(7)]).unwrap(), Value::NIL);
-                let error = actual_fn(context, &[]).expect_err("commandp requires one argument");
+                assert_eq!(
+                    actual_fn(context, Value::fixnum(7), Value::NIL).unwrap(),
+                    Value::NIL
+                );
+                let error = context
+                    .apply(Value::symbol("commandp"), vec![])
+                    .expect_err("commandp requires one argument");
                 let FlowRef::Signal(signal) = error.kind() else {
                     panic!("commandp wrong arity is a signal");
                 };
@@ -211,10 +215,10 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
     ] {
         let id = intern(name);
         let actual = lookup_global_subr_entry(id).expect("core registered completion entry");
-        let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+        let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(actual_fn))) =
             (expected.function(), actual.function)
         else {
-            panic!("{name} uses the production ContextSlice ABI");
+            panic!("{name} uses the production fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!(expected.name(), name);
@@ -245,7 +249,8 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
             "al"
         });
         context.push_specpdl_root(input);
-        let result = actual_fn(context, &[input, collection]).expect("actual core completion body");
+        let result =
+            actual_fn(context, input, collection, Value::NIL).expect("actual core completion body");
         context.push_specpdl_root(result);
         match name {
             "try-completion" => assert_eq!(result.as_utf8_str(), Some("alp")),
@@ -256,13 +261,17 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
             "test-completion" => {
                 assert_eq!(result, Value::T);
                 assert_eq!(
-                    actual_fn(context, &[Value::string("al"), collection]).unwrap(),
+                    actual_fn(context, Value::string("al"), collection, Value::NIL).unwrap(),
                     Value::NIL
                 );
             }
             _ => unreachable!(),
         }
-        let error = actual_fn(context, &[input, collection, Value::NIL, Value::NIL])
+        let error = context
+            .apply(
+                Value::symbol(name),
+                vec![input, collection, Value::NIL, Value::NIL],
+            )
             .expect_err("completion entries retain the legacy three-argument maximum");
         let FlowRef::Signal(signal) = error.kind() else {
             panic!("completion wrong arity is a signal");
@@ -284,11 +293,9 @@ fn assert_core_completions_match_canonical_descriptors(context: &mut Context) {
             .expect("root the obarray and temporarily rebind commandp");
         let result = actual_fn(
             context,
-            &[
-                Value::string("core-r0-non-command"),
-                table,
-                Value::symbol("commandp"),
-            ],
+            Value::string("core-r0-non-command"),
+            table,
+            Value::symbol("commandp"),
         );
         context
             .eval_str("(fset 'commandp core-r0-original-commandp)")
@@ -785,10 +792,10 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
     let expected = COPY_MARKER_SUBR;
     let id = intern("copy-marker");
     let actual = lookup_global_subr_entry(id).expect("core registered copy-marker");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("copy-marker retains the production ContextSlice ABI");
+        panic!("copy-marker uses the production fixed2 ABI");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "copy-marker");
@@ -816,8 +823,9 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
             .is_none_or(|value| value.is_nil())
     );
 
-    let detached = actual_fn(context, &[]).expect("registered no-argument marker copy");
-    let second = actual_fn(context, &[Value::NIL]).expect("registered nil marker copy");
+    let detached =
+        actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+    let second = actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
     assert!(detached.is_marker() && second.is_marker());
     assert_ne!(
         detached.bits(),
@@ -825,7 +833,7 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
         "each copy allocates a fresh marker"
     );
     assert_eq!(marker_logical_fields(&detached), Some((None, None, false)));
-    let advancing = actual_fn(context, &[Value::NIL, Value::T])
+    let advancing = actual_fn(context, Value::NIL, Value::T)
         .expect("registered detached marker with insertion type");
     assert_eq!(marker_logical_fields(&advancing), Some((None, None, true)));
 
@@ -854,8 +862,8 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
         LispCharPos1::new(2),
         true,
     );
-    let copied = actual_fn(context, &[source]).expect("registered marker source copy");
-    let typed = actual_fn(context, &[source, Value::T]).expect("registered typed marker copy");
+    let copied = actual_fn(context, source, Value::NIL).expect("registered marker source copy");
+    let typed = actual_fn(context, source, Value::T).expect("registered typed marker copy");
     assert_ne!(copied.bits(), source.bits());
     assert_ne!(typed.bits(), source.bits());
     assert_ne!(typed.bits(), copied.bits());
@@ -887,8 +895,12 @@ fn assert_core_copy_marker_matches_canonical_descriptor(context: &mut Context) {
 
     assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
     let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-    let numeric = actual_fn(context, &[Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
-        .expect("registered numeric copy in the current buffer");
+    let numeric = actual_fn(
+        context,
+        Value::fixnum(Value::MOST_POSITIVE_FIXNUM),
+        Value::NIL,
+    )
+    .expect("registered numeric copy in the current buffer");
     assert_eq!(
         marker_logical_fields(&numeric),
         Some((Some(current), Some(full_end), false))
@@ -1672,10 +1684,10 @@ fn assert_core_substring_matches_canonical_descriptor(context: &mut Context) {
     let expected = SUBSTRING_SUBR;
     let id = intern("substring");
     let actual = lookup_global_subr_entry(id).expect("core registered substring");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A3(expected_fn)), Some(SubrFn::A3(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("substring retains ContextSlice");
+        panic!("substring uses fixed3");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "substring");
@@ -1696,8 +1708,20 @@ fn assert_core_substring_matches_canonical_descriptor(context: &mut Context) {
     );
     assert!(expected.leaf_spec().is_none());
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-    let call =
-        |context: &mut Context, args: Vec<neovm_value::value::Value>| actual_fn(context, &args);
+    let call = |context: &mut Context, args: Vec<neovm_value::value::Value>| {
+        actual_fn(
+            context,
+            args.first()
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(1)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(2)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+        )
+    };
     use neovm_value::error::FlowRef;
     use neovm_value::heap_types::LispString;
     use neovm_value::value::Value;
@@ -1766,10 +1790,10 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     let expected = MAKE_INDIRECT_BUFFER_SUBR;
     let id = intern("make-indirect-buffer");
     let actual = lookup_global_subr_entry(id).expect("core registered make-indirect-buffer");
-    let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(actual_fn))) =
+    let (Some(SubrFn::A4(expected_fn)), Some(SubrFn::A4(actual_fn))) =
         (expected.function(), actual.function)
     else {
-        panic!("make-indirect-buffer uses ContextSlice");
+        panic!("make-indirect-buffer uses fixed4");
     };
     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
     assert_eq!(expected.name(), "make-indirect-buffer");
@@ -1800,8 +1824,23 @@ fn assert_core_make_indirect_buffer_matches_canonical_descriptor(context: &mut C
     );
     assert!(expected.leaf_spec().is_none());
     assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-    let call =
-        |context: &mut Context, args: Vec<neovm_value::value::Value>| actual_fn(context, &args);
+    let call = |context: &mut Context, args: Vec<neovm_value::value::Value>| {
+        actual_fn(
+            context,
+            args.first()
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(1)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(2)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+            args.get(3)
+                .copied()
+                .unwrap_or(neovm_value::value::Value::NIL),
+        )
+    };
     use neovm_edit::emacs_core::buffer::{
         builtin_buffer_base_buffer, builtin_goto_char_1, builtin_point_0, builtin_set_buffer_1,
     };

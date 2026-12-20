@@ -3,13 +3,9 @@
 //! Crate-private batch: the stage table in `super` owns the public
 //! dispatcher and the typed segment id.
 
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
-            "find-file-name-handler",
-            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_find_file_name_handler_slice),
-            SubrArity::new(2, Some(2)),
-        )),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("find-file-name-handler", |ctx, a0, a1| crate::emacs_core::fileio::builtin_find_file_name_handler_slice(ctx, &[a0, a1]), FixedMin2::Two)),
 }

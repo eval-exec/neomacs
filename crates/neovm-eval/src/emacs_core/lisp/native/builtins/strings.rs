@@ -1,6 +1,6 @@
 use super::*;
-use crate::emacs_core::eval::{AllocationFailureContextExt, Context};
-use crate::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::eval::AllocationFailureContextExt;
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
 use malachite::base::num::arithmetic::traits::Abs;
 use malachite::base::num::basic::traits::Zero;
 use malachite::base::num::conversion::traits::{FromStringBase, RoundingFrom, ToStringBase};
@@ -39,10 +39,13 @@ pub static NUMBER_TO_STRING_SUBR: SubrSpec =
 
 /// The production `substring` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "substring",
-    NativeFn::ContextSlice(|_ctx, args| builtin_substring_slice(args)),
-    SubrArity::new(1, Some(3)),
+    |_ctx, a0, a1, a2| {
+        let args = &[a0, a1, a2][..];
+        builtin_substring_slice(args)
+    },
+    FixedMin3::One
 ));
 
 // ===========================================================================

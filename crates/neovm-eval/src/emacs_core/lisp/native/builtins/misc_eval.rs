@@ -1,6 +1,6 @@
 use super::*;
 use crate::emacs_core::eval::GnuTimerTimestamp;
-use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrSpec};
 use crate::emacs_core::threads::make_sleep_blocker;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode;
@@ -22,12 +22,13 @@ use std::time::Duration;
 /// The production `make-indirect-buffer` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
 pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "make-indirect-buffer",
-        NativeFn::ContextSlice(|ctx, args| {
+        |ctx, a0, a1, a2, a3| {
+            let args = &[a0, a1, a2, a3][..];
             neovm_edit::emacs_core::buffer::builtin_make_indirect_buffer_slice(ctx, args)
-        }),
-        SubrArity::new(2, Some(4)),
+        },
+        FixedMin4::Two
     ))
     .requires_eval_state()
     .interactive(
@@ -38,42 +39,49 @@ pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
 
 /// The production `try-completion` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "try-completion",
-    NativeFn::ContextSlice(
-        crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice
+    |ctx, a0, a1, a2| crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice(
+        ctx,
+        &[a0, a1, a2]
     ),
-    SubrArity::new(2, Some(3)),
+    FixedMin3::Two
 ));
 
 /// The production `all-completions` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "all-completions",
-    NativeFn::ContextSlice(
-        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice
-    ),
-    SubrArity::new(2, Some(3)),
+    |ctx, a0, a1, a2| {
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice(
+            ctx,
+            &[a0, a1, a2],
+        )
+    },
+    FixedMin3::Two
 ));
 
 /// The production `test-completion` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "test-completion",
-    NativeFn::ContextSlice(
-        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice
-    ),
-    SubrArity::new(2, Some(3)),
+    |ctx, a0, a1, a2| {
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice(
+            ctx,
+            &[a0, a1, a2],
+        )
+    },
+    FixedMin3::Two
 ));
 
 /// The production `commandp` descriptor, shared by core and the unit runtime.
 #[doc(hidden)]
-pub static COMMANDP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COMMANDP_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "commandp",
-    NativeFn::ContextSlice(
-        crate::emacs_core::eval::interactive_registry::builtin_commandp_interactive,
-    ),
-    SubrArity::new(1, Some(2)),
+    |ctx, a0, a1| {
+        crate::emacs_core::eval::interactive_registry::builtin_commandp_interactive(ctx, &[a0, a1])
+    },
+    FixedMin2::One,
 ));
 
 /// The production `command-modes` descriptor, shared by core and the unit runtime.
@@ -225,12 +233,13 @@ pub static MAKE_CHAR_TABLE_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!
 /// The shared production/unit descriptor for the existing edit-owned marker copy.
 /// Keep GNU marker.c's optional source/type and the existing ContextSlice ABI.
 #[doc(hidden)]
-pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::new(
+pub static COPY_MARKER_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "copy-marker",
-    NativeFn::ContextSlice(|ctx: &mut crate::emacs_core::eval::Context, args| {
+    |ctx: &mut crate::emacs_core::eval::Context, a0, a1| {
+        let args = &[a0, a1][..];
         neovm_edit::emacs_core::marker::builtin_copy_marker_in_buffers(&mut ctx.edit.buffers, args)
-    }),
-    SubrArity::new(0, Some(2)),
+    },
+    FixedMin2::Zero
 ));
 
 /// The original host-generic range setter shared by production and unit registration.

@@ -704,8 +704,8 @@ fn commandp_borrows_subr_arguments_like_gnu() {
         .expect("commandp should be registered as a builtin subr");
 
     assert!(
-        neovm_eval::test_support::authority::subr_entry_function_is_many_slice(&entry),
-        "GNU Fcommandp receives Lisp_Object arguments directly; Neomacs must not allocate an owned Vec for each command candidate"
+        neovm_eval::test_support::authority::subr_entry_function_is_fixed_a2(&entry),
+        "GNU Fcommandp receives two Lisp_Object arguments directly; Neomacs must dispatch it via fixed-arity SubrFn::A2 without allocating an owned Vec"
     );
 }
 
