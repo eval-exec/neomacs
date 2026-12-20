@@ -520,6 +520,12 @@ fn builtin_call_diagnostics_are_portable_and_excluded_from_the_editor_score() {
         ScenarioId::BuiltinCallMultibyteStringP,
         ScenarioId::BuiltinCallCharOrStringP,
         ScenarioId::BuiltinCallMaxChar,
+        ScenarioId::BuiltinCallLookupKey,
+        ScenarioId::BuiltinCallOverlayStart,
+        ScenarioId::BuiltinCallCharTableRange,
+        ScenarioId::BuiltinCallBoolVectorCountPopulation,
+        ScenarioId::BuiltinCallBufferLiveP,
+        ScenarioId::BuiltinCallFaceAttributeRelativeP,
     ] {
         let spec = scenario(id);
         assert_eq!(id.as_str().parse(), Ok(id));

@@ -1,20 +1,23 @@
 use super::*;
+use crate::catalog::ScenarioFamily;
 use crate::{PerfError, PerfHarness, RunVerdict};
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
+use strum::VariantArray;
 
-const CASES: &[ScenarioId] = &[
-    ScenarioId::BuiltinCallPoint,
-    ScenarioId::BuiltinCallStringBytes,
-    ScenarioId::BuiltinCallStringLessp,
-    ScenarioId::BuiltinCallGetTextProperty,
-    ScenarioId::BuiltinCallMultibyteStringP,
-    ScenarioId::BuiltinCallCharOrStringP,
-    ScenarioId::BuiltinCallMaxChar,
-];
+fn all_builtin_call_scenarios() -> Vec<ScenarioId> {
+    ScenarioId::VARIANTS
+        .iter()
+        .copied()
+        .filter(|scenario| scenario.family() == ScenarioFamily::BuiltinCall)
+        .collect()
+}
 
 fn valid_result(scenario: ScenarioId) -> Value {
-    let (alias, value) = expected(scenario);
+    let BuiltinCallExpectation {
+        alias,
+        result_value: value,
+    } = expected(scenario);
     json!({
         "schema_version": 1, "scenario": scenario, "status": "ok", "error": null,
         "iterations": 10, "completed_operations": 10,
@@ -35,10 +38,29 @@ fn workspace() -> tempfile::TempDir {
 }
 
 #[test]
+fn builtin_call_scenario_enum_matches_catalog_family_one_to_one() {
+    let catalog_ids = all_builtin_call_scenarios();
+    let adapter_ids: Vec<ScenarioId> = BuiltinCallScenario::VARIANTS
+        .iter()
+        .map(|scenario| scenario.scenario_id())
+        .collect();
+    assert_eq!(adapter_ids, catalog_ids);
+    for &id in &catalog_ids {
+        let converted = BuiltinCallScenario::try_from(id).expect("catalog member must convert");
+        assert_eq!(converted.scenario_id(), id);
+    }
+    for &id in ScenarioId::VARIANTS {
+        if id.family() != ScenarioFamily::BuiltinCall {
+            assert_eq!(BuiltinCallScenario::try_from(id), Err(id));
+        }
+    }
+}
+
+#[test]
 fn builtin_calls_validate_all_cases_and_measure_per_invocation_including_loop_overhead() {
     let workspace = workspace();
     let harness = PerfHarness::new(workspace.path());
-    for &scenario in CASES {
+    for scenario in all_builtin_call_scenarios() {
         let request = RunRequest::new(scenario, "/unused/editor", NonZeroU32::new(10).unwrap());
         let report = harness
             .record_fixture_result(&request, &valid_result(scenario).to_string())
@@ -62,7 +84,7 @@ fn builtin_calls_validate_all_cases_and_measure_per_invocation_including_loop_ov
 fn builtin_calls_reject_wrong_values_aliases_work_counts_and_zero_phases() {
     let workspace = workspace();
     let harness = PerfHarness::new(workspace.path());
-    for &scenario in CASES {
+    for scenario in all_builtin_call_scenarios() {
         let request = RunRequest::new(scenario, "/unused/editor", NonZeroU32::new(10).unwrap());
         let reject = |result: Value| {
             let report = harness

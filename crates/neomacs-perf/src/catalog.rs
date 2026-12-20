@@ -103,6 +103,12 @@ pub enum ScenarioId {
     BuiltinCallMultibyteStringP,
     BuiltinCallCharOrStringP,
     BuiltinCallMaxChar,
+    BuiltinCallLookupKey,
+    BuiltinCallOverlayStart,
+    BuiltinCallCharTableRange,
+    BuiltinCallBoolVectorCountPopulation,
+    BuiltinCallBufferLiveP,
+    BuiltinCallFaceAttributeRelativeP,
     /// Individual warmed searches, excluded from the whole-editor score.
     SearchLiteralForward,
     SearchLiteralBackward,
@@ -359,7 +365,13 @@ impl ScenarioId {
             | Self::BuiltinCallGetTextProperty
             | Self::BuiltinCallMultibyteStringP
             | Self::BuiltinCallCharOrStringP
-            | Self::BuiltinCallMaxChar => ScenarioFamily::BuiltinCall,
+            | Self::BuiltinCallMaxChar
+            | Self::BuiltinCallLookupKey
+            | Self::BuiltinCallOverlayStart
+            | Self::BuiltinCallCharTableRange
+            | Self::BuiltinCallBoolVectorCountPopulation
+            | Self::BuiltinCallBufferLiveP
+            | Self::BuiltinCallFaceAttributeRelativeP => ScenarioFamily::BuiltinCall,
             Self::BytecodeCallLoop => ScenarioFamily::Bytecode,
             Self::EditingSimulation
             | Self::Startup
@@ -825,6 +837,72 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 spec(
                     ScenarioId::BuiltinCallMaxChar,
                     "Warmed max-char calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallLookupKey => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallLookupKey,
+                    "Warmed lookup-key calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallOverlayStart => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallOverlayStart,
+                    "Warmed overlay-start calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallCharTableRange => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallCharTableRange,
+                    "Warmed char-table-range calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallBoolVectorCountPopulation => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallBoolVectorCountPopulation,
+                    "Warmed bool-vector-count-population calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallBufferLiveP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallBufferLiveP,
+                    "Warmed buffer-live-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
+                    Frontend::Batch,
+                    500_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::BuiltinCallFaceAttributeRelativeP => {
+            &const {
+                spec(
+                    ScenarioId::BuiltinCallFaceAttributeRelativeP,
+                    "Warmed face-attribute-relative-p calls through a bytecode alias under the editor default tier policy, including loop overhead",
                     Frontend::Batch,
                     500_000,
                     MetricName::PerOperationWallTime,
