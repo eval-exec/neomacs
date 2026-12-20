@@ -2361,15 +2361,14 @@ fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Va
 /// answer (headless/unit hosts, TTY, or backends without a live query), fall
 /// back to the frame-local pointer snapshot plus the same native-edge origin
 /// `frame-edges` reports. No sample answers `(0 . 0)`.
-#[doc(hidden)]
-pub fn builtin_neomacs_mouse_absolute_pixel_position(
+/// Shared live-host + snapshot fallback reader for both
+/// `neomacs-mouse-absolute-pixel-position` and `x-mouse-absolute-pixel-position`.
+pub(crate) fn query_mouse_absolute_pixel_position_for_gui_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    gui_frame_id: Option<FrameId>,
 ) -> EvalResult {
-    expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
-    if let Some(selected_gui_fid) = eval.frame_manager().selected_frame().and_then(|frame| {
-        (!frame.initial && frame.effective_window_system().is_some()).then_some(frame.id)
-    }) && let Some((x, y)) = eval.platform_mouse_absolute_pixel_position(selected_gui_fid)?
+    if let Some(selected_gui_fid) = gui_frame_id
+        && let Some((x, y)) = eval.platform_mouse_absolute_pixel_position(selected_gui_fid)?
     {
         return Ok(Value::cons(Value::fixnum(x), Value::fixnum(y)));
     }
@@ -2388,6 +2387,41 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position(
     Ok(absolute_from_frame_local(
         origin_x, origin_y, state.x, state.y,
     ))
+}
+
+/// Shared snapshot update + live-host warp writer for both
+/// `neomacs-set-mouse-absolute-pixel-position` and
+/// `x-set-mouse-absolute-pixel-position`.
+pub(crate) fn set_mouse_absolute_pixel_position_for_frame(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    is_gui: bool,
+    x: i64,
+    y: i64,
+) -> EvalResult {
+    let frame = Value::make_frame(frame_id.0);
+    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame))?;
+    eval.command_loop_mut().keyboard.set_mouse_pixel_position(
+        Some(frame_id),
+        x.saturating_sub(origin_x),
+        y.saturating_sub(origin_y),
+    );
+    if is_gui {
+        let _ = eval.platform_set_mouse_absolute_pixel_position(frame_id, x, y)?;
+    }
+    Ok(Value::NIL)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
+    let selected_gui_fid = eval.frame_manager().selected_frame().and_then(|frame| {
+        (!frame.initial && frame.effective_window_system().is_some()).then_some(frame.id)
+    });
+    query_mouse_absolute_pixel_position_for_gui_frame(eval, selected_gui_fid)
 }
 
 /// `(neomacs-set-mouse-absolute-pixel-position X Y)` -> nil.
@@ -2409,17 +2443,7 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
         .frame_manager()
         .get(frame_id)
         .is_some_and(|frame| !frame.initial && frame.effective_window_system().is_some());
-    let frame = Value::make_frame(frame_id.0);
-    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame))?;
-    eval.command_loop_mut().keyboard.set_mouse_pixel_position(
-        Some(frame_id),
-        x.saturating_sub(origin_x),
-        y.saturating_sub(origin_y),
-    );
-    if is_gui {
-        let _ = eval.platform_set_mouse_absolute_pixel_position(frame_id, x, y)?;
-    }
-    Ok(Value::NIL)
+    set_mouse_absolute_pixel_position_for_frame(eval, frame_id, is_gui, x, y)
 }
 
 /// Install the live absolute-pointer pair over the eval stubs.

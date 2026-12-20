@@ -244,44 +244,34 @@ impl RenderApp {
                 apply_ns_show_panel(panel);
             }
             WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
-                #[cfg(target_os = "macos")]
-                let pos = {
-                    let window = self
-                        .frame_windows
-                        .get(frame.raw_id())
-                        .or_else(|| self.frame_windows.primary_window())
-                        .and_then(|ws| ws.window())
-                        .map(|w| w.as_ref());
-                    super::macos_pointer::query_macos_mouse_absolute_pixel_position(window)
-                        .map(|pt| (pt.x, pt.y))
-                };
-                #[cfg(not(target_os = "macos"))]
-                let pos = {
-                    let _ = frame;
-                    None
-                };
+                let window = self
+                    .frame_windows
+                    .get(frame.raw_id())
+                    .or_else(|| self.frame_windows.primary_window())
+                    .and_then(|ws| ws.window())
+                    .map(|w| w.as_ref());
+                let pos = super::platform_pointer::query_mouse_absolute_pixel_position(
+                    window,
+                    #[cfg(target_os = "linux")]
+                    &mut self.linux_monitor_tracker,
+                )
+                .map(|pt| (pt.x, pt.y));
                 let _ = reply.send(pos);
             }
             WindowCommand::SetMouseAbsolutePixelPosition { frame, x, y, reply } => {
-                #[cfg(target_os = "macos")]
-                let warped = {
-                    let window = self
-                        .frame_windows
-                        .get(frame.raw_id())
-                        .or_else(|| self.frame_windows.primary_window())
-                        .and_then(|ws| ws.window())
-                        .map(|w| w.as_ref());
-                    super::macos_pointer::set_macos_mouse_absolute_pixel_position(
-                        window,
-                        super::macos_pointer::EmacsScreenPixelPoint { x, y },
-                    )
-                };
-                #[cfg(not(target_os = "macos"))]
-                let warped = {
-                    let _ = (frame, x, y);
-                    false
-                };
-                let _ = reply.send(warped);
+                let window = self
+                    .frame_windows
+                    .get(frame.raw_id())
+                    .or_else(|| self.frame_windows.primary_window())
+                    .and_then(|ws| ws.window())
+                    .map(|w| w.as_ref());
+                let outcome = super::platform_pointer::set_mouse_absolute_pixel_position(
+                    window,
+                    super::platform_pointer::AbsolutePointerPoint { x, y },
+                    #[cfg(target_os = "linux")]
+                    &mut self.linux_monitor_tracker,
+                );
+                let _ = reply.send(outcome.succeeded());
             }
             WindowCommand::UpdateNativeMenuBar { snapshot } => {
                 #[cfg(target_os = "macos")]

@@ -2544,11 +2544,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn mouse_absolute_pixel_position(
         &mut self,
         frame_id: neovm_core::window::FrameId,
     ) -> Option<(i64, i64)> {
+        const POINTER_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
         let frame = self.frame_ref_for_gui_frame(frame_id);
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.send_render_command(
@@ -2556,19 +2556,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 frame,
                 reply: reply_tx,
             }),
-            "failed to query macOS absolute mouse position",
+            "failed to query native absolute mouse position",
         )
         .ok()?;
-        reply_rx.recv().ok().flatten()
+        reply_rx.recv_timeout(POINTER_REPLY_TIMEOUT).ok().flatten()
     }
 
-    #[cfg(target_os = "macos")]
     fn set_mouse_absolute_pixel_position(
         &mut self,
         frame_id: neovm_core::window::FrameId,
         x: i64,
         y: i64,
     ) -> bool {
+        const POINTER_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
         let frame = self.frame_ref_for_gui_frame(frame_id);
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         if self
@@ -2579,13 +2579,15 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     y,
                     reply: reply_tx,
                 }),
-                "failed to warp macOS mouse cursor",
+                "failed to warp native mouse cursor",
             )
             .is_err()
         {
             return false;
         }
-        reply_rx.recv().unwrap_or(false)
+        reply_rx
+            .recv_timeout(POINTER_REPLY_TIMEOUT)
+            .unwrap_or(false)
     }
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);

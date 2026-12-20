@@ -138,7 +138,11 @@ neo-term = [
 ]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 winreg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

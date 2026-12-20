@@ -89,6 +89,29 @@ impl LinuxMonitorTracker {
             Self::Uninitialized | Self::Unavailable => PhysicalMonitorSizes::default(),
         }
     }
+
+    /// Return the persistent X11 tracker when the caller has verified that the
+    /// live winit window is on X11 (never called for Wayland windows).
+    pub(super) fn x11_tracker_for_x11_window(
+        &mut self,
+    ) -> Option<&super::x11_monitors::X11MonitorTracker> {
+        if matches!(self, Self::Uninitialized) {
+            *self = super::x11_monitors::X11MonitorTracker::connect(None)
+                .map_or(Self::Unavailable, Self::X11);
+        }
+        match self {
+            Self::X11(tracker) => Some(tracker),
+            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
+        }
+    }
+
+    /// Return the persistent X11 tracker only if an X11 session is already active.
+    pub(super) fn existing_x11_tracker(&self) -> Option<&super::x11_monitors::X11MonitorTracker> {
+        match self {
+            Self::X11(tracker) => Some(tracker),
+            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
