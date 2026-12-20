@@ -49,6 +49,7 @@ fn harness_stays_an_engine_after_the_scenario_split() {
         ("src/suite/runner.rs", 280),
         ("src/cli.rs", 320),
         ("src/cli/args.rs", 680),
+        ("src/cli/list.rs", 160),
         ("src/cli/render.rs", 220),
     ] {
         let child_lines = count_lines(relative);

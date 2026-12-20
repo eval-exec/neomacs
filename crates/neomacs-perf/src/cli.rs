@@ -9,9 +9,13 @@ use crate::{
 };
 
 mod args;
+mod list;
 mod render;
 
 pub use args::{PerfCliError, PerfCommand, parse_perf_command};
+#[cfg(test)]
+pub(crate) use list::ScenarioListLayout;
+pub(crate) use list::{detect_scenario_list_layout, format_scenario_list_lines};
 pub(crate) use render::{format_comparison_summary_lines, format_suite_row_summary};
 
 fn resolve_run_editor(workspace_root: &Path, editor: Option<PathBuf>) -> PathBuf {
@@ -37,8 +41,8 @@ pub fn run_cli(
             Ok(())
         }
         PerfCommand::List => {
-            for scenario in scenarios() {
-                println!("{}\t{}", scenario.id, scenario.description);
+            for line in format_scenario_list_lines(scenarios(), detect_scenario_list_layout()) {
+                println!("{line}");
             }
             Ok(())
         }

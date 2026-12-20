@@ -872,3 +872,102 @@ fn run_defaults_to_shipping_dist_and_preserves_explicit_editors() {
         explicit
     );
 }
+
+#[test]
+fn scenario_list_single_line_aligns_descriptions_to_longest_id() {
+    let all = crate::scenarios();
+    let lines = super::format_scenario_list_lines(all, super::ScenarioListLayout::SingleLine);
+    assert_eq!(lines.len(), all.len());
+
+    let expected_indent = all
+        .iter()
+        .map(|spec| spec.id.as_str().chars().count())
+        .max()
+        .unwrap()
+        + 2;
+
+    for (spec, line) in all.iter().zip(lines.iter()) {
+        assert!(
+            !line.contains('\t'),
+            "list row must use space alignment: {line}"
+        );
+        assert_eq!(line.trim_end(), line, "no trailing whitespace: {line:?}");
+        let (prefix, description) = line.split_at(expected_indent);
+        assert_eq!(prefix.trim_end(), spec.id.as_str());
+        assert!(
+            prefix.ends_with("  "),
+            "at least two-space gutter before description: {line:?}"
+        );
+        assert_eq!(description, spec.description.trim());
+    }
+}
+
+#[test]
+fn scenario_list_wrapped_indents_continuations_and_preserves_words() {
+    let all = crate::scenarios();
+    let columns = std::num::NonZeroUsize::new(100).unwrap();
+    let lines =
+        super::format_scenario_list_lines(all, super::ScenarioListLayout::Wrapped { columns });
+    assert!(
+        lines.len() > all.len(),
+        "100-column layout should wrap long scenario descriptions"
+    );
+
+    let expected_indent = all
+        .iter()
+        .map(|spec| spec.id.as_str().chars().count())
+        .max()
+        .unwrap()
+        + 2;
+    let hanging = " ".repeat(expected_indent);
+
+    let mut row_starts = 0usize;
+    let mut reconstructed: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in &lines {
+        assert_eq!(line.trim_end(), line, "no trailing whitespace: {line:?}");
+        if let Some(continuation) = line.strip_prefix(&hanging) {
+            assert!(
+                !continuation.starts_with(' '),
+                "continuation must align directly at description column: {line:?}"
+            );
+            reconstructed
+                .last_mut()
+                .expect("continuation must follow a scenario row")
+                .1
+                .extend(continuation.split_whitespace());
+        } else {
+            row_starts += 1;
+            let (prefix, first_desc) = line.split_at(expected_indent);
+            assert!(
+                prefix.ends_with("  "),
+                "row must keep two-space gutter: {line:?}"
+            );
+            reconstructed.push((prefix.trim_end(), first_desc.split_whitespace().collect()));
+        }
+        // Lines whose description chunk contains multiple words must fit in `columns`.
+        let desc_part = &line[expected_indent..];
+        if desc_part.contains(' ') {
+            assert!(
+                line.chars().count() <= columns.get(),
+                "wrapped line exceeded {columns} columns ({} chars): {line}",
+                line.chars().count()
+            );
+        }
+    }
+
+    assert_eq!(row_starts, all.len());
+    for (spec, (id, words)) in all.iter().zip(reconstructed.iter()) {
+        assert_eq!(*id, spec.id.as_str());
+        let expected_words: Vec<&str> = spec.description.split_whitespace().collect();
+        assert_eq!(*words, expected_words);
+    }
+
+    // Very narrow terminals clamp to the minimum description width without panicking.
+    let narrow = super::format_scenario_list_lines(
+        all,
+        super::ScenarioListLayout::Wrapped {
+            columns: std::num::NonZeroUsize::new(20).unwrap(),
+        },
+    );
+    assert!(narrow.len() > all.len());
+}
