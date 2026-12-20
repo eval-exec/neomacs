@@ -5904,7 +5904,11 @@ crate::emacs_core::subr::define_subrs! {
     // -- Lread --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("get-load-suffixes", |ctx| {
         let args = ::std::vec![];
-        crate::emacs_core::lread::builtin_get_load_suffixes(ctx.variables(), args)
+        crate::emacs_core::lread::builtin_get_load_suffixes(
+            ctx.variables(),
+            ctx.edit.buffers.current_buffer(),
+            args,
+        )
     })),
     // -- Base64/hash --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(

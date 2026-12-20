@@ -2616,6 +2616,7 @@ fn completing_read_minibuffer_args_choose_completion_keymap_by_require_match() {
             neovm_value::symbol::CanonicalAccess::TEST,
             eval.obarray(),
         ),
+        eval.edit.buffers.current_buffer(),
         &[
             Value::string("Prompt: "),
             Value::list(vec![Value::string("alpha")]),
@@ -2645,6 +2646,7 @@ fn completing_read_minibuffer_args_choose_completion_keymap_by_require_match() {
             neovm_value::symbol::CanonicalAccess::TEST,
             eval.obarray(),
         ),
+        eval.edit.buffers.current_buffer(),
         &[
             Value::string("Prompt: "),
             Value::list(vec![Value::string("alpha")]),

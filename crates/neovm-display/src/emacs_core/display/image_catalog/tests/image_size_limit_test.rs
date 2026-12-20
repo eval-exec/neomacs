@@ -20,7 +20,7 @@ fn frame_environment(width: u32, height: u32, device_scale: f64) -> Context {
 
 fn limit_of(eval: &Context, frame: crate::window::FrameId) -> ImageSizeLimit {
     let frame = eval.frame_manager().get(frame).expect("frame");
-    image_size_limit(frame, eval.variables())
+    image_size_limit(frame, eval.variables(), eval.edit.buffers.current_buffer())
 }
 
 fn frame_id(eval: &Context) -> crate::window::FrameId {
@@ -125,7 +125,7 @@ fn the_frame_environment_carries_the_same_limit() {
 
     let environment = {
         let frame = eval.frame_manager().get(frame).expect("frame");
-        image_scale_environment(frame, eval.variables())
+        image_scale_environment(frame, eval.variables(), eval.edit.buffers.current_buffer())
     };
 
     assert_eq!(environment.size_limit().maximum().dimensions(), (64, 64));
@@ -135,5 +135,38 @@ fn the_frame_environment_carries_the_same_limit() {
             .resolve(ImageScalePolicy::Unspecified)
             .device_scale(),
         1.0
+    );
+}
+
+#[test]
+fn buffer_local_image_scaling_factor_and_max_image_size_override_global_defaults() {
+    let mut eval = frame_environment(800, 600, 1.0);
+    let frame = frame_id(&eval);
+    eval.obarray_mut()
+        .set_symbol_value("image-scaling-factor", Value::make_float(1.0));
+    eval.obarray_mut()
+        .set_symbol_value("max-image-size", Value::fixnum(100));
+
+    let local_buf = eval
+        .buffer_manager_mut()
+        .create_buffer("buffer-local-image-vars");
+    eval.edit.buffers.set_current(local_buf);
+    eval.eval_str(
+        r#"(progn
+             (set (make-local-variable 'image-scaling-factor) 2.5)
+             (set (make-local-variable 'max-image-size) 48))"#,
+    )
+    .expect("install buffer-local image variables");
+
+    let env = {
+        let frame = eval.frame_manager().get(frame).expect("frame");
+        image_scale_environment(frame, eval.variables(), eval.edit.buffers.current_buffer())
+    };
+    assert_eq!(env.size_limit().maximum().dimensions(), (48, 48));
+    assert_eq!(
+        env.default_scale,
+        super::ImageDefaultScale::Explicit(
+            super::ImageScaleFactor::try_from(2.5).expect("scale factor")
+        )
     );
 }

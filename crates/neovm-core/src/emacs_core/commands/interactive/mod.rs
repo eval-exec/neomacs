@@ -655,35 +655,17 @@ fn dynamic_buffer_or_global_symbol_value_in_state(
     buf: &crate::buffer::Buffer,
     name: &str,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let sym = crate::emacs_core::intern::intern(name);
-    if let Some(v) = buf.get_buffer_local_by_sym_id_gated(sym, obarray.is_localized(sym)) {
-        return Some(v);
-    }
-    vars.value_by_name(name)
-}
-
-/// [`dynamic_or_global_symbol_value_in_state`] for a fixed GNU spelling.
-fn dynamic_or_global_symbol_value_fixed(
-    vars: VariableView<'_>,
-    symbol: crate::emacs_core::intern::WellKnown,
-) -> Option<Value> {
-    vars.value(symbol.id())
+    vars.value_in_buffer(Some(buf), crate::emacs_core::intern::intern(name))
 }
 
 /// [`dynamic_buffer_or_global_symbol_value_in_state`] for a fixed GNU
 /// spelling: same buffer-slot / buffer-local / global precedence, by identity.
 fn dynamic_buffer_or_global_symbol_value_fixed(
     vars: VariableView<'_>,
-    buf: &crate::buffer::Buffer,
+    buf: Option<&crate::buffer::Buffer>,
     symbol: crate::emacs_core::intern::WellKnown,
 ) -> Option<Value> {
-    let obarray = vars.obarray();
-    let id = symbol.id();
-    if let Some(v) = buf.get_buffer_local_by_sym_id_gated(id, obarray.is_localized(id)) {
-        return Some(v);
-    }
-    vars.value(id)
+    vars.value_in_buffer(buf, symbol.id())
 }
 
 fn prefix_numeric_value(value: &Value) -> i64 {
@@ -691,11 +673,17 @@ fn prefix_numeric_value(value: &Value) -> i64 {
 }
 
 fn interactive_prefix_raw_arg(eval: &Context, kind: CommandInvocationKind) -> Value {
-    interactive_prefix_raw_arg_in_state(eval.variables(), &[], kind)
+    interactive_prefix_raw_arg_in_state(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        &[],
+        kind,
+    )
 }
 
 fn interactive_prefix_raw_arg_in_state(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     dynamic: &[OrderedRuntimeBindingMap],
     kind: CommandInvocationKind,
 ) -> Value {
@@ -706,7 +694,7 @@ fn interactive_prefix_raw_arg_in_state(
         CommandInvocationKind::CommandExecute => crate::emacs_core::intern::WellKnown::PrefixArg,
     };
     let _ = dynamic;
-    dynamic_or_global_symbol_value_fixed(vars, symbol).unwrap_or(Value::NIL)
+    dynamic_buffer_or_global_symbol_value_fixed(vars, buf, symbol).unwrap_or(Value::NIL)
 }
 
 fn interactive_prefix_numeric_arg(eval: &Context, kind: CommandInvocationKind) -> Value {
@@ -716,10 +704,11 @@ fn interactive_prefix_numeric_arg(eval: &Context, kind: CommandInvocationKind) -
 
 fn interactive_prefix_numeric_arg_in_state(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     dynamic: &[OrderedRuntimeBindingMap],
     kind: CommandInvocationKind,
 ) -> Value {
-    let raw = interactive_prefix_raw_arg_in_state(vars, dynamic, kind);
+    let raw = interactive_prefix_raw_arg_in_state(vars, buf, dynamic, kind);
     Value::fixnum(prefix_numeric_value(&raw))
 }
 
@@ -795,10 +784,12 @@ fn interactive_other_buffer_default(buffers: &mut crate::buffer::BufferManagerMu
 
 fn interactive_last_input_event_with_parameters_in_state(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     _dynamic: &[OrderedRuntimeBindingMap],
 ) -> Option<Value> {
-    let event = dynamic_or_global_symbol_value_fixed(
+    let event = dynamic_buffer_or_global_symbol_value_fixed(
         vars,
+        buf,
         crate::emacs_core::intern::WellKnown::LastInputEvent,
     )?;
     interactive_event_with_parameters_p(&event).then_some(event)
@@ -806,13 +797,14 @@ fn interactive_last_input_event_with_parameters_in_state(
 
 fn interactive_next_event_with_parameters_in_state(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     dynamic: &[OrderedRuntimeBindingMap],
     context: &mut InteractiveInvocationContext,
 ) -> Option<Value> {
     if context.has_command_keys_context() {
         return interactive_next_event_with_parameters_from_keys(context);
     }
-    interactive_last_input_event_with_parameters_in_state(vars, dynamic)
+    interactive_last_input_event_with_parameters_in_state(vars, buf, dynamic)
 }
 
 #[allow(dead_code, clippy::too_many_arguments)] // explicit split-state compatibility seam
@@ -861,9 +853,12 @@ fn interactive_args_from_string_code_in_state(
                 args.push(interactive_point_arg_in_buffers(buffers)?)
             }
             InteractiveControlLetter::InvokingEvent => {
-                if let Some(event) =
-                    interactive_next_event_with_parameters_in_state(vars, dynamic, context)
-                {
+                if let Some(event) = interactive_next_event_with_parameters_in_state(
+                    vars,
+                    buffers.current_buffer(),
+                    dynamic,
+                    context,
+                ) {
                     args.push(event);
                 } else {
                     return Err(signal(
@@ -877,17 +872,28 @@ fn interactive_args_from_string_code_in_state(
             InteractiveControlLetter::Ignore => args.push(Value::NIL),
             InteractiveControlLetter::Mark => args.push(interactive_mark_arg_in_buffers(buffers)?),
             InteractiveControlLetter::NumberOrPrefix => {
-                let raw = interactive_prefix_raw_arg_in_state(vars, dynamic.as_slice(), kind);
+                let raw = interactive_prefix_raw_arg_in_state(
+                    vars,
+                    buffers.current_buffer(),
+                    dynamic.as_slice(),
+                    kind,
+                );
                 if raw.is_nil() {
                     return Ok(None);
                 }
                 args.push(Value::fixnum(prefix_numeric_value(&raw)));
             }
-            InteractiveControlLetter::NumericPrefix => args.push(
-                interactive_prefix_numeric_arg_in_state(vars, dynamic.as_slice(), kind),
-            ),
+            InteractiveControlLetter::NumericPrefix => {
+                args.push(interactive_prefix_numeric_arg_in_state(
+                    vars,
+                    buffers.current_buffer(),
+                    dynamic.as_slice(),
+                    kind,
+                ))
+            }
             InteractiveControlLetter::RawPrefix => args.push(interactive_prefix_raw_arg_in_state(
                 vars,
+                buffers.current_buffer(),
                 dynamic.as_slice(),
                 kind,
             )),
@@ -896,7 +902,12 @@ fn interactive_args_from_string_code_in_state(
             }
             InteractiveControlLetter::UpEvent => args.push(Value::NIL),
             InteractiveControlLetter::CodingSystemWithPrefix => {
-                let raw = interactive_prefix_raw_arg_in_state(vars, dynamic.as_slice(), kind);
+                let raw = interactive_prefix_raw_arg_in_state(
+                    vars,
+                    buffers.current_buffer(),
+                    dynamic.as_slice(),
+                    kind,
+                );
                 if raw.is_nil() {
                     args.push(Value::NIL);
                 } else {
@@ -993,6 +1004,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                 InteractiveControlLetter::InvokingEvent => {
                     if let Some(event) = interactive_next_event_with_parameters_in_state(
                         shared.variables(),
+                        shared.edit.buffers.current_buffer(),
                         &[],
                         context,
                     ) {
@@ -1062,7 +1074,12 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     args.push(interactive_mark_arg_in_buffers(&shared.edit.buffers)?)
                 }
                 InteractiveControlLetter::NumberOrPrefix => {
-                    let raw = interactive_prefix_raw_arg_in_state(shared.variables(), &[], kind);
+                    let raw = interactive_prefix_raw_arg_in_state(
+                        shared.variables(),
+                        shared.edit.buffers.current_buffer(),
+                        &[],
+                        kind,
+                    );
                     if raw.is_nil() {
                         args.push(read_number_through_the_function_cell(
                             shared,
@@ -1072,12 +1089,22 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         args.push(Value::fixnum(prefix_numeric_value(&raw)));
                     }
                 }
-                InteractiveControlLetter::NumericPrefix => args.push(
-                    interactive_prefix_numeric_arg_in_state(shared.variables(), &[], kind),
-                ),
-                InteractiveControlLetter::RawPrefix => args.push(
-                    interactive_prefix_raw_arg_in_state(shared.variables(), &[], kind),
-                ),
+                InteractiveControlLetter::NumericPrefix => {
+                    args.push(interactive_prefix_numeric_arg_in_state(
+                        shared.variables(),
+                        shared.edit.buffers.current_buffer(),
+                        &[],
+                        kind,
+                    ))
+                }
+                InteractiveControlLetter::RawPrefix => {
+                    args.push(interactive_prefix_raw_arg_in_state(
+                        shared.variables(),
+                        shared.edit.buffers.current_buffer(),
+                        &[],
+                        kind,
+                    ))
+                }
                 InteractiveControlLetter::Region => args.extend(
                     interactive_region_args_in_buffers(&shared.edit.buffers, "error")?,
                 ),
@@ -1156,7 +1183,12 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     )?)
                 }
                 InteractiveControlLetter::CodingSystemWithPrefix => {
-                    let raw = interactive_prefix_raw_arg_in_state(shared.variables(), &[], kind);
+                    let raw = interactive_prefix_raw_arg_in_state(
+                        shared.variables(),
+                        shared.edit.buffers.current_buffer(),
+                        &[],
+                        kind,
+                    );
                     if raw.is_nil() {
                         args.push(Value::NIL);
                     } else {
@@ -1247,7 +1279,7 @@ fn interactive_buffer_read_only_active_in_state(
     }
     dynamic_buffer_or_global_symbol_value_fixed(
         vars,
-        buf,
+        Some(buf),
         crate::emacs_core::intern::WellKnown::BufferReadOnly,
     )
     .is_some_and(|v| v.is_truthy())
@@ -1263,7 +1295,7 @@ fn interactive_require_writable_current_buffer_in_state(
     };
     if dynamic_buffer_or_global_symbol_value_fixed(
         vars,
-        buf,
+        Some(buf),
         crate::emacs_core::intern::WellKnown::InhibitReadOnly,
     )
     .is_some_and(|v| v.is_truthy())

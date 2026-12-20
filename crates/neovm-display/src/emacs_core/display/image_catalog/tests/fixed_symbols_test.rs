@@ -16,6 +16,7 @@ fn environment(eval: &Context, frame: crate::window::FrameId) -> ImageScaleEnvir
     image_scale_environment(
         eval.frame_manager().get(frame).expect("frame"),
         eval.variables(),
+        eval.edit.buffers.current_buffer(),
     )
 }
 
@@ -80,7 +81,8 @@ fn fixed_image_keys_match_by_name_for_void_and_non_numeric_values() {
             result.size_limit(),
             image_size_limit(
                 eval.frame_manager().get(frame).expect("frame"),
-                eval.variables()
+                eval.variables(),
+                eval.edit.buffers.current_buffer(),
             )
         );
     }
@@ -94,7 +96,8 @@ fn fixed_image_keys_match_by_name_for_void_and_non_numeric_values() {
         view.value_by_name("image-scaling-factor")
     );
     assert_eq!(view.value(limit), view.value_by_name("max-image-size"));
-    let absent = image_scale_environment(eval.frame_manager().get(frame).expect("frame"), view);
+    let absent =
+        image_scale_environment(eval.frame_manager().get(frame).expect("frame"), view, None);
     assert_eq!(absent.default_scale, ImageDefaultScale::Auto);
     assert_eq!(absent.size_limit(), ImageSizeLimit::UNLIMITED);
     // Canonical IDs are fixed keys, not a memo of any resulting variable value.

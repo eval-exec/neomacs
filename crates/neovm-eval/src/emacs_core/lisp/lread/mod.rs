@@ -942,11 +942,12 @@ fn readevalloop_buffer(
 #[doc(hidden)]
 pub fn builtin_get_load_suffixes(
     vars: crate::emacs_core::eval::VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("get-load-suffixes", &args, 0)?;
     Ok(Value::list(
-        super::load::LoadSuffixPlan::from_obarray(vars)?.required_values(),
+        super::load::LoadSuffixPlan::from_buffer(vars, buf)?.required_values(),
     ))
 }
 

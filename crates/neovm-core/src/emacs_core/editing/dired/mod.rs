@@ -884,7 +884,7 @@ fn prepare_file_name_completion_with_case_table(
         Vec::new()
     } else {
         let raw = collect_file_name_completions_with_parity(ctx, &file, &directory, false, true)?;
-        let extensions = get_ignored_extensions(ctx.variables());
+        let extensions = get_ignored_extensions(ctx.variables(), ctx.edit.buffers.current_buffer());
         let raw = filter_ignored_extensions_with_case_table(ctx, &file, raw, &extensions)?;
         let regexps =
             super::minibuffer::completion_regexp_lisp_list(ctx.variables(), &ctx.edit.buffers);
@@ -982,8 +982,11 @@ fn filter_by_completion_regexps(
 }
 
 /// Extract the list of ignored extensions from the `completion-ignored-extensions` variable.
-fn get_ignored_extensions(vars: crate::emacs_core::eval::VariableView<'_>) -> Vec<LispString> {
-    let Some(val) = vars.value_by_name("completion-ignored-extensions") else {
+fn get_ignored_extensions(
+    vars: crate::emacs_core::eval::VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
+) -> Vec<LispString> {
+    let Some(val) = vars.value_in_buffer(buf, intern("completion-ignored-extensions")) else {
         return Vec::new();
     };
     let Some(items) = list_to_vec(&val) else {
@@ -1123,7 +1126,8 @@ pub(crate) fn prepare_file_name_completion_in_state(
         &directory_arg,
     );
     let ignore_case = super::minibuffer::completion_ignore_case(ctx.variables(), &ctx.edit.buffers);
-    let ignored_extensions = get_ignored_extensions(ctx.variables());
+    let ignored_extensions =
+        get_ignored_extensions(ctx.variables(), ctx.edit.buffers.current_buffer());
     let regexps =
         super::minibuffer::completion_regexp_lisp_list(ctx.variables(), &ctx.edit.buffers);
     let completions = if file.as_bytes().contains(&b'/') {

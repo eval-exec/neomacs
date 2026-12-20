@@ -700,14 +700,18 @@ pub(crate) struct LoadSuffixPlan {
 
 impl LoadSuffixPlan {
     #[doc(hidden)]
-    pub fn from_obarray(vars: VariableView<'_>) -> Result<Self, Flow> {
+    pub fn from_buffer(
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+    ) -> Result<Self, Flow> {
         let suffixes = strict_load_suffix_list(
-            vars.value_by_name("load-suffixes").as_ref(),
+            vars.value_in_buffer(buf, intern("load-suffixes")).as_ref(),
             "load-suffixes",
             Some(default_load_suffixes()),
         )?;
         let representations = strict_load_suffix_list(
-            vars.value_by_name("load-file-rep-suffixes").as_ref(),
+            vars.value_in_buffer(buf, intern("load-file-rep-suffixes"))
+                .as_ref(),
             "load-file-rep-suffixes",
             Some(vec![Vec::new()]),
         )?;
@@ -716,7 +720,7 @@ impl LoadSuffixPlan {
         // value so irrelevant members (and even an otherwise-invalid value)
         // do not affect ordinary Elisp suffixes.
         let compressed_representations = vars
-            .value_by_name("jka-compr-load-suffixes")
+            .value_in_buffer(buf, intern("jka-compr-load-suffixes"))
             .unwrap_or(Value::NIL);
 
         // GNU tests BOTH module suffixes here (MODULES_SUFFIX and, on darwin,
@@ -919,7 +923,12 @@ impl LoadSuffixRequirement {
     }
 
     #[doc(hidden)]
-    fn candidates(self, vars: VariableView<'_>, file: &LispString) -> Result<LoadCandidates, Flow> {
+    fn candidates(
+        self,
+        vars: VariableView<'_>,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+        file: &LispString,
+    ) -> Result<LoadCandidates, Flow> {
         if self == Self::ExactNameOnly {
             // GNU Fload does not even inspect the suffix variables when
             // NOSUFFIX is non-nil.  Besides avoiding needless work, keeping
@@ -929,7 +938,7 @@ impl LoadSuffixRequirement {
         }
 
         let suffix_required = self == Self::SuffixRequired && effective_must_suffix(file, true);
-        let suffixes = LoadSuffixPlan::from_obarray(vars)?.search_suffixes(!suffix_required);
+        let suffixes = LoadSuffixPlan::from_buffer(vars, buf)?.search_suffixes(!suffix_required);
         Ok(LoadCandidates::AppendSuffixes(suffixes))
     }
 }
@@ -1019,19 +1028,19 @@ pub(crate) fn resolve_load_path_file_in_state(
     file: &LispString,
     requirement: LoadSuffixRequirement,
 ) -> Result<Option<LispString>, Flow> {
-    let candidates = requirement.candidates(vars, file)?;
+    let candidates = requirement.candidates(vars, buf, file)?;
     let (exact_name_only, suffixes) = match candidates {
         LoadCandidates::ExactName => (true, Vec::new()),
         LoadCandidates::AppendSuffixes(suffixes) => (false, suffixes),
     };
     let prefer_newer = vars
-        .value_by_name("load-prefer-newer")
+        .value_in_buffer(buf, intern("load-prefer-newer"))
         .is_some_and(|value| value.is_truthy());
     let load_path = get_load_path(vars, buf);
     let default_dir = default_directory_for_load(vars, buf);
     let home_dir =
         crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
-            vars,
+            vars, buf,
         );
 
     Ok(find_lisp_file_in_load_path_with_flags(
@@ -1158,7 +1167,9 @@ pub fn get_load_path(
 ) -> Vec<LispString> {
     let default_directory = default_directory_for_load(vars, buf);
 
-    let val = vars.value_by_name("load-path").unwrap_or(Value::NIL);
+    let val = vars
+        .value_in_buffer(buf, intern("load-path"))
+        .unwrap_or(Value::NIL);
     neovm_value::value::list_to_vec(&val)
         .unwrap_or_default()
         .into_iter()
@@ -2648,6 +2659,7 @@ pub(crate) fn load_file_with_options(
         let home_dir =
             crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
                 eval.variables(),
+                eval.edit.buffers.current_buffer(),
             );
         crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
             &raw,

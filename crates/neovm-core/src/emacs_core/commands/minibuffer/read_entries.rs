@@ -808,7 +808,8 @@ pub(crate) fn builtin_completing_read(eval: &mut Context, args: Vec<Value>) -> E
 }
 
 pub(crate) fn finish_completing_read_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    let minibuffer_args = completing_read_minibuffer_args(eval.variables(), args);
+    let minibuffer_args =
+        completing_read_minibuffer_args(eval.variables(), eval.edit.buffers.current_buffer(), args);
     let collection = args[1];
     let predicate = args.get(2).copied().unwrap_or(Value::NIL);
     let require_match = args.get(3).copied().unwrap_or(Value::NIL);
@@ -1170,7 +1171,10 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .as_lisp_string()
             .expect("an accepted minibuffer command must return its contents")
             .clone();
-        if history_add_new_input_enabled(shared.variables())
+        if history_add_new_input_enabled(
+            shared.variables(),
+            shared.edit.buffers.current_buffer(),
+        )
             && let Some(history_name) = history_spec.history_name
             && let Some(history_entry) = minibuffer_history_entry(&result_text, default_val)
         {
@@ -1192,7 +1196,11 @@ pub(crate) fn finish_completing_read_in_vm_runtime(
     if let Some(result) = builtin_completing_read_in_runtime(shared, args)? {
         return Ok(result);
     }
-    let minibuffer_args = completing_read_minibuffer_args(shared.variables(), args);
+    let minibuffer_args = completing_read_minibuffer_args(
+        shared.variables(),
+        shared.edit.buffers.current_buffer(),
+        args,
+    );
     let collection = args[1];
     let predicate = args.get(2).copied().unwrap_or(Value::NIL);
     let require_match = args.get(3).copied().unwrap_or(Value::NIL);
@@ -1267,6 +1275,7 @@ fn install_completing_read_minibuffer_locals(
 
 pub(crate) fn completing_read_minibuffer_args(
     vars: VariableView<'_>,
+    buf: Option<&crate::buffer::Buffer>,
     args: &[Value],
 ) -> [Value; 7] {
     let prompt = args[0];
@@ -1277,10 +1286,10 @@ pub(crate) fn completing_read_minibuffer_args(
     let inherit = args.get(7).copied().unwrap_or(Value::NIL);
 
     let keymap = if !require_match.is_nil() {
-        vars.value_by_name("minibuffer-local-must-match-map")
+        vars.value_in_buffer(buf, intern("minibuffer-local-must-match-map"))
             .unwrap_or(Value::NIL)
     } else {
-        vars.value_by_name("minibuffer-local-completion-map")
+        vars.value_in_buffer(buf, intern("minibuffer-local-completion-map"))
             .unwrap_or(Value::NIL)
     };
 

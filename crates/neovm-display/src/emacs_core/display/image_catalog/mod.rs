@@ -314,15 +314,17 @@ impl Default for ImageScaleEnvironment {
     }
 }
 
-/// Resolve GNU's dynamically bound `image-scaling-factor` together with the
-/// selected frame facts.  Redisplay and synchronous image builtins share this
-/// entry point so the same image spec cannot acquire two geometries.
+/// Resolve GNU's `image-scaling-factor` and `max-image-size` in `buffer`
+/// together with the selected frame facts.  Redisplay and synchronous image
+/// builtins share this entry point so the same image spec cannot acquire two
+/// geometries.
 #[must_use]
 pub fn image_scale_environment(
     frame: &Frame,
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
 ) -> ImageScaleEnvironment {
-    let default_scale = match vars.value(ImageVariable::ScalingFactor.sym_id()) {
+    let default_scale = match vars.value_in_buffer(buffer, ImageVariable::ScalingFactor.sym_id()) {
         Some(value) if value.is_bare_symbol_named("auto") => ImageDefaultScale::Auto,
         Some(value) => numeric_image_scale(value)
             .map(ImageDefaultScale::Explicit)
@@ -343,25 +345,24 @@ pub fn image_scale_environment(
         frame.char_height,
         frame.char_width,
     ))
-    .with_size_limit(image_size_limit(frame, vars))
+    .with_size_limit(image_size_limit(frame, vars, buffer))
 }
 
-/// GNU's `max-image-size` (`src/image.c:13037`), resolved against FRAME.
+/// GNU's `max-image-size` (`src/image.c:13037`), resolved against FRAME and
+/// BUFFER.
 ///
-/// `Vmax_image_size` is an ordinary special variable, so what counts is the
-/// binding in force when the lookup runs — a `let` around the call that makes
-/// the image visible is honoured, and a binding that has already been unwound
-/// is not, which is exactly GNU's behaviour for a load that happens during
-/// redisplay. `DEFVAR_LISP` keeps it out of every buffer, so there is no
-/// buffer-local case to consider.
+/// `Vmax_image_size` is a GNU `DEFVAR_LISP`, so it can hold a buffer-local
+/// binding (`setq-local max-image-size ...`) in addition to dynamic `let`
+/// bindings and the global default.
 #[must_use]
 pub(crate) fn image_size_limit(
     frame: &Frame,
     vars: neovm_eval::emacs_core::eval::VariableView<'_>,
+    buffer: Option<&neovm_edit::buffer::Buffer>,
 ) -> ImageSizeLimit {
     // GNU tests `FIXNUMP` before `FLOATP`; `Value` splits the same way, and
     // anything else (nil, a string, a symbol) is GNU's "no explicit limit".
-    match vars.value(ImageVariable::SizeLimit.sym_id()) {
+    match vars.value_in_buffer(buffer, ImageVariable::SizeLimit.sym_id()) {
         Some(value) if value.as_int().is_some() => {
             ImageSizeLimit::from_axis_pixels(value.as_int().expect("tested fixnum"))
         }

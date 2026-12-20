@@ -184,8 +184,15 @@ pub(crate) fn home_env_bytes() -> Option<Vec<u8>> {
 ///    `HOME` before `APPDATA`/`USERPROFILE`/`"C:/"` (`home_env_bytes`), while
 ///    Unix goes directly to [`current_user_home_bytes`].
 #[doc(hidden)]
-pub fn home_directory_from_process_environment(vars: VariableView<'_>) -> Option<Vec<u8>> {
-    if let Some(env_list) = vars.value_by_name("process-environment")
+pub fn home_directory_from_process_environment(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+) -> Option<Vec<u8>> {
+    use std::sync::OnceLock;
+    static PROCESS_ENVIRONMENT: OnceLock<neovm_value::intern::SymId> = OnceLock::new();
+    let sym =
+        *PROCESS_ENVIRONMENT.get_or_init(|| neovm_value::intern::intern("process-environment"));
+    if let Some(env_list) = vars.value_in_buffer(buf, sym)
         && let Some(entries) = neovm_value::value::list_to_vec(&env_list)
     {
         for entry in entries {

@@ -839,7 +839,11 @@ pub(crate) fn image_scale_environment_for_frame(
     frame_arg: Option<&Value>,
 ) -> Option<ImageScaleEnvironment> {
     let frame = image_frame_for_arg(eval, frame_arg)?;
-    Some(image_scale_environment(frame, eval.variables()))
+    Some(image_scale_environment(
+        frame,
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+    ))
 }
 
 /// GNU lookup_image uses the target frame's unremapped DEFAULT_FACE_ID.
