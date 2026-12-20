@@ -713,15 +713,32 @@ fn parse_display_height_factor(value: Value) -> Option<f32> {
 }
 
 fn plist_number(value: Value, key_name: &str) -> Option<f32> {
-    let items = list_to_vec(&value)?;
-    let mut i = 0;
-    while i + 1 < items.len() {
-        if items[i].is_bare_symbol_named(key_name) {
-            return items[i + 1].as_number_f64().map(|factor| factor as f32);
-        }
-        i += 1;
+    if !value.is_cons() {
+        return None;
     }
-    None
+    let mut found: Option<Option<f32>> = None;
+    let mut cursor = value;
+    let mut slow = value;
+    let mut advance_slow = false;
+    while cursor.is_cons() {
+        let car = cursor.cons_car();
+        let cdr = cursor.cons_cdr();
+        if found.is_none() && cdr.is_cons() && car.is_bare_symbol_named(key_name) {
+            found = Some(cdr.cons_car().as_number_f64().map(|factor| factor as f32));
+        }
+        cursor = cdr;
+        if advance_slow {
+            slow = slow.cons_cdr();
+            if cursor.is_cons() && cursor == slow {
+                return None;
+            }
+        }
+        advance_slow = !advance_slow;
+    }
+    if !cursor.is_nil() {
+        return None;
+    }
+    found.flatten()
 }
 
 fn lisp_number(value: Value) -> Option<f32> {
