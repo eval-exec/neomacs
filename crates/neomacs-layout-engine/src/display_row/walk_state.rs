@@ -1435,7 +1435,7 @@ fn row_end_charpos(row: &DisplayRowSnapshot) -> Option<i64> {
 pub(crate) fn row_next_window_start_charpos(row: &DisplayRowSnapshot) -> Option<i64> {
     use neovm_core::window::DisplayRowEndSource;
     match row.end_source {
-        DisplayRowEndSource::Buffer => row
+        DisplayRowEndSource::Buffer | DisplayRowEndSource::BufferNewline => row
             .end_buffer_pos
             .map(LispCharPos1::as_i64)
             .or_else(|| row_start_charpos(row)),

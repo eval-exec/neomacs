@@ -399,6 +399,14 @@ pub trait WindowDisplayContextExt {
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<&WindowDisplaySnapshot>;
 
+    fn fresh_window_display_snapshot_for_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<&WindowDisplaySnapshot>;
+
     fn fresh_viewport_display_snapshot(
         &self,
         frame_id: FrameId,
@@ -436,12 +444,30 @@ pub trait WindowDisplayContextExt {
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
+    fn fresh_scroll_carried_snapshot_for_motion_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn retained_position_rows_fresh_ignoring_point(
         &self,
         frame_id: FrameId,
         window_id: WindowId,
         buffer_id: BufferId,
         current: &WindowDisplaySnapshotFreshness,
+    ) -> bool;
+
+    fn retained_position_rows_fresh_ignoring_point_for_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
     ) -> bool;
     fn gnu_window_accuracy(
         &self,
@@ -1167,6 +1193,21 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         window_id: WindowId,
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<&WindowDisplaySnapshot> {
+        self.fresh_window_display_snapshot_for_span(
+            frame_id,
+            window_id,
+            current,
+            FontificationSpan::EntireSnapshot,
+        )
+    }
+
+    fn fresh_window_display_snapshot_for_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<&WindowDisplaySnapshot> {
         let Some(snapshot) = self
             .frame_manager()
             .get(frame_id)?
@@ -1183,7 +1224,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 FontificationHookMatch::DeferredToPendingFontificationCheck,
             );
             tracing::trace!(target: "neovm_core::motion_geometry", ?frame_id, ?window_id,
-                ?recorded, ?current,
+                ?recorded, ?current, ?span,
                 freshness_matches,
                 fontset_matches = recorded.fontset_generation == current.fontset_generation,
                 context_matches = recorded.context_instance_id == current.context_instance_id,
@@ -1209,6 +1250,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 recorded,
                 current,
                 SnapshotReuseScope::Exact,
+                span,
                 &mut None,
             )
             .then_some(snapshot);
@@ -1217,7 +1259,14 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             .buffer_modiff
             .is_none_or(|recorded_modiff| recorded_modiff == current.buffer.modified_tick);
         (legacy_fresh
-            && snapshot_can_serve_live_query(self, current.buffer.id, snapshot, None, &mut None))
+            && snapshot_can_serve_live_query(
+                self,
+                current.buffer.id,
+                snapshot,
+                None,
+                span,
+                &mut None,
+            ))
         .then_some(snapshot)
     }
 
@@ -1242,13 +1291,21 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 recorded,
                 &current,
                 SnapshotReuseScope::ViewportRows,
+                FontificationSpan::EntireSnapshot,
                 &mut None,
             )
         } else {
             snapshot
                 .buffer_modiff
                 .is_none_or(|recorded_modiff| recorded_modiff == current.buffer.modified_tick)
-                && snapshot_can_serve_live_query(self, buffer_id, &snapshot, None, &mut None)
+                && snapshot_can_serve_live_query(
+                    self,
+                    buffer_id,
+                    &snapshot,
+                    None,
+                    FontificationSpan::EntireSnapshot,
+                    &mut None,
+                )
         };
         fresh.then_some(snapshot)
     }
@@ -1280,6 +1337,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                     recorded,
                     current,
                     SnapshotReuseScope::ViewportRows,
+                    FontificationSpan::EntireSnapshot,
                     &mut not_walked_lacks_display_when,
                 )
             } else {
@@ -1291,6 +1349,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                         current.buffer.id,
                         &snapshot,
                         None,
+                        FontificationSpan::EntireSnapshot,
                         &mut not_walked_lacks_display_when,
                     )
             };
@@ -1307,6 +1366,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             recorded,
             current,
             SnapshotReuseScope::ViewportRows,
+            FontificationSpan::EntireSnapshot,
             &mut not_walked_lacks_display_when,
         )
         .then_some(snapshot)
@@ -1335,6 +1395,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                     recorded,
                     current,
                     scope,
+                    FontificationSpan::EntireSnapshot,
                     &mut not_walked_lacks_display_when,
                 )
             } else {
@@ -1346,6 +1407,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                         buffer_id,
                         &snapshot,
                         None,
+                        FontificationSpan::EntireSnapshot,
                         &mut not_walked_lacks_display_when,
                     )
             };
@@ -1362,6 +1424,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             recorded,
             current,
             scope,
+            FontificationSpan::EntireSnapshot,
             &mut not_walked_lacks_display_when,
         )
         .then_some(snapshot)
@@ -1374,6 +1437,23 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         buffer_id: BufferId,
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        self.fresh_scroll_carried_snapshot_for_motion_span(
+            frame_id,
+            window_id,
+            buffer_id,
+            current,
+            FontificationSpan::EntireSnapshot,
+        )
+    }
+
+    fn fresh_scroll_carried_snapshot_for_motion_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
         let frame = self.frame_manager().get(frame_id)?;
         let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
         let recorded = snapshot.layout_freshness.as_ref()?;
@@ -1383,7 +1463,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             SnapshotReuseScope::ViewportRowsIgnoringPoint
         };
         snapshot_matches_live_query(
-            self, buffer_id, &snapshot, recorded, current, scope, &mut None,
+            self, buffer_id, &snapshot, recorded, current, scope, span, &mut None,
         )
         .then_some(snapshot)
     }
@@ -1394,6 +1474,23 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         window_id: WindowId,
         buffer_id: BufferId,
         current: &WindowDisplaySnapshotFreshness,
+    ) -> bool {
+        self.retained_position_rows_fresh_ignoring_point_for_span(
+            frame_id,
+            window_id,
+            buffer_id,
+            current,
+            FontificationSpan::EntireSnapshot,
+        )
+    }
+
+    fn retained_position_rows_fresh_ignoring_point_for_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
     ) -> bool {
         // Callers (`retained_rows_answer_for_live_window`) separately enforce
         // GNU's face-equality check for `display-line-numbers` and chrome.
@@ -1416,6 +1513,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             recorded,
             current,
             SnapshotReuseScope::PositionRowsIgnoringPoint,
+            span,
             &mut None,
         )
     }
@@ -1460,6 +1558,7 @@ fn snapshot_matches_live_query(
     recorded: &WindowDisplaySnapshotFreshness,
     current: &WindowDisplaySnapshotFreshness,
     scope: SnapshotReuseScope,
+    span: FontificationSpan,
     not_walked_cache: &mut Option<bool>,
 ) -> bool {
     let Some(pinned) = recorded.match_for_reuse(
@@ -1469,7 +1568,14 @@ fn snapshot_matches_live_query(
     ) else {
         return false;
     };
-    snapshot_can_serve_live_query(eval, buffer_id, snapshot, Some(pinned), not_walked_cache)
+    snapshot_can_serve_live_query(
+        eval,
+        buffer_id,
+        snapshot,
+        Some(pinned),
+        span,
+        not_walked_cache,
+    )
 }
 
 /// Whether a retained `WindowDisplaySnapshot` may serve a live geometry or
@@ -1502,6 +1608,7 @@ fn snapshot_can_serve_live_query(
     buffer_id: BufferId,
     snapshot: &WindowDisplaySnapshot,
     pinned: Option<PinnedBufferSpanProof<'_>>,
+    span: FontificationSpan,
     not_walked_cache: &mut Option<bool>,
 ) -> bool {
     if !snapshot_display_when_allows_live_reuse(
@@ -1515,10 +1622,12 @@ fn snapshot_can_serve_live_query(
     let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
         return false;
     };
-    let source_range = snapshot_motion_source_char_range(buffer, snapshot);
-    let covered = source_range.unwrap_or_else(|| buffer.accessible_char_region().range());
+    let full_range = snapshot_motion_source_char_range(buffer, snapshot);
+    let covered = full_range.unwrap_or_else(|| buffer.accessible_char_region().range());
     buffer.text_props_plist_facts_are_current_in_range(covered)
-        && !snapshot_has_pending_fontification(eval, buffer, snapshot, source_range, pinned)
+        && !snapshot_has_pending_fontification_for_span(
+            eval, buffer, snapshot, span, full_range, pinned,
+        )
         && snapshot_string_plists_are_current(eval, buffer, snapshot, || covered)
 }
 
@@ -1680,13 +1789,31 @@ fn snapshot_buffer_char_span(
     }
 }
 
+/// Buffer span over which GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`)
+/// must invoke zero `fontification-functions` callbacks to reuse a snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum FontificationSpan {
+    /// Every buffer character `< Z` in the snapshot's full covered span
+    /// (required for `Viewport`, `Rows`, `Pixels`, `vertical-motion`,
+    /// `posn-at-x-y`, and `retained_rows_query`).
+    EntireSnapshot,
+    /// Only buffer characters `< Z` from the start of the first row's line
+    /// through the end of the display row containing `target` (matching GNU
+    /// `pos_visible_p`, `src/xdisp.c:1772-1824`). Falls back to
+    /// [`Self::EntireSnapshot`] if `target` is absent from the snapshot or if
+    /// line numbers are enabled.
+    PrefixThrough(LispCharPos1),
+}
+
 /// Compile-time proof that GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`)
-/// invokes zero `fontification-functions` callbacks over a snapshot's covered
-/// buffer span (either `fontification-functions` is `nil` in the buffer, or
-/// every buffer character `< Z` in the span already carries a non-nil
-/// `fontified` text property).
+/// invokes zero `fontification-functions` callbacks over a snapshot's verified
+/// [`FontificationSpan`] (either `fontification-functions` is `nil` in the
+/// buffer, or every buffer character `< Z` in that span already carries a
+/// non-nil `fontified` text property).
 ///
-/// Only constructible via [`snapshot_fontification_status`] given a
+/// Only constructible via [`snapshot_fontification_status`] or
+/// [`snapshot_fontification_status_for_span`] given a
 /// [`PinnedBufferSpanProof`], borrowing `snapshot` for `'snap` so deferring
 /// `buffer.fontification_functions` in reuse/placement checks requires first
 /// pinning the buffer span and verifying pending fontification on that exact
@@ -1696,27 +1823,43 @@ fn snapshot_buffer_char_span(
 #[doc(hidden)]
 pub struct FontificationClearedProof<'snap> {
     snapshot: &'snap WindowDisplaySnapshot,
+    span: FontificationSpan,
 }
 
 impl<'snap> FontificationClearedProof<'snap> {
     #[inline]
-    pub fn matches_snapshot(self, other: &WindowDisplaySnapshot) -> bool {
-        std::ptr::eq(self.snapshot, other)
+    pub fn covers(self, required: FontificationSpan) -> bool {
+        match (self.span, required) {
+            (FontificationSpan::EntireSnapshot, _) => true,
+            (FontificationSpan::PrefixThrough(have), FontificationSpan::PrefixThrough(need)) => {
+                have == need
+            }
+            (FontificationSpan::PrefixThrough(_), FontificationSpan::EntireSnapshot) => false,
+        }
+    }
+
+    #[inline]
+    pub fn matches_snapshot_for_span(
+        self,
+        other: &WindowDisplaySnapshot,
+        required: FontificationSpan,
+    ) -> bool {
+        std::ptr::eq(self.snapshot, other) && self.covers(required)
     }
 }
 
 /// Result of evaluating GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`)
-/// over a `WindowDisplaySnapshot`'s covered buffer span.
+/// over a `WindowDisplaySnapshot`'s requested [`FontificationSpan`].
 #[derive(Clone, Copy, Debug)]
 #[doc(hidden)]
 pub enum SnapshotFontificationStatus<'snap> {
     /// Either `fontification-functions` is `nil` in the window's buffer or
-    /// every buffer character `< Z` in the snapshot's covered span already
-    /// carries a non-nil `fontified` text property.
+    /// every buffer character `< Z` in the requested span already carries a
+    /// non-nil `fontified` text property.
     Satisfied(FontificationClearedProof<'snap>),
     /// `fontification-functions` is non-nil and at least one character `< Z`
-    /// in the snapshot's covered span lacks a non-nil `fontified` property
-    /// (or the span is unknown).
+    /// in the requested span lacks a non-nil `fontified` property (or the span
+    /// is unknown).
     Pending,
 }
 
@@ -1729,19 +1872,39 @@ fn fontification_hooks_non_nil(
 }
 
 /// Evaluate whether GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`)
-/// would skip all `fontification-functions` callbacks over `snapshot`'s
+/// would skip all `fontification-functions` callbacks over `snapshot`'s full
 /// covered buffer span.
-///
-/// Requiring `pinned: PinnedBufferSpanProof<'snap>` guarantees at compile time
-/// that `snapshot.layout_freshness` pins `buffer.id`, `props_modified_tick`,
-/// `chars_modified_tick`, `accessible_chars`, and `total_chars`, so
-/// `snapshot.fontified_span_memo` is sound.
 #[doc(hidden)]
 pub fn snapshot_fontification_status<'snap>(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
     snapshot: &'snap WindowDisplaySnapshot,
     pinned: PinnedBufferSpanProof<'snap>,
+) -> SnapshotFontificationStatus<'snap> {
+    snapshot_fontification_status_for_span(
+        eval,
+        buffer,
+        snapshot,
+        pinned,
+        FontificationSpan::EntireSnapshot,
+    )
+}
+
+/// Evaluate whether GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`)
+/// would skip all `fontification-functions` callbacks over `span` of
+/// `snapshot`.
+///
+/// Requiring `pinned: PinnedBufferSpanProof<'snap>` guarantees at compile time
+/// that `snapshot.layout_freshness` pins `buffer.id`, `props_modified_tick`,
+/// `chars_modified_tick`, `accessible_chars`, and `total_chars`, so
+/// `snapshot.fontified_span_memo` is sound.
+#[doc(hidden)]
+pub fn snapshot_fontification_status_for_span<'snap>(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    buffer: &Buffer,
+    snapshot: &'snap WindowDisplaySnapshot,
+    pinned: PinnedBufferSpanProof<'snap>,
+    span: FontificationSpan,
 ) -> SnapshotFontificationStatus<'snap> {
     let Some(recorded) = snapshot.layout_freshness.as_ref() else {
         return SnapshotFontificationStatus::Pending;
@@ -1750,21 +1913,32 @@ pub fn snapshot_fontification_status<'snap>(
         return SnapshotFontificationStatus::Pending;
     }
     if !fontification_hooks_non_nil(eval, buffer) {
-        return SnapshotFontificationStatus::Satisfied(FontificationClearedProof { snapshot });
+        return SnapshotFontificationStatus::Satisfied(FontificationClearedProof {
+            snapshot,
+            span,
+        });
     }
-    let source_range = snapshot_motion_source_char_range(buffer, snapshot);
-    if snapshot_has_pending_fontification(eval, buffer, snapshot, source_range, Some(pinned)) {
+    let full_range = snapshot_motion_source_char_range(buffer, snapshot);
+    if snapshot_has_pending_fontification_for_span(
+        eval,
+        buffer,
+        snapshot,
+        span,
+        full_range,
+        Some(pinned),
+    ) {
         SnapshotFontificationStatus::Pending
     } else {
-        SnapshotFontificationStatus::Satisfied(FontificationClearedProof { snapshot })
+        SnapshotFontificationStatus::Satisfied(FontificationClearedProof { snapshot, span })
     }
 }
 
-fn snapshot_has_pending_fontification(
+fn snapshot_has_pending_fontification_for_span(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
-    source_range: Option<CharRange>,
+    span: FontificationSpan,
+    full_range: Option<CharRange>,
     pinned: Option<PinnedBufferSpanProof<'_>>,
 ) -> bool {
     if !fontification_hooks_non_nil(eval, buffer) {
@@ -1782,16 +1956,153 @@ fn snapshot_has_pending_fontification(
                 .as_ref()
                 .is_some_and(|recorded| proof.matches_freshness(recorded))
     }) && (buffer.text_props_plist_facts_are_current()
-        || source_range
+        || full_range
             .is_some_and(|range| buffer.text_props_plist_facts_are_current_in_range(range)));
-    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
-        return !fully_fontified;
+    match span {
+        FontificationSpan::EntireSnapshot => {
+            if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
+                return !fully_fontified;
+            }
+            let fully_fontified =
+                full_range.is_some_and(|range| char_range_is_fully_fontified(buffer, range));
+            if can_memo {
+                snapshot.fontified_span_memo.set(fully_fontified);
+            }
+            !fully_fontified
+        }
+        FontificationSpan::PrefixThrough(target) => {
+            // Resolve continuation bounds BEFORE consulting `fontified_span_memo`:
+            // `EntireSnapshot` only checks `full_range` (rows present in the
+            // snapshot), so a single-row wrapped snapshot whose covered span is
+            // fontified can still have an unverified continuation char past its
+            // final row. Never write `true` to `fontified_span_memo` from a
+            // prefix check: rows below `target` may still lack `fontified`.
+            match snapshot_prefix_source_char_range(buffer, snapshot, target) {
+                PrefixFontificationRange::UnverifiedContinuation => true,
+                PrefixFontificationRange::Resolved(range) => {
+                    if can_memo && snapshot.fontified_span_memo.get() == Some(true) {
+                        false
+                    } else {
+                        !char_range_is_fully_fontified(buffer, range)
+                    }
+                }
+                PrefixFontificationRange::FallbackEntireSnapshot => {
+                    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
+                        !fully_fontified
+                    } else {
+                        !full_range
+                            .is_some_and(|range| char_range_is_fully_fontified(buffer, range))
+                    }
+                }
+            }
+        }
     }
-    let fully_fontified = snapshot_span_is_fully_fontified(buffer, snapshot);
-    if can_memo {
-        snapshot.fontified_span_memo.set(fully_fontified);
+}
+
+/// Resolution of the source range walked by GNU `pos_visible_p`
+/// (`src/xdisp.c:1772-1824`) for a [`FontificationSpan::PrefixThrough`] query.
+enum PrefixFontificationRange {
+    /// Exact source range from the start of the first row's buffer line
+    /// through the end of `target`'s display row (plus its wrap-boundary char
+    /// when `target`'s row wrapped).
+    Resolved(CharRange),
+    /// Prefix bounds are unavailable (e.g., `target` is absent from `snapshot`,
+    /// overlaid, or line numbers are active); fall back to checking the
+    /// snapshot's full covered span.
+    FallbackEntireSnapshot,
+    /// `target`'s row wrapped/truncated before reaching the end of the walk
+    /// and `snapshot` has no subsequent sourced row to bound the continuation
+    /// character; fail closed so the live walk can inspect the wrap boundary.
+    UnverifiedContinuation,
+}
+
+/// Source range walked by GNU `pos_visible_p` (`src/xdisp.c:1772-1824`) for
+/// `target` inside `snapshot`.
+fn snapshot_prefix_source_char_range(
+    buffer: &Buffer,
+    snapshot: &WindowDisplaySnapshot,
+    target: LispCharPos1,
+) -> PrefixFontificationRange {
+    if snapshot.line_number_cols != 0 {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
     }
-    !fully_fontified
+    let begv = buffer.point_min_char_pos();
+    let zv = buffer.point_max_char_pos();
+    let z = buffer.total_char_end_pos();
+    if begv >= z {
+        return PrefixFontificationRange::Resolved(CharRange::new(begv, begv));
+    }
+    let Some(pt) = snapshot.point_for_buffer_pos(target) else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
+    if pt.buffer_pos != target || pt.role == crate::window::DisplayPointRole::OverlaidMarker {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    }
+    let mut min_pos: Option<LispCharPos1> = None;
+    let mut max_pos: Option<LispCharPos1> = None;
+    let mut target_row = None;
+    let mut next_sourced_row: Option<(i64, LispCharPos1)> = None;
+    for row in &snapshot.rows {
+        if row.row > pt.row {
+            if let Some(start) = row.start_buffer_pos
+                && next_sourced_row.is_none_or(|(cur_row, _)| row.row < cur_row)
+            {
+                next_sourced_row = Some((row.row, start));
+            }
+            continue;
+        }
+        if row.row == pt.row {
+            target_row = Some(row);
+        }
+        for pos in [
+            row.start_buffer_pos,
+            row.end_buffer_pos,
+            row.truncated_end_buffer_pos,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            min_pos = Some(min_pos.map_or(pos, |cur| cur.min(pos)));
+            max_pos = Some(max_pos.map_or(pos, |cur| cur.max(pos)));
+        }
+    }
+    let Some(target_row) = target_row else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
+    let (Some(min_lisp), Some(mut max_lisp)) = (min_pos, max_pos) else {
+        return PrefixFontificationRange::FallbackEntireSnapshot;
+    };
+    // GNU `line_bottom_y` (`src/xdisp.c:1824`):
+    // - On a clean rendered buffer-newline break (`DisplayRowEndSource::BufferNewline`,
+    //   no truncation), GNU stops at that newline and does NOT visit the
+    //   following row's first character.
+    // - On a wrapped row (including a `buffer-display-table`-remapped `\n`
+    //   drawn as a glyph rather than a row break), GNU inspects the
+    //   wrap-boundary character that starts the next sourced row. When no
+    //   subsequent sourced row exists in `snapshot` and characters remain
+    //   before the end of the accessible walk (`ZV`, or `ZV + 1` when narrowed
+    //   with `ZV < Z`), fail closed rather than skipping an unverified
+    //   wrap-boundary character.
+    let ends_at_rendered_buffer_newline = target_row.end_source
+        == crate::window::DisplayRowEndSource::BufferNewline
+        && target_row.truncated_end_buffer_pos.is_none()
+        && target_row.end_buffer_pos == Some(max_lisp);
+    if !ends_at_rendered_buffer_newline {
+        if let Some((_, next_start)) = next_sourced_row {
+            max_lisp = max_lisp.max(next_start);
+        } else {
+            let max_end_char = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize);
+            let required_eob_end = if zv < z {
+                neovm_edit::buffer::CharPos0::new(zv.get() + 1)
+            } else {
+                zv
+            };
+            if max_end_char < required_eob_end {
+                return PrefixFontificationRange::UnverifiedContinuation;
+            }
+        }
+    }
+    PrefixFontificationRange::Resolved(motion_source_char_range(buffer, min_lisp, max_lisp))
 }
 
 fn snapshot_motion_source_char_range(
@@ -1838,10 +2149,7 @@ fn motion_source_char_range(
     CharRange::new(start, end)
 }
 
-fn snapshot_span_is_fully_fontified(
-    buffer: &neovm_edit::buffer::Buffer,
-    snapshot: &WindowDisplaySnapshot,
-) -> bool {
+fn char_range_is_fully_fontified(buffer: &neovm_edit::buffer::Buffer, range: CharRange) -> bool {
     // GNU `handle_fontified_prop` (`src/xdisp.c:4684-4688`) checks
     // `NILP (Fget_char_property (pos, Qfontified, Qnil)) && IT_CHARPOS (*it) < Z`.
     // In `get_char_property_and_overlay` (`src/textprop.c:652`), overlays with
@@ -1849,9 +2157,6 @@ fn snapshot_span_is_fully_fontified(
     // non-nil, never mask a non-nil text property. Checking text properties
     // alone is therefore sound without rejecting buffers that carry overlays
     // with `fontified`.
-    let Some(range) = snapshot_motion_source_char_range(buffer, snapshot) else {
-        return false;
-    };
     let (start, end) = (range.start(), range.end());
     let fontified_key = Value::from_sym_id(WellKnown::Fontified.id());
     let mut pos = start;

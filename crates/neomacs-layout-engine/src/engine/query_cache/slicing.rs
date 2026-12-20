@@ -7,7 +7,7 @@ use neovm_core::{
     buffer::LispCharPos1,
     window::{
         FontificationHookMatch, MatrixRow0, WindowDisplaySnapshotFreshness, WindowLayoutQuery,
-        display::FontificationClearedProof,
+        display::{FontificationClearedProof, FontificationSpan},
     },
 };
 
@@ -21,7 +21,8 @@ pub(super) fn pixels_suffix<'snap>(
     fontification_cleared: FontificationClearedProof<'snap>,
 ) -> Option<WindowLayoutQuery> {
     let snapshot = query.geometry()?;
-    if !fontification_cleared.matches_snapshot(snapshot) {
+    if !fontification_cleared.matches_snapshot_for_span(snapshot, FontificationSpan::EntireSnapshot)
+    {
         return None;
     }
     if !snapshot

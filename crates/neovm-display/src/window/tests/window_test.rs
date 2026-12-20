@@ -5844,3 +5844,386 @@ fn retained_snapshot_reuse_when_fontification_functions_changes_after_display_11
         "clearing fontification-functions to nil must allow reuse"
     );
 }
+
+#[test]
+fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontified_tail_1171() {
+    use crate::window::display::{FontificationSpan, WindowDisplayContextExt};
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval.edit.buffers.create_buffer("prefix-fontified-1171");
+    eval.edit.buffers.set_current(buf_id);
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("row0\nrow1\nrow2\nrow3\n");
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("F-prefix-1171", 800, 600, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+
+    // Fontify ONLY rows 0 and 1 (`row0\nrow1\n` = bytes 0..10, 1-based 1..11),
+    // leaving rows 2 and 3 (`row2\nrow3\n` = 1-based 11..21) unfontified.
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(10),
+            ),
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            Value::T,
+        );
+    }
+
+    let make_row =
+        |row: i64, start: i64, end: i64, end_source: DisplayRowEndSource| DisplayRowSnapshot {
+            row,
+            y: row * 16,
+            height: 16,
+            start_buffer_pos: Some(LispCharPos1::new(start)),
+            end_buffer_pos: Some(LispCharPos1::new(end)),
+            end_source,
+            ..DisplayRowSnapshot::default()
+        };
+    let make_pt = |row: i64, pos: i64| DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x: ((pos - 1) % 5) * 8,
+        y: row * 16,
+        width: 8,
+        height: 16,
+        row,
+        col: (pos - 1) % 5,
+    };
+
+    let freshness = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+            window_id: wid,
+            layout_freshness: Some(freshness),
+            display_when_status: SnapshotDisplayWhenStatus::NoSites,
+            rows: vec![
+                make_row(0, 1, 5, DisplayRowEndSource::BufferNewline),
+                make_row(1, 6, 10, DisplayRowEndSource::BufferNewline),
+                make_row(2, 11, 15, DisplayRowEndSource::BufferNewline),
+                make_row(3, 16, 20, DisplayRowEndSource::BufferNewline),
+            ],
+            points: vec![make_pt(0, 1), make_pt(1, 6), make_pt(1, 10), make_pt(2, 11)],
+            ..WindowDisplaySnapshot::default()
+        }]);
+
+    // Install `fontification-functions` post-display without modifying buffer
+    // properties (`props_modified_tick` unchanged).
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+
+    // 1. EntireSnapshot MUST be refused because rows 2..3 are unfontified.
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_none(),
+        "EntireSnapshot must refuse when tail rows lack fontified"
+    );
+
+    // 2. PrefixThrough on fontified clean-newline rows 0 and 1 (including `\n`
+    //    at pos 10) MUST succeed (matching attested GNU 31.1 oracle:
+    //    pos1=nil pos6=nil pos10=nil).
+    for target in [1, 6, 10] {
+        assert!(
+            eval.fresh_window_display_snapshot_for_span(
+                fid,
+                wid,
+                &current,
+                FontificationSpan::PrefixThrough(LispCharPos1::new(target)),
+            )
+            .is_some(),
+            "PrefixThrough({target}) must reuse snapshot when rows 0..=1 are fontified"
+        );
+    }
+
+    // 3. PrefixThrough on unfontified row 2 (pos 11) MUST be refused (matching
+    //    GNU 31.1 oracle: pos11=(11)).
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(11)),
+        )
+        .is_none(),
+        "PrefixThrough(11) must refuse when row 2 is unfontified"
+    );
+
+    // 4. PrefixThrough for a position absent from the snapshot MUST fall back
+    //    to EntireSnapshot and be refused (GNU walks the full viewport).
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(20)),
+        )
+        .is_none(),
+        "PrefixThrough on absent target must fall back to EntireSnapshot and refuse"
+    );
+
+    // 5. Prefix hits must NEVER poison `fontified_span_memo` to true.
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid,
+            wid,
+            &current,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_none(),
+        "PrefixThrough hits must not poison EntireSnapshot memoization"
+    );
+
+    let setup_case = |eval: &mut neovm_eval::emacs_core::eval::Context,
+                      name: &str,
+                      text: &str,
+                      fontified_end_byte: usize,
+                      rows: Vec<DisplayRowSnapshot>,
+                      points: Vec<DisplayPointSnapshot>| {
+        let buf_id = eval.edit.buffers.create_buffer(name);
+        eval.edit.buffers.set_current(buf_id);
+        eval.edit
+            .buffers
+            .get_mut(buf_id)
+            .expect("buffer")
+            .insert(text);
+        if fontified_end_byte > 0 {
+            let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+            buf.text_props_put_property_in_emacs_byte_range(
+                neovm_edit::buffer::EmacsByteRange::new(
+                    neovm_edit::buffer::EmacsBytePos::new(0),
+                    neovm_edit::buffer::EmacsBytePos::new(fontified_end_byte),
+                ),
+                Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+                Value::T,
+            );
+        }
+        let fid = eval
+            .frame_manager_mut()
+            .create_frame(&format!("F-{name}"), 800, 600, buf_id);
+        let wid = eval
+            .frame_manager()
+            .get(fid)
+            .expect("frame")
+            .selected_window;
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: SnapshotDisplayWhenStatus::NoSites,
+                rows,
+                points,
+                ..WindowDisplaySnapshot::default()
+            }]);
+        eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+            .expect("set fontification-functions");
+        let current = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        (fid, wid, current)
+    };
+
+    // 6. Wrapped row boundary (no `\n` before `end_buffer_pos`): GNU `line_bottom_y`
+    //    inspects the first char of the continuation row (attested GNU 31.1:
+    //    `WRAP_PROBE w=80 calls=(81)`), so PrefixThrough on a wrapped row whose
+    //    continuation char is unfontified MUST refuse reuse.
+    let (fid2, wid2, current2) = setup_case(
+        &mut eval,
+        "prefix-wrapped-1171",
+        "abcdefghij\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            make_row(1, 6, 11, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid2,
+            wid2,
+            &current2,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row must check next_row.start_buffer_pos (char 6) and refuse reuse when char 6 is unfontified"
+    );
+
+    // 7. Hidden newline followed by unfontified visible terminator (`"a\n\nb\n"`,
+    //    pos 2 invisible, row 0 ends at visible `\n` pos 3; attested GNU 31.1:
+    //    `HIDNL posn1=(3) vis1=(3)`): pos 3 MUST be checked and refused.
+    let (fid3, wid3, current3) = setup_case(
+        &mut eval,
+        "prefix-hidden-nl-1171",
+        "a\n\nb\n",
+        2,
+        vec![
+            make_row(0, 1, 3, DisplayRowEndSource::BufferNewline),
+            make_row(1, 4, 5, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 4)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid3,
+            wid3,
+            &current3,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "visible newline terminator at pos 3 must be checked and refuse reuse when unfontified"
+    );
+
+    // 8. `buffer-display-table` remapping `?\n` to `[? ]` draws the newline
+    //    as a glyph and wraps instead of emitting `DisplayRowEndSource::BufferNewline`.
+    //    Even though buffer byte at pos 5 is `\n`, `PrefixThrough(1)` MUST check
+    //    `next_row.start_buffer_pos` (pos 6) and refuse reuse when pos 6 is unfontified.
+    let (fid4, wid4, current4) = setup_case(
+        &mut eval,
+        "prefix-display-table-nl-1171",
+        "aaaa\nbc\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            make_row(1, 6, 8, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(1, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid4,
+            wid4,
+            &current4,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row ending on display-table-remapped newline must check pos 6 and refuse reuse"
+    );
+
+    // 9. Wrapped row with NO subsequent sourced row before EOB (e.g. Position
+    //    query snapshot ending at the wrapped target row, or bottom viewport
+    //    row wrapping off-viewport): must fail closed rather than skipping an
+    //    unverified continuation character, even after `EntireSnapshot` caches
+    //    `fontified_span_memo = true` for the covered span `1..=5`.
+    let (fid5, wid5, current5) = setup_case(
+        &mut eval,
+        "prefix-wrapped-no-next-1171",
+        "abcdefghij\n",
+        5,
+        vec![make_row(0, 1, 5, DisplayRowEndSource::Buffer)],
+        vec![make_pt(0, 1)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row with no next sourced row before EOB must fail closed"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_some(),
+        "EntireSnapshot covers only the snapshot's fontified 1..=5 span and populates the memo"
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid5,
+            wid5,
+            &current5,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "PrefixThrough must still fail closed on unverified continuation after EntireSnapshot memoizes true"
+    );
+
+    // 10. Wrapped row followed by a sourceless overlay row (`start_buffer_pos: None`)
+    //     and then a sourced row (`start_buffer_pos: Some(6)`): must skip past the
+    //     sourceless row to check pos 6 and refuse reuse when pos 6 is unfontified.
+    let sourceless_row = DisplayRowSnapshot {
+        row: 1,
+        y: 16,
+        height: 16,
+        start_buffer_pos: None,
+        end_buffer_pos: None,
+        end_source: DisplayRowEndSource::DisplayStringWrap,
+        ..DisplayRowSnapshot::default()
+    };
+    let (fid6, wid6, current6) = setup_case(
+        &mut eval,
+        "prefix-wrapped-sourceless-next-1171",
+        "abcdefghij\n",
+        5,
+        vec![
+            make_row(0, 1, 5, DisplayRowEndSource::Buffer),
+            sourceless_row,
+            make_row(2, 6, 11, DisplayRowEndSource::BufferNewline),
+        ],
+        vec![make_pt(0, 1), make_pt(2, 6)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid6,
+            wid6,
+            &current6,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "wrapped row followed by sourceless row must still check next sourced row start (pos 6)"
+    );
+
+    // 11. Final non-newline row at EOB (no trailing `\n`, `max_lisp == ZV == Z`):
+    //     all buffer chars `< Z` are covered, so reuse succeeds when fontified.
+    let (fid7, wid7, current7) = setup_case(
+        &mut eval,
+        "prefix-eob-no-newline-1171",
+        "abcde",
+        5,
+        vec![make_row(0, 1, 5, DisplayRowEndSource::Buffer)],
+        vec![make_pt(0, 1)],
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid7,
+            wid7,
+            &current7,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_some(),
+        "non-newline final row reaching EOB has no continuation char and must allow reuse"
+    );
+}

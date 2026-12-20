@@ -793,3 +793,85 @@ fn retained_rows_query_reuses_fontified_gui_rows_after_hook_installed_1166() {
         "installing fontification-functions on an unfontified published buffer must refuse reuse strictly via snapshot_fontification_status"
     );
 }
+
+#[test]
+fn position_query_reuses_fontified_prefix_when_later_rows_unfontified_1171() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::display::{FontificationSpan, WindowDisplayContextExt};
+
+    let text = "row0\nrow1\nrow2\nrow3\n";
+    let (mut eval, frame, buffer, window) = incr_editing_frame(text, 800, 600);
+    realize_test_gui_frame(&mut eval, frame);
+    // Render a retained snapshot while `fontification-functions` is nil, with
+    // rows 0..1 (`1..11`) fontified and rows 2..3 (`11..21`) unfontified.
+    eval.eval_str(
+        "(progn
+           (setq mode-line-format nil header-line-format nil tab-line-format nil
+                 cursor-type nil fontification-functions nil)
+           (put-text-property 1 11 'fontified t)
+           (goto-char 1))",
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    // Install `fontification-functions` post-display without editing buffer
+    // text properties (`props_modified_tick` unchanged).
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .unwrap();
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(frame, window, buffer)
+        .unwrap();
+    // Retained viewport snapshot must refuse `EntireSnapshot` (rows 2..3 lack
+    // `fontified`), accept `PrefixThrough` on fontified rows 0..1, and refuse
+    // `PrefixThrough` on unfontified row 2.
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            frame,
+            window,
+            &current,
+            FontificationSpan::EntireSnapshot,
+        )
+        .is_none()
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            frame,
+            window,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(6)),
+        )
+        .is_some()
+    );
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            frame,
+            window,
+            &current,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(11)),
+        )
+        .is_none()
+    );
+
+    // In `query_cache`, a `Position { target: 6 }` walk stops after row 1, so
+    // it never invokes `fontification-functions` on unfontified rows 2..3 and
+    // caches cleanly; subsequent `Position` queries on rows 0..1 hit
+    // `query_cache` while `Position { target: 11 }` misses and walks.
+    let _seed = query(&mut eval, &mut engine, frame, window, 6);
+    probe::reset();
+    let row0 = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "Position query on fontified prefix row 0 must hit query_cache despite unfontified tail rows"
+    );
+    assert!(row0.point_for_buffer_pos(LispCharPos1::new(1)).is_some());
+
+    probe::reset();
+    let _row2 = query(&mut eval, &mut engine, frame, window, 11);
+    assert!(
+        probe::max_depth() > 0,
+        "Position query on unfontified row 2 must refuse prefix reuse and walk"
+    );
+}

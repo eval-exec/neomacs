@@ -1822,7 +1822,7 @@ fn row_start_is_plain_zero_x_stop(
     target: TargetRowIdentity,
     accessible: AccessibleCharRange,
 ) -> bool {
-    if target.end_source != crate::window::DisplayRowEndSource::Buffer {
+    if !target.end_source.is_buffer() {
         return false;
     }
     let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
