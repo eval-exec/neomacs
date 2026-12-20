@@ -72,7 +72,7 @@ pub fn enable_dfa_stats_for_test() {
 pub fn set_charset_priority_for_test(
     args: Vec<neovm_value::value::Value>,
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::charset::builtin_set_charset_priority(args)
+    crate::emacs_core::charset::builtin_set_charset_priority(&args)
 }
 
 /// FENCE (global charset-state write): define or re-point a charset alias, as
@@ -82,7 +82,7 @@ pub fn set_charset_priority_for_test(
 pub fn define_charset_alias_for_test(
     args: Vec<neovm_value::value::Value>,
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::charset::builtin_define_charset_alias(args)
+    crate::emacs_core::charset::builtin_define_charset_alias(&args)
 }
 // ---------------------------------------------------------------------------
 // peer #816 VIS write-arm (neovm-text): construction fences and one setter
@@ -399,5 +399,5 @@ pub fn set_charset_info_plist(info: &mut CharsetInfo, value: CharsetPlist) {
 pub fn builtin_json_parse_string_for_test(
     args: Vec<neovm_value::value::Value>,
 ) -> neovm_value::error::EvalResult {
-    crate::emacs_core::json::builtin_json_parse_string(args)
+    crate::emacs_core::json::builtin_json_parse_string(&args)
 }

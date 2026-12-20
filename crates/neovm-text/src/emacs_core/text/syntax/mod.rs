@@ -814,7 +814,7 @@ impl SyntaxTable {
         let own = if source.is_nil() {
             Value::NIL
         } else {
-            builtin_copy_syntax_table(vec![source]).unwrap_or(source)
+            builtin_copy_syntax_table(&[source]).unwrap_or(source)
         };
         buf.set_slot(BUFFER_SLOT_SYNTAX_TABLE, own);
         Self { chartable: own }
@@ -828,7 +828,7 @@ impl SyntaxTable {
         if self.chartable.is_nil() {
             return *self;
         }
-        match builtin_copy_syntax_table(vec![self.chartable]) {
+        match builtin_copy_syntax_table(&[self.chartable]) {
             Ok(copy) => Self { chartable: copy },
             Err(_) => *self,
         }
@@ -905,7 +905,7 @@ impl SyntaxTable {
             return;
         }
         let _ = super::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 self.chartable,
                 Value::fixnum(ch as i64),
                 syntax_entry_to_value(&entry),
@@ -2957,13 +2957,7 @@ fn scan_sexp_backward(
 
 /// `(string-to-syntax S)` — parse a syntax descriptor string.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_to_syntax(args: Vec<Value>) -> EvalResult {
-    builtin_string_to_syntax_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_to_syntax_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_string_to_syntax(args: &[Value]) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -2984,7 +2978,7 @@ pub fn builtin_string_to_syntax_slice(args: &[Value]) -> EvalResult {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(make-syntax-table &optional PARENT)` — create a new syntax table.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_make_syntax_table(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_make_syntax_table(args: &[Value]) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -3002,7 +2996,7 @@ pub(crate) fn builtin_make_syntax_table(args: Vec<Value>) -> EvalResult {
         args[0]
     };
     if !parent.is_nil() {
-        super::chartable::builtin_set_char_table_parent(vec![table, parent])?;
+        super::chartable::builtin_set_char_table_parent(&[table, parent])?;
     }
     Ok(table)
 }
@@ -3010,7 +3004,7 @@ pub(crate) fn builtin_make_syntax_table(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(copy-syntax-table &optional TABLE)` — return a fresh copy of TABLE.
-pub(crate) fn builtin_copy_syntax_table(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_copy_syntax_table(args: &[Value]) -> EvalResult {
     builtin_copy_syntax_table_with_symbols(args, neovm_value::tagged::SymbolMode::Bare)
 }
 
@@ -3028,12 +3022,12 @@ fn ensure_standard_syntax_table_object() -> EvalResult {
 
         for cp in 0..=(' ' as i64 - 1) {
             super::chartable::builtin_set_char_table_range(
-                vec![table, Value::fixnum(cp), punctuation],
+                &[table, Value::fixnum(cp), punctuation],
                 None,
             )?;
         }
         super::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum(0x7f), punctuation],
+            &[table, Value::fixnum(0x7f), punctuation],
             None,
         )?;
 
@@ -3045,7 +3039,7 @@ fn ensure_standard_syntax_table_object() -> EvalResult {
         let set_with_reuse =
             |ch: char, e: SyntaxEntry, object_reuse: LispSyntaxObjectReuse| -> Result<(), Flow> {
                 super::chartable::builtin_set_char_table_range(
-                    vec![
+                    &[
                         table,
                         Value::fixnum(ch as i64),
                         materialize_syntax_entry(&e, object_reuse),
@@ -3089,7 +3083,7 @@ fn ensure_standard_syntax_table_object() -> EvalResult {
             set(ch, SyntaxEntry::simple(SyntaxClass::Punctuation))?;
         }
         super::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 table,
                 Value::cons(Value::fixnum(0x80), Value::fixnum(0x3F_FFFF)),
                 word,
@@ -3660,9 +3654,9 @@ fn syntax_entry_from_chartable_entry(entry: &Value) -> Option<SyntaxEntry> {
 }
 
 fn syntax_entry_from_syntax_property(prop: Value, ch: char) -> Option<SyntaxEntry> {
-    if builtin_syntax_table_p(vec![prop]).ok()?.is_truthy() {
+    if builtin_syntax_table_p(&[prop]).ok()?.is_truthy() {
         let raw =
-            super::chartable::builtin_char_table_range(vec![prop, Value::fixnum(ch as i64)], None)
+            super::chartable::builtin_char_table_range(&[prop, Value::fixnum(ch as i64)], None)
                 .ok()?;
         syntax_entry_from_chartable_entry(&raw)
     } else {
@@ -4558,7 +4552,7 @@ fn syntax_entry_from_emacs_syntax_property(
     ch: EmacsChar,
     mode: neovm_value::tagged::SymbolMode,
 ) -> Option<SyntaxEntry> {
-    if builtin_syntax_table_p_with_symbols(vec![prop], mode)
+    if builtin_syntax_table_p_with_symbols(&[prop], mode)
         .ok()?
         .is_truthy()
     {
@@ -5205,7 +5199,7 @@ fn word_syntax_entry_for_non_unicode_char(
 ) -> SyntaxEntry {
     if let Some(prop) = prop_cache.syntax_table_prop_at_char(buf, abs_char) {
         let entry =
-            if builtin_syntax_table_p_with_symbols(vec![prop], prop_cache.props().symbol_mode())
+            if builtin_syntax_table_p_with_symbols(&[prop], prop_cache.props().symbol_mode())
                 .ok()
                 .is_some_and(|v| v.is_truthy())
             {
@@ -5448,13 +5442,7 @@ pub fn syntax_propertize_frontier_for_scan<H: TextHost>(
 
 /// `(syntax-class-to-char CLASS)` — map syntax class code to descriptor char.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_syntax_class_to_char(args: Vec<Value>) -> EvalResult {
-    builtin_syntax_class_to_char_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_syntax_class_to_char_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_syntax_class_to_char(args: &[Value]) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5491,17 +5479,11 @@ pub fn builtin_syntax_class_to_char_slice(args: &[Value]) -> EvalResult {
 /// syntax table, matching GNU `Fmatching_paren`: return a match only when the
 /// effective syntax class is open or close.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_matching_paren<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_matching_paren_slice(eval, &args)
+pub fn builtin_matching_paren<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+    builtin_matching_paren_in_buffers(eval.buffers(), args)
 }
 
-#[doc(hidden)]
-pub fn builtin_matching_paren_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    builtin_matching_paren_in_buffers_slice(eval.buffers(), args)
-}
-
-pub(crate) fn builtin_matching_paren_in_buffers_slice(
+pub(crate) fn builtin_matching_paren_in_buffers(
     buffers: &BufferManager,
     args: &[Value],
 ) -> EvalResult {
@@ -5551,7 +5533,7 @@ pub fn builtin_standard_syntax_table_0() -> EvalResult {
 
 /// `(standard-syntax-table)` — return the standard syntax table.
 #[doc(hidden)]
-pub fn builtin_standard_syntax_table(args: Vec<Value>) -> EvalResult {
+pub fn builtin_standard_syntax_table(args: &[Value]) -> EvalResult {
     if !args.is_empty() {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -5565,20 +5547,10 @@ pub fn builtin_standard_syntax_table(args: Vec<Value>) -> EvalResult {
 }
 
 /// `(syntax-table-p OBJECT)` — return t if OBJECT is a syntax table.
-pub(crate) fn builtin_syntax_table_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_syntax_table_p(args: &[Value]) -> EvalResult {
     builtin_syntax_table_p_with_symbols(args, neovm_value::tagged::SymbolMode::Bare)
 }
 
-/// `(syntax-table)` — return the current buffer syntax table.
-///
-/// Returns the buffer-local syntax-table object, defaulting to the standard
-/// syntax-table object.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_syntax_table<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("syntax-table", &args, 0)?;
-    builtin_syntax_table_0(eval)
-}
 /// `syntax-table` as registered: fixed arity 0, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a0` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -5589,17 +5561,6 @@ pub fn builtin_syntax_table_0<H: TextHost>(eval: &mut H) -> EvalResult {
     builtin_syntax_table_in_buffers_with_symbols(eval.buffers_view_mut(), &args, mode)
 }
 
-/// `(set-syntax-table TABLE)` — install TABLE for current buffer and return it.
-///
-/// NeoVM currently stores syntax behavior on `Buffer.syntax_table` internals;
-/// this installs the exposed syntax-table object for compatibility and returns it.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_set_syntax_table<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("set-syntax-table", &args, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_set_syntax_table_1(eval, arg(0))
-}
 /// `set-syntax-table` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -5616,25 +5577,11 @@ pub fn builtin_set_syntax_table_1<H: TextHost>(eval: &mut H, table: Value) -> Ev
 
 /// `(modify-syntax-entry CHAR NEWENTRY &optional SYNTAX-TABLE)`
 #[doc(hidden)]
-#[inline]
-pub fn builtin_modify_syntax_entry<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_modify_syntax_entry_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_modify_syntax_entry_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
+pub fn builtin_modify_syntax_entry<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     modify_syntax_entry_in_buffers_with_symbols(eval.buffers_view_mut(), &args, mode)
 }
 
-/// `(char-syntax CHAR)` — return the syntax class designator char.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_char_syntax<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("char-syntax", &args, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_char_syntax_1(eval, arg(0))
-}
 /// `char-syntax` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -5725,7 +5672,7 @@ pub fn casing_word_predicate<H: TextHost>(eval: &H) -> impl Fn(u32) -> bool + Co
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(syntax-after POS)` — return syntax descriptor for char at POS.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_syntax_after<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_syntax_after<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
     builtin_syntax_after_in_buffers_with_symbols(eval.variables(), eval.buffers(), args, mode)
 }
@@ -5734,7 +5681,7 @@ pub(crate) fn builtin_syntax_after<H: TextHost>(eval: &mut H, args: Vec<Value>) 
 pub(crate) fn builtin_syntax_after_in_buffers<'a, V: EditVariableRead<'a>>(
     vars: V,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     builtin_syntax_after_in_buffers_with_symbols(
         vars,
@@ -5747,7 +5694,7 @@ pub(crate) fn builtin_syntax_after_in_buffers<'a, V: EditVariableRead<'a>>(
 pub(crate) fn builtin_syntax_after_in_buffers_with_symbols<'a, V: EditVariableRead<'a>>(
     vars: V,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: neovm_value::tagged::SymbolMode,
 ) -> EvalResult {
     if args.len() != 1 {
@@ -7053,7 +7000,7 @@ fn scan_sexps_lazily<H: TextHost>(
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let count = if args.is_empty() || args[0].is_nil() {
         1i64
     } else {
@@ -7099,7 +7046,7 @@ pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: Vec<Value>) 
 /// expressions.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_backward_sexp<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_backward_sexp<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let count = if args.is_empty() || args[0].is_nil() {
         1i64
     } else {
@@ -7142,16 +7089,6 @@ pub(crate) fn builtin_backward_sexp<H: TextHost>(eval: &mut H, args: Vec<Value>)
     Ok(Value::NIL)
 }
 
-/// `(scan-lists FROM COUNT DEPTH)` — scan across balanced expressions.
-///
-/// This uses the same core scanner as `forward-sexp`/`backward-sexp`.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_scan_lists<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("scan-lists", &args, 3)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_scan_lists_3(ctx, arg(0), arg(1), arg(2))
-}
 /// `scan-lists` as registered: fixed arity 3, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a3` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -7290,14 +7227,6 @@ pub fn builtin_scan_lists_3<H: TextHost>(
     }
 }
 
-/// `(scan-sexps FROM COUNT)` — scan over COUNT sexps from FROM.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_scan_sexps<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    neovm_value::error::expect_args("scan-sexps", &args, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_scan_sexps_2(ctx, arg(0), arg(1))
-}
 /// `scan-sexps` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -8080,18 +8009,6 @@ fn clamped_parse_range(buf: &Buffer, from: i64, to: i64) -> (usize, usize) {
     (from_char, to_char)
 }
 
-/// `(parse-partial-sexp FROM TO &optional TARGETDEPTH STOPBEFORE STATE COMMENTSTOP)`
-/// Baseline parser-state implementation for structural Lisp motion/state queries.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_parse_partial_sexp<H: TextHost>(
-    eval: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("parse-partial-sexp", &args, 2, 6)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_parse_partial_sexp_6(eval, arg(0), arg(1), arg(2), arg(3), arg(4), arg(5))
-}
 /// `parse-partial-sexp` as registered: fixed arity 6, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a6` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
@@ -8296,18 +8213,6 @@ fn lisp_pos_to_byte(buf: &Buffer, pos: LispCharPos1) -> EmacsBytePos {
     buf.lisp_pos_to_accessible_emacs_byte_pos(pos)
 }
 
-/// `(skip-syntax-forward SYNTAX &optional LIMIT)` — skip forward over chars
-/// matching the given syntax classes.
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_skip_syntax_forward<H: TextHost>(
-    eval: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args_range("skip-syntax-forward", &args, 1, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_skip_syntax_forward_2(eval, arg(0), arg(1))
-}
 /// `skip-syntax-forward` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.

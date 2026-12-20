@@ -5,7 +5,7 @@ use neovm_value::value::Value;
 #[test]
 fn capitalize_string_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_capitalize(vec![Value::string("hello world")]).unwrap();
+    let result = builtin_capitalize(&[Value::string("hello world")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("Hello World"));
 }
 
@@ -45,14 +45,14 @@ fn capitalize_honors_case_symbols_as_words() {
 #[test]
 fn capitalize_string_mixed() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_capitalize(vec![Value::string("hELLO wORLD")]).unwrap();
+    let result = builtin_capitalize(&[Value::string("hELLO wORLD")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("Hello World"));
 }
 
 #[test]
 fn upcase_initials_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_upcase_initials(vec![Value::string("hello world")]).unwrap();
+    let result = builtin_upcase_initials(&[Value::string("hello world")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("Hello World"));
 }
 

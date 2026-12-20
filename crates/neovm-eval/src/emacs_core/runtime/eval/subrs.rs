@@ -3066,7 +3066,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "compose-region-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::composite::compose_region_internal_slice(
+            neovm_text::emacs_core::composite::compose_region_internal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -3076,7 +3076,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "compose-string-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            neovm_text::emacs_core::composite::compose_string_slice(
+            neovm_text::emacs_core::composite::compose_string(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -3092,7 +3092,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "find-composition-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::composite::find_composition_internal_slice(
+            neovm_text::emacs_core::composite::find_composition_internal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -3102,7 +3102,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "composition-get-gstring",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::composite::composition_get_gstring_slice(
+            neovm_text::emacs_core::composite::composition_get_gstring(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -3110,12 +3110,12 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin4::Four,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("clear-composition-cache", |ctx| {
-        neovm_text::emacs_core::composite::clear_cache_slice(ctx, &[])
+        neovm_text::emacs_core::composite::clear_cache(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "composition-sort-rules",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::composite::sort_rules_slice(ctx, &[fixed_arg_0])
+            neovm_text::emacs_core::composite::sort_rules(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
@@ -3371,7 +3371,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "find-charset-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::charset::builtin_find_charset_region_slice(
+            neovm_text::emacs_core::charset::builtin_find_charset_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -3381,7 +3381,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "charset-after",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_charset_after_slice(ctx, &[fixed_arg_0])
+            neovm_text::emacs_core::charset::builtin_charset_after(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
@@ -3392,7 +3392,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("define-charset-internal", |ctx, args| {
             ctx.coding_systems().invalidate_lookup_cache();
             let name = args.first().copied();
-            let defined = neovm_text::emacs_core::charset::builtin_define_charset_internal_in_state_slice(
+            let defined = neovm_text::emacs_core::charset::builtin_define_charset_internal_in_state(
                 ctx, args,
             )?;
             // GNU `Fdefine_charset_internal' ends by consing the name onto
@@ -3412,7 +3412,7 @@ crate::emacs_core::subr::define_subrs! {
                 ctx.coding_systems().invalidate_lookup_cache();
                 let alias = args.first().copied();
                 let defined =
-                    neovm_text::emacs_core::charset::builtin_define_charset_alias_in_state_slice(
+                    neovm_text::emacs_core::charset::builtin_define_charset_alias_in_state(
                         ctx, &args,
                     )?;
                 // An alias joins `charset-list' too, though not the priority list.
@@ -3427,7 +3427,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "modify-syntax-entry",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::syntax::builtin_modify_syntax_entry_slice(
+            neovm_text::emacs_core::syntax::builtin_modify_syntax_entry(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -3451,7 +3451,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "matching-paren",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::syntax::builtin_matching_paren_slice(ctx, &[fixed_arg_0])
+            neovm_text::emacs_core::syntax::builtin_matching_paren(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
@@ -3831,7 +3831,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "define-category",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::category::builtin_define_category_slice(
+            neovm_text::emacs_core::category::builtin_define_category(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -3841,7 +3841,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "category-docstring",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::category::builtin_category_docstring_slice(
+            neovm_text::emacs_core::category::builtin_category_docstring(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -3851,7 +3851,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "modify-category-entry",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::category::builtin_modify_category_entry_slice(
+            neovm_text::emacs_core::category::builtin_modify_category_entry(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -3861,7 +3861,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-category-set",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::category::builtin_char_category_set_slice(
+            neovm_text::emacs_core::category::builtin_char_category_set(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -3869,12 +3869,12 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("category-table", |ctx| {
-        neovm_text::emacs_core::category::builtin_category_table_slice(ctx, &[])
+        neovm_text::emacs_core::category::builtin_category_table(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-category-table",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::category::builtin_set_category_table_slice(
+            neovm_text::emacs_core::category::builtin_set_category_table(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -3884,15 +3884,15 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "map-char-table",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::chartable::builtin_map_char_table_slice(
+            neovm_text::emacs_core::chartable::builtin_map_char_table(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-buffer", neovm_text::emacs_core::json::builtin_json_parse_buffer_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-insert", neovm_text::emacs_core::json::builtin_json_insert_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-buffer", neovm_text::emacs_core::json::builtin_json_parse_buffer, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-insert", neovm_text::emacs_core::json::builtin_json_insert, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("insert-before-markers", |ctx, args| builtin_insert_before_markers(ctx, args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "delete-char",
@@ -3909,7 +3909,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "find-coding-systems-region-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::coding::builtin_find_coding_systems_region_internal_slice(
+            neovm_text::emacs_core::coding::builtin_find_coding_systems_region_internal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -3954,7 +3954,7 @@ crate::emacs_core::subr::define_subrs! {
         "make-category-set",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::category::builtin_make_category_set_slice(&args)
+            neovm_text::emacs_core::category::builtin_make_category_set(&args)
         },
         FixedMin1::One,
     )),
@@ -4052,7 +4052,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "charsetp",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_charsetp_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_charsetp_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4062,7 +4062,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "charset-plist",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_charset_plist_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_charset_plist_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4073,7 +4073,7 @@ crate::emacs_core::subr::define_subrs! {
         "string-to-syntax",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::syntax::builtin_string_to_syntax_slice(&args)
+            neovm_text::emacs_core::syntax::builtin_string_to_syntax(&args)
         },
         FixedMin1::One,
     )),
@@ -4081,14 +4081,14 @@ crate::emacs_core::subr::define_subrs! {
         "syntax-class-to-char",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::syntax::builtin_syntax_class_to_char_slice(&args)
+            neovm_text::emacs_core::syntax::builtin_syntax_class_to_char(&args)
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "syntax-table-p",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::syntax::builtin_syntax_table_p_in_state_slice(
+            neovm_text::emacs_core::syntax::builtin_syntax_table_p_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4200,7 +4200,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "get-unicode-property-internal",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::chartable::builtin_get_unicode_property_internal_in_state_slice(
+            neovm_text::emacs_core::chartable::builtin_get_unicode_property_internal_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -4248,7 +4248,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "decode-coding-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::encoding::builtin_decode_coding_region_slice(
+            neovm_text::encoding::builtin_decode_coding_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -4281,7 +4281,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "encode-coding-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::encoding::builtin_encode_coding_region_slice(
+            neovm_text::encoding::builtin_encode_coding_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -4295,7 +4295,7 @@ crate::emacs_core::subr::define_subrs! {
         "iso-charset",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            neovm_text::emacs_core::charset::builtin_iso_charset_slice(&args)
+            neovm_text::emacs_core::charset::builtin_iso_charset(&args)
         },
         FixedMin3::Three,
     )),
@@ -4326,7 +4326,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "make-char",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            charset::builtin_make_char_in_state_slice(
+            charset::builtin_make_char_in_state(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -4426,7 +4426,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "put-unicode-property-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::chartable::builtin_put_unicode_property_internal_in_state_slice(
+            neovm_text::emacs_core::chartable::builtin_put_unicode_property_internal_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -4483,7 +4483,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "sort-charsets",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_sort_charsets_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_sort_charsets_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4494,7 +4494,7 @@ crate::emacs_core::subr::define_subrs! {
         "split-char",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::charset::builtin_split_char_slice(&args)
+            neovm_text::emacs_core::charset::builtin_split_char(&args)
         },
         FixedMin1::One,
     )),
@@ -4575,7 +4575,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "unencodable-char-position",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            neovm_text::emacs_core::coding::builtin_unencodable_char_position_slice(
+            neovm_text::emacs_core::coding::builtin_unencodable_char_position(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -4591,7 +4591,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "unify-charset",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::charset::builtin_unify_charset_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_unify_charset_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -4898,7 +4898,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-unused-category",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::category::builtin_get_unused_category_slice(
+            neovm_text::emacs_core::category::builtin_get_unused_category(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4906,7 +4906,7 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("standard-category-table", |ctx| {
-        neovm_text::emacs_core::category::builtin_standard_category_table_slice(ctx, &[])
+        neovm_text::emacs_core::category::builtin_standard_category_table(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "buffer-substring-no-properties",
@@ -5166,7 +5166,7 @@ crate::emacs_core::subr::define_subrs! {
         "char-width",
         |ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::encoding::builtin_char_width_in_context_slice(ctx, &args)
+            neovm_text::encoding::builtin_char_width_in_context(ctx, &args)
         },
         FixedMin1::One,
     )),
@@ -5183,7 +5183,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "encode-coding-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::encoding::builtin_encode_coding_string_in_context_slice(
+            neovm_text::encoding::builtin_encode_coding_string_in_context(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -5193,7 +5193,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "decode-coding-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::encoding::builtin_decode_coding_string_in_context_slice(
+            neovm_text::encoding::builtin_decode_coding_string_in_context(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -5209,7 +5209,7 @@ crate::emacs_core::subr::define_subrs! {
         "max-char",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::encoding::builtin_max_char_slice(&args)
+            neovm_text::encoding::builtin_max_char(&args)
         },
         FixedMin1::Zero,
     )),
@@ -5218,7 +5218,7 @@ crate::emacs_core::subr::define_subrs! {
         "regexp-quote",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::search::builtin_regexp_quote_slice(&args)
+            neovm_text::emacs_core::search::builtin_regexp_quote(&args)
         },
         FixedMin1::One,
     )),
@@ -5227,7 +5227,7 @@ crate::emacs_core::subr::define_subrs! {
         "char-resolve-modifiers",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::casefiddle::builtin_char_resolve_modifiers_slice(&args)
+            neovm_text::emacs_core::casefiddle::builtin_char_resolve_modifiers(&args)
         },
         FixedMin1::One,
     )),
@@ -5235,7 +5235,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "case-table-p",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::casetab::builtin_case_table_p_in_state_slice(
+            neovm_text::emacs_core::casetab::builtin_case_table_p_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5246,7 +5246,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "category-table-p",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::category::builtin_category_table_p_in_state_slice(
+            neovm_text::emacs_core::category::builtin_category_table_p_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5256,7 +5256,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "copy-category-table",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::category::builtin_copy_category_table_in_state_slice(
+            neovm_text::emacs_core::category::builtin_copy_category_table_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5265,40 +5265,32 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("make-category-table", |_ctx| {
         let args = [];
-        neovm_text::emacs_core::category::builtin_make_category_table_slice(&args)
+        neovm_text::emacs_core::category::builtin_make_category_table(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "category-set-mnemonics",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::category::builtin_category_set_mnemonics_slice(&args)
+            neovm_text::emacs_core::category::builtin_category_set_mnemonics(&args)
         },
         FixedMin1::One,
     )),
     // -- Char-table / bool-vector --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-table-p",
-        |_ctx, fixed_arg_0| {
-            let args = [fixed_arg_0];
-            neovm_text::emacs_core::chartable::builtin_char_table_p_slice(&args)
-        },
+        |_ctx, object| neovm_text::emacs_core::chartable::builtin_char_table_p(object),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "char-table-range",
-        |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::chartable::builtin_char_table_range_in_state_slice(
-                ctx,
-                &[fixed_arg_0, fixed_arg_1],
-            )
-        },
+        neovm_text::emacs_core::chartable::builtin_char_table_range_in_state,
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "char-table-parent",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::chartable::builtin_char_table_parent_slice(&args)
+            neovm_text::emacs_core::chartable::builtin_char_table_parent(&args)
         },
         FixedMin1::One,
     )),
@@ -5306,7 +5298,7 @@ crate::emacs_core::subr::define_subrs! {
         "set-char-table-parent",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            neovm_text::emacs_core::chartable::builtin_set_char_table_parent_slice(&args)
+            neovm_text::emacs_core::chartable::builtin_set_char_table_parent(&args)
         },
         FixedMin2::Two,
     )),
@@ -5314,7 +5306,7 @@ crate::emacs_core::subr::define_subrs! {
         "char-table-extra-slot",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            neovm_text::emacs_core::chartable::builtin_char_table_extra_slot_slice(&args)
+            neovm_text::emacs_core::chartable::builtin_char_table_extra_slot(&args)
         },
         FixedMin2::Two,
     )),
@@ -5322,7 +5314,7 @@ crate::emacs_core::subr::define_subrs! {
         "set-char-table-extra-slot",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            neovm_text::emacs_core::chartable::builtin_set_char_table_extra_slot_slice(&args)
+            neovm_text::emacs_core::chartable::builtin_set_char_table_extra_slot(&args)
         },
         FixedMin3::Three,
     )),
@@ -5372,15 +5364,15 @@ crate::emacs_core::subr::define_subrs! {
         "charset-priority-list",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            neovm_text::emacs_core::charset::builtin_charset_priority_list_slice(&args)
+            neovm_text::emacs_core::charset::builtin_charset_priority_list(&args)
         },
         FixedMin1::Zero,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-charset-priority", neovm_text::emacs_core::charset::builtin_set_charset_priority_in_state_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-charset-priority", neovm_text::emacs_core::charset::builtin_set_charset_priority_in_state, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "char-charset",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::charset::builtin_char_charset_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_char_charset_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -5390,7 +5382,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "charset-id-internal",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_charset_id_internal_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_charset_id_internal_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5400,7 +5392,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "declare-equiv-charset",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::charset::builtin_declare_equiv_charset_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_declare_equiv_charset_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -5411,14 +5403,14 @@ crate::emacs_core::subr::define_subrs! {
         "find-charset-string",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            neovm_text::emacs_core::charset::builtin_find_charset_string_slice(&args)
+            neovm_text::emacs_core::charset::builtin_find_charset_string(&args)
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "decode-big5-char",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_decode_big5_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_decode_big5_char_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5428,7 +5420,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "decode-char",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::charset::builtin_decode_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_decode_char_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -5438,7 +5430,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "decode-sjis-char",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_decode_sjis_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_decode_sjis_char_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5448,7 +5440,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "encode-big5-char",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_encode_big5_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_encode_big5_char_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5458,7 +5450,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "encode-char",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            neovm_text::emacs_core::charset::builtin_encode_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_encode_char_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -5468,7 +5460,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "encode-sjis-char",
         |ctx, fixed_arg_0| {
-            neovm_text::emacs_core::charset::builtin_encode_sjis_char_in_state_slice(
+            neovm_text::emacs_core::charset::builtin_encode_sjis_char_in_state(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -5479,31 +5471,31 @@ crate::emacs_core::subr::define_subrs! {
         "get-unused-iso-final-char",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            neovm_text::emacs_core::charset::builtin_get_unused_iso_final_char_slice(&args)
+            neovm_text::emacs_core::charset::builtin_get_unused_iso_final_char(&args)
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("clear-charset-maps", |_ctx| {
         let args = [];
-        neovm_text::emacs_core::charset::builtin_clear_charset_maps_slice(&args)
+        neovm_text::emacs_core::charset::builtin_clear_charset_maps(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-text-conversion-style",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            neovm_text::emacs_core::coding::builtin_set_text_conversion_style_slice(&args)
+            neovm_text::emacs_core::coding::builtin_set_text_conversion_style(&args)
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("text-quoting-style", |ctx| {
         let args = [];
-        neovm_text::emacs_core::coding::builtin_text_quoting_style_slice(ctx, &args)
+        neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, &args)
     })),
     // -- XML/decompress --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "libxml-parse-html-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::xml::builtin_libxml_parse_html_region_slice(
+            neovm_text::emacs_core::xml::builtin_libxml_parse_html_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -5513,7 +5505,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "libxml-parse-xml-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            neovm_text::emacs_core::xml::builtin_libxml_parse_xml_region_slice(
+            neovm_text::emacs_core::xml::builtin_libxml_parse_xml_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -5522,16 +5514,16 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("libxml-available-p", |_ctx| {
         let args = [];
-        neovm_text::emacs_core::xml::builtin_libxml_available_p_slice(&args)
+        neovm_text::emacs_core::xml::builtin_libxml_available_p(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("zlib-available-p", |_ctx| {
         let args = [];
-        neovm_text::emacs_core::zlib::builtin_zlib_available_p_slice(&args)
+        neovm_text::emacs_core::zlib::builtin_zlib_available_p(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "zlib-decompress-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            neovm_text::emacs_core::zlib::builtin_zlib_decompress_region_slice(
+            neovm_text::emacs_core::zlib::builtin_zlib_decompress_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -5539,8 +5531,8 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Two,
     )),
     // -- JSON --
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-serialize", neovm_text::emacs_core::json::builtin_json_serialize_in_state_slice, 1)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-string", neovm_text::emacs_core::json::builtin_json_parse_string_in_state_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-serialize", neovm_text::emacs_core::json::builtin_json_serialize_in_state, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("json-parse-string", neovm_text::emacs_core::json::builtin_json_parse_string_in_state, 1)),
     // -- Marker --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "markerp",

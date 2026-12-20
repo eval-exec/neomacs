@@ -48,7 +48,7 @@ fn fillarray_char_table_preserves_shape_and_updates_default_slot() {
         Value::fixnum(0),
     );
     crate::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum('a' as i64), Value::fixnum(9)],
+        &[table, Value::fixnum('a' as i64), Value::fixnum(9)],
         None,
     )
     .unwrap();
@@ -57,7 +57,7 @@ fn fillarray_char_table_preserves_shape_and_updates_default_slot() {
         crate::emacs_core::builtins::builtin_fillarray(vec![table, Value::fixnum(7)]).unwrap();
     assert_eq!(out, table);
     assert_eq!(
-        crate::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap(),
+        crate::emacs_core::chartable::builtin_char_table_p(table).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -66,15 +66,14 @@ fn fillarray_char_table_preserves_shape_and_updates_default_slot() {
     );
     assert_eq!(
         crate::emacs_core::chartable::builtin_char_table_range(
-            vec![table, Value::fixnum('a' as i64)],
+            &[table, Value::fixnum('a' as i64)],
             None
         )
         .unwrap(),
         Value::fixnum(9)
     );
     assert_eq!(
-        crate::emacs_core::chartable::builtin_char_table_range(vec![table, Value::NIL], None)
-            .unwrap(),
+        crate::emacs_core::chartable::builtin_char_table_range(&[table, Value::NIL], None).unwrap(),
         Value::fixnum(7)
     );
 }

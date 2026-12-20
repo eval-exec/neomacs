@@ -2762,7 +2762,7 @@ fn font_shape_gstring_rejects_invalid_shape_and_accepts_valid_opened_font() {
     let font = build_font_object(&RuntimeFace::new("default"));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             font,
@@ -2796,7 +2796,7 @@ fn font_shape_gstring_fills_slots_through_the_installed_shaper() {
     let font = build_font_object(&RuntimeFace::new("default"));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             font,
@@ -2869,7 +2869,7 @@ fn font_shape_gstring_accepts_several_glyphs_in_one_cluster() {
     let font = build_font_object(&RuntimeFace::new("default"));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(3),
             font,
@@ -2946,7 +2946,7 @@ fn font_shape_gstring_adjusts_zero_width_clusters() {
     let font = build_font_object(&RuntimeFace::new("default"));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             font,
@@ -3023,7 +3023,7 @@ fn font_shape_gstring_caches_by_header_and_returns_the_cached_gstring() {
     let build = |eval: &mut Context| {
         neovm_text::emacs_core::composite::composition_get_gstring(
             eval,
-            vec![
+            &[
                 Value::fixnum(0),
                 Value::fixnum(2),
                 build_font_object(&RuntimeFace::new("default")),
@@ -3113,7 +3113,7 @@ fn font_shape_gstring_cache_key_separates_same_family_and_pixel_weight() {
     let build = |eval: &mut Context, font: Value| {
         neovm_text::emacs_core::composite::composition_get_gstring(
             eval,
-            vec![
+            &[
                 Value::fixnum(0),
                 Value::fixnum(2),
                 font,
@@ -3460,7 +3460,7 @@ fn clear_composition_cache_empties_the_shaped_gstring_table() {
     }));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             font,
@@ -3471,7 +3471,7 @@ fn clear_composition_cache_empties_the_shaped_gstring_table() {
     font_shape_gstring(&mut eval, vec![gstring, Value::NIL]).expect("shaping");
     assert_eq!(eval.gstring_shape_cache_mut().len(), 1);
     let face_change_before = eval.face_change_count();
-    let result = neovm_text::emacs_core::composite::clear_cache(&mut eval, vec![])
+    let result = neovm_text::emacs_core::composite::clear_cache(&mut eval, &[])
         .expect("clear-composition-cache");
     assert!(
         eval.gstring_shape_cache_mut().is_empty(),
@@ -3499,7 +3499,7 @@ fn font_shape_gstring_cache_is_the_sole_edge_across_minor_and_full_gc() {
     let build = |eval: &mut Context| {
         neovm_text::emacs_core::composite::composition_get_gstring(
             eval,
-            vec![
+            &[
                 Value::fixnum(0),
                 Value::fixnum(2),
                 build_font_object(&RuntimeFace::new("default")),
@@ -3649,7 +3649,7 @@ fn font_shape_gstring_grows_the_glyph_vector_when_the_shaper_needs_room() {
     let font = build_font_object(&RuntimeFace::new("default"));
     let gstring = neovm_text::emacs_core::composite::composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             font,
@@ -3805,7 +3805,7 @@ fn assert_font_shape_driver_survives(failure: ShapeFailure) {
     let mut shape = |text: &str| {
         let input = neovm_text::emacs_core::composite::composition_get_gstring(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(0),
                 Value::fixnum(3),
                 font,

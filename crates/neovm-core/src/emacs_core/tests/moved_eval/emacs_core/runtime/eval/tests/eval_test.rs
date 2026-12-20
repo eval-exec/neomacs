@@ -1782,7 +1782,7 @@ fn read_char_applies_keyboard_coding_system_to_raw_tty_bytes() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("iso-latin-9")],
+        &[Value::symbol("iso-latin-9")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");
@@ -1800,7 +1800,7 @@ fn read_char_preserves_emacs_internal_raw_byte_characters() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("emacs-internal")],
+        &[Value::symbol("emacs-internal")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");
@@ -1831,7 +1831,7 @@ fn read_char_streams_multibyte_keyboard_coding_across_host_reads() {
     let mut ev = crate::test_utils::new_context();
     neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system(
         ev.coding_systems_mut(),
-        vec![Value::symbol("chinese-big5")],
+        &[Value::symbol("chinese-big5")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("set keyboard coding system");

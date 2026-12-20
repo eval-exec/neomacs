@@ -91,7 +91,7 @@ fn actual_destination_postread_panic_cleanup(case: DestinationCase) {
         DestinationCase::Object => {
             let _ = builtin_decode_coding_string_in_context(
                 &mut eval,
-                vec![
+                &[
                     Value::heap_string(LispString::from_unibyte(b"ab".to_vec())),
                     Value::symbol("postread-native-panic-mule"),
                     Value::NIL,

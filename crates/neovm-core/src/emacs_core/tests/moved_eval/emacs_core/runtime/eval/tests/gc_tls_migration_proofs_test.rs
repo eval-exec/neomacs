@@ -46,7 +46,7 @@ fn gc_tls_ownership_canonical_tables_survive_owner_collection_and_reactivation()
 
     let mut ctx = collect_on_owner_and_reactivate(ctx);
     let restored = [
-        syntax::builtin_standard_syntax_table(vec![]).unwrap(),
+        syntax::builtin_standard_syntax_table(&[]).unwrap(),
         syntax::ensure_syntax_code_objects(),
         category::ensure_standard_category_table_object().unwrap(),
         crate::emacs_core::casetab_entries::builtin_standard_case_table(&mut ctx, vec![]).unwrap(),
@@ -84,13 +84,10 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
     let mut ctx = crate::test_utils::new_context();
     let program_name = Value::symbol("gc-tls-roundtrip-program");
     let program = Value::vector(vec![Value::fixnum(0); 3]);
-    ccl::builtin_register_ccl_program_impl(vec![program_name, program]).unwrap();
+    ccl::builtin_register_ccl_program_impl(&[program_name, program]).unwrap();
     let map = Value::vector(vec![Value::fixnum(71)]);
-    ccl::builtin_register_code_conversion_map_impl(vec![
-        Value::symbol("gc-tls-roundtrip-map"),
-        map,
-    ])
-    .unwrap();
+    ccl::builtin_register_code_conversion_map_impl(&[Value::symbol("gc-tls-roundtrip-map"), map])
+        .unwrap();
     let charset_payload = Value::vector(vec![Value::fixnum(72)]);
     charset::set_charset_plist_registry(
         intern("ascii"),
@@ -142,7 +139,7 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
         );
     }
     assert!(
-        ccl::builtin_ccl_program_p_impl(vec![program_name])
+        ccl::builtin_ccl_program_p_impl(&[program_name])
             .unwrap()
             .is_t()
     );
@@ -151,7 +148,7 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
         Value::fixnum(72)
     );
     assert_eq!(
-        charset::builtin_charset_plist(vec![Value::symbol("ascii")])
+        charset::builtin_charset_plist(&[Value::symbol("ascii")])
             .unwrap()
             .cons_cdr()
             .cons_car()

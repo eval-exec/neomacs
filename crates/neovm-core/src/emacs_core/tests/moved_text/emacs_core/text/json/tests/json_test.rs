@@ -104,7 +104,7 @@ fn json_parse_buffer_advances_point_after_value() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let value = builtin_json_parse_buffer(&mut eval, vec![]).expect("parse buffer");
+    let value = builtin_json_parse_buffer(&mut eval, &[]).expect("parse buffer");
     assert_eq!(value, Value::fixnum(42));
     assert_eq!(
         eval.edit
@@ -138,7 +138,7 @@ fn json_parse_buffer_invalid_utf8_does_not_advance_point() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    match builtin_json_parse_buffer(&mut eval, vec![]).kinded() {
+    match builtin_json_parse_buffer(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-utf8-decode-error");
             assert_eq!(
@@ -177,7 +177,7 @@ fn json_parse_buffer_end_of_file_uses_gnu_signal_shape() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    match builtin_json_parse_buffer(&mut eval, vec![]).kinded() {
+    match builtin_json_parse_buffer(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-end-of-file");
             assert_eq!(
@@ -218,7 +218,7 @@ fn json_insert_writes_at_point_and_advances() {
 
     builtin_json_insert(
         &mut eval,
-        vec![Value::vector(vec![Value::fixnum(1), Value::T])],
+        &[Value::vector(vec![Value::fixnum(1), Value::T])],
     )
     .expect("json insert");
 

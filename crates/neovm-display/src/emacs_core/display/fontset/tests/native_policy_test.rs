@@ -998,7 +998,7 @@ fn repertory_without_charset_text_property_does_not_override_ascii_matched_unico
     // `char_charset_name('é')` return `"iso-8859-1"` (exact analog of
     // `Cyrillic-ISO` / `Bulgarian` making `char_charset_name('Д')` return
     // `"iso-8859-5"` / `"windows-1251"`).
-    neovm_text::emacs_core::charset::builtin_set_charset_priority(vec![
+    neovm_text::emacs_core::charset::builtin_set_charset_priority(&[
         neovm_value::tagged::value::TaggedValue::symbol("iso-8859-1"),
     ])
     .expect("set-charset-priority iso-8859-1");

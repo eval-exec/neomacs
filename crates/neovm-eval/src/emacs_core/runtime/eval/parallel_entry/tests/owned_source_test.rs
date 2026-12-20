@@ -288,7 +288,7 @@ fn pentry_e2b_owned_source_original_registry_data_survives_withdrawal() {
     let source = gen1_source();
     let program = Value::vector(vec![Value::fixnum(0); 3]);
     let name = Value::symbol("pentry-e2b-owned-source-program");
-    builtin_register_ccl_program_impl(vec![name, program]).expect("actual original registry entry");
+    builtin_register_ccl_program_impl(&[name, program]).expect("actual original registry entry");
     let original = source.ccl_registry.clone();
     let _captured = capture(source).expect("selected effects");
     let mut original_roots = Vec::new();

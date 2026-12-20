@@ -1247,7 +1247,7 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
             let pos = Value::fixnum(start as i64 + 1);
             if let Ok(result) = neovm_core::emacs_core::composite::find_composition_internal(
                 eval,
-                vec![pos, Value::NIL, Value::NIL, Value::NIL],
+                &[pos, Value::NIL, Value::NIL, Value::NIL],
             ) && result.is_cons()
                 && result.cons_car().as_int() == Some(start as i64 + 1)
             {

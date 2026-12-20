@@ -3369,8 +3369,7 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
         if let Some(result) = exact_percent_s_string_result(args) {
             return Ok(result);
         }
-        let quoting_style =
-            neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, vec![])?;
+        let quoting_style = neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, &[])?;
         let quoting_style = TextQuotingStyle::from_symbol_value(quoting_style, ctx.symbol_mode())
             .map(FormatMessageQuotingStyle::from_text_quoting_style)
             .expect("text-quoting-style builtin returns a GNU quoting style symbol");

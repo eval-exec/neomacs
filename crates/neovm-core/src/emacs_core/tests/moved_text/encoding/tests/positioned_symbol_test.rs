@@ -21,14 +21,14 @@ fn issue554_positioned_pure_coding_fallbacks_honor_explicit_policy() {
             let args = vec![Value::string("abc"), coding];
             let result = if encode {
                 builtin_encode_coding_string_with_known(
-                    args,
+                    &args,
                     known_coding_system,
                     neovm_text::emacs_core::coding::EolConversion::Enabled,
                     mode,
                 )
             } else {
                 builtin_decode_coding_string_with_known(
-                    args,
+                    &args,
                     known_coding_system,
                     neovm_text::emacs_core::coding::EolConversion::Enabled,
                     mode,

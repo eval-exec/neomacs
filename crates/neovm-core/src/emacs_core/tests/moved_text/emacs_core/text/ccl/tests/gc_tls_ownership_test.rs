@@ -85,7 +85,7 @@ fn gc_tls_ownership_ccl_registration_follows_context_activation() {
     );
     first.gc_collect_exact();
     assert_eq!(
-        builtin_ccl_program_p_impl(vec![Value::symbol("gc-tls-owned-ccl")]).unwrap(),
+        builtin_ccl_program_p_impl(&[Value::symbol("gc-tls-owned-ccl")]).unwrap(),
         Value::T
     );
 }
@@ -117,10 +117,9 @@ fn gc_tls_ownership_ccl_registries_collect_on_independent_owner_threads() {
 
 fn populate(_ctx: &mut Context) -> Value {
     let program = Value::vector(vec![Value::fixnum(0); 3]);
-    builtin_register_ccl_program_impl(vec![Value::symbol("gc-tls-owned-ccl"), program]).unwrap();
+    builtin_register_ccl_program_impl(&[Value::symbol("gc-tls-owned-ccl"), program]).unwrap();
     let map = Value::vector(vec![Value::fixnum(42)]);
-    builtin_register_code_conversion_map_impl(vec![Value::symbol("gc-tls-owned-map"), map])
-        .unwrap();
+    builtin_register_code_conversion_map_impl(&[Value::symbol("gc-tls-owned-map"), map]).unwrap();
     program
 }
 

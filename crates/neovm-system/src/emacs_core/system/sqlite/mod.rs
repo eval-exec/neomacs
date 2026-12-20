@@ -569,7 +569,7 @@ pub mod enabled {
                         let encoded =
                             neovm_text::encoding::builtin_encode_coding_string_in_context(
                                 eval,
-                                vec![value, coding, Value::NIL, Value::NIL],
+                                &[value, coding, Value::NIL, Value::NIL],
                             )?;
                         let encoded = eval.lisp_string(encoded).ok_or_else(|| {
                             signal(

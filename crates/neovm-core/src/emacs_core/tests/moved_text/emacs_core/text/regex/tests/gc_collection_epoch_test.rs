@@ -251,7 +251,7 @@ impl WarmRegexCaches {
         let translation_table =
             neovm_text::emacs_core::chartable::make_char_table_value(Value::NIL, Value::NIL);
         neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 translation_table,
                 Value::cons(Value::fixnum(b'A' as i64), Value::fixnum(b'B' as i64)),
                 Value::fixnum(b'~' as i64),
@@ -270,7 +270,7 @@ impl WarmRegexCaches {
         .unwrap();
         let custom = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
         neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 custom,
                 Value::fixnum(b'[' as i64),
                 Value::fixnum(b']' as i64),
@@ -279,7 +279,7 @@ impl WarmRegexCaches {
         )
         .unwrap();
         neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-            vec![
+            &[
                 custom,
                 Value::fixnum('\u{03bb}' as i64),
                 Value::fixnum(b'?' as i64),
@@ -574,7 +574,7 @@ fn populate_cache(ctx: &mut Context, owner: CacheOwner) -> (Value, Value) {
         CacheOwner::LiteralTranslation => {
             let custom = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
             neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-                vec![
+                &[
                     custom,
                     Value::fixnum(b'[' as i64),
                     Value::fixnum(b']' as i64),
@@ -597,7 +597,7 @@ fn populate_cache(ctx: &mut Context, owner: CacheOwner) -> (Value, Value) {
         }
     };
     neovm_text::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum(0x1ffff), payload],
+        &[table, Value::fixnum(0x1ffff), payload],
         None,
     )
     .unwrap();

@@ -804,7 +804,7 @@ pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) 
 #[doc(hidden)]
 pub fn coding_system_aliases_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_aliases_slice(
+    neovm_text::emacs_core::coding::builtin_coding_system_aliases(
         &mut eval.coding_systems,
         args,
         mode,
@@ -819,7 +819,7 @@ pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) ->
 #[doc(hidden)]
 pub fn coding_system_plist_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_plist_slice(
+    neovm_text::emacs_core::coding::builtin_coding_system_plist(
         &mut eval.coding_systems,
         args,
         mode,
@@ -834,11 +834,7 @@ pub fn coding_system_put(eval: &mut super::eval::Context, args: Vec<Value>) -> E
 #[doc(hidden)]
 pub fn coding_system_put_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_put_slice(
-        &mut eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_coding_system_put(&mut eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
 #[inline]
@@ -849,11 +845,7 @@ pub fn coding_system_base(eval: &mut super::eval::Context, args: Vec<Value>) -> 
 #[doc(hidden)]
 pub fn coding_system_base_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_base_slice(
-        &eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_coding_system_base(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
 pub fn coding_system_eol_type(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
@@ -868,7 +860,7 @@ pub fn detect_coding_string(eval: &mut super::eval::Context, args: Vec<Value>) -
 
 #[doc(hidden)]
 pub fn detect_coding_string_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_detect_coding_string_in_context_slice(eval, args)
+    neovm_text::emacs_core::coding::builtin_detect_coding_string_in_context(eval, args)
 }
 #[doc(hidden)]
 #[inline]
@@ -878,7 +870,7 @@ pub fn detect_coding_region(eval: &mut super::eval::Context, args: Vec<Value>) -
 
 #[doc(hidden)]
 pub fn detect_coding_region_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_detect_coding_region_in_context_slice(eval, args)
+    neovm_text::emacs_core::coding::builtin_detect_coding_region_in_context(eval, args)
 }
 #[doc(hidden)]
 #[inline]
@@ -888,7 +880,7 @@ pub fn keyboard_coding_system(eval: &mut super::eval::Context, args: Vec<Value>)
 
 #[doc(hidden)]
 pub fn keyboard_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_keyboard_coding_system_slice(&eval.coding_systems, args)
+    neovm_text::emacs_core::coding::builtin_keyboard_coding_system(&eval.coding_systems, args)
 }
 #[doc(hidden)]
 #[inline]
@@ -898,7 +890,7 @@ pub fn terminal_coding_system(eval: &mut super::eval::Context, args: Vec<Value>)
 
 #[doc(hidden)]
 pub fn terminal_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_terminal_coding_system_slice(&eval.coding_systems, args)
+    neovm_text::emacs_core::coding::builtin_terminal_coding_system(&eval.coding_systems, args)
 }
 #[doc(hidden)]
 #[inline]
@@ -914,10 +906,7 @@ pub fn coding_system_priority_list_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_coding_system_priority_list_slice(
-        &eval.coding_systems,
-        args,
-    )
+    neovm_text::emacs_core::coding::builtin_coding_system_priority_list(&eval.coding_systems, args)
 }
 
 #[doc(hidden)]
@@ -929,7 +918,7 @@ pub fn coding_system_p(eval: &mut super::eval::Context, args: Vec<Value>) -> Eva
 #[doc(hidden)]
 pub fn coding_system_p_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_p_slice(&eval.coding_systems, args, mode)
+    neovm_text::emacs_core::coding::builtin_coding_system_p(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
 #[inline]
@@ -940,11 +929,7 @@ pub fn check_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) ->
 #[doc(hidden)]
 pub fn check_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_check_coding_system_slice(
-        &eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_check_coding_system(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
 #[inline]
@@ -960,7 +945,7 @@ pub fn check_coding_systems_region_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_check_coding_systems_region_slice(eval, args)
+    neovm_text::emacs_core::coding::builtin_check_coding_systems_region(eval, args)
 }
 #[doc(hidden)]
 #[inline]
@@ -985,7 +970,7 @@ pub fn define_coding_system_internal_slice(
         mode,
     );
     let result =
-        neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style_slice(
+        neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style(
             &mut eval.coding_systems,
             args,
             mode,
@@ -1033,7 +1018,7 @@ pub fn define_coding_system_alias_slice(
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    let names = neovm_text::emacs_core::coding::define_coding_system_alias_with_subsidiaries_slice(
+    let names = neovm_text::emacs_core::coding::define_coding_system_alias_with_subsidiaries(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1065,7 +1050,7 @@ pub fn set_coding_system_priority_slice(
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority_slice(
+    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1101,7 +1086,7 @@ pub fn set_keyboard_coding_system_internal_slice(
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1122,7 +1107,7 @@ pub fn set_safe_terminal_coding_system_internal_slice(
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_safe_terminal_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_safe_terminal_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1143,7 +1128,7 @@ pub fn set_terminal_coding_system_internal_slice(
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_terminal_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_terminal_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
