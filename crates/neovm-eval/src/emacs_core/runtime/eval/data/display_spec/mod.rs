@@ -165,6 +165,50 @@ impl DisplayMarginSpec {
     }
 }
 
+/// A validated GNU `(min-width WIDTH-SPEC)` display specification
+/// (`src/xdisp.c:6264-6278`).
+///
+/// GNU checks `CONSP (XCDR (spec))` and `CONSP (XCAR (XCDR (spec)))`.
+/// - `width_spec()` (`XCAR (XCDR (spec))`) is the run-identity cons cell
+///   compared with Lisp `EQ` (`src/xdisp.c:5779, 5868`), NOT structural
+///   equality: two distinct `(min-width (10))` specs flush separately.
+/// - `width_expr()` (`XCAR (width_spec)`) is the width expression passed to
+///   `calc_pixel_width_or_height` (`src/xdisp.c:5809, 5825`).
+///
+/// Equality on this type deliberately uses Lisp `EQ` (`Value::bits()`),
+/// matching GNU's run-partition invariant by construction.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayMinWidthSpec {
+    width_spec: Value,
+}
+
+impl DisplayMinWidthSpec {
+    /// The cons-cell identity token compared by GNU `EQ`.
+    pub fn width_spec(self) -> Value {
+        self.width_spec
+    }
+
+    /// The width expression (`XCAR (width_spec)`) evaluated by
+    /// `calc_pixel_width_or_height`.
+    pub fn width_expr(self) -> Value {
+        self.width_spec.cons_car()
+    }
+
+    /// True iff `self` and `other` belong to the same GNU `min-width` run
+    /// (`EQ (self.width_spec, other.width_spec)`).
+    pub fn same_run(self, other: Self) -> bool {
+        self.width_spec.bits() == other.width_spec.bits()
+    }
+}
+
+impl PartialEq for DisplayMinWidthSpec {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_run(*other)
+    }
+}
+
+impl Eq for DisplayMinWidthSpec {}
+
 impl DisplaySpecKind {
     /// Whether a spec of this kind REPLACES the text it covers, per the
     /// `it == NULL` paths of GNU `handle_single_display_spec`.
@@ -303,6 +347,29 @@ pub fn display_margin_spec(spec: Value) -> Option<DisplayMarginSpec> {
 /// Compatibility accessor for callers that only need the inner content.
 pub fn display_spec_margin_value(spec: Value) -> Option<Value> {
     display_margin_spec(spec).map(DisplayMarginSpec::content)
+}
+
+/// Decode a validated GNU `(min-width WIDTH-SPEC)` display spec
+/// (`src/xdisp.c:6264-6278`).
+///
+/// Returns `None` unless `spec` is `(min-width WIDTH-SPEC ...)` with
+/// `CONSP (WIDTH-SPEC)` — e.g. `(min-width 10)` is rejected, matching GNU.
+pub fn display_min_width_spec(spec: Value) -> Option<DisplayMinWidthSpec> {
+    if !matches!(
+        display_spec_kind(spec, DisplayEval::Disabled),
+        DisplaySpecKind::MinWidth
+    ) {
+        return None;
+    }
+    let rest = spec.cons_cdr();
+    if !rest.is_cons() {
+        return None;
+    }
+    let width_spec = rest.cons_car();
+    if !width_spec.is_cons() {
+        return None;
+    }
+    Some(DisplayMinWidthSpec { width_spec })
 }
 
 /// The specs of one `display` property value, in GNU `handle_display_spec`

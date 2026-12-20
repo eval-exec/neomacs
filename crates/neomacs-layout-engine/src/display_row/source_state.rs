@@ -17,6 +17,8 @@ pub(crate) struct DisplayRowSourceState {
     /// Typed output collected outside the text flow while resolving this
     /// source's items, drained by the render path onto the output row.
     pending_non_text_area: Vec<crate::display_source::DisplayNonTextAreaEmission>,
+    /// GNU `(min-width ...)` state across items/rows of this source.
+    min_width: crate::display_min_width::DisplayMinWidthTracker,
 }
 
 impl DisplayRowSourceState {
@@ -31,7 +33,14 @@ impl DisplayRowSourceState {
             pending_item: None,
             exhausted: false,
             pending_non_text_area: Vec::new(),
+            min_width: crate::display_min_width::DisplayMinWidthTracker::default(),
         }
+    }
+
+    pub(crate) fn min_width_mut(
+        &mut self,
+    ) -> &mut crate::display_min_width::DisplayMinWidthTracker {
+        &mut self.min_width
     }
 
     pub(crate) fn face_scope(&self) -> DisplaySourceFaceScope {
