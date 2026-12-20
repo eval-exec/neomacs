@@ -557,51 +557,7 @@ pub(crate) fn transition_text_window_row_with_limit(
         .is_some_and(|stop| {
             transition.begin_row.start_charpos > stop && output_emitter.has_covered_target(stop)
         });
-    let edit_sync_stopped = match output.builder().check_edit_sync_before(
-        transition.begin_row.start_charpos,
-        transition.begin_row.y,
-        transition.begin_row.display_row_index,
-    ) {
-        crate::output::builder::EditSyncStopCheck::Inactive
-        | crate::output::builder::EditSyncStopCheck::Pending => false,
-        crate::output::builder::EditSyncStopCheck::Reached => true,
-        crate::output::builder::EditSyncStopCheck::Overshot { window_y } => {
-            let clean_line_boundary = output
-                .builder()
-                .current_window_row(output_emitter.current_display_text_row_index())
-                .is_some_and(|row| !row.continued && !row.ends_in_newline_from_string);
-            if clean_line_boundary {
-                match output_emitter.advance_backward_scroll_stop(
-                    transition.begin_row.start_charpos,
-                    window_y,
-                    transition.begin_row.display_row_index,
-                ) {
-                    crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::KeepCurrent => {
-                        false
-                    }
-                    crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::ArmNext(
-                        next_stop,
-                    ) => {
-                        output.builder().update_edit_sync_stop(next_stop);
-                        false
-                    }
-                    crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::Reached(
-                        reached,
-                    ) => {
-                        output.builder().record_edit_sync_reached(reached);
-                        true
-                    }
-                    crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::Exhausted => {
-                        output.builder().clear_edit_sync_stop();
-                        false
-                    }
-                }
-            } else {
-                false
-            }
-        }
-    };
-    if transition.begin_row.row >= max_rows
+    let stop_for_limit = transition.begin_row.row >= max_rows
         // Equality can be a continuation marker followed by the target's
         // real glyph, or another inserted-string row at the same anchor.
         // If `target` was a zero-glyph character skipped at a wrap boundary,
@@ -610,9 +566,55 @@ pub(crate) fn transition_text_window_row_with_limit(
         || output_emitter.query_target.is_some_and(|target| {
             transition.begin_row.start_charpos > target && output_emitter.has_covered_target(target)
         })
-        || stop_after_reached
-        || edit_sync_stopped
-    {
+        || stop_after_reached;
+    // Preserve short-circuiting: only probe/advance edit-sync when none of the
+    // row-limit, query-target, or measurement-stop clauses already stopped the walk.
+    let edit_sync_stopped = !stop_for_limit
+        && match output.builder().check_edit_sync_before(
+            transition.begin_row.start_charpos,
+            transition.begin_row.y,
+            transition.begin_row.display_row_index,
+        ) {
+            crate::output::builder::EditSyncStopCheck::Inactive
+            | crate::output::builder::EditSyncStopCheck::Pending => false,
+            crate::output::builder::EditSyncStopCheck::Reached => true,
+            crate::output::builder::EditSyncStopCheck::Overshot { window_y } => {
+                let clean_line_boundary = output
+                    .builder()
+                    .current_window_row(output_emitter.current_display_text_row_index())
+                    .is_some_and(|row| !row.continued && !row.ends_in_newline_from_string);
+                if clean_line_boundary {
+                    match output_emitter.advance_backward_scroll_stop(
+                        transition.begin_row.start_charpos,
+                        window_y,
+                        transition.begin_row.display_row_index,
+                    ) {
+                        crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::KeepCurrent => {
+                            false
+                        }
+                        crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::ArmNext(
+                            next_stop,
+                        ) => {
+                            output.builder().update_edit_sync_stop(next_stop);
+                            false
+                        }
+                        crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::Reached(
+                            reached,
+                        ) => {
+                            output.builder().record_edit_sync_reached(reached);
+                            true
+                        }
+                        crate::incremental_layout::edit_sync::BackwardScrollSyncCheck::Exhausted => {
+                            output.builder().clear_edit_sync_stop();
+                            false
+                        }
+                    }
+                } else {
+                    false
+                }
+            }
+        };
+    if stop_for_limit || edit_sync_stopped {
         if stop_after_reached {
             output_emitter.mark_measurement_stop_reached();
         }

@@ -1133,13 +1133,8 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
                 if start >= end_char {
                     return false;
                 }
-                for (name, value) in plist.entries() {
-                    let Some(value) = value else {
-                        continue;
-                    };
-                    if active_string_props
-                        .iter()
-                        .any(|prop| prop.bits() == name.bits())
+                for &prop in &active_string_props {
+                    if let Some(value) = plist.get_eq(prop)
                         && value_may_contain_string_category(value)
                     {
                         walk.remember_categories_in_root_value(value);
@@ -1365,6 +1360,63 @@ mod category_capture_tests {
         assert!(
             reads.is_some(),
             "unrelated history must not exhaust a visible layout's dependency budget"
+        );
+    }
+
+    #[test]
+    fn unbounded_display_category_scan_over_dense_private_buffer_preserves_capture_budget() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+        // 9,000 intervals x 4 properties (+ display on every 5th) exceeds
+        // collection_reads' 16,384-read limit if walked with per-cell cons reads.
+        let count = 9_000;
+        buffer.insert(&"x".repeat(count));
+        let display_str = Value::string("» ");
+        for index in 0..count {
+            let range = EmacsByteRange::new(EmacsBytePos::new(index), EmacsBytePos::new(index + 1));
+            buffer.text_props_put_property_in_emacs_byte_range(
+                range,
+                Value::symbol("face"),
+                Value::symbol("bold"),
+            );
+            buffer.text_props_put_property_in_emacs_byte_range(
+                range,
+                Value::symbol("help-echo"),
+                Value::fixnum(index as i64),
+            );
+            if index % 5 == 0 {
+                buffer.text_props_put_property_in_emacs_byte_range(
+                    range,
+                    Value::symbol("display"),
+                    display_str,
+                );
+            }
+        }
+        let (categories, reads) = capture(|| {
+            capture_layout_category_symbol_plists(
+                eval.buffer_manager().get(id).unwrap(),
+                eval.obarray(),
+            )
+        });
+        assert!(categories.is_empty());
+        let reads = reads.expect(
+            "whole-buffer display category retry over dense private buffer must not overflow collection_reads",
+        );
+        assert!(reads.unchanged());
+
+        // Mutating a watched buffer property must still invalidate the capture.
+        eval.buffer_manager_mut()
+            .get_mut(id)
+            .unwrap()
+            .text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(1)),
+                Value::symbol("display"),
+                Value::string("changed"),
+            );
+        assert!(
+            !reads.unchanged(),
+            "mutating display property must invalidate whole-buffer category capture"
         );
     }
 

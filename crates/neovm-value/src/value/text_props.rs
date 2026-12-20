@@ -177,15 +177,22 @@ pub struct BorrowedIntervalPlist<'a> {
     source: &'a TextPropertyTable,
     position: CharPos0,
     plist: Value,
+    watched_props: Option<WatchedPropFlags>,
 }
 
 impl<'a> BorrowedIntervalPlist<'a> {
     #[inline]
-    fn new(source: &'a TextPropertyTable, position: CharPos0, plist: Value) -> Self {
+    fn new(
+        source: &'a TextPropertyTable,
+        position: CharPos0,
+        plist: Value,
+        watched_props: Option<WatchedPropFlags>,
+    ) -> Self {
         Self {
             source,
             position,
             plist,
+            watched_props,
         }
     }
 
@@ -201,6 +208,7 @@ impl<'a> BorrowedIntervalPlist<'a> {
     /// terminate without looping indefinitely.
     #[inline]
     pub fn entries(self) -> impl Iterator<Item = (Value, Option<Value>)> + use<'a> {
+        let mode = self.source.spine_read_mode();
         let mut tail = self.plist;
         let mut slow = self.plist;
         let mut advance_slow = false;
@@ -208,19 +216,34 @@ impl<'a> BorrowedIntervalPlist<'a> {
             if !tail.is_cons() {
                 return None;
             }
-            let name = tail.cons_car();
-            let rest = tail.cons_cdr();
+            let (name, rest) = match mode {
+                SpineReadMode::Observed => (tail.cons_car(), tail.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (tail.cons_car_unobserved(), tail.cons_cdr_unobserved())
+                }
+            };
             if !rest.is_cons() {
                 tail = Value::NIL;
                 return Some((name, None));
             }
-            let value = rest.cons_car();
-            tail = rest.cons_cdr();
+            let (value, next_tail) = match mode {
+                SpineReadMode::Observed => (rest.cons_car(), rest.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (rest.cons_car_unobserved(), rest.cons_cdr_unobserved())
+                }
+            };
+            tail = next_tail;
             if advance_slow {
                 if slow.is_cons() {
-                    let slow_rest = slow.cons_cdr();
+                    let slow_rest = match mode {
+                        SpineReadMode::Observed => slow.cons_cdr(),
+                        SpineReadMode::Unobserved => slow.cons_cdr_unobserved(),
+                    };
                     slow = if slow_rest.is_cons() {
-                        slow_rest.cons_cdr()
+                        match mode {
+                            SpineReadMode::Observed => slow_rest.cons_cdr(),
+                            SpineReadMode::Unobserved => slow_rest.cons_cdr_unobserved(),
+                        }
                     } else {
                         Value::NIL
                     };
@@ -247,21 +270,35 @@ impl<'a> BorrowedIntervalPlist<'a> {
     #[doc(hidden)]
     #[inline]
     pub fn spine_cells(self) -> impl Iterator<Item = (Value, Option<Value>)> + use<'a> {
+        let mode = self.source.spine_read_mode();
         let mut tail = self.plist;
         std::iter::from_fn(move || {
             if !tail.is_cons() {
                 return None;
             }
-            let car = tail.cons_car();
-            tail = tail.cons_cdr();
+            let (car, next) = match mode {
+                SpineReadMode::Observed => (tail.cons_car(), tail.cons_cdr()),
+                SpineReadMode::Unobserved => {
+                    (tail.cons_car_unobserved(), tail.cons_cdr_unobserved())
+                }
+            };
+            tail = next;
             Some((car, (!tail.is_cons()).then_some(tail)))
         })
     }
 
     #[inline]
     pub fn get_eq(self, name: Value) -> Option<Value> {
-        let mode = self.source.spine_read_mode();
-        plist_value_get_mode(self.plist, name, mode)
+        let ctx = self.source.spine_read_context();
+        if let Some(watched_props) = self.watched_props
+            && ctx.watched_flags_current
+        {
+            let key_flag = WatchedPropFlags::for_key(name);
+            if !key_flag.is_empty() && !watched_props.intersects(key_flag) {
+                return None;
+            }
+        }
+        plist_value_get_mode(self.plist, name, ctx.mode)
     }
 
     /// Lookup with the same malformed and circular-list handling as Lisp
@@ -337,7 +374,7 @@ impl<'a> BorrowedObjectIntervalPlistRun<'a> {
 
     #[inline]
     pub fn plist(self) -> BorrowedIntervalPlist<'a> {
-        BorrowedIntervalPlist::new(self.source, self.run.start(), self.run.plist())
+        BorrowedIntervalPlist::new(self.source, self.run.start(), self.run.plist(), None)
     }
 }
 
@@ -6627,8 +6664,9 @@ impl TextPropertyTable {
     /// property change. That walk ran per character on the byte-addressed
     /// scanners (regexp matching, forward-comment) until this existed.
     pub fn interval_plist_at_char_pos(&self, pos: CharPos0) -> Option<BorrowedIntervalPlist<'_>> {
-        self.find_interval(pos)
-            .map(|(start, node)| BorrowedIntervalPlist::new(self, start, node.plist))
+        self.find_interval(pos).map(|(start, node)| {
+            BorrowedIntervalPlist::new(self, start, node.plist, Some(node.watched_props))
+        })
     }
 
     fn get_property_raw(&self, pos: CharPos0, name: Value) -> Option<Value> {
@@ -6704,7 +6742,12 @@ impl TextPropertyTable {
                 let node = &self.intervals.nodes[id];
                 let end = self.intervals.interval_end(start, id);
                 (
-                    Some(BorrowedIntervalPlist::new(self, start, node.plist)),
+                    Some(BorrowedIntervalPlist::new(
+                        self,
+                        start,
+                        node.plist,
+                        Some(node.watched_props),
+                    )),
                     start,
                     end,
                 )
@@ -7122,7 +7165,12 @@ impl TextPropertyTable {
             }
         };
         project(
-            Some(BorrowedIntervalPlist::new(self, start, first.plist)),
+            Some(BorrowedIntervalPlist::new(
+                self,
+                start,
+                first.plist,
+                Some(first.watched_props),
+            )),
             start,
             end,
         )
@@ -8190,7 +8238,7 @@ impl TextPropertyTable {
             if !f(
                 start,
                 end,
-                BorrowedIntervalPlist::new(self, start, node.plist),
+                BorrowedIntervalPlist::new(self, start, node.plist, Some(node.watched_props)),
             ) {
                 return;
             }
@@ -8496,7 +8544,12 @@ impl TextPropertyTable {
         self.try_for_each_interval_overlapping(range, |interval_range, node| {
             f(
                 interval_range,
-                BorrowedIntervalPlist::new(self, interval_range.start(), node.plist),
+                BorrowedIntervalPlist::new(
+                    self,
+                    interval_range.start(),
+                    node.plist,
+                    Some(node.watched_props),
+                ),
             )
         })
     }

@@ -773,3 +773,22 @@ fn try_merge_verified_preserves_exposed_plist_epoch() {
         "bumping exposed plist mutation epoch must invalidate a merged certificate whose rhs watched it"
     );
 }
+
+#[test]
+fn try_merge_verified_preserves_text_prop_watched_tick() {
+    let cell = Value::cons(Value::NIL, Value::NIL);
+    let (_, plain) = capture(|| cell.cons_car());
+    let mut plain = plain.expect("plain");
+    let (_, tp_cert) = capture(|| {
+        record_text_prop_watched_dependency();
+    });
+    let tp_cert = tp_cert.expect("tp_cert");
+    assert!(plain.try_merge_verified(tp_cert));
+    assert!(plain.unchanged());
+
+    bump_text_prop_watched_write_tick();
+    assert!(
+        !plain.unchanged(),
+        "bumping text_prop_watched_tick must invalidate a merged certificate whose rhs watched it"
+    );
+}

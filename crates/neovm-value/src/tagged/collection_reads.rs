@@ -683,6 +683,7 @@ impl CollectionReads {
             &other.reads,
             self.owner.store(),
             self.owner.category_watched_tick(),
+            self.owner.text_prop_watched_tick(),
             super::gc::current_exposed_plist_mutation_epoch(),
         );
         drop(other);
