@@ -8,11 +8,12 @@ use neovm_value::tagged::SymbolMode;
 // Keymap builtins
 // ===========================================================================
 use super::keymap::{
-    KeyEvent, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, collect_minor_mode_maps_in_state,
-    current_active_maps_for_position, expand_meta_prefix_char_events_in_obarray,
-    get_keymap_in_obarray, get_keymap_in_runtime, is_list_keymap, key_event_to_emacs_event,
-    list_keymap_accessible, list_keymap_copy, list_keymap_define_seq_runtime_ex,
-    list_keymap_inherits_from_in_obarray, list_keymap_parent_in_runtime, list_keymap_set_parent,
+    KeyEvent, KeymapLookupEnv, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, OverridingMapPolicy,
+    collect_minor_mode_maps_in_state, current_active_maps_for_position,
+    expand_meta_prefix_char_events_in_obarray, get_keymap_in_obarray, get_keymap_in_runtime,
+    is_list_keymap, key_event_to_emacs_event, list_keymap_accessible, list_keymap_copy,
+    list_keymap_define_seq_runtime_ex, list_keymap_inherits_from_in_obarray,
+    list_keymap_parent_in_runtime, list_keymap_set_parent,
     lookup_key_in_keymaps_in_obarray_runtime, make_list_keymap, make_sparse_list_keymap,
     maybe_keymap_in_runtime, resolve_keymap_or_autoload,
 };
@@ -219,15 +220,15 @@ fn expect_key_description(value: &Value) -> Result<Vec<KeyEvent>, Flow> {
 #[doc(hidden)]
 pub fn builtin_accessible_keymaps(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    builtin_accessible_keymaps_impl(eval.variables(), &args, symbol_mode)
+    builtin_accessible_keymaps_impl(KeymapLookupEnv::for_context(eval), &args, symbol_mode)
 }
 
 pub(crate) fn builtin_accessible_keymaps_impl(
-    vars: crate::emacs_core::eval::VariableView<'_>,
+    env: KeymapLookupEnv<'_>,
     args: &[Value],
     symbol_mode: SymbolMode,
 ) -> EvalResult {
-    let obarray = vars.obarray();
+    let obarray = env.vars.obarray();
     use neovm_value::value::{ValueKind, VecLikeType};
 
     expect_min_args("accessible-keymaps", args, 1)?;
@@ -261,13 +262,7 @@ pub(crate) fn builtin_accessible_keymaps_impl(
     };
 
     let mut all_out = Vec::new();
-    list_keymap_accessible(
-        keymap,
-        &prefix_events,
-        Some(vars),
-        &mut all_out,
-        symbol_mode,
-    )?;
+    list_keymap_accessible(keymap, &prefix_events, Some(env), &mut all_out, symbol_mode)?;
 
     Ok(Value::list(all_out))
 }
@@ -380,9 +375,12 @@ fn define_key_in_rooted_keymap(
     let remove = args.get(3).is_some_and(|v| v.is_truthy());
     // Expand meta-prefixed events to ESC + base, matching GNU Emacs
     // Fdefine_key's metized handling.
-    if let Some(expanded) =
-        expand_meta_prefix_char_events_in_obarray(eval.variables(), &events, symbol_mode)
-    {
+    if let Some(expanded) = expand_meta_prefix_char_events_in_obarray(
+        eval.variables(),
+        eval.edit.buffers.current_buffer(),
+        &events,
+        symbol_mode,
+    ) {
         events = expanded;
     }
     list_keymap_define_seq_runtime_ex(eval, keymap, &events, def, remove)?;
@@ -681,8 +679,8 @@ pub(crate) fn builtin_current_active_maps_impl(
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("current-active-maps", args, 2)?;
-    let obey_overriding_local_maps = args.first().is_some_and(|v| v.is_truthy());
-    let maps = current_active_maps_for_position(ctx, obey_overriding_local_maps, args.get(1))?;
+    let overriding_policy = OverridingMapPolicy::from(args.first().is_some_and(|v| v.is_truthy()));
+    let maps = current_active_maps_for_position(ctx, overriding_policy, args.get(1))?;
     Ok(Value::list(maps))
 }
 

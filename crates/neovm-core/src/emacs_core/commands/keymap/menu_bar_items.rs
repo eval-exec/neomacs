@@ -60,15 +60,14 @@ pub(crate) fn menu_bar_top_level_items_for_frame(
     let active_maps = if let Some(frame_id) = frame_id {
         super::menu_bar_active_keymaps_for_frame_read_only(eval, frame_id)
     } else {
-        let obey_overriding_local_maps = eval
-            .builtin_var_value_by_name("overriding-local-map-menu-flag")
-            .is_some_and(|value| value.is_truthy());
-        let mut maps = super::current_active_maps_for_position_read_only(
-            eval,
-            obey_overriding_local_maps,
-            None,
-        )
-        .unwrap_or_default();
+        let overriding_policy = super::OverridingMapPolicy::from(
+            super::KeymapBufferVariable::OverridingLocalMapMenuFlag
+                .value_in_current_buffer(eval)
+                .is_some_and(|value| value.is_truthy()),
+        );
+        let mut maps =
+            super::current_active_maps_for_position_read_only(eval, overriding_policy, None)
+                .unwrap_or_default();
         maps.reverse();
         maps
     };

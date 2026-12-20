@@ -6,8 +6,9 @@
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::keymap_lookup::{
-    command_remapping_lookup_in_keymaps, current_active_maps_for_position_read_only,
-    list_keymap_lookup_one_unresolved, lookup_key_in_obarray,
+    OverridingMapPolicy, command_remapping_lookup_in_keymaps,
+    current_active_maps_for_position_read_only, list_keymap_lookup_one_unresolved,
+    lookup_key_in_obarray,
 };
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
@@ -316,7 +317,7 @@ impl ScrollContextExt for Context {
         }
         let Ok(maps) = current_active_maps_for_position_read_only(
             self,
-            true,
+            OverridingMapPolicy::Obey,
             Some(&Value::make_window(window.0)),
         ) else {
             return false;

@@ -27,7 +27,7 @@ use super::keyboard::pure::{
     KEY_CHAR_SUPER, make_event_array_value,
 };
 use super::keymap::{
-    CommandRemappingProbe, DefaultBindingMode, KeymapMarker,
+    CommandRemappingProbe, DefaultBindingMode, KeymapMarker, OverridingMapPolicy,
     command_remapping_command_name as keymap_command_remapping_command_name,
     command_remapping_lookup_in_keymaps_autoload,
     command_remapping_lookup_in_keymaps_in_obarray as keymap_command_remapping_lookup_in_keymaps_in_obarray,
@@ -209,8 +209,11 @@ pub(crate) fn builtin_command_remapping_impl(
                 };
             }
             ValueKind::Nil => {
-                let active_maps =
-                    current_active_maps_for_position_read_only(ctx, true, args.get(1))?;
+                let active_maps = current_active_maps_for_position_read_only(
+                    ctx,
+                    OverridingMapPolicy::Obey,
+                    args.get(1),
+                )?;
                 return match probe_command_remapping_in_keymaps_in_obarray(
                     &active_maps,
                     command_name,
@@ -237,7 +240,8 @@ pub(crate) fn builtin_command_remapping_impl(
             }
         }
     }
-    let active_maps = current_active_maps_for_position_read_only(ctx, true, args.get(1))?;
+    let active_maps =
+        current_active_maps_for_position_read_only(ctx, OverridingMapPolicy::Obey, args.get(1))?;
     match probe_command_remapping_in_keymaps_in_obarray(
         &active_maps,
         command_name,
@@ -2548,7 +2552,8 @@ pub(crate) fn builtin_key_binding_impl(
         if !string_designator {
             return Ok(Value::NIL);
         }
-        let active_maps = current_active_maps_for_position(ctx, true, args.get(3))?;
+        let active_maps =
+            current_active_maps_for_position(ctx, OverridingMapPolicy::Obey, args.get(3))?;
         return Ok(Value::list(active_maps));
     }
 

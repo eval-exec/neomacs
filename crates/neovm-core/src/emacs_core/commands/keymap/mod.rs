@@ -30,15 +30,15 @@ pub(crate) use menu_bar_items::{builtin_menu_bar_menu_at_x_y, menu_bar_top_level
 // Keymap lookup substrate moved to the eval manifest (stage-4 W1/E4).
 // Core command modules keep the historical paths through this re-export.
 pub use crate::emacs_core::eval::keymap_lookup::{
-    ActiveKeyBindingResolution, CommandRemappingProbe, DefaultBindingMode, KeyEvent, KeymapElement,
-    KeymapLookupEvent, KeymapMarker, KeymapMutationEpoch, KeymapResolution, KeymapStateVariable,
-    LocalMapProperty, MenuItemProperty, collect_map_entries_from_alist_in_state,
-    collect_minor_mode_maps_in_state, command_remapping_command_name,
-    command_remapping_in_active_maps, command_remapping_lookup_in_keymaps,
-    command_remapping_lookup_in_keymaps_autoload, command_remapping_lookup_in_keymaps_in_obarray,
-    command_remapping_lookup_in_lisp_keymap, command_remapping_lookup_in_lisp_keymap_in_obarray,
-    command_remapping_normalize_target, current_active_maps_for_position,
-    current_active_maps_for_position_read_only,
+    ActiveKeyBindingResolution, CommandRemappingProbe, DefaultBindingMode, KeyEvent,
+    KeymapBufferVariable, KeymapElement, KeymapLookupEvent, KeymapMarker, KeymapMutationEpoch,
+    KeymapResolution, KeymapTerminalVariable, LocalMapProperty, MenuItemProperty,
+    OverridingMapPolicy, collect_map_entries_from_alist_in_state, collect_minor_mode_maps_in_state,
+    command_remapping_command_name, command_remapping_in_active_maps,
+    command_remapping_lookup_in_keymaps, command_remapping_lookup_in_keymaps_autoload,
+    command_remapping_lookup_in_keymaps_in_obarray, command_remapping_lookup_in_lisp_keymap,
+    command_remapping_lookup_in_lisp_keymap_in_obarray, command_remapping_normalize_target,
+    current_active_maps_for_position, current_active_maps_for_position_read_only,
     dynamic_buffer_or_global_symbol_value_by_sym_id_in_state, emacs_event_to_key_event,
     expand_meta_prefix_char_events_in_obarray, for_each_keymap_element, get_keyelt,
     get_keyelt_runtime, get_keymap_in_obarray, get_keymap_in_runtime, is_keymap_autoload_form,
@@ -315,18 +315,23 @@ pub fn menu_bar_active_keymaps_for_frame_read_only(
     ctx: &Context,
     frame_id: crate::window::FrameId,
 ) -> Vec<Value> {
-    let selected_window = ctx
+    let selected = ctx
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.selected_window())
-        .map(|window| Value::make_window(window.id().0));
-    let obey_overriding_local_maps = KeymapStateVariable::OverridingLocalMapMenuFlag
-        .global_value(ctx.variables())
-        .is_some_and(|value| value.is_truthy());
+        .and_then(|frame| frame.selected_window());
+    let selected_window = selected.map(|window| Value::make_window(window.id().0));
+    let target_buffer_id = selected
+        .and_then(|window| window.buffer_id())
+        .or_else(|| ctx.edit.buffers.current_buffer_id());
+    let overriding_policy = OverridingMapPolicy::from(
+        KeymapBufferVariable::OverridingLocalMapMenuFlag
+            .value_in_buffer_id(ctx.variables(), &ctx.edit.buffers, target_buffer_id)
+            .is_some_and(|value| value.is_truthy()),
+    );
 
     let Ok(mut maps) = current_active_maps_for_position_read_only(
         ctx,
-        obey_overriding_local_maps,
+        overriding_policy,
         selected_window.as_ref(),
     ) else {
         return Vec::new();
@@ -353,7 +358,7 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
     let mut maps = Vec::new();
 
     if let Some(emulation_raw) =
-        KeymapStateVariable::EmulationModeMapAlists.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapBufferVariable::EmulationModeMapAlists.value_in_buffer_id(vars, buffers, buffer_id)
         && let Some(emulation_entries) = list_to_vec(&emulation_raw)
     {
         for entry in emulation_entries {
@@ -377,8 +382,8 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
         }
     }
 
-    let overriding = KeymapStateVariable::MinorModeOverridingMapAlist
-        .buffer_or_global_value(vars, buffers, buffer_id);
+    let overriding = KeymapBufferVariable::MinorModeOverridingMapAlist
+        .value_in_buffer_id(vars, buffers, buffer_id);
     if let Some(ref overriding_maps) = overriding {
         collect_map_entries_from_alist_in_state(
             vars,
@@ -393,7 +398,7 @@ pub(crate) fn collect_minor_mode_map_entries_in_state(
     }
 
     if let Some(regular) =
-        KeymapStateVariable::MinorModeMapAlist.buffer_or_global_value(vars, buffers, buffer_id)
+        KeymapBufferVariable::MinorModeMapAlist.value_in_buffer_id(vars, buffers, buffer_id)
     {
         collect_map_entries_from_alist_in_state(
             vars,
