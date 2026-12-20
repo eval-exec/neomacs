@@ -8998,7 +8998,20 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
         frame.displays_chrome = false;
     }
     eval.set_variable("frame-initial-frame", frame_initial_frame);
-    eval.set_variable("default-minibuffer-frame", default_minibuffer_frame);
+    // GNU `x-create-frame` names a frame with its own minibuffer its own
+    // keyboard's `default-minibuffer-frame` (`src/xfns.c:5557-5564`), which
+    // need not be the selected frame's keyboard here.
+    if let Some(terminal_id) = default_minibuffer_frame
+        .as_frame_id()
+        .and_then(|frame| eval.frame_manager().get(FrameId(frame)))
+        .map(|frame| frame.terminal_id)
+    {
+        eval.set_keyboard_value_for_terminal(
+            neovm_core::emacs_core::forward::KeyboardVariable::DefaultMinibufferFrame,
+            terminal_id,
+            default_minibuffer_frame,
+        );
+    }
     // COMPUTE the initial frame's display-derived parameters, and realize its
     // faces from their `defface` specs -- GNU's two calls, in GNU's order.
     //

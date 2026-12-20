@@ -6275,7 +6275,7 @@ impl Context {
         match self.host_mirror_of(sym_id) {
             Some(HostMirror::InputDecodeMap) => {
                 let terminal_id = self
-                    .input_decode_map_keyboard_forwarder()
+                    .keyboard_forwarder(neovm_value::forward::KeyboardVariable::InputDecodeMap)
                     .and_then(|forwarder| forwarder.binding_owner())
                     .map(|owner| owner.terminal())
                     .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
@@ -6285,7 +6285,7 @@ impl Context {
             }
             Some(HostMirror::LocalFunctionKeyMap) => {
                 let terminal_id = self
-                    .local_function_key_map_keyboard_forwarder()
+                    .keyboard_forwarder(neovm_value::forward::KeyboardVariable::LocalFunctionKeyMap)
                     .and_then(|forwarder| forwarder.binding_owner())
                     .map(|owner| owner.terminal())
                     .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());

@@ -151,6 +151,9 @@ mod oracle_green_two_owner;
 #[path = "oracle_integer_width.rs"]
 mod oracle_integer_width;
 
+#[path = "oracle_kboard_per_terminal.rs"]
+mod oracle_kboard_per_terminal;
+
 #[path = "oracle_kill_emacs_shutdown.rs"]
 mod oracle_kill_emacs_shutdown;
 

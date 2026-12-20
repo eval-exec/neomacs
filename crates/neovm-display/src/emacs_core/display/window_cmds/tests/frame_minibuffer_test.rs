@@ -1,6 +1,7 @@
 use super::*;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{FlowKind, FlowResultExt as _};
+use neovm_value::intern::intern;
 
 /// `x-create-frame` reads the `minibuffer` parameter as GNU's
 /// `src/xfns.c:4980-4992` does: nil and `none` ask for the default minibuffer
@@ -310,10 +311,15 @@ fn a_default_minibuffer_frame_on_another_terminal_is_not_used() {
         .create_frame_on_terminal("tty", 1, 80, 24, scratch);
     let terminal = eval.frame_manager().get(gui).unwrap().terminal_id;
 
-    // The evaluator path: with only the other terminal's default live, GNU's
-    // `make-initial-minibuffer-frame' is asked for one (void in a bare unit
-    // runtime, which is how this test observes the request).
-    eval.set_variable("default-minibuffer-frame", Value::make_frame(tty.0));
+    // The evaluator path: with only the other terminal's keyboard naming a
+    // default, GNU's `make-initial-minibuffer-frame' is asked for one (void in
+    // a bare unit runtime, which is how this test observes the request).
+    eval.set_keyboard_value_for_terminal(
+        neovm_value::forward::KeyboardVariable::DefaultMinibufferFrame,
+        1,
+        Value::make_frame(tty.0),
+    );
+    assert_eq!(live_default_minibuffer_frame_on(&eval, 1), Some(tty));
     let flow = resolve_gui_frame_minibuffer(&mut eval, Some(Value::NIL), Value::NIL, terminal)
         .expect_err("the other terminal's default must not be used");
     let FlowKind::Signal(sig) = Err::<(), _>(flow).kinded().unwrap_err() else {
@@ -325,9 +331,10 @@ fn a_default_minibuffer_frame_on_another_terminal_is_not_used() {
         Some(Value::symbol("make-initial-minibuffer-frame"))
     );
 
-    // Registration fills this terminal's slot although the other is live.
+    // Registration fills this terminal's slot and leaves the other's.
     register_default_minibuffer_frame(&mut eval, gui);
     assert_eq!(live_default_minibuffer_frame_on(&eval, terminal), Some(gui));
+    assert_eq!(live_default_minibuffer_frame_on(&eval, 1), Some(tty));
 
     // The state-only entry: the selected frame on another terminal gives none.
     assert!(eval.frame_manager_mut().select_frame(tty));
@@ -371,7 +378,11 @@ fn a_failed_native_release_still_hands_over_the_default_minibuffer_frame() {
         super::super::delete_frame_owned(&mut eval, first, super::super::DeleteFrameMode::Noelisp);
     assert!(result.is_err(), "the failing release must surface");
     assert!(eval.frame_manager().get(first).is_none());
-    assert_eq!(live_default_minibuffer_frame(&eval), Some(second));
+    let terminal = eval.frame_manager().get(second).unwrap().terminal_id;
+    assert_eq!(
+        live_default_minibuffer_frame_on(&eval, terminal),
+        Some(second)
+    );
     assert_eq!(
         eval.visible_runtime_variable_value_by_id(intern("default-minibuffer-frame"))
             .ok()
