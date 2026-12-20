@@ -150,11 +150,17 @@ pub(crate) fn apply_frame_position(
         .as_frame_id()
         .map(FrameId)
         .and_then(|id| frames.get(id));
-    let left = left.map(|spec| spec.resolve(parent.map(|p| p.width), frame.width));
     // GNU `x_calc_absolute_position` (`src/xterm.c:27539, 27570-27572`):
-    // child-frame negative/fractional vertical coordinates resolve against the
-    // parent's native height (`FRAME_PIXEL_HEIGHT (p)`), excluding client-drawn
-    // external menu/tool/compact bars.
+    // child-frame negative/fractional coordinates resolve against the parent's
+    // native dimensions (`FRAME_PIXEL_WIDTH/HEIGHT (p)`), excluding
+    // client-drawn external bars.
+    let parent_width = parent.map(crate::window::Frame::native_width_px);
+    let own_width = if parent.is_some() {
+        frame.native_width_px()
+    } else {
+        frame.width
+    };
+    let left = left.map(|spec| spec.resolve(parent_width, own_width));
     let parent_height = parent.map(crate::window::Frame::native_height_px);
     let own_height = if parent.is_some() {
         frame.native_height_px()

@@ -612,7 +612,7 @@ fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
         // the bar band here to expose GNU's native-frame value.  The tab bar
         // stays included, matching `frame-inner-height`'s own subtraction of
         // `tab-bar-height` (lisp/frame.el:1913).
-        frame.displayed_surface_regions().native_height as i64
+        frame.displayed_surface_regions().native_height() as i64
     } else {
         frame_total_lines(frame)
     }
@@ -620,7 +620,7 @@ fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
 
 fn live_frame_native_width(frame: &crate::window::Frame) -> i64 {
     if frame_uses_window_system_pixels(frame) {
-        frame.width as i64
+        frame.displayed_surface_regions().native_width() as i64
     } else {
         frame_total_cols(frame)
     }

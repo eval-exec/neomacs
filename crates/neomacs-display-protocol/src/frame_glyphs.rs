@@ -1943,12 +1943,6 @@ impl FrameGlyphBuffer {
         self.background_alpha = background_alpha;
     }
 
-    /// Set the client-drawn external bar insets (menu/tool/compact bars) that
-    /// bound child frames inside this frame's surface.
-    pub fn set_external_bar_insets(&mut self, insets: crate::presented_frame::ExternalBarInsets) {
-        self.frame_placement = self.frame_placement.with_external_bar_insets(insets);
-    }
-
     /// Set the origin of child frames' coordinate system inside this frame's
     /// surface (below any client-drawn external menu/tool/compact bars).
     pub fn set_child_origin_in_frame(&mut self, origin: crate::presented_frame::ChildFrameOrigin) {

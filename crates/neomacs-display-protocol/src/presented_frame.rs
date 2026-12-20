@@ -121,8 +121,14 @@ impl ExternalBarInsets {
         })
     }
 
-    pub fn from_top(top: f32) -> Result<Self, FramePlacementError> {
-        Self::new(0.0, top, 0.0, 0.0)
+    #[must_use]
+    pub const fn from_u32(left: u32, top: u32, right: u32, bottom: u32) -> Self {
+        Self {
+            left: LogicalPixels::from_u32(left),
+            top: LogicalPixels::from_u32(top),
+            right: LogicalPixels::from_u32(right),
+            bottom: LogicalPixels::from_u32(bottom),
+        }
     }
 
     #[must_use]
@@ -156,9 +162,8 @@ impl ExternalBarInsets {
     }
 
     #[must_use]
-    pub fn child_origin(self) -> ChildFrameOrigin {
-        ChildFrameOrigin::new(self.left(), self.top())
-            .expect("validated ExternalBarInsets always yields a valid ChildFrameOrigin")
+    pub const fn child_origin(self) -> ChildFrameOrigin {
+        ChildFrameOrigin(GeometryPoint::from_validated_units(self.left, self.top))
     }
 }
 
@@ -266,7 +271,7 @@ impl PresentedFramePlacement {
     pub const fn external_bar_insets(self) -> ExternalBarInsets {
         self.external_bar_insets
     }
-    pub fn child_origin_in_frame(self) -> ChildFrameOrigin {
+    pub const fn child_origin_in_frame(self) -> ChildFrameOrigin {
         self.external_bar_insets.child_origin()
     }
     pub const fn z_order(self) -> i32 {

@@ -2324,12 +2324,12 @@ pub(crate) fn gui_frame_edges_value(
     // reparenting WM can place the client at an offset inside its container,
     // so mixing the container's right/bottom with the client's left/top
     // would inflate the reported native width/height.
-    let native_right = native_left.saturating_add(i64::from(regions.native_width));
+    let native_right = native_left.saturating_add(i64::from(regions.native_width()));
     // `native_top` subtracts a native macOS toolbar height; restore it for the
     // bottom edge so `native-edges` spans the full native frame (GNU
     // `src/nsfns.m:3568-3589`).  Frames without a native toolbar are unchanged.
     let native_bottom = native_top
-        .saturating_add(i64::from(regions.native_height))
+        .saturating_add(i64::from(regions.native_height()))
         .saturating_add(native_tool_bar_h);
 
     if requested.is_some_and(|value| value.is_symbol_named("outer-edges", symbol_mode)) {
@@ -4112,8 +4112,8 @@ pub fn builtin_window_pixel_left(
         // from the frame's window area; the internal border is not part of
         // any window's pixel origin (lisp/window.el:3839 `window-edges` adds
         // it separately when it reports body edges).
-        let border = frame.map(window_area_border_offset).unwrap_or(0);
-        (w.bounds().x as i64 - border).max(0)
+        let (left_offset, _) = frame.map(window_area_origin_offset).unwrap_or((0, 0));
+        (w.bounds().x as i64 - left_offset).max(0)
     } else {
         tty_batch_pixel_left(w, cw)
     };
@@ -4139,10 +4139,6 @@ fn window_area_origin_offset(frame: &crate::window::Frame) -> (i64, i64) {
         i64::from(regions.external_bars.left) + border,
         i64::from(regions.external_bars.top) + border,
     )
-}
-
-fn window_area_border_offset(frame: &crate::window::Frame) -> i64 {
-    frame.internal_border_width().max(0)
 }
 
 /// `(window-pixel-top &optional WINDOW)` -> integer.

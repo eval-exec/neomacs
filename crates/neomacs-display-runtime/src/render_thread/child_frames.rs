@@ -134,8 +134,8 @@ pub(crate) struct DyingChildFrame {
 /// against presented child frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ChildFrameHit {
-    pub frame_id: neomacs_display_protocol::DisplayFrameId,
-    pub local: neomacs_display_protocol::GeometryPoint<
+    frame_id: neomacs_display_protocol::DisplayFrameId,
+    local: neomacs_display_protocol::GeometryPoint<
         neomacs_display_protocol::FrameSpace,
         neomacs_display_protocol::LogicalPixels,
     >,

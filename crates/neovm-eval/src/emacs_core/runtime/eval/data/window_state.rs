@@ -4293,7 +4293,9 @@ pub enum ToolkitToolBar {
 
 /// Strongly-typed GNU `tool-bar-position` frame parameter (`src/frame.c:1167`,
 /// `src/xfns.c:6872-6896`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, strum::EnumString, strum::IntoStaticStr,
+)]
 #[strum(serialize_all = "lowercase")]
 pub enum ToolBarPosition {
     #[default]
@@ -4307,6 +4309,11 @@ impl ToolBarPosition {
     #[must_use]
     pub fn from_symbol_name(name: &str) -> Option<Self> {
         name.parse().ok()
+    }
+
+    #[must_use]
+    pub fn from_symbol_value(value: &Value) -> Option<Self> {
+        Self::from_symbol_name(value.as_bare_symbol_name()?)
     }
 
     #[must_use]
@@ -4349,28 +4356,43 @@ impl ExternalBarInsetsPx {
     }
 
     #[must_use]
-    pub fn to_protocol_insets(self) -> neomacs_display_protocol::ExternalBarInsets {
-        neomacs_display_protocol::ExternalBarInsets::new(
-            self.left as f32,
-            self.top as f32,
-            self.right as f32,
-            self.bottom as f32,
+    pub const fn to_protocol_insets(self) -> neomacs_display_protocol::ExternalBarInsets {
+        neomacs_display_protocol::ExternalBarInsets::from_u32(
+            self.left,
+            self.top,
+            self.right,
+            self.bottom,
         )
-        .expect("u32 external bar insets are nonnegative and finite")
     }
 }
 
 /// Canonical breakdown of a frame's nested pixel boxes inside its surface
 /// (`FrameSpace`), matching GNU `frame_geometry` (`src/xfns.c:6814-6900`).
+///
+/// Native dimensions are derived via [`Self::native_width`] and
+/// [`Self::native_height`] so contradictory surface/inset/native values are
+/// unrepresentable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameSurfaceRegions {
     pub surface_width: u32,
     pub surface_height: u32,
     pub external_bars: ExternalBarInsetsPx,
-    pub native_width: u32,
-    pub native_height: u32,
     pub tab_bar_height: u32,
     pub internal_border_width: u32,
+}
+
+impl FrameSurfaceRegions {
+    #[must_use]
+    pub const fn native_width(self) -> u32 {
+        self.surface_width
+            .saturating_sub(self.external_bars.horizontal())
+    }
+
+    #[must_use]
+    pub const fn native_height(self) -> u32 {
+        self.surface_height
+            .saturating_sub(self.external_bars.vertical())
+    }
 }
 
 /// Accumulated offset of a frame relative to its root frame's client surface
@@ -9911,10 +9933,13 @@ impl FrameManager {
                 });
             };
             let parent = self.frames.get(&parent_id)?;
-            surface_offset_x = surface_offset_x.saturating_add(frame.left_pos);
+            let parent_insets = parent.external_bar_insets_px();
+            surface_offset_x = surface_offset_x
+                .saturating_add(frame.left_pos)
+                .saturating_add(i64::from(parent_insets.left));
             surface_offset_y = surface_offset_y
                 .saturating_add(frame.top_pos)
-                .saturating_add(i64::from(parent.child_frame_native_origin_px()));
+                .saturating_add(i64::from(parent_insets.top));
             ancestor_inset_left =
                 ancestor_inset_left.saturating_add(i64::from(parent.native_frame_insets.left));
             ancestor_inset_top =
@@ -10298,10 +10323,10 @@ impl Frame {
             return InternalBorderPart::None;
         }
         let regions = self.displayed_surface_regions();
-        let external_top = i64::from(regions.external_bars.top);
-        let y = y - external_top;
-        let width = i64::from(regions.native_width);
-        let height = i64::from(regions.native_height);
+        let x = x - i64::from(regions.external_bars.left);
+        let y = y - i64::from(regions.external_bars.top);
+        let width = i64::from(regions.native_width());
+        let height = i64::from(regions.native_height());
         let offset = (self.char_height.max(1.0).round() as i64).max(border);
 
         if offset < x && x < width - offset {
@@ -10475,10 +10500,8 @@ impl Frame {
 
     /// Strongly-typed `tool-bar-position` parameter (defaults to `Top`).
     pub fn tool_bar_position(&self) -> ToolBarPosition {
-        self.parameters
-            .get(&Value::symbol("tool-bar-position"))
-            .and_then(|value| value.as_bare_symbol_name())
-            .and_then(ToolBarPosition::from_symbol_name)
+        self.known_parameter(FrameParam::ToolBarPosition)
+            .and_then(|value| ToolBarPosition::from_symbol_value(&value))
             .unwrap_or_default()
     }
 
@@ -10519,10 +10542,9 @@ impl Frame {
             surface_width: self.width,
             surface_height: self.height,
             external_bars,
-            native_width: self.width.saturating_sub(external_bars.horizontal()),
-            native_height: self.height.saturating_sub(external_bars.vertical()),
             tab_bar_height: self.tab_bar_height,
-            internal_border_width: self.internal_border_width().max(0) as u32,
+            internal_border_width: u32::try_from(self.internal_border_width().max(0))
+                .unwrap_or(u32::MAX),
         }
     }
 
@@ -10537,12 +10559,19 @@ impl Frame {
         self.external_bar_insets_px().top
     }
 
+    /// Width of this frame's native area in logical pixels (excluding
+    /// client-drawn external left/right bars), matching GNU `FRAME_PIXEL_WIDTH`
+    /// on Gtk+/NS.
+    pub fn native_width_px(&self) -> u32 {
+        self.surface_regions().native_width()
+    }
+
     /// Height of this frame's native area in logical pixels (excluding
     /// client-drawn external menu/tool/compact bars, keeping tab bar and
     /// internal border), matching GNU `FRAME_PIXEL_HEIGHT` on Gtk+/NS
     /// (`src/frame.c:4401-4428`).
     pub fn native_height_px(&self) -> u32 {
-        self.surface_regions().native_height
+        self.surface_regions().native_height()
     }
 
     pub(crate) fn default_vertical_scroll_bar_side(&self) -> Option<&'static str> {
