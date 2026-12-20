@@ -1093,14 +1093,14 @@ const OTF_CAPABILITY_CACHE_CAP: usize = 64;
 
 /// Cross-platform native file identity used to detect replacement, truncation,
 /// or in-place modification (including restored-mtime edits) of font files.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct FileIdentity {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileIdentity {
     len: u64,
     modified: std::time::SystemTime,
     platform: PlatformFileIdentity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum PlatformFileIdentity {
     #[cfg(unix)]
     Unix {
@@ -1110,7 +1110,7 @@ enum PlatformFileIdentity {
         changed_nsec: i64,
     },
     #[cfg(windows)]
-    WindowsHandle {
+    Windows {
         volume_serial: u32,
         file_index: u64,
         creation_time: u64,
@@ -1121,18 +1121,10 @@ enum PlatformFileIdentity {
         change_time: Option<i64>,
         file_attributes: u32,
     },
-    #[cfg(windows)]
-    WindowsMetadataFallback {
-        creation_time: u64,
-        last_write_time: u64,
-        file_attributes: u32,
-    },
-    #[cfg(not(any(unix, windows)))]
-    Unsupported,
 }
 
 impl FileIdentity {
-    pub(crate) fn for_file(file: &str) -> Option<Self> {
+    fn for_file(file: &str) -> Option<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -1164,7 +1156,7 @@ impl FileIdentity {
 
     #[cfg(windows)]
     fn for_windows_file(file: &str) -> Option<Self> {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::Storage::FileSystem::{
@@ -1178,84 +1170,66 @@ impl FileIdentity {
         // never fail with sharing violations. Do NOT pass
         // `FILE_FLAG_OPEN_REPARSE_POINT` so symlinks follow to the target file,
         // matching `std::fs::metadata` on Unix. `std::fs::File` closes the
-        // handle deterministically on drop.
+        // handle deterministically on drop. If `GetFileInformationByHandle`
+        // fails (e.g. a virtual filesystem without file-index identity), return
+        // `None` so callers fail closed rather than pinning weak metadata.
         #[expect(
             clippy::disallowed_methods,
             reason = "Windows file-identity probe: opens font path with access_mode(0) to read BY_HANDLE_FILE_INFORMATION and FILE_BASIC_INFO; not a publication."
         )]
-        let open_result = std::fs::OpenOptions::new()
+        let handle = std::fs::OpenOptions::new()
             .access_mode(0)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .open(file);
-        if let Ok(handle) = open_result {
-            let metadata = handle.metadata().ok()?;
-            if !metadata.is_file() {
-                return None;
-            }
-            let modified = metadata.modified().ok()?;
-            let raw = handle.as_raw_handle() as HANDLE;
-            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-            // SAFETY: `raw` is a live file handle owned by `handle` for the
-            // duration of this call, and `info` is valid writable storage for
-            // `BY_HANDLE_FILE_INFORMATION`.
-            if unsafe { GetFileInformationByHandle(raw, &mut info) } != 0 {
-                if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
-                    return None;
-                }
-                let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-                // SAFETY: `raw` is a live handle and `basic` is valid writable
-                // storage of exact size `size_of::<FILE_BASIC_INFO>()`.
-                let change_time = (unsafe {
-                    GetFileInformationByHandleEx(
-                        raw,
-                        FileBasicInfo,
-                        (&mut basic as *mut FILE_BASIC_INFO).cast(),
-                        std::mem::size_of::<FILE_BASIC_INFO>() as u32,
-                    )
-                } != 0)
-                    .then_some(basic.ChangeTime);
-                let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-                let file_index =
-                    (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-                let creation_time = (u64::from(info.ftCreationTime.dwHighDateTime) << 32)
-                    | u64::from(info.ftCreationTime.dwLowDateTime);
-                let last_write_time = (u64::from(info.ftLastWriteTime.dwHighDateTime) << 32)
-                    | u64::from(info.ftLastWriteTime.dwLowDateTime);
-                return Some(Self {
-                    len,
-                    modified,
-                    platform: PlatformFileIdentity::WindowsHandle {
-                        volume_serial: info.dwVolumeSerialNumber,
-                        file_index,
-                        creation_time,
-                        last_write_time,
-                        change_time,
-                        file_attributes: info.dwFileAttributes,
-                    },
-                });
-            }
-            return Some(Self {
-                len: metadata.file_size(),
-                modified,
-                platform: PlatformFileIdentity::WindowsMetadataFallback {
-                    creation_time: metadata.creation_time(),
-                    last_write_time: metadata.last_write_time(),
-                    file_attributes: metadata.file_attributes(),
-                },
-            });
-        }
-
-        let metadata = std::fs::metadata(file).ok()?;
+            .open(file)
+            .ok()?;
+        let metadata = handle.metadata().ok()?;
         if !metadata.is_file() {
             return None;
         }
+        let modified = metadata.modified().ok()?;
+        let raw = handle.as_raw_handle() as HANDLE;
+        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain Win32 C POD struct
+        // for which the all-zero bit pattern is valid.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `raw` is a live file handle owned by `handle` for the
+        // duration of this call, and `info` is valid writable storage for
+        // `BY_HANDLE_FILE_INFORMATION`.
+        if unsafe { GetFileInformationByHandle(raw, &mut info) } == 0 {
+            return None;
+        }
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            return None;
+        }
+        // SAFETY: `FILE_BASIC_INFO` is a plain Win32 C POD struct of integer
+        // fields for which the all-zero bit pattern is valid.
+        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: `raw` is a live handle and `basic` is valid writable storage
+        // of exact size `size_of::<FILE_BASIC_INFO>()`.
+        let change_time = (unsafe {
+            GetFileInformationByHandleEx(
+                raw,
+                FileBasicInfo,
+                (&mut basic as *mut FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        } != 0)
+            .then_some(basic.ChangeTime);
+        let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+        let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        let creation_time = (u64::from(info.ftCreationTime.dwHighDateTime) << 32)
+            | u64::from(info.ftCreationTime.dwLowDateTime);
+        let last_write_time = (u64::from(info.ftLastWriteTime.dwHighDateTime) << 32)
+            | u64::from(info.ftLastWriteTime.dwLowDateTime);
         Some(Self {
-            len: metadata.file_size(),
-            modified: metadata.modified().ok()?,
-            platform: PlatformFileIdentity::WindowsMetadataFallback {
-                creation_time: metadata.creation_time(),
-                last_write_time: metadata.last_write_time(),
-                file_attributes: metadata.file_attributes(),
+            len,
+            modified,
+            platform: PlatformFileIdentity::Windows {
+                volume_serial: info.dwVolumeSerialNumber,
+                file_index,
+                creation_time,
+                last_write_time,
+                change_time,
+                file_attributes: info.dwFileAttributes,
             },
         })
     }

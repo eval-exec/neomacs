@@ -6254,7 +6254,7 @@ pub fn builtin_face_font(
                 frame.face_realization.font_query_cache.get_face_font(
                     stamp,
                     resolved_face.0,
-                    character.code(),
+                    character,
                 )
             })
         {
@@ -6286,7 +6286,7 @@ pub fn builtin_face_font(
         frame.face_realization.font_query_cache.insert_face_font(
             &stamp,
             resolved_face.0,
-            character.code(),
+            character,
             font_name,
         );
     }

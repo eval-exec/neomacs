@@ -139,6 +139,17 @@ impl FontRescaleRules {
         self.rules.is_empty()
     }
 
+    /// Reflexive bit-exact equality (comparing `f64::to_bits` so `NaN` ratios
+    /// preserve `Eq` reflexivity in cache stamps).
+    pub fn bit_eq(&self, other: &Self) -> bool {
+        self.rules.len() == other.rules.len()
+            && self
+                .rules
+                .iter()
+                .zip(&other.rules)
+                .all(|(a, b)| a.matcher == b.matcher && a.ratio.to_bits() == b.ratio.to_bits())
+    }
+
     /// Returns `true` when `value` is a proper string-pattern alist whose
     /// entries match `self.rules` 1-to-1 in order with identical byte/multibyte
     /// patterns and bit-identical float ratios.
@@ -193,7 +204,7 @@ pub fn capture_face_font_rescale_rules(
     eval: &crate::emacs_core::eval::Context,
 ) -> FontRescaleRules {
     let value = eval
-        .builtin_var_value_cached(face_font_rescale_alist_sym())
+        .builtin_var_value(face_font_rescale_alist_sym())
         .unwrap_or(Value::NIL);
     FontRescaleRules::capture(value)
 }
@@ -218,7 +229,7 @@ pub fn capture_face_font_rescale_rules_arc(
             EMPTY.get_or_init(|| std::sync::Arc::new(FontRescaleRules::default())),
         )
     };
-    let Some(value) = eval.builtin_var_value_cached(face_font_rescale_alist_sym()) else {
+    let Some(value) = eval.builtin_var_value(face_font_rescale_alist_sym()) else {
         return empty();
     };
     if value.is_nil() {

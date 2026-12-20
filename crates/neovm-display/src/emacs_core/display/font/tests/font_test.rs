@@ -6386,4 +6386,43 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     let _ = font_info(&mut eval, vec![Value::string("CacheMono")]).expect("font-info after clear");
     assert_eq!(*char_calls.borrow(), char_before_clear + 1);
     assert_eq!(*probe_calls.borrow(), probe_before_clear + 1);
+
+    // 6. In-place `setcar` on `current-iso639-language` cons list invalidates
+    //    `FrameFontQueryStamp` even when the cons pointer address is unchanged.
+    eval.eval_str("(setq current-iso639-language (list 'ja))")
+        .expect("set current-iso639-language");
+    let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font with ja");
+    let calls_before_lang_mutate = *char_calls.borrow();
+    eval.eval_str("(setcar current-iso639-language 'en)")
+        .expect("mutate current-iso639-language");
+    let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
+        .expect("face-font after lang setcar");
+    assert_eq!(
+        *char_calls.borrow(),
+        calls_before_lang_mutate + 1,
+        "in-place setcar on current-iso639-language must invalidate face-font cache"
+    );
+
+    // 7. Buffer-local `face-font-rescale-alist` is observed across buffer switches.
+    let buf_a = eval.edit.buffers.create_buffer("rescale-buf-a");
+    let buf_b = eval.edit.buffers.create_buffer("rescale-buf-b");
+    eval.edit.buffers.set_current(buf_a);
+    eval.eval_str("(set (make-local-variable 'face-font-rescale-alist) '((\"CacheMono\" . 2.0)))")
+        .expect("set local rescale in buf A");
+    let ra = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    assert_eq!(ra.rules().len(), 1);
+    assert_eq!(ra.rules()[0].ratio, 2.0);
+    eval.edit.buffers.set_current(buf_b);
+    let rb = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    assert_eq!(rb.rules()[0].ratio, 1.5);
+    eval.edit.buffers.set_current(buf_a);
+    let ra2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+        &eval,
+    );
+    assert_eq!(ra2.rules()[0].ratio, 2.0);
 }
