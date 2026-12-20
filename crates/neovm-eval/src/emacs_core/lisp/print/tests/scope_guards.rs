@@ -105,7 +105,7 @@ fn printer_evaluation_body_panic_restores_storage_without_lisp_or_table_seeding(
                 .unwrap();
             crate::emacs_core::advice::builtin_add_variable_watcher(
                 scope.context(),
-                vec![
+                &[
                     Value::from_sym_id(symbol),
                     Value::symbol("printer-body-panic-watcher"),
                 ],
@@ -187,7 +187,7 @@ fn printer_evaluation_finish_watcher_panic_restores_remaining_scope() {
                 .unwrap();
             crate::emacs_core::advice::builtin_add_variable_watcher(
                 scope.context(),
-                vec![
+                &[
                     Value::from_sym_id(symbol),
                     Value::symbol("printer-finish-panic-watcher"),
                 ],

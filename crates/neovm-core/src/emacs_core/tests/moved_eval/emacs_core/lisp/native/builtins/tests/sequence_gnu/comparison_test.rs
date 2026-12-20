@@ -17,12 +17,12 @@ fn value_lt_orders_adjacent_integer_and_float_exactly() {
     let integer = Value::fixnum(9_007_199_254_740_993);
     let float = Value::make_float(9_007_199_254_740_992.0);
     assert_eq!(
-        crate::emacs_core::builtins::symbols::builtin_value_lt(&mut context, vec![float, integer])
+        crate::emacs_core::builtins::symbols::builtin_value_lt(&mut context, &[float, integer])
             .unwrap(),
         Value::T
     );
     assert_eq!(
-        crate::emacs_core::builtins::symbols::builtin_value_lt(&mut context, vec![integer, float])
+        crate::emacs_core::builtins::symbols::builtin_value_lt(&mut context, &[integer, float])
             .unwrap(),
         Value::NIL
     );

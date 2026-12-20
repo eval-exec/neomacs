@@ -110,7 +110,7 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
             .expect("frontend binds saved value");
         crate::emacs_core::advice::builtin_add_variable_watcher(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(symbol),
                 Value::symbol("redisplay-recovery-panic"),
             ],

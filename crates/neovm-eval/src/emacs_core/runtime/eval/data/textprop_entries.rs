@@ -45,16 +45,7 @@ pub fn builtin_get_char_property_3(
 
 /// (get-char-property-and-overlay POS PROP &optional OBJECT)
 #[doc(hidden)]
-#[inline]
 pub fn builtin_get_char_property_and_overlay(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_get_char_property_and_overlay_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_get_char_property_and_overlay_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

@@ -10,7 +10,7 @@ fn missing_installed_case_entries_are_identity() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::runtime_startup_context();
     let table = Value::make_char_table(Value::symbol("case-table"), Value::NIL, 3);
-    super::super::casetab::builtin_set_case_table(&mut ev, vec![table]).unwrap();
+    super::super::casetab::builtin_set_case_table(&mut ev, &[table]).unwrap();
     let cases = CaseTableOverride::for_buffer_readonly_with_symbols(
         ev.edit.buffers.current_buffer().unwrap(),
         ev.symbol_mode(),
@@ -26,7 +26,7 @@ fn target_policy_distinguishes_unibyte_strings_and_buffers() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let table = super::super::casetab::make_case_table_with_pair(304, 105);
-    super::super::casetab::builtin_set_case_table(&mut ev, vec![table]).unwrap();
+    super::super::casetab::builtin_set_case_table(&mut ev, &[table]).unwrap();
     let cases = CaseTableOverride::for_buffer_readonly_with_symbols(
         ev.edit.buffers.current_buffer().unwrap(),
         ev.symbol_mode(),

@@ -301,15 +301,15 @@ fn test_builtin_sleep_for() {
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
 
-    let result = builtin_sleep_for(&mut eval, vec![Value::fixnum(0)]);
+    let result = builtin_sleep_for(&mut eval, &[Value::fixnum(0)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
-    let result = builtin_sleep_for(&mut eval, vec![Value::fixnum(0), Value::fixnum(0)]);
+    let result = builtin_sleep_for(&mut eval, &[Value::fixnum(0), Value::fixnum(0)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
-    let result = builtin_sleep_for(&mut eval, vec![]);
+    let result = builtin_sleep_for(&mut eval, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-number-of-arguments"
@@ -322,7 +322,7 @@ fn test_builtin_sleep_for() {
 
     let result = builtin_sleep_for(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(0), Value::fixnum(0)],
+        &[Value::fixnum(0), Value::fixnum(0), Value::fixnum(0)],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -334,7 +334,7 @@ fn test_builtin_sleep_for() {
         false
     });
 
-    let result = builtin_sleep_for(&mut eval, vec![Value::string("1")]);
+    let result = builtin_sleep_for(&mut eval, &[Value::string("1")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -347,7 +347,7 @@ fn test_builtin_sleep_for() {
         false
     });
 
-    let result = builtin_sleep_for(&mut eval, vec![Value::fixnum(0), Value::make_float(0.5)]);
+    let result = builtin_sleep_for(&mut eval, &[Value::fixnum(0), Value::make_float(0.5)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -380,7 +380,7 @@ fn sleep_for_window_close_uses_special_event_map_handler_when_loaded() {
 
     ev.command_loop_mut().running = true;
 
-    let result = builtin_sleep_for(&mut ev, vec![Value::make_float(0.01)])
+    let result = builtin_sleep_for(&mut ev, &[Value::make_float(0.01)])
         .expect("sleep-for should consume handled window close");
     drop(tx);
 
@@ -418,7 +418,7 @@ fn sleep_for_window_close_honors_throw_on_input_before_handler() {
     ev.obarray_mut()
         .set_symbol_value("throw-on-input", Value::symbol("tag"));
 
-    let flow = builtin_sleep_for(&mut ev, vec![Value::make_float(0.01)])
+    let flow = builtin_sleep_for(&mut ev, &[Value::make_float(0.01)])
         .expect_err("throw-on-input should interrupt sleep-for");
     assert!(matches!(
         flow.kind(),
@@ -428,7 +428,7 @@ fn sleep_for_window_close_honors_throw_on_input_before_handler() {
 
     ev.obarray_mut()
         .set_symbol_value("throw-on-input", Value::NIL);
-    let result = builtin_sleep_for(&mut ev, vec![Value::make_float(0.01)])
+    let result = builtin_sleep_for(&mut ev, &[Value::make_float(0.01)])
         .expect("sleep-for should consume handled window close afterwards");
     drop(tx);
 

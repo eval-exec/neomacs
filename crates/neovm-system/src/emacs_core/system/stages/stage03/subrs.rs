@@ -8,7 +8,7 @@ use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin4, S
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("set-visited-file-modtime", |ctx, a0| crate::emacs_core::fileio::builtin_set_visited_file_modtime(ctx, &[a0]), FixedMin1::Zero)),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("print--preprocess", |ctx, a0| crate::emacs_core::process::builtin_print_preprocess_slice(ctx, &[a0]), FixedMin1::One)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("print--preprocess", |ctx, a0| crate::emacs_core::process::builtin_print_preprocess(ctx, &[a0]), FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("format-network-address", |ctx, a0, a1| crate::emacs_core::process::builtin_format_network_address(ctx, &[a0, a1]), FixedMin2::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("network-interface-list", |ctx, a0, a1| crate::emacs_core::process::builtin_network_interface_list(ctx, &[a0, a1]), FixedMin2::Zero)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("network-interface-info", |ctx, a0| crate::emacs_core::process::builtin_network_interface_info(ctx, &[a0]), FixedMin1::One)),

@@ -685,7 +685,7 @@ impl Context {
                 } else {
                     let rendered = crate::emacs_core::print::builtin_error_message_string(
                         self,
-                        vec![error_data],
+                        &[error_data],
                     )?;
                     error_message = Some(rendered);
                     rendered

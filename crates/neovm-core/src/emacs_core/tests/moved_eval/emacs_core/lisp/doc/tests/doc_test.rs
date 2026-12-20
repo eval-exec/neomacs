@@ -55,7 +55,7 @@ fn raw_documentation_property_does_not_require_substitute_command_keys() {
 
     let result = builtin_documentation_property(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-doc-prop"),
             Value::symbol("variable-documentation"),
         ],
@@ -79,7 +79,7 @@ fn runtime_documentation_property_uses_gnu_substitute_command_keys() {
 
     let result = builtin_documentation_property(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-doc-prop"),
             Value::symbol("variable-documentation"),
         ],
@@ -103,7 +103,7 @@ fn documentation_preserves_uninterned_autoload_symbol_identity() {
 
     crate::emacs_core::autoload::builtin_autoload(
         &mut eval,
-        vec![
+        &[
             sym,
             Value::string("nofile"),
             Value::string("doc"),
@@ -167,7 +167,7 @@ fn documentation_property_returns_nil() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_documentation_property(
         &mut eval,
-        vec![
+        &[
             Value::symbol("foo"),
             Value::symbol("variable-documentation"),
         ],
@@ -182,7 +182,7 @@ fn documentation_property_with_raw() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_documentation_property(
         &mut eval,
-        vec![
+        &[
             Value::symbol("foo"),
             Value::symbol("variable-documentation"),
             Value::T,
@@ -198,7 +198,7 @@ fn documentation_property_wrong_type() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_documentation_property(
         &mut eval,
-        vec![Value::fixnum(42), Value::symbol("variable-documentation")],
+        &[Value::fixnum(42), Value::symbol("variable-documentation")],
     );
     assert!(result.is_err());
 }
@@ -207,7 +207,7 @@ fn documentation_property_wrong_type() {
 fn documentation_property_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_documentation_property(&mut eval, vec![Value::symbol("foo")]);
+    let result = builtin_documentation_property(&mut eval, &[Value::symbol("foo")]);
     assert!(result.is_err());
 }
 
@@ -219,7 +219,7 @@ fn documentation_property_wrong_arity() {
 fn snarf_documentation_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("DOC")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("DOC")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -228,7 +228,7 @@ fn snarf_documentation_returns_nil() {
 fn snarf_documentation_wrong_type() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::fixnum(42)]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
@@ -236,7 +236,7 @@ fn snarf_documentation_wrong_type() {
 fn snarf_documentation_empty_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected error signal, got {other:?}"),
@@ -247,7 +247,7 @@ fn snarf_documentation_empty_path_errors() {
 fn snarf_documentation_parent_dir_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("../")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("../")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected error signal, got {other:?}"),
@@ -258,7 +258,7 @@ fn snarf_documentation_parent_dir_path_errors() {
 fn snarf_documentation_single_dot_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string(".")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string(".")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected error signal, got {other:?}"),
@@ -269,7 +269,7 @@ fn snarf_documentation_single_dot_path_errors() {
 fn snarf_documentation_root_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("/")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("/")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected error signal, got {other:?}"),
@@ -280,7 +280,7 @@ fn snarf_documentation_root_path_errors() {
 fn snarf_documentation_doc_dir_path_file_error() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("DOC/")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("DOC/")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "file-error"),
         other => panic!("expected file-error signal, got {other:?}"),
@@ -291,7 +291,7 @@ fn snarf_documentation_doc_dir_path_file_error() {
 fn snarf_documentation_doc_subpath_file_error() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![Value::string("DOC/a")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("DOC/a")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "file-error"),
         other => panic!("expected file-error signal, got {other:?}"),
@@ -302,8 +302,7 @@ fn snarf_documentation_doc_subpath_file_error() {
 fn snarf_documentation_missing_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result =
-        builtin_snarf_documentation(&mut evaluator, vec![Value::string("NO_SUCH_DOC_FILE")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("NO_SUCH_DOC_FILE")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "file-missing"),
         other => panic!("expected file-missing signal, got {other:?}"),
@@ -314,8 +313,7 @@ fn snarf_documentation_missing_path_errors() {
 fn snarf_documentation_missing_dir_path_errors() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result =
-        builtin_snarf_documentation(&mut evaluator, vec![Value::string("NO_SUCH_DOC_DIR/")]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[Value::string("NO_SUCH_DOC_DIR/")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "file-missing"),
         other => panic!("expected file-missing signal, got {other:?}"),
@@ -326,7 +324,7 @@ fn snarf_documentation_missing_dir_path_errors() {
 fn snarf_documentation_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_snarf_documentation(&mut evaluator, vec![]);
+    let result = builtin_snarf_documentation(&mut evaluator, &[]);
     assert!(result.is_err());
 }
 
@@ -409,7 +407,7 @@ fn documentation_lambda_with_docstring() {
         .obarray_view_mut()
         .set_symbol_function("my-fn", lambda);
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("my-fn")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("my-fn")]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("Add one to X."));
 }
@@ -431,7 +429,7 @@ fn documentation_lambda_no_docstring() {
         .obarray_view_mut()
         .set_symbol_function("no-doc", lambda);
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("no-doc")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("no-doc")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -461,9 +459,9 @@ fn documentation_substitutes_command_keys_unless_raw() {
         .obarray_view_mut()
         .set_symbol_function("doc-raw-fn", lambda);
 
-    let display = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-raw-fn")]).unwrap();
+    let display = builtin_documentation(&mut evaluator, &[Value::symbol("doc-raw-fn")]).unwrap();
     let raw =
-        builtin_documentation(&mut evaluator, vec![Value::symbol("doc-raw-fn"), Value::T]).unwrap();
+        builtin_documentation(&mut evaluator, &[Value::symbol("doc-raw-fn"), Value::T]).unwrap();
 
     let display = display.as_utf8_str().expect("display documentation string");
     let raw = raw.as_utf8_str().expect("raw documentation string");
@@ -490,7 +488,7 @@ fn documentation_lambda_preserves_raw_unibyte_docstring() {
         .obarray_view_mut()
         .set_symbol_function("raw-doc-fn", lambda);
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("raw-doc-fn"), Value::T])
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("raw-doc-fn"), Value::T])
         .expect("documentation result");
     let got = result.as_lisp_string().expect("raw docstring result");
     assert_eq!(got, &raw_doc);
@@ -500,7 +498,7 @@ fn documentation_lambda_preserves_raw_unibyte_docstring() {
 fn documentation_unbound_function() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("nonexistent")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("nonexistent")]);
     assert!(result.is_err());
 }
 
@@ -512,7 +510,7 @@ fn documentation_subr() {
         .obarray_view_mut()
         .set_symbol_function("plus", Value::subr(intern("+")));
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("plus")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("plus")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_string());
 }
@@ -525,7 +523,7 @@ fn documentation_car_subr_uses_oracle_text_shape() {
         .obarray_view_mut()
         .set_symbol_function("car", Value::subr(intern("car")));
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("car")]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("car")]).unwrap();
     let text = result
         .as_utf8_str()
         .expect("documentation for car should return a string");
@@ -541,7 +539,7 @@ fn documentation_if_special_form_uses_oracle_text_shape() {
         .obarray_view_mut()
         .set_symbol_function("if", Value::subr(intern("if")));
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("if")]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("if")]).unwrap();
     let text = result
         .as_utf8_str()
         .expect("documentation for if should return a string");
@@ -601,7 +599,7 @@ fn documentation_core_subr_stubs_use_oracle_first_line_shapes() {
             .obarray_view_mut()
             .set_symbol_function(name, Value::subr(intern(name)));
         let result =
-            builtin_documentation(&mut evaluator, vec![Value::from_sym_id(intern(name))]).unwrap();
+            builtin_documentation(&mut evaluator, &[Value::from_sym_id(intern(name))]).unwrap();
         let text = result
             .as_utf8_str()
             .expect("core subr documentation should return a string");
@@ -621,8 +619,7 @@ fn documentation_symbol_alias_to_builtin_returns_docstring() {
         .obarray_view_mut()
         .set_symbol_function("alias-builtin", Value::symbol("car"));
 
-    let result =
-        builtin_documentation(&mut evaluator, vec![Value::symbol("alias-builtin")]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("alias-builtin")]).unwrap();
     let text = result
         .as_utf8_str()
         .expect("documentation alias to car should return a string");
@@ -646,7 +643,7 @@ fn documentation_prefers_function_documentation_property() {
         )
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("propdoc"));
 }
 
@@ -679,7 +676,7 @@ fn documentation_integer_function_documentation_property_returns_nil() {
         .put_property("doc-prop", "function-documentation", Value::fixnum(9))
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     assert!(result.unwrap().is_nil());
 }
 
@@ -699,7 +696,7 @@ fn documentation_list_function_documentation_property_is_evaluated() {
         )
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("doc"));
 }
 
@@ -715,7 +712,7 @@ fn documentation_symbol_function_documentation_property_is_evaluated() {
         .put_property("doc-prop", "function-documentation", Value::symbol("t"))
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     assert!(result.unwrap().is_truthy());
 }
 
@@ -735,7 +732,7 @@ fn documentation_vector_function_documentation_property_is_evaluated() {
         )
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     assert!(result.unwrap().is_vector());
 }
 
@@ -755,7 +752,7 @@ fn documentation_unbound_symbol_function_documentation_property_errors() {
         )
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "void-variable"),
         other => panic!("expected void-variable signal, got {other:?}"),
@@ -778,7 +775,7 @@ fn documentation_invalid_form_function_documentation_property_errors() {
         )
         .unwrap();
 
-    let result = builtin_documentation(&mut evaluator, vec![Value::symbol("doc-prop")]);
+    let result = builtin_documentation(&mut evaluator, &[Value::symbol("doc-prop")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "invalid-function"),
         other => panic!("expected invalid-function signal, got {other:?}"),
@@ -796,7 +793,7 @@ fn documentation_quoted_lambda_docstring() {
         Value::symbol("x"),
     ]);
 
-    let result = builtin_documentation(&mut evaluator, vec![quoted]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[quoted]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("d"));
 }
 
@@ -810,7 +807,7 @@ fn documentation_quoted_lambda_without_docstring_returns_nil() {
         Value::symbol("x"),
     ]);
 
-    let result = builtin_documentation(&mut evaluator, vec![quoted]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[quoted]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -819,7 +816,7 @@ fn documentation_vector_designator_returns_keyboard_macro_doc() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
     let result =
-        builtin_documentation(&mut evaluator, vec![Value::vector(vec![Value::fixnum(1)])]).unwrap();
+        builtin_documentation(&mut evaluator, &[Value::vector(vec![Value::fixnum(1)])]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("Keyboard macro."));
 }
 
@@ -827,7 +824,7 @@ fn documentation_vector_designator_returns_keyboard_macro_doc() {
 fn documentation_string_designator_returns_keyboard_macro_doc() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_documentation(&mut evaluator, vec![Value::string("abc")]).unwrap();
+    let result = builtin_documentation(&mut evaluator, &[Value::string("abc")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("Keyboard macro."));
 }
 
@@ -842,7 +839,7 @@ fn documentation_quoted_macro_payload_matches_oracle_shape() {
         Value::symbol("x"),
     ]);
 
-    let result = builtin_documentation(&mut evaluator, vec![quoted]);
+    let result = builtin_documentation(&mut evaluator, &[quoted]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-function");
@@ -865,7 +862,7 @@ fn documentation_empty_quoted_macro_errors_void_function_nil() {
     let mut evaluator = crate::test_utils::new_context();
     let quoted = Value::list(vec![Value::symbol("macro")]);
 
-    let result = builtin_documentation(&mut evaluator, vec![quoted]);
+    let result = builtin_documentation(&mut evaluator, &[quoted]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "void-function");
@@ -881,7 +878,7 @@ fn documentation_non_symbol_non_function_errors_invalid_function() {
     let mut evaluator = crate::test_utils::new_context();
     let result = builtin_documentation(
         &mut evaluator,
-        vec![Value::list(vec![Value::fixnum(1), Value::fixnum(2)])],
+        &[Value::list(vec![Value::fixnum(1), Value::fixnum(2)])],
     );
     assert!(result.is_err());
 }
@@ -890,7 +887,7 @@ fn documentation_non_symbol_non_function_errors_invalid_function() {
 fn documentation_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = crate::test_utils::new_context();
-    let result = builtin_documentation(&mut evaluator, vec![]);
+    let result = builtin_documentation(&mut evaluator, &[]);
     assert!(result.is_err());
 }
 
@@ -922,7 +919,7 @@ fn documentation_property_eval_returns_string_property() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -949,7 +946,7 @@ fn documentation_property_eval_substitutes_command_keys_unless_raw() {
 
     let display = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -957,7 +954,7 @@ fn documentation_property_eval_substitutes_command_keys_unless_raw() {
     .unwrap();
     let raw = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
             Value::T,
@@ -987,7 +984,7 @@ fn documentation_property_eval_integer_property_returns_nil() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1000,7 +997,7 @@ fn documentation_property_eval_integer_property_returns_nil() {
 fn documentation_stringp_accepts_compiled_file_refs() {
     crate::test_utils::init_test_tracing();
     let doc_ref = Value::cons(Value::string("/tmp/docref.elc"), Value::fixnum(17));
-    let result = builtin_documentation_stringp(vec![doc_ref]).unwrap();
+    let result = builtin_documentation_stringp(&[doc_ref]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -1039,7 +1036,7 @@ fn documentation_property_eval_reads_compiled_doc_ref() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1057,7 +1054,7 @@ fn documentation_property_eval_load_path_integer_property_returns_string() {
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("load-path"),
             Value::symbol("variable-documentation"),
         ],
@@ -1076,7 +1073,7 @@ fn documentation_property_eval_fill_column_uses_full_gnu_per_buffer_doc() {
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("fill-column"),
             Value::symbol("variable-documentation"),
             Value::T,
@@ -1100,7 +1097,7 @@ fn documentation_property_eval_load_path_raw_t_preserves_ascii_quotes() {
     let mut evaluator = snarfed_context();
     let display = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("load-path"),
             Value::symbol("variable-documentation"),
             Value::NIL,
@@ -1109,7 +1106,7 @@ fn documentation_property_eval_load_path_raw_t_preserves_ascii_quotes() {
     .unwrap();
     let raw = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("load-path"),
             Value::symbol("variable-documentation"),
             Value::T,
@@ -1187,7 +1184,7 @@ fn documentation_property_eval_ctl_x_4_map_is_nil_before_subr_el_defines_it() {
     );
     let doc = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("ctl-x-4-map"),
             Value::symbol("variable-documentation"),
             Value::NIL,
@@ -1203,7 +1200,7 @@ fn documentation_property_eval_case_fold_search_integer_property_returns_string(
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("case-fold-search"),
             Value::symbol("variable-documentation"),
         ],
@@ -1222,7 +1219,7 @@ fn documentation_property_eval_unread_command_events_integer_property_returns_st
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("unread-command-events"),
             Value::symbol("variable-documentation"),
         ],
@@ -1241,7 +1238,7 @@ fn documentation_property_eval_auto_hscroll_mode_integer_property_returns_string
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("auto-hscroll-mode"),
             Value::symbol("variable-documentation"),
         ],
@@ -1260,7 +1257,7 @@ fn documentation_property_eval_auto_composition_mode_integer_property_returns_st
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("auto-composition-mode"),
             Value::symbol("variable-documentation"),
         ],
@@ -1279,7 +1276,7 @@ fn documentation_property_eval_coding_system_alist_integer_property_returns_stri
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("coding-system-alist"),
             Value::symbol("variable-documentation"),
         ],
@@ -1298,7 +1295,7 @@ fn documentation_property_eval_debug_on_message_integer_property_returns_string(
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("debug-on-message"),
             Value::symbol("variable-documentation"),
         ],
@@ -1317,7 +1314,7 @@ fn documentation_property_eval_display_hourglass_integer_property_returns_string
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("display-hourglass"),
             Value::symbol("variable-documentation"),
         ],
@@ -1336,7 +1333,7 @@ fn documentation_property_eval_exec_directory_integer_property_returns_string() 
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("exec-directory"),
             Value::symbol("variable-documentation"),
         ],
@@ -1355,7 +1352,7 @@ fn documentation_property_eval_frame_title_format_integer_property_returns_strin
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("frame-title-format"),
             Value::symbol("variable-documentation"),
         ],
@@ -1374,7 +1371,7 @@ fn documentation_property_eval_header_line_format_integer_property_returns_strin
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("header-line-format"),
             Value::symbol("variable-documentation"),
         ],
@@ -1393,7 +1390,7 @@ fn documentation_property_eval_input_method_function_integer_property_returns_st
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("input-method-function"),
             Value::symbol("variable-documentation"),
         ],
@@ -1412,7 +1409,7 @@ fn documentation_property_eval_load_suffixes_integer_property_returns_string() {
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("load-suffixes"),
             Value::symbol("variable-documentation"),
         ],
@@ -1485,7 +1482,7 @@ fn documentation_property_eval_native_comp_eln_load_path_is_nil_when_unbound() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("native-comp-eln-load-path"),
             Value::symbol("variable-documentation"),
         ],
@@ -1503,7 +1500,7 @@ fn documentation_property_eval_process_environment_integer_property_returns_stri
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("process-environment"),
             Value::symbol("variable-documentation"),
         ],
@@ -1522,7 +1519,7 @@ fn documentation_property_eval_scroll_margin_integer_property_returns_string() {
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("scroll-margin"),
             Value::symbol("variable-documentation"),
         ],
@@ -1541,7 +1538,7 @@ fn documentation_property_eval_truncate_partial_width_windows_integer_property_r
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("truncate-partial-width-windows"),
             Value::symbol("variable-documentation"),
         ],
@@ -1560,7 +1557,7 @@ fn documentation_property_eval_yes_or_no_prompt_integer_property_returns_string(
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("yes-or-no-prompt"),
             Value::symbol("variable-documentation"),
         ],
@@ -1579,7 +1576,7 @@ fn documentation_property_eval_debug_on_error_integer_property_returns_string() 
     let mut evaluator = snarfed_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("debug-on-error"),
             Value::symbol("variable-documentation"),
         ],
@@ -1607,7 +1604,7 @@ fn documentation_property_eval_list_property_is_evaluated() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1627,7 +1624,7 @@ fn documentation_property_eval_symbol_property_is_evaluated() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1651,7 +1648,7 @@ fn documentation_property_eval_vector_property_is_evaluated() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1675,7 +1672,7 @@ fn documentation_property_eval_unbound_symbol_property_errors() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1701,7 +1698,7 @@ fn documentation_property_eval_invalid_form_property_errors() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("doc-sym"),
             Value::symbol("variable-documentation"),
         ],
@@ -1723,7 +1720,7 @@ fn documentation_property_eval_non_symbol_prop_returns_nil() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![Value::symbol("doc-sym"), Value::fixnum(1)],
+        &[Value::symbol("doc-sym"), Value::fixnum(1)],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -1751,7 +1748,7 @@ fn documentation_property_eval_non_symbol_target_errors() {
     let mut evaluator = crate::test_utils::new_context();
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![Value::fixnum(1), Value::symbol("variable-documentation")],
+        &[Value::fixnum(1), Value::symbol("variable-documentation")],
     );
     assert!(result.is_err());
 }
@@ -1965,7 +1962,7 @@ fn snarf_documentation_overwrites_a_docstring_already_on_the_plist() {
 
     let result = builtin_documentation_property(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("indent-tabs-mode"),
             Value::symbol("variable-documentation"),
             Value::T,

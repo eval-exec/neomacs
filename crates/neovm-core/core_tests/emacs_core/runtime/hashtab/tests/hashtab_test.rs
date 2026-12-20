@@ -46,7 +46,7 @@ fn hash_table_keys_values_errors() {
 #[test]
 fn hash_table_rehash_defaults() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![]).unwrap();
+    let table = builtin_make_hash_table(&[]).unwrap();
     let size = builtin_hash_table_rehash_size_1(table).unwrap();
     let threshold = builtin_hash_table_rehash_threshold_1(table).unwrap();
 
@@ -57,7 +57,7 @@ fn hash_table_rehash_defaults() {
 #[test]
 fn hash_table_rehash_options_are_ignored() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":rehash-size"),
         Value::make_float(2.0),
         Value::keyword(":rehash-threshold"),
@@ -74,7 +74,7 @@ fn hash_table_rehash_options_are_ignored() {
     assert_eq!(threshold, Value::make_float(0.8125));
 
     assert!(
-        builtin_make_hash_table(vec![
+        builtin_make_hash_table(&[
             Value::keyword(":rehash-size"),
             Value::string("x"),
             Value::keyword(":rehash-threshold"),
@@ -83,7 +83,7 @@ fn hash_table_rehash_options_are_ignored() {
         .is_ok()
     );
     assert!(
-        builtin_make_hash_table(vec![
+        builtin_make_hash_table(&[
             Value::keyword(":rehash-threshold"),
             Value::string("x"),
             Value::keyword(":rehash-size"),
@@ -303,7 +303,7 @@ fn unintern_with_nil_obarray_targets_initial_obarray() {
     // the default/initial obarray.
     let removed = builtin_unintern(
         &mut eval,
-        vec![Value::string("vm-unintern-single"), Value::NIL],
+        &[Value::string("vm-unintern-single"), Value::NIL],
     )
     .expect("unintern with nil obarray should target the initial obarray");
 
@@ -320,9 +320,8 @@ fn unintern_symbol_argument_removes_only_the_exact_symbol() {
     let uninterned = make_uninterned_symbol(name);
     eval.obarray_mut().ensure_interned_global_id(canonical);
 
-    let removed_shadow =
-        builtin_unintern(&mut eval, vec![Value::from_sym_id(uninterned), Value::NIL])
-            .expect("unintern should accept uninterned symbol argument");
+    let removed_shadow = builtin_unintern(&mut eval, &[Value::from_sym_id(uninterned), Value::NIL])
+        .expect("unintern should accept uninterned symbol argument");
     assert!(removed_shadow.is_nil());
     assert!(
         eval.obarray().intern_soft(name).is_some(),
@@ -330,7 +329,7 @@ fn unintern_symbol_argument_removes_only_the_exact_symbol() {
     );
 
     let removed_canonical =
-        builtin_unintern(&mut eval, vec![Value::from_sym_id(canonical), Value::NIL])
+        builtin_unintern(&mut eval, &[Value::from_sym_id(canonical), Value::NIL])
             .expect("unintern should remove exact canonical symbol");
     assert_eq!(removed_canonical, Value::T);
     assert!(eval.obarray().intern_soft(name).is_none());
@@ -345,7 +344,7 @@ fn intern_after_unintern_allocates_fresh_symbol_like_gnu() {
         .obarray_mut()
         .intern_member_lisp_string(&LispString::from_utf8(name));
 
-    let removed = builtin_unintern(&mut eval, vec![Value::from_sym_id(original), Value::NIL])
+    let removed = builtin_unintern(&mut eval, &[Value::from_sym_id(original), Value::NIL])
         .expect("unintern should remove exact canonical symbol");
     assert_eq!(removed, Value::T);
 
@@ -366,7 +365,7 @@ fn unintern_missing_string_does_not_intern_new_canonical_symbol() {
     let missing = "vm-unintern-missing-6f20e7c2-c0d2-4d63-b337-93ac7fe9a6bd";
     assert!(lookup_interned(missing).is_none());
 
-    let removed = builtin_unintern(&mut eval, vec![Value::string(missing), Value::NIL])
+    let removed = builtin_unintern(&mut eval, &[Value::string(missing), Value::NIL])
         .expect("unintern should return nil for missing names");
 
     assert!(removed.is_nil());
@@ -402,7 +401,7 @@ fn sxhash_float_signed_zero_and_nan_semantics_match_oracle() {
     assert_eq!(nan_eql, nan_equal);
 
     for test_name in ["eql", "equal"] {
-        let table = builtin_make_hash_table(vec![
+        let table = builtin_make_hash_table(&[
             Value::keyword(":test"),
             Value::from_sym_id(intern(test_name)),
         ])
@@ -442,7 +441,7 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
     );
 
     for test_name in ["eql", "equal"] {
-        let table = builtin_make_hash_table(vec![
+        let table = builtin_make_hash_table(&[
             Value::keyword(":test"),
             Value::from_sym_id(intern(test_name)),
             Value::keyword(":size"),
@@ -489,7 +488,7 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
 #[test]
 fn internal_hash_table_introspection_empty_defaults() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![]).unwrap();
+    let table = builtin_make_hash_table(&[]).unwrap();
     assert_eq!(
         builtin_internal_hash_table_buckets_1(table, crate::emacs_core::print::print_value)
             .unwrap(),
@@ -508,14 +507,14 @@ fn internal_hash_table_introspection_empty_defaults() {
 #[test]
 fn internal_hash_table_index_size_uses_declared_size() {
     crate::test_utils::init_test_tracing();
-    let table_one = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(1)])
+    let table_one = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(table_one).unwrap(),
         Value::fixnum(2)
     );
 
-    let table_mid = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(37)])
+    let table_mid = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(37)])
         .expect("size 37 table");
     assert_eq!(
         builtin_internal_hash_table_index_size_1(table_mid).unwrap(),
@@ -526,7 +525,7 @@ fn internal_hash_table_index_size_uses_declared_size() {
 #[test]
 fn internal_hash_table_index_size_tracks_growth_boundaries() {
     crate::test_utils::init_test_tracing();
-    let tiny = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(1)])
+    let tiny = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
@@ -541,7 +540,7 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
         Value::fixnum(32)
     );
 
-    let default_table = builtin_make_hash_table(vec![]).expect("default table");
+    let default_table = builtin_make_hash_table(&[]).expect("default table");
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), default_table])
         .expect("puthash for default table");
     assert_eq!(
@@ -549,7 +548,7 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
         Value::fixnum(8)
     );
 
-    let mid = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(10)])
+    let mid = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(10)])
         .expect("size 10 table");
     for i in 0..10 {
         let i = i as i64;
@@ -571,7 +570,7 @@ fn internal_hash_table_index_size_tracks_growth_boundaries() {
 #[test]
 fn hash_table_size_tracks_growth_boundaries() {
     crate::test_utils::init_test_tracing();
-    let tiny = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(1)])
+    let tiny = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), tiny])
         .expect("puthash for first tiny entry");
@@ -580,7 +579,7 @@ fn hash_table_size_tracks_growth_boundaries() {
         .expect("puthash for second tiny entry");
     assert_eq!(builtin_hash_table_size_1(tiny).unwrap(), Value::fixnum(24));
 
-    let default_table = builtin_make_hash_table(vec![]).expect("default table");
+    let default_table = builtin_make_hash_table(&[]).expect("default table");
     let _ = builtin_puthash(vec![
         Value::fixnum(1),
         Value::symbol("default-value"),
@@ -592,7 +591,7 @@ fn hash_table_size_tracks_growth_boundaries() {
         Value::fixnum(6)
     );
 
-    let mid = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(10)])
+    let mid = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(10)])
         .expect("size 10 table");
     for i in 0..11 {
         let i = i as i64;
@@ -605,7 +604,7 @@ fn hash_table_size_tracks_growth_boundaries() {
 #[test]
 fn logical_hash_table_growth_does_not_eagerly_reserve_every_index() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![Value::keyword(":size"), Value::fixnum(1)])
+    let table = builtin_make_hash_table(&[Value::keyword(":size"), Value::fixnum(1)])
         .expect("size 1 table");
     let _ = builtin_puthash(vec![Value::fixnum(1), Value::symbol("x"), table])
         .expect("puthash for first tiny entry");
@@ -635,7 +634,7 @@ fn hash_key_inline_footprint_stays_within_three_words() {
 #[test]
 fn internal_hash_table_buckets_report_hash_diagnostics() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("equal"),
         Value::keyword(":size"),
@@ -678,7 +677,7 @@ fn internal_hash_table_buckets_report_hash_diagnostics() {
 #[test]
 fn internal_hash_table_buckets_match_oracle_small_string_hashes() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("equal"),
         Value::keyword(":size"),
@@ -702,7 +701,7 @@ fn internal_hash_table_buckets_match_oracle_small_string_hashes() {
 fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
     crate::test_utils::init_test_tracing();
     for test_name in ["eq", "eql"] {
-        let table = builtin_make_hash_table(vec![
+        let table = builtin_make_hash_table(&[
             Value::keyword(":test"),
             Value::from_sym_id(intern(test_name)),
             Value::keyword(":size"),
@@ -731,7 +730,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
         );
     }
 
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("equal"),
         Value::keyword(":size"),
@@ -753,7 +752,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
 #[test]
 fn internal_hash_table_buckets_eq_pointer_keys_keep_distinct_hashes() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("eq"),
         Value::keyword(":size"),
@@ -805,7 +804,7 @@ fn internal_hash_table_buckets_eq_pointer_keys_keep_distinct_hashes() {
 #[test]
 fn internal_hash_table_buckets_equal_preserve_first_key_identity_on_overwrite() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_hash_table(vec![
+    let table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("equal"),
         Value::keyword(":size"),
@@ -873,7 +872,7 @@ fn internal_hash_table_buckets_match_oracle_small_float_hashes() {
     ]);
 
     for test_name in ["eql", "equal"] {
-        let table = builtin_make_hash_table(vec![
+        let table = builtin_make_hash_table(&[
             Value::keyword(":test"),
             Value::from_sym_id(intern(test_name)),
             Value::keyword(":size"),
@@ -916,7 +915,7 @@ fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
 
     let expected = vec![0_i64, 2_146_959_360_i64, 2_147_483_648_i64];
     for test_name in ["eql", "equal"] {
-        let table = builtin_make_hash_table(vec![
+        let table = builtin_make_hash_table(&[
             Value::keyword(":test"),
             Value::from_sym_id(intern(test_name)),
             Value::keyword(":size"),

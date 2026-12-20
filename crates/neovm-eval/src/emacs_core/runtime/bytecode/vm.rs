@@ -9144,15 +9144,14 @@ impl<'a> Vm<'a> {
                         let start = stk!().len().saturating_sub(n);
                         // GNU bytecode.c:BconcatN passes the stack slice directly
                         // to Fconcat instead of materializing an argument vector.
-                        let result = vm_try_pure!(builtins::builtin_concat_slice(&stk!()[start..]));
+                        let result = vm_try_pure!(builtins::builtin_concat(&stk!()[start..]));
                         stk!().truncate(start);
                         stk_push!(result);
                     }
                     Op::Substring => {
                         unverified_frame_operands!(3, "substring-underflow");
                         let start = stk!().len().saturating_sub(3);
-                        let result =
-                            vm_try_pure!(builtins::builtin_substring_slice(&stk!()[start..]));
+                        let result = vm_try_pure!(builtins::builtin_substring(&stk!()[start..]));
                         stk!().truncate(start);
                         stk_push!(result);
                     }

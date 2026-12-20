@@ -17,16 +17,7 @@ fn print_variable(eval: &crate::emacs_core::eval::Context, name: &str) -> Option
 /// `print-number-table` hash when `print-circle' is non-nil, and does nothing
 /// otherwise.  Mirrors GNU `Fprint_preprocess` (src/print.c).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_print_preprocess(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_print_preprocess_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_print_preprocess_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

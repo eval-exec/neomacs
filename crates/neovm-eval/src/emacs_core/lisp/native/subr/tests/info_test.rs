@@ -52,14 +52,14 @@ fn func_arity(ctx: &mut crate::emacs_core::eval::Context, function: Value) -> Ev
 #[test]
 fn subr_name_returns_string() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![Value::subr(intern("cons"))]).unwrap();
+    let result = builtin_subr_name(&[Value::subr(intern("cons"))]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("cons"));
 }
 
 #[test]
 fn subr_name_error_for_non_subr() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![Value::fixnum(1)]);
+    let result = builtin_subr_name(&[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -1636,7 +1636,7 @@ fn subr_arity_window_frame_primitives_match_oracle() {
 fn interpreted_function_p_true_for_lambda() {
     crate::test_utils::init_test_tracing();
     let lam = make_lambda(vec!["x"], vec![], None);
-    let result = builtin_interpreted_function_p(vec![lam]).unwrap();
+    let result = builtin_interpreted_function_p(&[lam]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -1644,14 +1644,14 @@ fn interpreted_function_p_true_for_lambda() {
 fn interpreted_function_p_false_for_bytecode() {
     crate::test_utils::init_test_tracing();
     let bc = make_bytecode(vec![], None);
-    let result = builtin_interpreted_function_p(vec![bc]).unwrap();
+    let result = builtin_interpreted_function_p(&[bc]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn interpreted_function_p_false_for_subr() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_interpreted_function_p(vec![Value::subr(intern("car"))]).unwrap();
+    let result = builtin_interpreted_function_p(&[Value::subr(intern("car"))]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1972,7 +1972,7 @@ fn func_arity_autoload_object_signals_wrong_type_argument_symbolp() {
 #[test]
 fn subr_name_wrong_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![]);
+    let result = builtin_subr_name(&[]);
     assert!(result.is_err());
 }
 

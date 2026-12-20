@@ -7,7 +7,7 @@ use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-time", |ctx| crate::emacs_core::timefns::builtin_current_time_in_context_slice(ctx, &[]))),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-time", |ctx| crate::emacs_core::timefns::builtin_current_time_in_context(ctx, &[]))),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("float-time", |_ctx, a0| { let args = &[a0][..]; crate::emacs_core::timefns::builtin_float_time(args) }, FixedMin1::Zero)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-directory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_directory(ctx, &[a0]), FixedMin1::One)),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("file-name-nondirectory", |ctx, a0| crate::emacs_core::fileio::builtin_file_name_nondirectory(ctx, &[a0]), FixedMin1::One)),

@@ -28,9 +28,8 @@ fn collect_on_owner_and_reactivate(ctx: Context) -> Context {
 fn gc_tls_ownership_canonical_tables_survive_owner_collection_and_reactivation() {
     let mut ctx = crate::test_utils::new_context();
     let case =
-        crate::emacs_core::casetab_entries::builtin_standard_case_table(&mut ctx, vec![]).unwrap();
-    crate::emacs_core::casetab_entries::builtin_set_standard_case_table(&mut ctx, vec![case])
-        .unwrap();
+        crate::emacs_core::casetab_entries::builtin_standard_case_table(&mut ctx, &[]).unwrap();
+    crate::emacs_core::casetab_entries::builtin_set_standard_case_table(&mut ctx, &[case]).unwrap();
     let expected = [
         ctx.standard_syntax_table_copied().bits(),
         ctx.syntax_code_objects_copied().bits(),
@@ -49,7 +48,7 @@ fn gc_tls_ownership_canonical_tables_survive_owner_collection_and_reactivation()
         syntax::builtin_standard_syntax_table(&[]).unwrap(),
         syntax::ensure_syntax_code_objects(),
         category::ensure_standard_category_table_object().unwrap(),
-        crate::emacs_core::casetab_entries::builtin_standard_case_table(&mut ctx, vec![]).unwrap(),
+        crate::emacs_core::casetab_entries::builtin_standard_case_table(&mut ctx, &[]).unwrap(),
     ];
     for (value, bits) in restored.into_iter().zip(expected) {
         assert_eq!(value.bits(), bits, "activation replaced a canonical object");

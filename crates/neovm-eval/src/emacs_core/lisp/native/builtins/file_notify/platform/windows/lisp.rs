@@ -11,15 +11,7 @@ fn extract_watch_id(value: Value) -> Option<WatchId> {
     (slot >= 0).then(|| WatchId::new(slot, 0))
 }
 
-#[inline]
 pub(crate) fn w32notify_add_watch(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    w32notify_add_watch_slice(ctx, &args)
-}
-
-pub(crate) fn w32notify_add_watch_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -67,12 +59,7 @@ pub(crate) fn w32notify_add_watch_slice(
     })
 }
 
-#[inline]
-pub(crate) fn w32notify_rm_watch(args: Vec<Value>) -> EvalResult {
-    w32notify_rm_watch_slice(&args)
-}
-
-pub(crate) fn w32notify_rm_watch_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn w32notify_rm_watch(args: &[Value]) -> EvalResult {
     expect_args("w32notify-rm-watch", &args, 1)?;
     let invalid = || file_notify_error("Invalid watch descriptor", None, Some(args[0]));
     let Some(watch_id) = extract_watch_id(args[0]) else {
@@ -94,12 +81,7 @@ pub(crate) fn w32notify_rm_watch_slice(args: &[Value]) -> EvalResult {
     })
 }
 
-#[inline]
-pub(crate) fn w32notify_valid_p(args: Vec<Value>) -> EvalResult {
-    w32notify_valid_p_slice(&args)
-}
-
-pub(crate) fn w32notify_valid_p_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn w32notify_valid_p(args: &[Value]) -> EvalResult {
     expect_args("w32notify-valid-p", &args, 1)?;
     let Some(watch_id) = extract_watch_id(args[0]) else {
         return Ok(Value::NIL);

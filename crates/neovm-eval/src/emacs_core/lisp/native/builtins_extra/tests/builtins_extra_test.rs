@@ -18,10 +18,10 @@ fn take_from_list() {
 fn string_search() {
     crate::test_utils::init_test_tracing();
     let result =
-        builtin_string_search(vec![Value::string("world"), Value::string("hello world")]).unwrap();
+        builtin_string_search(&[Value::string("world"), Value::string("hello world")]).unwrap();
     assert_eq!(result.as_int(), Some(6));
 
-    let result = builtin_string_search(vec![Value::string("xyz"), Value::string("hello")]).unwrap();
+    let result = builtin_string_search(&[Value::string("xyz"), Value::string("hello")]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -29,8 +29,7 @@ fn string_search() {
 fn string_search_explicit_nil_start_defaults_to_zero_like_gnu() {
     crate::test_utils::init_test_tracing();
     let result =
-        builtin_string_search(vec![Value::string(" "), Value::string("a b c"), Value::NIL])
-            .unwrap();
+        builtin_string_search(&[Value::string(" "), Value::string("a b c"), Value::NIL]).unwrap();
 
     assert_eq!(result, Value::fixnum(1));
 }
@@ -38,12 +37,8 @@ fn string_search_explicit_nil_start_defaults_to_zero_like_gnu() {
 #[test]
 fn string_search_gnu_start_pos_errors() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_string_search(vec![
-        Value::string("a"),
-        Value::string("abc"),
-        Value::fixnum(-1),
-    ])
-    .unwrap_err();
+    let err = builtin_string_search(&[Value::string("a"), Value::string("abc"), Value::fixnum(-1)])
+        .unwrap_err();
     match err.into_kind() {
         neovm_value::error::FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol, intern("args-out-of-range"));
@@ -52,7 +47,7 @@ fn string_search_gnu_start_pos_errors() {
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let err = builtin_string_search(vec![
+    let err = builtin_string_search(&[
         Value::string("a"),
         Value::string("abc"),
         Value::bignum(Integer::from(1u64) << 100u32),
@@ -79,15 +74,15 @@ fn string_search_raw_byte_multibyte_conversion() {
     let eacute = Value::string("é");
 
     assert_eq!(
-        builtin_string_search(vec![raw_byte_e9, unibyte_e9]).unwrap(),
+        builtin_string_search(&[raw_byte_e9, unibyte_e9]).unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_string_search(vec![unibyte_e9, raw_byte_e9]).unwrap(),
+        builtin_string_search(&[unibyte_e9, raw_byte_e9]).unwrap(),
         Value::fixnum(0)
     );
     assert!(
-        builtin_string_search(vec![eacute, unibyte_e9])
+        builtin_string_search(&[eacute, unibyte_e9])
             .unwrap()
             .is_nil()
     );
@@ -192,7 +187,7 @@ fn assoc_string_unifies_unibyte_and_multibyte_eight_bit() {
         neovm_value::heap_types::LispString::from_emacs_bytes(buf[..len].to_vec()),
     );
     let alist = Value::list(vec![Value::cons(multibyte_entry, Value::fixnum(7))]);
-    let hit = builtin_assoc_string(vec![unibyte_key, alist]).unwrap();
+    let hit = builtin_assoc_string(&[unibyte_key, alist]).unwrap();
     assert!(
         hit.is_cons(),
         "unibyte 0xFF should match the multibyte eight-bit entry"
@@ -200,7 +195,7 @@ fn assoc_string_unifies_unibyte_and_multibyte_eight_bit() {
     assert_eq!(hit.cons_cdr(), Value::fixnum(7));
 
     // Case-folding still matches ASCII case differences.
-    let fold_hit = builtin_assoc_string(vec![
+    let fold_hit = builtin_assoc_string(&[
         Value::string("ABC"),
         Value::list(vec![Value::cons(Value::string("abc"), Value::fixnum(1))]),
         Value::T,
@@ -212,7 +207,7 @@ fn assoc_string_unifies_unibyte_and_multibyte_eight_bit() {
 #[test]
 fn assoc_string_and_car_less_than_car_semantics() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_assoc_string(vec![
+    let result = builtin_assoc_string(&[
         Value::string("A"),
         Value::list(vec![
             Value::cons(Value::string("a"), Value::fixnum(1)),
@@ -233,7 +228,7 @@ fn assoc_string_and_car_less_than_car_semantics() {
         Value::cons(Value::symbol("foo"), Value::fixnum(1)),
         Value::cons(Value::keyword(":k"), Value::fixnum(2)),
     ]);
-    let symbol_hit = builtin_assoc_string(vec![Value::string("foo"), symbol_alist]).unwrap();
+    let symbol_hit = builtin_assoc_string(&[Value::string("foo"), symbol_alist]).unwrap();
     if !symbol_hit.is_cons() {
         panic!("expected dotted pair result");
     };
@@ -247,18 +242,18 @@ fn assoc_string_and_car_less_than_car_semantics() {
         Value::fixnum(2),
     );
     assert!(
-        builtin_assoc_string(vec![Value::string("x"), nil_tail])
+        builtin_assoc_string(&[Value::string("x"), nil_tail])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_assoc_string(vec![Value::string("y"), Value::fixnum(1)])
+        builtin_assoc_string(&[Value::string("y"), Value::fixnum(1)])
             .unwrap()
             .is_nil()
     );
 
     assert!(
-        builtin_assoc_string(vec![Value::fixnum(1), Value::NIL])
+        builtin_assoc_string(&[Value::fixnum(1), Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -323,7 +318,7 @@ fn assoc_string_and_car_less_than_car_semantics() {
 fn assoc_string_matches_gnu_atom_entries_and_deferred_key_errors() {
     crate::test_utils::init_test_tracing();
 
-    let atom_string_hit = builtin_assoc_string(vec![
+    let atom_string_hit = builtin_assoc_string(&[
         Value::string("solo"),
         Value::list(vec![
             Value::string("solo"),
@@ -333,7 +328,7 @@ fn assoc_string_matches_gnu_atom_entries_and_deferred_key_errors() {
     .unwrap();
     assert_eq!(atom_string_hit, Value::string("solo"));
 
-    let atom_symbol_hit = builtin_assoc_string(vec![
+    let atom_symbol_hit = builtin_assoc_string(&[
         Value::string("symbol-key"),
         Value::list(vec![
             Value::symbol("symbol-key"),
@@ -343,10 +338,10 @@ fn assoc_string_matches_gnu_atom_entries_and_deferred_key_errors() {
     .unwrap();
     assert_eq!(atom_symbol_hit, Value::symbol("symbol-key"));
 
-    let no_list_no_key_check = builtin_assoc_string(vec![Value::fixnum(42), Value::NIL]).unwrap();
+    let no_list_no_key_check = builtin_assoc_string(&[Value::fixnum(42), Value::NIL]).unwrap();
     assert!(no_list_no_key_check.is_nil());
 
-    let skipped_non_string_entries_then_hit = builtin_assoc_string(vec![
+    let skipped_non_string_entries_then_hit = builtin_assoc_string(&[
         Value::string("hit"),
         Value::list(vec![
             Value::cons(Value::fixnum(1), Value::symbol("skip-number")),
@@ -364,7 +359,7 @@ fn assoc_string_matches_gnu_atom_entries_and_deferred_key_errors() {
         Value::symbol("string-hit")
     );
 
-    let deferred_key_err = builtin_assoc_string(vec![
+    let deferred_key_err = builtin_assoc_string(&[
         Value::fixnum(42),
         Value::list(vec![Value::cons(
             Value::string("42"),
@@ -402,24 +397,16 @@ fn user_info() {
     crate::test_utils::init_test_tracing();
     let mut ctx = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     // These should not panic, just return strings.
+    assert!(builtin_user_login_name(&mut ctx, &[]).unwrap().is_string());
     assert!(
-        builtin_user_login_name(&mut ctx, vec![])
+        builtin_user_real_login_name(&mut ctx, &[])
             .unwrap()
             .is_string()
     );
-    assert!(
-        builtin_user_real_login_name(&mut ctx, vec![])
-            .unwrap()
-            .is_string()
-    );
-    assert!(
-        builtin_user_full_name(&mut ctx, vec![])
-            .unwrap()
-            .is_string()
-    );
+    assert!(builtin_user_full_name(&mut ctx, &[]).unwrap().is_string());
     drop(ctx);
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    assert!(builtin_system_name(&mut eval, vec![]).unwrap().is_string());
+    assert!(builtin_system_name(&mut eval, &[]).unwrap().is_string());
     let system_configuration = system_configuration_value();
     assert!(system_configuration.is_string());
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -477,14 +464,14 @@ fn user_identity_optional_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let login_for_uid =
-        builtin_user_login_name(&mut ctx, vec![Value::fixnum(effective_uid())]).unwrap();
+        builtin_user_login_name(&mut ctx, &[Value::fixnum(effective_uid())]).unwrap();
     assert!(login_for_uid.is_nil() || login_for_uid.is_string());
 
-    let by_uid = builtin_user_full_name(&mut ctx, vec![Value::fixnum(effective_uid())]).unwrap();
+    let by_uid = builtin_user_full_name(&mut ctx, &[Value::fixnum(effective_uid())]).unwrap();
     assert!(by_uid.is_nil() || by_uid.is_string());
 
-    let login = builtin_user_login_name(&mut ctx, vec![]).unwrap();
-    let by_login = builtin_user_full_name(&mut ctx, vec![login]).unwrap();
+    let login = builtin_user_login_name(&mut ctx, &[]).unwrap();
+    let by_login = builtin_user_full_name(&mut ctx, &[login]).unwrap();
     assert!(by_login.is_nil() || by_login.is_string());
 }
 
@@ -493,21 +480,20 @@ fn user_identity_arity_contracts() {
     crate::test_utils::init_test_tracing();
     let mut ctx = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let login_name_err =
-        builtin_user_login_name(&mut ctx, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap_err();
+        builtin_user_login_name(&mut ctx, &[Value::fixnum(1), Value::fixnum(2)]).unwrap_err();
     match login_name_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let real_login_err =
-        builtin_user_real_login_name(&mut ctx, vec![Value::fixnum(1)]).unwrap_err();
+    let real_login_err = builtin_user_real_login_name(&mut ctx, &[Value::fixnum(1)]).unwrap_err();
     match real_login_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
     }
 
     let full_name_err =
-        builtin_user_full_name(&mut ctx, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap_err();
+        builtin_user_full_name(&mut ctx, &[Value::fixnum(1), Value::fixnum(2)]).unwrap_err();
     match full_name_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
@@ -518,29 +504,27 @@ fn user_identity_arity_contracts() {
 fn user_identity_type_contracts() {
     crate::test_utils::init_test_tracing();
     let mut ctx = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    let login_name_err =
-        builtin_user_login_name(&mut ctx, vec![Value::string("root")]).unwrap_err();
+    let login_name_err = builtin_user_login_name(&mut ctx, &[Value::string("root")]).unwrap_err();
     match login_name_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected signal, got {other:?}"),
     }
 
     let full_name_err =
-        builtin_user_full_name(&mut ctx, vec![Value::list(vec![Value::fixnum(1)])]).unwrap_err();
+        builtin_user_full_name(&mut ctx, &[Value::list(vec![Value::fixnum(1)])]).unwrap_err();
     match full_name_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let negative_uid_login =
-        builtin_user_login_name(&mut ctx, vec![Value::fixnum(-1)]).unwrap_err();
+    let negative_uid_login = builtin_user_login_name(&mut ctx, &[Value::fixnum(-1)]).unwrap_err();
     match negative_uid_login.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected signal, got {other:?}"),
     }
 
     let negative_uid_full_name =
-        builtin_user_full_name(&mut ctx, vec![Value::fixnum(-1)]).unwrap_err();
+        builtin_user_full_name(&mut ctx, &[Value::fixnum(-1)]).unwrap_err();
     match negative_uid_full_name.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
         other => panic!("expected signal, got {other:?}"),
@@ -550,7 +534,7 @@ fn user_identity_type_contracts() {
 #[test]
 fn emacs_pid() {
     crate::test_utils::init_test_tracing();
-    let pid = builtin_emacs_pid(vec![]).unwrap();
+    let pid = builtin_emacs_pid(&[]).unwrap();
     assert!(pid.as_fixnum().is_some_and(|n| n > 0));
 }
 
@@ -558,7 +542,7 @@ fn emacs_pid() {
 fn runtime_identity_arity_contracts() {
     crate::test_utils::init_test_tracing();
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    let system_name_err = builtin_system_name(&mut eval, vec![Value::NIL]).unwrap_err();
+    let system_name_err = builtin_system_name(&mut eval, &[Value::NIL]).unwrap_err();
     match system_name_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
@@ -576,7 +560,7 @@ fn runtime_identity_arity_contracts() {
         other => panic!("expected signal, got {other:?}"),
     }
 
-    let pid_err = builtin_emacs_pid(vec![Value::NIL]).unwrap_err();
+    let pid_err = builtin_emacs_pid(&[Value::NIL]).unwrap_err();
     match pid_err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
@@ -662,12 +646,12 @@ fn garbage_collect_cons_row_reports_live_cells() {
 #[test]
 fn memory_use_counts_shape_and_arity() {
     crate::test_utils::init_test_tracing();
-    let counts = builtin_memory_use_counts(vec![]).unwrap();
+    let counts = builtin_memory_use_counts(&[]).unwrap();
     let items = neovm_value::value::list_to_vec(&counts).expect("counts list");
     assert_eq!(items.len(), 7);
     assert!(items.iter().all(|item| item.is_fixnum()));
 
-    let err = builtin_memory_use_counts(vec![Value::fixnum(1)]).unwrap_err();
+    let err = builtin_memory_use_counts(&[Value::fixnum(1)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),

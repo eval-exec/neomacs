@@ -3490,7 +3490,7 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     ctx.quit_requested.request();
     let err = crate::emacs_core::builtins::search::builtin_search_backward(
         &mut ctx,
-        vec![Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)],
+        &[Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)],
     )
     .expect_err("search-backward native loop must honor pending C-g");
     assert!(
@@ -3506,7 +3506,7 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     ctx.quit_requested.request();
     let err = crate::emacs_core::builtins::higher_order::builtin_mapconcat(
         &mut ctx,
-        vec![Value::symbol("identity"), huge, Value::string("")],
+        &[Value::symbol("identity"), huge, Value::string("")],
     )
     .expect_err("mapconcat #'identity native loop must honor pending C-g");
     assert!(
@@ -3837,7 +3837,7 @@ fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
         drain_arms_quit_flag,
         || {
             ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
-            let matched = crate::emacs_core::builtins::search::builtin_string_match_slice(
+            let matched = crate::emacs_core::builtins::search::builtin_string_match(
                 &mut ctx,
                 &[Value::string("z"), Value::string("abc")],
             )

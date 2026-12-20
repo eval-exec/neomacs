@@ -350,7 +350,7 @@ fn stale_termination_bit_and_kill_emacs_hook_regex_never_return_false_nil() {
             .store(-1, Ordering::Release);
         ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
 
-        let sm = neovm_eval::emacs_core::builtins::search::builtin_string_match_slice(
+        let sm = neovm_eval::emacs_core::builtins::search::builtin_string_match(
             &mut eval,
             &[Value::string("needle"), Value::string("haystack needle")],
         )
@@ -445,7 +445,7 @@ fn rapid_benign_sigusr1_during_regex_completes_without_livelock() {
     neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGUSR1);
     let retries_before_single =
         neovm_eval::emacs_core::builtins::search::regex_retry_attempts_for_test();
-    let single_res = neovm_eval::emacs_core::builtins::search::builtin_string_match_slice(
+    let single_res = neovm_eval::emacs_core::builtins::search::builtin_string_match(
         &mut eval,
         &[Value::string("needle"), Value::string("haystack needle")],
     )
@@ -479,7 +479,7 @@ fn rapid_benign_sigusr1_during_regex_completes_without_livelock() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });
-    let res = neovm_eval::emacs_core::builtins::search::builtin_string_match_slice(
+    let res = neovm_eval::emacs_core::builtins::search::builtin_string_match(
         &mut eval,
         &[
             Value::string(r"\(\(?:a\|a\)*\)\1x"),

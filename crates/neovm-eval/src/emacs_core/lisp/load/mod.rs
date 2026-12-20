@@ -600,7 +600,7 @@ fn try_eval_generated_loaddefs_form(
         "autoload" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::autoload::builtin_autoload(eval, values).map_err(map_flow)?,
+                super::autoload::builtin_autoload(eval, &values).map_err(map_flow)?,
             ))
         }
         "put" | "function-put" => {
@@ -613,7 +613,7 @@ fn try_eval_generated_loaddefs_form(
         "defvaralias" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_defvaralias(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_defvaralias(eval, &values).map_err(map_flow)?,
             ))
         }
         _ => Ok(None),
@@ -5738,7 +5738,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             .iter()
             .chain(runtime_loaddefs_state.autoload_args.iter())
         {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         if replay_ldefs_boot_keymaps {
             for form in runtime_loaded_state
@@ -5938,7 +5938,7 @@ pub fn normalize_final_dump_runtime_surface(
 
     let result: Result<(), EvalError> = (|| {
         for args in &runtime_loaddefs_state.autoload_args {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         for form in &runtime_loaddefs_state.property_forms {
             eval_runtime_form(eval, *form)?;
@@ -6658,7 +6658,7 @@ pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<()
 fn install_bootstrap_x_window_system_vars(
     eval: &mut super::eval::Context,
 ) -> Result<(), EvalError> {
-    let keysym_table = builtin_make_hash_table(vec![
+    let keysym_table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("eql"),
         Value::keyword(":size"),

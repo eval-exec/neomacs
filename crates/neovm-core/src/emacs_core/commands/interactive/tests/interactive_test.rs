@@ -59,7 +59,7 @@ fn plan_call_interactively_for_test(
     validate_call_interactively_args(args)?;
     let command_identity = CallInteractivelyCommandIdentity::capture(eval);
     let interactive_form =
-        crate::emacs_core::builtins::symbols::builtin_interactive_form(eval, vec![args[0]])?;
+        crate::emacs_core::builtins::symbols::builtin_interactive_form(eval, &[args[0]])?;
     plan_call_interactively_after_interactive_form_in_state(
         &eval.obarray(),
         eval.read_command_keys(),
@@ -371,7 +371,7 @@ fn gnu_simple_eval_expression_eval() -> Context {
 }
 
 fn read_first_object(ev: &mut Context, src: &str) -> Value {
-    let result = crate::emacs_core::reader::builtin_read_from_string(ev, vec![Value::string(src)])
+    let result = crate::emacs_core::reader::builtin_read_from_string(ev, &[Value::string(src)])
         .unwrap_or_else(|err| panic!("read-from-string failed for {src:?}: {err:?}"));
     if !result.is_cons() {
         panic!("expected cons from read-from-string, got {result:?}");
@@ -1987,7 +1987,7 @@ fn this_single_command_keys_prefers_read_command_key_vector() {
     let mut ev = crate::test_utils::new_context();
     ev.set_read_command_keys(vec![Value::fixnum(97)]);
 
-    let result = builtin_this_single_command_keys(&mut ev, vec![]).unwrap();
+    let result = builtin_this_single_command_keys(&mut ev, &[]).unwrap();
     match result.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = result.as_vector_data().unwrap().clone();

@@ -10667,11 +10667,8 @@ fn set_default_toplevel_updates_only_buffers_without_local_override() {
     .expect("local mode-line-format");
     let new_default = Value::list(vec![Value::string("DEFAULT")]);
 
-    set_default_toplevel_value(
-        &mut ctx,
-        vec![Value::symbol("mode-line-format"), new_default],
-    )
-    .expect("set-default-toplevel-value");
+    set_default_toplevel_value(&mut ctx, &[Value::symbol("mode-line-format"), new_default])
+        .expect("set-default-toplevel-value");
 
     assert_eq!(
         super::super::data::default_value(&mut ctx, vec![Value::symbol("mode-line-format")],)
@@ -10755,7 +10752,7 @@ fn set_default_toplevel_saved_buffer_default_is_published_on_unwind() {
     let after_bind = ctx.redisplay_generation();
 
     let restored_default = Value::symbol("vm-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), restored_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), restored_default])
         .expect("update saved toplevel default");
     assert_eq!(
         ctx.redisplay_generation(),
@@ -10796,7 +10793,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
     let after_binds = ctx.redisplay_generation();
 
     let updated_trunc = Value::symbol("vm-nested-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), updated_trunc])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(trunc), updated_trunc])
         .expect("set-default-toplevel-value inside nested let");
     assert_eq!(ctx.redisplay_generation(), after_binds);
 
@@ -10831,7 +10828,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
     let after_plain_bind = ctx.redisplay_generation();
     set_default_toplevel_value(
         &mut ctx,
-        vec![Value::from_sym_id(plain_display), Value::fixnum(9)],
+        &[Value::from_sym_id(plain_display), Value::fixnum(9)],
     )
     .expect("set-default-toplevel-value on plain display var");
     assert_eq!(ctx.redisplay_generation(), after_plain_bind);
@@ -10859,7 +10856,7 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
         let after_compiled_bind = ctx.redisplay_generation();
         set_default_toplevel_value(
             &mut ctx,
-            vec![Value::from_sym_id(plain_display), Value::fixnum(12)],
+            &[Value::from_sym_id(plain_display), Value::fixnum(12)],
         )
         .expect("set-default-toplevel-value on plain display var (compiled)");
         assert_eq!(ctx.redisplay_generation(), after_compiled_bind);
@@ -10923,7 +10920,7 @@ fn set_default_toplevel_thread_switch_does_not_misattribute_other_thread_index()
     ctx.try_specbind(trunc, Value::T)
         .expect("worker bind truncate-lines");
     let worker_restored = Value::symbol("vm-worker-restored-truncate-lines");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), worker_restored])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(trunc), worker_restored])
         .expect("worker set-default-toplevel-value");
     let suspended_worker = ctx
         .suspend_dynamic_bindings_for_thread_switch()
@@ -11037,7 +11034,7 @@ fn set_default_toplevel_watcher_inside_unwind_cannot_steal_or_bump_on_signal() {
     ctx.try_specbind(sym, Value::fixnum(3))
         .expect("bind watched plain display var");
     let after_bind = ctx.redisplay_generation();
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(7)])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(sym), Value::fixnum(7)])
         .expect("rewrite saved toplevel value of watched display var");
     assert_eq!(ctx.redisplay_generation(), after_bind);
 
@@ -11069,7 +11066,7 @@ fn set_default_toplevel_watcher_inside_unwind_cannot_steal_or_bump_on_signal() {
     ctx.try_specbind(sym, Value::fixnum(11))
         .expect("bind display var with signalling watcher");
     let after_bind_sig = ctx.redisplay_generation();
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(19)])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(sym), Value::fixnum(19)])
         .expect("rewrite saved toplevel value before signalling unwind");
     assert_eq!(ctx.redisplay_generation(), after_bind_sig);
 
@@ -11117,7 +11114,7 @@ fn set_buffer_local_toplevel_value_display_var_published_only_on_local_unwind() 
     let updated_local = Value::symbol("vm-restored-local-truncate-lines");
     neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(trunc),
             updated_local,
             Value::make_buffer(buf_b),
@@ -11157,7 +11154,7 @@ fn set_buffer_local_toplevel_value_display_var_published_only_on_local_unwind() 
         .expect("bind local truncate-lines before kill");
     neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(trunc),
             Value::symbol("vm-killed-local-never-restored"),
             Value::make_buffer(buf_b),
@@ -11535,7 +11532,7 @@ fn thread_switch_rechecks_plain_binding_that_became_buffer_local() {
         .expect("bind plain symbol");
     super::super::custom::builtin_make_variable_buffer_local(
         &mut ctx,
-        vec![Value::from_sym_id(symbol)],
+        &[Value::from_sym_id(symbol)],
     )
     .expect("make dynamically bound symbol buffer-local");
     super::super::builtins::symbols::builtin_set(
@@ -11589,7 +11586,7 @@ fn thread_switch_propagates_rejected_saved_default_without_losing_it() {
     ctx.try_specbind(symbol, Value::fixnum(5))
         .expect("bind valid undo-limit");
     let rejected = Value::string("not-an-integer");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), rejected])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), rejected])
         .expect("updating the saved toplevel binding does not store it yet");
 
     assert!(matches!(
@@ -11603,13 +11600,13 @@ fn thread_switch_propagates_rejected_saved_default_without_losing_it() {
         "a rejected thread-switch store must leave the live binding intact"
     );
     assert_eq!(
-        default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol)])
+        default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol)])
             .expect("saved binding remains readable"),
         rejected,
         "the failed exchange must not overwrite the requested saved value"
     );
 
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(symbol), outer_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(symbol), outer_default])
         .expect("restore a valid saved value for cleanup");
     ctx.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
         .expect("clean up dynamic binding");
@@ -11632,7 +11629,7 @@ fn failed_thread_switch_rolls_back_inner_binding_exchanges() {
     ctx.try_specbind(outer, Value::fixnum(5))
         .expect("bind valid outer forwarder");
     let rejected = Value::string("not-an-integer");
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(outer), rejected])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(outer), rejected])
         .expect("install invalid saved outer value");
     let live_inner = Value::fixnum(1_234_567);
     ctx.try_specbind(inner, live_inner)
@@ -11649,13 +11646,13 @@ fn failed_thread_switch_rolls_back_inner_binding_exchanges() {
         "the successfully exchanged inner binding must be rolled back"
     );
     assert_eq!(
-        default_toplevel_value(&mut ctx, vec![Value::from_sym_id(inner)])
+        default_toplevel_value(&mut ctx, &[Value::from_sym_id(inner)])
             .expect("saved inner binding remains readable"),
         inner_default,
         "rollback must also restore the inner specpdl cell"
     );
 
-    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(outer), outer_default])
+    set_default_toplevel_value(&mut ctx, &[Value::from_sym_id(outer), outer_default])
         .expect("restore valid outer saved value for cleanup");
     ctx.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
         .expect("clean up nested dynamic bindings");
@@ -30622,7 +30619,7 @@ fn current_buffer_scope_finish_watcher_panic_restores_popped_binding_and_roots()
             .unwrap();
         crate::emacs_core::advice::builtin_add_variable_watcher(
             scope.context(),
-            vec![
+            &[
                 Value::from_sym_id(symbol),
                 Value::symbol("scope-finish-watcher-panic"),
             ],
@@ -30668,7 +30665,7 @@ fn unbind_watcher_panic_restores_quit_and_vm_roots() {
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(symbol),
             Value::symbol("unwind-roots-independent-watcher"),
         ],

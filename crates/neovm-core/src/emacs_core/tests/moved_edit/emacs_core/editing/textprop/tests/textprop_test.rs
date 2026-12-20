@@ -588,7 +588,7 @@ fn get_char_property_and_overlay_shape() {
     let mut eval = eval_with_text("abcd");
     let result = builtin_get_char_property_and_overlay(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("missing")],
+        &[Value::fixnum(2), Value::symbol("missing")],
     )
     .unwrap();
     let pair = list_to_vec(&result).unwrap();
@@ -600,11 +600,9 @@ fn get_char_property_and_overlay_shape() {
     )
     .unwrap();
     builtin_overlay_put(&mut eval, &[ov, Value::symbol("foo"), Value::symbol("bar")]).unwrap();
-    let result = builtin_get_char_property_and_overlay(
-        &mut eval,
-        vec![Value::fixnum(3), Value::symbol("foo")],
-    )
-    .unwrap();
+    let result =
+        builtin_get_char_property_and_overlay(&mut eval, &[Value::fixnum(3), Value::symbol("foo")])
+            .unwrap();
     if !result.is_cons() {
         panic!("expected cons");
     };
@@ -687,7 +685,7 @@ fn get_char_property_prefers_highest_priority_overlay() {
 
     let pair = builtin_get_char_property_and_overlay(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("face")],
+        &[Value::fixnum(2), Value::symbol("face")],
     )
     .unwrap();
     if !pair.is_cons() {
@@ -1837,13 +1835,13 @@ fn property_change_limits_coerce_bignums_like_gnu() {
     let negative_big = Value::bignum(-(Integer::from(1u64) << 100u32));
 
     assert_eq!(
-        builtin_next_char_property_change(&mut eval, vec![Value::fixnum(1), positive_big])
+        builtin_next_char_property_change(&mut eval, &[Value::fixnum(1), positive_big])
             .expect("next-char-property-change should clamp positive bignum limit")
             .as_fixnum(),
         Some(4)
     );
     assert_eq!(
-        builtin_previous_char_property_change(&mut eval, vec![Value::fixnum(4), negative_big])
+        builtin_previous_char_property_change(&mut eval, &[Value::fixnum(4), negative_big])
             .expect("previous-char-property-change should clamp negative bignum limit")
             .as_fixnum(),
         Some(1)
@@ -1851,7 +1849,7 @@ fn property_change_limits_coerce_bignums_like_gnu() {
 
     let s = Value::string("abc");
     let previous =
-        builtin_previous_property_change(&mut eval, vec![Value::fixnum(3), s, negative_big])
+        builtin_previous_property_change(&mut eval, &[Value::fixnum(3), s, negative_big])
             .expect("previous-property-change string limit should coerce negative bignum");
     assert!(previous.is_fixnum());
 }
@@ -3031,7 +3029,7 @@ fn get_char_property_and_overlay_rejects_too_many_args() {
     let mut eval = eval_with_text("hello");
     let result = builtin_get_char_property_and_overlay(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::symbol("face"),
             Value::NIL,

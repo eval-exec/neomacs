@@ -90,7 +90,7 @@ fn add_self_removing_watch(
 ) -> Value {
     inotify_add_watch(
         eval,
-        vec![
+        &[
             Value::string(directory.display().to_string()),
             Value::list(vec![Value::symbol("create")]),
             callback,
@@ -107,7 +107,7 @@ fn add_self_removing_watch(
 ) -> Value {
     kqueue_add_watch(
         eval,
-        vec![
+        &[
             Value::string(directory.display().to_string()),
             Value::list(vec![Value::symbol("create"), Value::symbol("write")]),
             callback,
@@ -124,7 +124,7 @@ fn add_self_removing_watch(
 ) -> Value {
     w32notify_add_watch(
         eval,
-        vec![
+        &[
             Value::string(directory.display().to_string()),
             Value::list(vec![Value::symbol("file-name")]),
             callback,
@@ -135,17 +135,17 @@ fn add_self_removing_watch(
 
 #[cfg(target_os = "linux")]
 fn native_watch_is_valid(descriptor: Value) -> bool {
-    inotify_valid_p(vec![descriptor]).expect("query inotify watch validity") == Value::T
+    inotify_valid_p(&[descriptor]).expect("query inotify watch validity") == Value::T
 }
 
 #[cfg(target_os = "macos")]
 fn native_watch_is_valid(descriptor: Value) -> bool {
-    kqueue_valid_p(vec![descriptor]).expect("query kqueue watch validity") == Value::T
+    kqueue_valid_p(&[descriptor]).expect("query kqueue watch validity") == Value::T
 }
 
 #[cfg(target_os = "windows")]
 fn native_watch_is_valid(descriptor: Value) -> bool {
-    w32notify_valid_p(vec![descriptor]).expect("query Windows watch validity") == Value::T
+    w32notify_valid_p(&[descriptor]).expect("query Windows watch validity") == Value::T
 }
 
 #[cfg(target_os = "linux")]
@@ -173,7 +173,7 @@ pub(crate) fn run_inotify_rename_delivers_an_ordered_cookie_pair_fixture(
         .expect("create inotify rename callback");
     let descriptor = inotify_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(directory.path().display().to_string()),
             Value::list(vec![Value::symbol("moved-from"), Value::symbol("moved-to")]),
             callback,
@@ -204,7 +204,7 @@ pub(crate) fn run_inotify_rename_delivers_an_ordered_cookie_pair_fixture(
         Value::fixnum(0),
         "rename cookie must be nonzero"
     );
-    inotify_rm_watch(vec![descriptor]).expect("remove inotify rename watch");
+    inotify_rm_watch(&[descriptor]).expect("remove inotify rename watch");
     reset_file_notify_thread_locals();
 }
 

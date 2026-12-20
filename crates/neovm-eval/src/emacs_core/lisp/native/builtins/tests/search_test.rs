@@ -21,10 +21,10 @@ fn string_match_uses_predeclared_search_state_symbols() {
     eval.obarray_mut()
         .set_symbol_value("word-separating-categories", Value::NIL);
 
-    builtin_string_match_slice(&mut eval, &args).expect("warm string-match state");
+    builtin_string_match(&mut eval, &args).expect("warm string-match state");
 
     neovm_value::intern::reset_intern_calls();
-    let result = builtin_string_match_slice(&mut eval, &args).expect("string-match");
+    let result = builtin_string_match(&mut eval, &args).expect("string-match");
 
     assert_eq!(result, Value::fixnum(0));
     assert_eq!(

@@ -216,7 +216,7 @@ fn frame_display_context_keeps_window_recovery_armed_during_cleanup_panic() {
             eval.try_specbind(symbol, Value::fixnum(20)).expect("bind");
             neovm_eval::emacs_core::advice::builtin_add_variable_watcher(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(symbol),
                     Value::symbol("display-finish-panic-watcher"),
                 ],

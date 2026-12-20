@@ -133,16 +133,7 @@ pub(crate) fn builtin_rassoc(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_rassoc_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_rassoc_with_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_rassoc_with_ctx_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_rassoc_with_ctx(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_rassoc_with_symbols(args, eval.symbols_with_pos_enabled)
 }
 
@@ -376,13 +367,7 @@ pub(crate) fn rassq_exact_for_test(key: Value, alist: Value, swp: bool) -> EvalR
 
 /// `(make-list LENGTH INIT)` -- create a list of LENGTH elements, each INIT.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_make_list(args: Vec<Value>) -> EvalResult {
-    builtin_make_list_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_list_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_make_list(args: &[Value]) -> EvalResult {
     expect_args("make-list", &args, 2)?;
     let length = expect_wholenump(&args[0])?;
     let init = &args[1];
@@ -532,13 +517,7 @@ pub(crate) fn builtin_subst_char_in_string(args: Vec<Value>) -> EvalResult {
 
 /// `(string-to-unibyte STRING)` -- convert to unibyte storage.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_to_unibyte(args: Vec<Value>) -> EvalResult {
-    builtin_string_to_unibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_to_unibyte_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_string_to_unibyte(args: &[Value]) -> EvalResult {
     use neovm_value::emacs_char;
     expect_args("string-to-unibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
@@ -578,13 +557,7 @@ pub fn builtin_string_to_unibyte_slice(args: &[Value]) -> EvalResult {
 
 /// `(unibyte-char-to-multibyte CHAR)` -- map 0..255 to multibyte/raw-byte char code.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_unibyte_char_to_multibyte(args: Vec<Value>) -> EvalResult {
-    builtin_unibyte_char_to_multibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_unibyte_char_to_multibyte_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_unibyte_char_to_multibyte(args: &[Value]) -> EvalResult {
     expect_args("unibyte-char-to-multibyte", &args, 1)?;
     let code = expect_character_code(&args[0])?;
     if code > 0xFF {
@@ -607,13 +580,7 @@ pub fn builtin_unibyte_char_to_multibyte_slice(args: &[Value]) -> EvalResult {
 /// raw-byte chars decode to their byte via `CHAR_TO_BYTE_SAFE`, and
 /// anything else returns -1.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_multibyte_char_to_unibyte(args: Vec<Value>) -> EvalResult {
-    builtin_multibyte_char_to_unibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_multibyte_char_to_unibyte_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_multibyte_char_to_unibyte(args: &[Value]) -> EvalResult {
     expect_args("multibyte-char-to-unibyte", &args, 1)?;
     let code = expect_character_code(&args[0])?;
     if code < 256 {
@@ -632,13 +599,7 @@ pub fn builtin_multibyte_char_to_unibyte_slice(args: &[Value]) -> EvalResult {
 /// `(locale-info ITEM)` -- minimal locale info.
 /// Returns a small oracle-aligned subset in batch mode.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_locale_info(args: Vec<Value>) -> EvalResult {
-    builtin_locale_info_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_locale_info_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_locale_info(args: &[Value]) -> EvalResult {
     expect_args("locale-info", &args, 1)?;
     match LocaleInfoItem::from_value(args[0]) {
         Some(LocaleInfoItem::Codeset) => Ok(Value::string("UTF-8")),
@@ -705,16 +666,7 @@ fn expect_threadp_in_state(
 
 /// `(backtrace--frames-from-thread THREAD)` -- synthetic backtrace frame list.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_backtrace_frames_from_thread(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_backtrace_frames_from_thread_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backtrace_frames_from_thread_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -731,16 +683,7 @@ pub fn builtin_backtrace_frames_from_thread_slice(
 /// binding's saved side contains its bound value, inspect one activation,
 /// then restore the exchange through the normal unwind machinery.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_backtrace_locals_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backtrace_locals_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace--locals", &args, 1)?;
     expect_max_args("backtrace--locals", &args, 2)?;
     let nframes = expect_wholenump(&args[0])? as usize;
@@ -876,16 +819,7 @@ pub fn builtin_backtrace_locals_slice(
 ///
 /// GNU checks LEVEL twice with two different predicates -- see [`expect_fixnum`].
 #[doc(hidden)]
-#[inline]
-pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_backtrace_debug_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backtrace_debug_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace-debug", &args, 2)?;
     expect_max_args("backtrace-debug", &args, 3)?;
     // eval.c:4022 `CHECK_FIXNUM (level)`.
@@ -935,13 +869,7 @@ pub fn builtin_backtrace_debug_slice(
 /// native unwind. This is what lets the debugger read and set the lexical
 /// variables of the frame it inspects.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_backtrace_eval_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backtrace_eval_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("backtrace-eval", &args, 2)?;
     expect_max_args("backtrace-eval", &args, 3)?;
     let nframes = expect_wholenump(&args[1])? as usize;
@@ -1313,16 +1241,7 @@ fn apply_backtrace_callback_at_loc(
 /// Walks the specpdl backtrace entries and feeds frames through the same
 /// callback shape that `subr.el` expects.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_backtrace_frame_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_backtrace_frame_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_backtrace_frame_internal_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1338,13 +1257,7 @@ pub fn builtin_backtrace_frame_internal_slice(
 /// `(mapbacktrace FUNCTION &optional BASE)` -- iterate runtime backtrace
 /// frames in GNU order, newest first.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_mapbacktrace(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_mapbacktrace_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mapbacktrace_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_mapbacktrace(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("mapbacktrace", &args, 1)?;
     expect_max_args("mapbacktrace", &args, 2)?;
     let base = args.get(1).copied().unwrap_or(Value::NIL);
@@ -1357,16 +1270,7 @@ pub fn builtin_mapbacktrace_slice(eval: &mut super::eval::Context, args: &[Value
 
 /// `(recursion-depth)` -- return the current depth in recursive edits.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_recursion_depth(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_recursion_depth_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_recursion_depth_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_recursion_depth(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("recursion-depth", &args, 0)?;
     Ok(Value::fixnum(eval.recursion_depth() as i64))
 }

@@ -41,7 +41,7 @@ pub static MAKE_INDIRECT_BUFFER_SUBR: SubrSpec =
 #[doc(hidden)]
 pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "try-completion",
-    |ctx, a0, a1, a2| crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice(
+    |ctx, a0, a1, a2| crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion(
         ctx,
         &[a0, a1, a2]
     ),
@@ -53,10 +53,7 @@ pub static TRY_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(
 pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "all-completions",
     |ctx, a0, a1, a2| {
-        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice(
-            ctx,
-            &[a0, a1, a2],
-        )
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions(ctx, &[a0, a1, a2])
     },
     FixedMin3::Two
 ));
@@ -66,10 +63,7 @@ pub static ALL_COMPLETIONS_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!
 pub static TEST_COMPLETION_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
     "test-completion",
     |ctx, a0, a1, a2| {
-        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice(
-            ctx,
-            &[a0, a1, a2],
-        )
+        crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion(ctx, &[a0, a1, a2])
     },
     FixedMin3::Two
 ));
@@ -95,16 +89,7 @@ pub static COMMAND_MODES_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(S
 /// GNU `process.c:Fwaiting_for_user_input_p`: read the command input wait state.
 /// Core and the eval unit runtime register this same evaluator-backed entry.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_waiting_for_user_input_p_ctx(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_waiting_for_user_input_p_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_waiting_for_user_input_p_ctx_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -122,16 +107,7 @@ pub fn single_command_key_vector_in_state(read_command_keys: &[Value]) -> Value 
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_this_single_command_keys_impl(
-    read_command_keys: &[Value],
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_this_single_command_keys_impl_slice(read_command_keys, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_this_single_command_keys_impl_slice(
     read_command_keys: &[Value],
     args: &[Value],
 ) -> EvalResult {
@@ -141,20 +117,11 @@ pub fn builtin_this_single_command_keys_impl_slice(
 
 /// `(this-single-command-keys)` -> vector of keys that invoked current command.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_this_single_command_keys(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_this_single_command_keys_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_this_single_command_keys_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    builtin_this_single_command_keys_impl_slice(eval.read_command_keys(), args)
+    builtin_this_single_command_keys_impl(eval.read_command_keys(), args)
 }
 
 /// `current-time-list` selects the timestamp representation (GNU
@@ -174,16 +141,7 @@ pub fn lisp_time_output_from_context(eval: &super::eval::Context) -> Result<Lisp
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_current_time_in_context(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_time_in_context_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_time_in_context_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -278,7 +236,7 @@ pub static COPY_SYNTAX_TABLE_SUBR: SubrSpec =
 #[doc(hidden)]
 pub static SLEEP_FOR_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
     "sleep-for",
-    |ctx, seconds, milliseconds| builtin_sleep_for_slice(ctx, &[seconds, milliseconds]),
+    |ctx, seconds, milliseconds| builtin_sleep_for(ctx, &[seconds, milliseconds]),
     FixedMin2::One,
 ));
 
@@ -318,15 +276,7 @@ fn sleep_duration_from_secs(seconds: f64) -> Duration {
 /// (dispnew.c): pause, reading process output, without redisplay or servicing
 /// command input. The per-slice wait is the installed WaitServiceHooks slot;
 /// production supplies the system `wait_reading_process_output` path.
-#[doc(hidden)]
 pub fn builtin_sleep_for(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_sleep_for_slice(eval, &args)
-}
-
-pub(crate) fn builtin_sleep_for_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -423,16 +373,7 @@ pub fn builtin_get_pos_property_3(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_next_char_property_change(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_next_char_property_change_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_next_char_property_change_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -495,16 +436,7 @@ pub fn builtin_pos_eol_1(eval: &mut super::eval::Context, n: Value) -> EvalResul
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_previous_property_change(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_previous_property_change_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_previous_property_change_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -595,16 +527,7 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_previous_char_property_change(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_previous_char_property_change_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_previous_char_property_change_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -672,16 +595,7 @@ pub fn builtin_next_single_char_property_change_4(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_previous_single_char_property_change(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_previous_single_char_property_change_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_previous_single_char_property_change_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -695,13 +609,7 @@ pub fn builtin_previous_single_char_property_change_slice(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_defalias_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_defalias_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_defalias(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let plan = plan_defalias_in_obarray(eval.obarray(), &args, eval.symbol_mode())?;
     let DefaliasPlan {
         action,
@@ -854,25 +762,13 @@ pub(crate) fn plan_defalias_in_obarray(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_provide(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_provide_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_provide_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_provide(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("provide", &args, 1, 2)?;
     eval.provide_value(args[0], args.get(1).cloned())
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_require(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_require_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_require_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_require(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("require", &args, 1, 3)?;
     eval.require_value(args[0], args.get(1).cloned(), args.get(2).cloned())
 }
@@ -888,16 +784,7 @@ fn eval_error_to_flow(e: super::error::EvalError) -> Flow {
 
 /// `(garbage-collect)` — run a full GC cycle and return memory statistics.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_garbage_collect_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_garbage_collect_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("garbage-collect", &args, 0)?;
     if eval.is_explicit_gc_inhibited() {
         return Ok(Value::NIL);
@@ -909,14 +796,7 @@ pub fn builtin_garbage_collect_slice(
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_load_slice(eval, &args)
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_load_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("load", &args, 1)?;
     // GNU lread.c:1136-1139 passes every fixed slot for the original magic
     // filename. Its later found-file handler call (lread.c:1247) is not yet
@@ -1006,16 +886,7 @@ pub fn dynamic_or_global_symbol_value(eval: &super::eval::Context, name: &str) -
 /// current buffer's canonical table (GNU editfns.c:1769-1771) here, then run
 /// the editor-owned comparison with the table passed down.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_compare_buffer_substrings(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_compare_buffer_substrings_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_compare_buffer_substrings_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1067,16 +938,7 @@ pub(super) fn buffer_read_only_active(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_barf_if_buffer_read_only(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_barf_if_buffer_read_only_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_barf_if_buffer_read_only_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1127,19 +989,7 @@ pub(crate) fn builtin_barf_if_buffer_read_only_impl(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_bury_buffer_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_bury_buffer_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bury_buffer_internal_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_bury_buffer_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("bury-buffer-internal", &args, 1)?;
     let id = expect_buffer_id(&args[0])?;
     let mut moved = false;
@@ -1164,16 +1014,7 @@ pub fn builtin_bury_buffer_internal_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_cancel_kbd_macro_events(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_cancel_kbd_macro_events_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_cancel_kbd_macro_events_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1183,16 +1024,7 @@ pub fn builtin_cancel_kbd_macro_events_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_combine_after_change_execute(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_combine_after_change_execute_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_combine_after_change_execute_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2253,13 +2085,7 @@ fn prin1_to_lisp_string_value_in_state_with_overrides(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_princ(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_princ_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_princ_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_princ(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("princ", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2352,13 +2178,7 @@ pub(crate) fn builtin_princ_impl(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_prin1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_prin1_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_prin1_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_prin1(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("prin1", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2471,16 +2291,7 @@ pub(crate) fn builtin_prin1_impl(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_prin1_to_string(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_prin1_to_string_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_prin1_to_string_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_prin1_to_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_prin1_to_string_impl(eval, args)
 }
 
@@ -2496,13 +2307,7 @@ pub(crate) fn builtin_prin1_to_string_impl(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_print(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_print_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_print_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_print(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("print", &args, 1)?;
     let target = resolve_print_target(eval, args.get(1));
     if print_target_is_direct(target) {
@@ -2667,13 +2472,7 @@ fn terpri_line_state(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_terpri(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_terpri_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_terpri_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_terpri(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_terpri_impl(eval, args)? {
         return Ok(result);
     }
@@ -2756,13 +2555,7 @@ fn write_char_emacs_bytes(char_code: i64) -> Option<Vec<u8>> {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_write_char(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_write_char_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_write_char_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_write_char(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_write_char_impl(eval, args)? {
         return Ok(result);
     }
@@ -2840,13 +2633,7 @@ pub(crate) fn builtin_write_char_impl(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_propertize(args: Vec<Value>) -> EvalResult {
-    builtin_propertize_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_propertize_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_propertize(args: &[Value]) -> EvalResult {
     expect_min_args("propertize", &args, 1)?;
 
     let string = match args[0].kind() {
@@ -2914,13 +2701,7 @@ pub fn builtin_propertize_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_current_cpu_time(args: Vec<Value>) -> EvalResult {
-    builtin_current_cpu_time_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_cpu_time_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_current_cpu_time(args: &[Value]) -> EvalResult {
     expect_args("current-cpu-time", &args, 0)?;
 
     // GNU timefns.c Fcurrent_cpu_time: (clock() . CLOCKS_PER_SEC) — CPU time
@@ -2985,16 +2766,7 @@ fn process_cpu_time_micros() -> i64 {
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_current_idle_time(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_idle_time_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_idle_time_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

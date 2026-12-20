@@ -3963,7 +3963,7 @@ impl crate::emacs_core::eval::Context {
     ) -> Option<LispString> {
         let key_vec = Value::vector(translated_events.to_vec());
         let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-            vec![key_vec],
+            &vec![key_vec],
             self.symbol_mode(),
         )
         .ok()?;
@@ -4026,7 +4026,7 @@ impl crate::emacs_core::eval::Context {
                 continue;
             }
             let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-                vec![Value::vector(vec![event])],
+                &vec![Value::vector(vec![event])],
                 self.symbol_mode(),
             )
             .ok()?;
@@ -4139,7 +4139,7 @@ impl crate::emacs_core::eval::Context {
         let current = self
             .eval_symbol_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id())
             .unwrap_or(Value::NIL);
-        let new_list = crate::emacs_core::builtins::builtin_nconc(vec![events, current])?;
+        let new_list = crate::emacs_core::builtins::builtin_nconc(self, &[events, current])?;
         self.assign_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id(), new_list);
         Ok(())
     }
@@ -7020,7 +7020,7 @@ impl crate::emacs_core::eval::Context {
                         // effect for other frames.
                         crate::emacs_core::builtins::symbols::builtin_internal_handle_focus_in(
                             self,
-                            vec![event],
+                            &[event],
                         )?;
                     }
                     return Ok(ReadCharInputOutcome::Consumed);
@@ -7495,12 +7495,12 @@ impl crate::emacs_core::eval::Context {
                 let head_id = intern(&symbol);
                 let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
                     self,
-                    vec![Value::from_sym_id(base_id)],
+                    &[Value::from_sym_id(base_id)],
                 );
                 if head_id != base_id {
                     let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
                         self,
-                        vec![Value::from_sym_id(head_id)],
+                        &[Value::from_sym_id(head_id)],
                     );
                 }
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);

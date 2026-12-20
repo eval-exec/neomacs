@@ -34,7 +34,7 @@ fn native_vector_sort_batches_collection_mutations() {
                 } else {
                     vec![vector, predicate]
                 };
-                assert_eq!(builtin_sort_slice(eval, &args).unwrap(), vector);
+                assert_eq!(builtin_sort(eval, &args).unwrap(), vector);
                 let revisions = LispCollectionRevision::current().steps_since_for_test(before);
                 revisions
             })
@@ -64,7 +64,7 @@ fn native_vector_sort_roots_temporaries_at_gc_boundaries() {
             .collect(),
     );
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, true);
-    let result = builtin_sort_slice(&mut eval, &[vector, Value::symbol("string<")]);
+    let result = builtin_sort(&mut eval, &[vector, Value::symbol("string<")]);
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, false);
     assert_eq!(result.unwrap(), vector);
     for (index, value) in vector.as_vector_data().unwrap().iter().enumerate() {

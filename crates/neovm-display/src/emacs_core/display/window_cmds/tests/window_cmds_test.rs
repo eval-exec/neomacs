@@ -5021,8 +5021,7 @@ fn frame_builtins_accept_frame_handle_values() {
     // still be accepted by; `x-focus-frame' signals unless the frame has a
     // window system, and is asserted in display_test.rs where one does.
     assert_eq!(
-        neovm_eval::emacs_core::builtins::symbols::builtin_raise_frame(&mut ev, vec![frame])
-            .unwrap(),
+        neovm_eval::emacs_core::builtins::symbols::builtin_raise_frame(&mut ev, &[frame]).unwrap(),
         Value::NIL
     );
 }

@@ -467,7 +467,7 @@ fn test_builtin_make_thread_runs_function() {
 
     let result = builtin_make_thread(
         &mut eval,
-        vec![Value::symbol("thread-test-fn"), Value::string("worker")],
+        &[Value::symbol("thread-test-fn"), Value::string("worker")],
     );
     assert!(result.is_ok());
     let tid = result.unwrap();
@@ -480,7 +480,7 @@ fn test_builtin_make_thread_accepts_buffer_disposition_arg() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_make_thread(
         &mut eval,
-        vec![
+        &[
             Value::make_lambda(neovm_value::value::LambdaData {
                 params: neovm_value::value::LambdaParams::simple(vec![]),
                 body: vec![],
@@ -512,7 +512,7 @@ fn test_builtin_make_thread_rejects_more_than_three_args() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_make_thread(
         &mut eval,
-        vec![
+        &[
             Value::make_lambda(neovm_value::value::LambdaData {
                 params: neovm_value::value::LambdaParams::simple(vec![]),
                 body: vec![],
@@ -541,27 +541,27 @@ fn test_builtin_make_thread_rejects_more_than_three_args() {
 fn test_builtin_threadp() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
 
-    let r = builtin_threadp(&mut eval, vec![current]);
+    let r = builtin_threadp(&mut eval, &[current]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_truthy());
 
-    let r = builtin_threadp(&mut eval, vec![Value::fixnum(0)]);
+    let r = builtin_threadp(&mut eval, &[Value::fixnum(0)]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
-    let r = builtin_threadp(&mut eval, vec![Value::string("nope")]);
+    let r = builtin_threadp(&mut eval, &[Value::string("nope")]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
     let fake = Value::cons(Value::symbol("thread"), Value::fixnum(999));
-    let r = builtin_threadp(&mut eval, vec![fake]);
+    let r = builtin_threadp(&mut eval, &[fake]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
     let forged_main = Value::cons(Value::symbol("thread"), Value::fixnum(0));
-    let r = builtin_threadp(&mut eval, vec![forged_main]);
+    let r = builtin_threadp(&mut eval, &[forged_main]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 }
@@ -570,7 +570,7 @@ fn test_builtin_threadp() {
 fn test_builtin_current_thread() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_current_thread(&mut eval, vec![]);
+    let result = builtin_current_thread(&mut eval, &[]);
     assert!(result.is_ok());
     assert_eq!(
         tagged_object_id(&result.unwrap(), ThreadingKind::Thread),
@@ -582,8 +582,8 @@ fn test_builtin_current_thread() {
 fn test_builtin_current_thread_returns_stable_handle_identity() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let first = builtin_current_thread(&mut eval, vec![]).unwrap();
-    let second = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let first = builtin_current_thread(&mut eval, &[]).unwrap();
+    let second = builtin_current_thread(&mut eval, &[]).unwrap();
     assert!(eq_value(&first, &second));
 }
 
@@ -591,7 +591,7 @@ fn test_builtin_current_thread_returns_stable_handle_identity() {
 fn test_main_thread_variable_matches_current_thread() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
     let main_thread = eval.obarray.symbol_value_copied("main-thread").unwrap();
     assert!(eq_value(&current, &main_thread));
 }
@@ -616,7 +616,7 @@ fn test_main_thread_tracks_current_buffer() {
 fn test_builtin_thread_yield() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_thread_yield(&mut eval, vec![]);
+    let result = builtin_thread_yield(&mut eval, &[]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -736,14 +736,14 @@ fn failed_sim_thread_entry_discards_registered_thread() {
     let rejected = Value::string("bad");
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(symbol), rejected],
+        &[Value::from_sym_id(symbol), rejected],
     )
     .expect("install rejected saved value");
     let before = eval.threads.all_thread_ids();
 
     // Sim creation returns before the worker enters its runtime. Exercise
     // the rejected restore at the deferred-entry seam, not at construction.
-    let worker = builtin_make_thread(&mut eval, vec![Value::NIL])
+    let worker = builtin_make_thread(&mut eval, &[Value::NIL])
         .expect("creation defers worker runtime entry");
     let worker_id = expect_thread_id(&eval.threads, &worker).expect("registered worker");
     assert!(eval.threads.thread_is_pending_sim_run(worker_id));
@@ -761,7 +761,7 @@ fn failed_sim_thread_entry_discards_registered_thread() {
 
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(symbol), outer_default],
+        &[Value::from_sym_id(symbol), outer_default],
     )
     .expect("restore valid saved value for cleanup");
     eval.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
@@ -786,7 +786,7 @@ fn failed_blocked_thread_entry_preserves_continuation() {
         .expect("bind valid undo-limit");
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(symbol), Value::string("bad")],
+        &[Value::from_sym_id(symbol), Value::string("bad")],
     )
     .expect("install rejected saved value");
 
@@ -806,7 +806,7 @@ fn failed_blocked_thread_entry_preserves_continuation() {
 
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(symbol), outer_default],
+        &[Value::from_sym_id(symbol), outer_default],
     )
     .expect("restore valid saved value for cleanup");
     eval.unbind_to_with_result(specpdl_depth, Ok(Value::NIL))
@@ -817,8 +817,8 @@ fn failed_blocked_thread_entry_preserves_continuation() {
 fn test_builtin_thread_name_main() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
-    let result = builtin_thread_name(&mut eval, vec![current]);
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
+    let result = builtin_thread_name(&mut eval, &[current]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -827,8 +827,8 @@ fn test_builtin_thread_name_main() {
 fn test_builtin_thread_live_p_main() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
-    let result = builtin_thread_live_p(&mut eval, vec![current]);
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
+    let result = builtin_thread_live_p(&mut eval, &[current]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_truthy());
 }
@@ -837,7 +837,7 @@ fn test_builtin_thread_live_p_main() {
 fn test_builtin_all_threads_includes_main() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_all_threads(&mut eval, vec![]);
+    let result = builtin_all_threads(&mut eval, &[]);
     assert!(result.is_ok());
     let list = neovm_value::value::list_to_vec(&result.unwrap()).unwrap();
     assert!(!list.is_empty());
@@ -875,7 +875,7 @@ fn test_builtin_all_threads_lists_created_worker_until_join() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let worker = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![],
             env: None,
@@ -885,7 +885,7 @@ fn test_builtin_all_threads_lists_created_worker_until_join() {
         })],
     )
     .unwrap();
-    let result = builtin_all_threads(&mut eval, vec![]).unwrap();
+    let result = builtin_all_threads(&mut eval, &[]).unwrap();
     let list = neovm_value::value::list_to_vec(&result).unwrap();
     // GNU `Fmake_thread` links the thread into `all_threads` and returns while
     // the creator still holds the global lock (src/thread.c:885-947,
@@ -896,17 +896,17 @@ fn test_builtin_all_threads_lists_created_worker_until_join() {
     // `thread-join` (a release point) `(nil nil)` 2/2.
     assert!(list.iter().any(|value| eq_value(value, &worker)));
     assert_eq!(
-        builtin_thread_live_p(&mut eval, vec![worker]).unwrap(),
+        builtin_thread_live_p(&mut eval, &[worker]).unwrap(),
         Value::T
     );
     assert!(eval.tagged_heap.owns_heap_value_for_test(worker));
 
-    builtin_thread_join(&mut eval, vec![worker]).unwrap();
-    let after_join = builtin_all_threads(&mut eval, vec![]).unwrap();
+    builtin_thread_join(&mut eval, &[worker]).unwrap();
+    let after_join = builtin_all_threads(&mut eval, &[]).unwrap();
     let after_join = neovm_value::value::list_to_vec(&after_join).unwrap();
     assert!(!after_join.iter().any(|value| eq_value(value, &worker)));
     assert_eq!(
-        builtin_thread_live_p(&mut eval, vec![worker]).unwrap(),
+        builtin_thread_live_p(&mut eval, &[worker]).unwrap(),
         Value::NIL
     );
 }
@@ -924,7 +924,7 @@ fn test_builtin_all_threads_excludes_finished_unjoined_worker() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let worker = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![],
             env: None,
@@ -936,15 +936,15 @@ fn test_builtin_all_threads_excludes_finished_unjoined_worker() {
     .unwrap();
     // The created worker is live until the release point; there it runs,
     // exits and is unlinked even though nobody joined it.
-    builtin_thread_yield(&mut eval, vec![]).unwrap();
-    let result = builtin_all_threads(&mut eval, vec![]).unwrap();
+    builtin_thread_yield(&mut eval, &[]).unwrap();
+    let result = builtin_all_threads(&mut eval, &[]).unwrap();
     let list = neovm_value::value::list_to_vec(&result).unwrap();
     assert!(
         !list.iter().any(|value| eq_value(value, &worker)),
         "a worker that ran and exited is unlinked even without join"
     );
     assert_eq!(
-        builtin_thread_live_p(&mut eval, vec![worker]).unwrap(),
+        builtin_thread_live_p(&mut eval, &[worker]).unwrap(),
         Value::NIL
     );
     assert!(eval.tagged_heap.owns_heap_value_for_test(worker));
@@ -957,7 +957,7 @@ fn test_builtin_thread_join_finished() {
     // Create and run a thread
     let tid_val = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![],
             env: None,
@@ -969,7 +969,7 @@ fn test_builtin_thread_join_finished() {
     .unwrap();
 
     // Join it
-    let result = builtin_thread_join(&mut eval, vec![tid_val]);
+    let result = builtin_thread_join(&mut eval, &[tid_val]);
     assert!(result.is_ok());
 }
 
@@ -977,8 +977,8 @@ fn test_builtin_thread_join_finished() {
 fn test_builtin_thread_join_current_thread_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
-    let result = builtin_thread_join(&mut eval, vec![current]);
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
+    let result = builtin_thread_join(&mut eval, &[current]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -998,7 +998,7 @@ fn test_builtin_thread_signal_non_current_is_noop() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let tid_val = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![],
             env: None,
@@ -1011,12 +1011,12 @@ fn test_builtin_thread_signal_non_current_is_noop() {
 
     let result = builtin_thread_signal(
         &mut eval,
-        vec![tid_val, Value::symbol("test-error"), Value::string("oops")],
+        &[tid_val, Value::symbol("test-error"), Value::string("oops")],
     );
     assert!(result.is_ok());
 
     // Signaling an already-finished non-current thread does not set global last-error.
-    let err = builtin_thread_last_error(&mut eval, vec![]);
+    let err = builtin_thread_last_error(&mut eval, &[]);
     assert!(err.is_ok());
     assert!(err.unwrap().is_nil());
 }
@@ -1032,14 +1032,14 @@ fn thread_signal_to_main_queues_a_thread_event() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let target = eval.threads.ids.main_thread();
-    let main = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let main = builtin_current_thread(&mut eval, &[]).unwrap();
     let worker = eval.threads.create_thread(Value::NIL, ThreadName::UNNAMED);
     eval.threads.enter_thread(worker);
     let sender = eval.threads.thread_handle(worker).expect("worker handle");
 
     let event = {
         let data = Value::list(vec![Value::fixnum(424242)]);
-        let result = builtin_thread_signal(&mut eval, vec![main, Value::symbol("error"), data]);
+        let result = builtin_thread_signal(&mut eval, &[main, Value::symbol("error"), data]);
         eval.threads.restore_thread(0);
         assert_eq!(result.unwrap(), Value::NIL);
         let mut events = eval.threads.take_thread_events(target).unwrap();
@@ -1078,7 +1078,7 @@ fn thread_signal_to_main_queues_a_thread_event() {
     assert_eq!(data_value.cons_car(), Value::fixnum(424242));
     // GNU shows the message through the event; nothing is recorded as the
     // signalled thread's own error.
-    let last_error = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let last_error = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert!(last_error.is_nil());
 }
 
@@ -1127,10 +1127,10 @@ fn thread_event_sharing_reports_a_foreign_heap_as_a_lisp_error() {
 fn test_builtin_thread_signal_current_thread_raises() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
     let result = builtin_thread_signal(
         &mut eval,
-        vec![current, Value::symbol("foo"), Value::fixnum(1)],
+        &[current, Value::symbol("foo"), Value::fixnum(1)],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -1147,7 +1147,7 @@ fn test_builtin_thread_signal_preserves_raw_symbol_identity_through_join() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let thread = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![Value::fixnum(42)],
             env: None,
@@ -1161,15 +1161,11 @@ fn test_builtin_thread_signal_preserves_raw_symbol_identity_through_join() {
     let data = Value::list(vec![Value::string("oops")]);
 
     assert_eq!(
-        builtin_thread_signal(
-            &mut eval,
-            vec![thread, Value::from_sym_id(raw_symbol), data],
-        )
-        .unwrap(),
+        builtin_thread_signal(&mut eval, &[thread, Value::from_sym_id(raw_symbol), data],).unwrap(),
         Value::NIL
     );
 
-    match builtin_thread_join(&mut eval, vec![thread]).kinded() {
+    match builtin_thread_join(&mut eval, &[thread]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol, raw_symbol);
             assert_eq!(sig.raw_data, Some(data));
@@ -1187,7 +1183,7 @@ fn signal_joined_terminal_thread(mode: super::super::eval::ThreadingMode) {
         .eval_str("(setq p15-signal-retained-thread (make-thread (lambda () 42)))")
         .unwrap();
     assert_eq!(
-        builtin_thread_join(&mut eval, vec![thread]).unwrap(),
+        builtin_thread_join(&mut eval, &[thread]).unwrap(),
         Value::fixnum(42)
     );
     let native = tagged_object_id(&thread, ThreadingKind::Thread).unwrap();
@@ -1197,16 +1193,12 @@ fn signal_joined_terminal_thread(mode: super::super::eval::ThreadingMode) {
     let raw_symbol = neovm_value::intern::intern_lisp_string(&LispString::from_unibyte(vec![0xff]));
     let data = Value::cons(Value::string("terminal signal"), Value::fixnum(17));
     assert_eq!(
-        builtin_thread_signal(
-            &mut eval,
-            vec![thread, Value::from_sym_id(raw_symbol), data],
-        )
-        .unwrap(),
+        builtin_thread_signal(&mut eval, &[thread, Value::from_sym_id(raw_symbol), data],).unwrap(),
         Value::NIL
     );
     eval.gc_collect_exact();
 
-    match builtin_thread_join(&mut eval, vec![thread]).kinded() {
+    match builtin_thread_join(&mut eval, &[thread]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol, raw_symbol);
             assert_eq!(sig.raw_data, Some(data));
@@ -1215,15 +1207,11 @@ fn signal_joined_terminal_thread(mode: super::super::eval::ThreadingMode) {
     }
     assert!(eval.threads.thread_handle(native).is_none());
     assert!(
-        builtin_thread_live_p(&mut eval, vec![thread])
+        builtin_thread_live_p(&mut eval, &[thread])
             .unwrap()
             .is_nil()
     );
-    assert!(
-        builtin_thread_last_error(&mut eval, vec![])
-            .unwrap()
-            .is_nil()
-    );
+    assert!(builtin_thread_last_error(&mut eval, &[]).unwrap().is_nil());
     eval.green_teardown();
 }
 
@@ -1244,15 +1232,15 @@ fn test_builtin_thread_last_error_cleanup() {
     eval.threads
         .record_last_error(Value::list(vec![Value::symbol("err"), Value::fixnum(1)]));
 
-    let e1 = builtin_thread_last_error(&mut eval, vec![Value::NIL]).unwrap();
+    let e1 = builtin_thread_last_error(&mut eval, &[Value::NIL]).unwrap();
     assert!(e1.is_truthy());
 
     // Cleanup
-    let e2 = builtin_thread_last_error(&mut eval, vec![Value::T]).unwrap();
+    let e2 = builtin_thread_last_error(&mut eval, &[Value::T]).unwrap();
     assert!(e2.is_truthy());
 
     // Should be gone now
-    let e3 = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let e3 = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert!(e3.is_nil());
 }
 
@@ -1260,16 +1248,16 @@ fn test_builtin_thread_last_error_cleanup() {
 fn test_builtin_thread_blocker_reads_runtime_state() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let current = builtin_current_thread(&mut eval, vec![]).unwrap();
+    let current = builtin_current_thread(&mut eval, &[]).unwrap();
     eval.threads
         .set_thread_blocker(0, Value::symbol("vm-blocked"));
     assert_eq!(
-        builtin_thread_blocker(&mut eval, vec![current]).unwrap(),
+        builtin_thread_blocker(&mut eval, &[current]).unwrap(),
         Value::symbol("vm-blocked")
     );
     eval.threads.clear_thread_blocker(0);
     assert_eq!(
-        builtin_thread_blocker(&mut eval, vec![current]).unwrap(),
+        builtin_thread_blocker(&mut eval, &[current]).unwrap(),
         Value::NIL
     );
 }
@@ -1280,7 +1268,7 @@ fn test_builtin_thread_buffer_disposition_round_trips() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let worker = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![],
             env: None,
@@ -1292,15 +1280,15 @@ fn test_builtin_thread_buffer_disposition_round_trips() {
     .unwrap();
 
     assert_eq!(
-        builtin_thread_buffer_disposition(&mut eval, vec![worker]).unwrap(),
+        builtin_thread_buffer_disposition(&mut eval, &[worker]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_thread_set_buffer_disposition(&mut eval, vec![worker, Value::T]).unwrap(),
+        builtin_thread_set_buffer_disposition(&mut eval, &[worker, Value::T]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_thread_buffer_disposition(&mut eval, vec![worker]).unwrap(),
+        builtin_thread_buffer_disposition(&mut eval, &[worker]).unwrap(),
         Value::T
     );
 }
@@ -1309,8 +1297,8 @@ fn test_builtin_thread_buffer_disposition_round_trips() {
 fn test_builtin_thread_set_buffer_disposition_rejects_non_nil_main_thread_value() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let main_thread = builtin_current_thread(&mut eval, vec![]).unwrap();
-    match builtin_thread_set_buffer_disposition(&mut eval, vec![main_thread, Value::T]).kinded() {
+    let main_thread = builtin_current_thread(&mut eval, &[]).unwrap();
+    match builtin_thread_set_buffer_disposition(&mut eval, &[main_thread, Value::T]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("null"), Value::T]);
@@ -1348,9 +1336,9 @@ fn test_builtin_make_thread_preserves_caller_current_buffer() {
         }),
     );
 
-    let thread = builtin_make_thread(&mut eval, vec![Value::symbol("thread-switch-buffer")])
+    let thread = builtin_make_thread(&mut eval, &[Value::symbol("thread-switch-buffer")])
         .expect("make-thread");
-    let joined = builtin_thread_join(&mut eval, vec![thread]).expect("thread-join");
+    let joined = builtin_thread_join(&mut eval, &[thread]).expect("thread-join");
 
     assert_eq!(joined, Value::make_buffer(worker_buffer));
     assert_eq!(eval.edit.buffers.current_buffer_id(), Some(main_buffer));
@@ -1367,7 +1355,7 @@ fn test_builtin_make_thread_preserves_caller_current_buffer() {
 fn test_builtin_make_mutex() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_make_mutex(&mut eval, vec![Value::string("my-mutex")]);
+    let result = builtin_make_mutex(&mut eval, &[Value::string("my-mutex")]);
     assert!(result.is_ok());
     let mx = result.unwrap();
     assert_eq!(tagged_object_id(&mx, ThreadingKind::Mutex), Some(1));
@@ -1377,22 +1365,22 @@ fn test_builtin_make_mutex() {
 fn test_builtin_mutexp() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
 
-    let r = builtin_mutexp(&mut eval, vec![mx]);
+    let r = builtin_mutexp(&mut eval, &[mx]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_truthy());
 
-    let r = builtin_mutexp(&mut eval, vec![Value::fixnum(1)]);
+    let r = builtin_mutexp(&mut eval, &[Value::fixnum(1)]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
-    let r = builtin_mutexp(&mut eval, vec![Value::NIL]);
+    let r = builtin_mutexp(&mut eval, &[Value::NIL]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
     let forged = Value::cons(Value::symbol("mutex"), Value::fixnum(1));
-    let r = builtin_mutexp(&mut eval, vec![forged]);
+    let r = builtin_mutexp(&mut eval, &[forged]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 }
@@ -1401,8 +1389,8 @@ fn test_builtin_mutexp() {
 fn test_builtin_mutex_name() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![Value::string("named-mx")]).unwrap();
-    let result = builtin_mutex_name(&mut eval, vec![mx]);
+    let mx = builtin_make_mutex(&mut eval, &[Value::string("named-mx")]).unwrap();
+    let result = builtin_mutex_name(&mut eval, &[mx]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("named-mx"));
 }
@@ -1411,10 +1399,10 @@ fn test_builtin_mutex_name() {
 fn test_builtin_mutex_lock_unlock() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let lock_result = builtin_mutex_lock(&mut eval, vec![mx]);
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let lock_result = builtin_mutex_lock(&mut eval, &[mx]);
     assert!(lock_result.is_ok());
-    let unlock_result = builtin_mutex_unlock(&mut eval, vec![mx]);
+    let unlock_result = builtin_mutex_unlock(&mut eval, &[mx]);
     assert!(unlock_result.is_ok());
 }
 
@@ -1424,8 +1412,8 @@ fn test_builtin_mutex_lock_unlock() {
 fn test_builtin_make_condition_variable() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let result = builtin_make_condition_variable(&mut eval, vec![mx, Value::string("my-cv")]);
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let result = builtin_make_condition_variable(&mut eval, &[mx, Value::string("my-cv")]);
     assert!(result.is_ok());
     assert!(tagged_object_id(&result.unwrap(), ThreadingKind::CondVar).is_some());
 }
@@ -1434,23 +1422,23 @@ fn test_builtin_make_condition_variable() {
 fn test_builtin_condition_variable_p() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let cv = builtin_make_condition_variable(&mut eval, vec![mx]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let cv = builtin_make_condition_variable(&mut eval, &[mx]).unwrap();
 
-    let r = builtin_condition_variable_p(&mut eval, vec![cv]);
+    let r = builtin_condition_variable_p(&mut eval, &[cv]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_truthy());
 
-    let r = builtin_condition_variable_p(&mut eval, vec![Value::fixnum(1)]);
+    let r = builtin_condition_variable_p(&mut eval, &[Value::fixnum(1)]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
-    let r = builtin_condition_variable_p(&mut eval, vec![Value::NIL]);
+    let r = builtin_condition_variable_p(&mut eval, &[Value::NIL]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 
     let forged = Value::cons(Value::symbol("condition-variable"), Value::fixnum(1));
-    let r = builtin_condition_variable_p(&mut eval, vec![forged]);
+    let r = builtin_condition_variable_p(&mut eval, &[forged]);
     assert!(r.is_ok());
     assert!(r.unwrap().is_nil());
 }
@@ -1459,16 +1447,15 @@ fn test_builtin_condition_variable_p() {
 fn test_builtin_condition_name() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let unnamed = builtin_make_condition_variable(&mut eval, vec![mx]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let unnamed = builtin_make_condition_variable(&mut eval, &[mx]).unwrap();
     let named =
-        builtin_make_condition_variable(&mut eval, vec![mx, Value::string("cv-compat-name")])
-            .unwrap();
+        builtin_make_condition_variable(&mut eval, &[mx, Value::string("cv-compat-name")]).unwrap();
 
-    let unnamed_name = builtin_condition_name(&mut eval, vec![unnamed]).unwrap();
+    let unnamed_name = builtin_condition_name(&mut eval, &[unnamed]).unwrap();
     assert!(unnamed_name.is_nil());
 
-    let named_name = builtin_condition_name(&mut eval, vec![named]).unwrap();
+    let named_name = builtin_condition_name(&mut eval, &[named]).unwrap();
     assert_eq!(named_name, Value::string("cv-compat-name"));
 }
 
@@ -1480,7 +1467,7 @@ fn thread_mutex_and_condition_names_preserve_raw_unibyte_payloads() {
 
     let thread = builtin_make_thread(
         &mut eval,
-        vec![
+        &[
             Value::make_lambda(neovm_value::value::LambdaData {
                 params: neovm_value::value::LambdaParams::simple(vec![]),
                 body: vec![],
@@ -1493,19 +1480,19 @@ fn thread_mutex_and_condition_names_preserve_raw_unibyte_payloads() {
         ],
     )
     .unwrap();
-    let thread_name = builtin_thread_name(&mut eval, vec![thread]).unwrap();
+    let thread_name = builtin_thread_name(&mut eval, &[thread]).unwrap();
     let thread_name = thread_name.as_lisp_string().expect("thread name");
     assert!(!thread_name.is_multibyte());
     assert_eq!(thread_name.as_bytes(), &[0xFF]);
 
-    let mutex = builtin_make_mutex(&mut eval, vec![raw]).unwrap();
-    let mutex_name = builtin_mutex_name(&mut eval, vec![mutex]).unwrap();
+    let mutex = builtin_make_mutex(&mut eval, &[raw]).unwrap();
+    let mutex_name = builtin_mutex_name(&mut eval, &[mutex]).unwrap();
     let mutex_name = mutex_name.as_lisp_string().expect("mutex name");
     assert!(!mutex_name.is_multibyte());
     assert_eq!(mutex_name.as_bytes(), &[0xFF]);
 
-    let cv = builtin_make_condition_variable(&mut eval, vec![mutex, raw]).unwrap();
-    let cv_name = builtin_condition_name(&mut eval, vec![cv]).unwrap();
+    let cv = builtin_make_condition_variable(&mut eval, &[mutex, raw]).unwrap();
+    let cv_name = builtin_condition_name(&mut eval, &[cv]).unwrap();
     let cv_name = cv_name.as_lisp_string().expect("condition name");
     assert!(!cv_name.is_multibyte());
     assert_eq!(cv_name.as_bytes(), &[0xFF]);
@@ -1515,9 +1502,9 @@ fn thread_mutex_and_condition_names_preserve_raw_unibyte_payloads() {
 fn test_builtin_condition_mutex() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let cv = builtin_make_condition_variable(&mut eval, vec![mx]).unwrap();
-    let result = builtin_condition_mutex(&mut eval, vec![cv]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let cv = builtin_make_condition_variable(&mut eval, &[mx]).unwrap();
+    let result = builtin_condition_mutex(&mut eval, &[cv]).unwrap();
     assert!(eq_value(&result, &mx));
 }
 
@@ -1525,7 +1512,7 @@ fn test_builtin_condition_mutex() {
 fn test_builtin_condition_name_wrong_type_argument() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_condition_name(&mut eval, vec![Value::NIL]);
+    let result = builtin_condition_name(&mut eval, &[Value::NIL]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1542,7 +1529,7 @@ fn test_builtin_condition_name_wrong_type_argument() {
 fn test_builtin_condition_mutex_wrong_type_argument() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_condition_mutex(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_condition_mutex(&mut eval, &[Value::fixnum(1)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -1563,9 +1550,9 @@ fn test_builtin_condition_mutex_wrong_type_argument() {
 fn test_builtin_condition_wait_noop() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let cv = builtin_make_condition_variable(&mut eval, vec![mx]).unwrap();
-    let owner_error = builtin_condition_wait(&mut eval, vec![cv]);
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let cv = builtin_make_condition_variable(&mut eval, &[mx]).unwrap();
+    let owner_error = builtin_condition_wait(&mut eval, &[cv]);
     assert!(owner_error.is_err());
     // The notifier is a created worker using globals: a worker does not see
     // the main thread's dynamic bindings (GNU Fmake_thread, thread.c:913-919).
@@ -1582,9 +1569,9 @@ fn test_builtin_condition_wait_noop() {
                (mutex-unlock vm-cv-mutex)))"#,
     )
     .expect("condition-wait runs the notifier at its release point");
-    let locked_again = builtin_mutex_lock(&mut eval, vec![mx]);
+    let locked_again = builtin_mutex_lock(&mut eval, &[mx]);
     assert!(locked_again.is_ok());
-    let unlock = builtin_mutex_unlock(&mut eval, vec![mx]);
+    let unlock = builtin_mutex_unlock(&mut eval, &[mx]);
     assert!(unlock.is_ok());
 }
 
@@ -1787,15 +1774,15 @@ fn test_sim_gated_workers_keep_separate_lisp_eval_depth() {
 fn test_builtin_condition_notify_noop() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
-    let cv = builtin_make_condition_variable(&mut eval, vec![mx]).unwrap();
-    let owner_error = builtin_condition_notify(&mut eval, vec![cv]);
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
+    let cv = builtin_make_condition_variable(&mut eval, &[mx]).unwrap();
+    let owner_error = builtin_condition_notify(&mut eval, &[cv]);
     assert!(owner_error.is_err());
-    let lock = builtin_mutex_lock(&mut eval, vec![mx]);
+    let lock = builtin_mutex_lock(&mut eval, &[mx]);
     assert!(lock.is_ok());
-    let result = builtin_condition_notify(&mut eval, vec![cv]);
+    let result = builtin_condition_notify(&mut eval, &[cv]);
     assert!(result.is_ok());
-    let unlock = builtin_mutex_unlock(&mut eval, vec![mx]);
+    let unlock = builtin_mutex_unlock(&mut eval, &[mx]);
     assert!(unlock.is_ok());
 }
 
@@ -1806,7 +1793,7 @@ fn test_sf_with_mutex_executes_body() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
     let mx_id = eval.threads.mutex_id_from_handle(&mx).unwrap();
 
     // Store the mutex id in a variable so the special form can look it up
@@ -1828,7 +1815,7 @@ fn test_sf_with_mutex_unlocks_on_error() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let mx = builtin_make_mutex(&mut eval, vec![]).unwrap();
+    let mx = builtin_make_mutex(&mut eval, &[]).unwrap();
     let mx_id = eval.threads.mutex_id_from_handle(&mx).unwrap();
     eval.set_variable("test-mx2", mx);
 
@@ -1873,7 +1860,7 @@ fn test_sf_with_mutex_wrong_args() {
 fn test_thread_yield_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_thread_yield(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_thread_yield(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -1881,7 +1868,7 @@ fn test_thread_yield_wrong_args() {
 fn test_current_thread_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_current_thread(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_current_thread(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -1889,8 +1876,8 @@ fn test_current_thread_wrong_args() {
 fn test_make_thread_non_callable_returns_thread_object() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_make_thread(&mut eval, vec![Value::fixnum(42)]).unwrap();
-    let is_thread = builtin_threadp(&mut eval, vec![result]).unwrap();
+    let result = builtin_make_thread(&mut eval, &[Value::fixnum(42)]).unwrap();
+    let is_thread = builtin_threadp(&mut eval, &[result]).unwrap();
     assert!(is_thread.is_truthy());
 }
 
@@ -1898,13 +1885,13 @@ fn test_make_thread_non_callable_returns_thread_object() {
 fn test_make_thread_non_callable_last_error_shape() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let thread = builtin_make_thread(&mut eval, vec![Value::fixnum(1)]).unwrap();
-    let result = builtin_thread_join(&mut eval, vec![thread]);
+    let thread = builtin_make_thread(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let result = builtin_thread_join(&mut eval, &[thread]);
     // GNU `thread-join` does not re-raise an error signalled inside the thread
     // function; it returns the thread's result. The error remains observable
     // through `thread-last-error`.
     assert!(result.is_ok());
-    let err = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let err = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert_eq!(
         super::super::print::print_value(&err),
         "(invalid-function 1)"
@@ -1915,26 +1902,26 @@ fn test_make_thread_non_callable_last_error_shape() {
 fn test_thread_last_error_is_published_when_signaled_thread_exits() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let _ = builtin_thread_last_error(&mut eval, vec![Value::T]).unwrap();
+    let _ = builtin_thread_last_error(&mut eval, &[Value::T]).unwrap();
 
-    let thread = builtin_make_thread(&mut eval, vec![Value::symbol("car")]).unwrap();
-    let pending_error = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let thread = builtin_make_thread(&mut eval, &[Value::symbol("car")]).unwrap();
+    let pending_error = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert!(pending_error.is_nil());
 
     // GNU records the error when the worker runs, after acquiring the global
     // lock. Joining supplies the release point and waits for that publication.
     // Internal errors are not re-raised by join, which returns the result.
-    let join_result = builtin_thread_join(&mut eval, vec![thread]);
+    let join_result = builtin_thread_join(&mut eval, &[thread]);
     assert_eq!(join_result.unwrap(), Value::NIL);
 
-    let published = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let published = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert_eq!(
         super::super::print::print_value(&published),
         "(wrong-number-of-arguments #<subr car> 0)"
     );
 
-    let _ = builtin_thread_last_error(&mut eval, vec![Value::T]).unwrap();
-    let cleared = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let _ = builtin_thread_last_error(&mut eval, &[Value::T]).unwrap();
+    let cleared = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert!(cleared.is_nil());
 }
 
@@ -1942,10 +1929,10 @@ fn test_thread_last_error_is_published_when_signaled_thread_exits() {
 fn test_thread_signal_noncurrent_thread_changes_join_outcome_without_publishing_last_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let _ = builtin_thread_last_error(&mut eval, vec![Value::T]).unwrap();
+    let _ = builtin_thread_last_error(&mut eval, &[Value::T]).unwrap();
     let thread = builtin_make_thread(
         &mut eval,
-        vec![Value::make_lambda(neovm_value::value::LambdaData {
+        &[Value::make_lambda(neovm_value::value::LambdaData {
             params: neovm_value::value::LambdaParams::simple(vec![]),
             body: vec![Value::fixnum(42)],
             env: None,
@@ -1959,7 +1946,7 @@ fn test_thread_signal_noncurrent_thread_changes_join_outcome_without_publishing_
     assert_eq!(
         builtin_thread_signal(
             &mut eval,
-            vec![
+            &[
                 thread,
                 Value::symbol("error"),
                 Value::list(vec![Value::string("oops")])
@@ -1969,7 +1956,7 @@ fn test_thread_signal_noncurrent_thread_changes_join_outcome_without_publishing_
         Value::NIL
     );
 
-    let join_result = builtin_thread_join(&mut eval, vec![thread]);
+    let join_result = builtin_thread_join(&mut eval, &[thread]);
     match join_result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -1978,7 +1965,7 @@ fn test_thread_signal_noncurrent_thread_changes_join_outcome_without_publishing_
         other => panic!("expected thread-join to re-signal stored thread error, got {other:?}"),
     }
 
-    let last_error = builtin_thread_last_error(&mut eval, vec![]).unwrap();
+    let last_error = builtin_thread_last_error(&mut eval, &[]).unwrap();
     assert!(last_error.is_nil());
 }
 
@@ -1992,7 +1979,7 @@ fn thread_name_returns_the_stored_object_identity() {
     let name = Value::string("identity-name");
     let thread = builtin_make_thread(
         &mut eval,
-        vec![
+        &[
             Value::make_lambda(neovm_value::value::LambdaData {
                 params: neovm_value::value::LambdaParams::simple(vec![]),
                 body: vec![],
@@ -2006,7 +1993,7 @@ fn thread_name_returns_the_stored_object_identity() {
     )
     .unwrap();
 
-    let stored = builtin_thread_name(&mut eval, vec![thread]).unwrap();
+    let stored = builtin_thread_name(&mut eval, &[thread]).unwrap();
     assert_eq!(
         stored.bits(),
         name.bits(),
@@ -2021,7 +2008,7 @@ fn make_thread_rejects_a_non_string_name() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let result = builtin_make_thread(
         &mut eval,
-        vec![
+        &[
             Value::make_lambda(neovm_value::value::LambdaData {
                 params: neovm_value::value::LambdaParams::simple(vec![]),
                 body: vec![],
@@ -2048,7 +2035,7 @@ fn test_thread_name_nonexistent() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let fake = Value::cons(Value::symbol("thread"), Value::fixnum(999));
-    let result = builtin_thread_name(&mut eval, vec![fake]);
+    let result = builtin_thread_name(&mut eval, &[fake]);
     assert!(result.is_err());
 }
 
@@ -2057,7 +2044,7 @@ fn test_mutex_lock_nonexistent() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let fake = Value::cons(Value::symbol("mutex"), Value::fixnum(999));
-    let result = builtin_mutex_lock(&mut eval, vec![fake]);
+    let result = builtin_mutex_lock(&mut eval, &[fake]);
     assert!(result.is_err());
 }
 
@@ -2066,7 +2053,7 @@ fn test_condition_wait_nonexistent() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let fake = Value::cons(Value::symbol("condition-variable"), Value::fixnum(999));
-    let result = builtin_condition_wait(&mut eval, vec![fake]);
+    let result = builtin_condition_wait(&mut eval, &[fake]);
     assert!(result.is_err());
 }
 
@@ -2219,7 +2206,7 @@ fn failed_sim_thread_entry_preserves_an_absent_local_entry() {
     let rejected = Value::string("rejected");
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(forwarded), rejected],
+        &[Value::from_sym_id(forwarded), rejected],
     )
     .expect("save a rejected forwarded restore");
     let local_depth = eval.specpdl.len();
@@ -2235,7 +2222,7 @@ fn failed_sim_thread_entry_preserves_an_absent_local_entry() {
     let before = eval.threads.all_thread_ids();
     // Sim creation returns before the worker enters its runtime. Exercise
     // the rejected restore at the deferred-entry seam, not at construction.
-    let worker = builtin_make_thread(&mut eval, vec![Value::NIL])
+    let worker = builtin_make_thread(&mut eval, &[Value::NIL])
         .expect("creation defers worker runtime entry");
     let worker_id = expect_thread_id(&eval.threads, &worker).expect("registered worker");
     assert!(eval.threads.thread_is_pending_sim_run(worker_id));
@@ -2256,7 +2243,7 @@ fn failed_sim_thread_entry_preserves_an_absent_local_entry() {
     assert_eq!(crate::emacs_core::print::print_value(&restored), "(kept)");
     super::super::eval::set_default_toplevel_value(
         &mut eval,
-        vec![Value::from_sym_id(forwarded), outer_default],
+        &[Value::from_sym_id(forwarded), outer_default],
     )
     .expect("repair forwarded saved value");
     eval.unbind_to_with_result(depth, Ok(Value::NIL))
@@ -2423,7 +2410,7 @@ fn p15_gc_reachable_finished_thread_preserves_name_and_result() {
         "(progn (setq p15-retained-thread (make-thread (lambda () (vector 17 23)) (copy-sequence \"retained\"))) (thread-join p15-retained-thread))",
     ).expect("join a retained thread");
     let thread = eval.eval_str("p15-retained-thread").unwrap();
-    let name = builtin_thread_name(&mut eval, vec![thread]).unwrap();
+    let name = builtin_thread_name(&mut eval, &[thread]).unwrap();
     let native = tagged_object_id(&thread, ThreadingKind::Thread).unwrap();
     assert!(eval.threads.thread_handle(native).is_none());
 
@@ -2433,23 +2420,19 @@ fn p15_gc_reachable_finished_thread_preserves_name_and_result() {
             assert!(eval.tagged_heap.owns_heap_value_for_test(object));
         }
         assert_eq!(
-            builtin_thread_name(&mut eval, vec![thread]).unwrap().bits(),
+            builtin_thread_name(&mut eval, &[thread]).unwrap().bits(),
             name.bits()
         );
         assert_eq!(
-            builtin_thread_join(&mut eval, vec![thread]).unwrap().bits(),
+            builtin_thread_join(&mut eval, &[thread]).unwrap().bits(),
             result.bits()
         );
         assert!(
-            builtin_thread_live_p(&mut eval, vec![thread])
+            builtin_thread_live_p(&mut eval, &[thread])
                 .unwrap()
                 .is_nil()
         );
-        assert!(
-            builtin_threadp(&mut eval, vec![thread])
-                .unwrap()
-                .is_truthy()
-        );
+        assert!(builtin_threadp(&mut eval, &[thread]).unwrap().is_truthy());
     }
     eval.eval_str("(setq p15-retained-thread nil)").unwrap();
     eval.gc_collect_exact();
@@ -2469,13 +2452,13 @@ fn p15_gc_condition_variable_is_the_only_mutex_edge() {
     let condition = eval
         .eval_str("(setq p15-retained-condition (make-condition-variable (make-mutex)))")
         .expect("retain only the condition variable");
-    let mutex = builtin_condition_mutex(&mut eval, vec![condition]).unwrap();
+    let mutex = builtin_condition_mutex(&mut eval, &[condition]).unwrap();
     for _ in 0..2 {
         eval.gc_collect_exact();
         assert!(eval.tagged_heap.owns_heap_value_for_test(condition));
         assert!(eval.tagged_heap.owns_heap_value_for_test(mutex));
         assert_eq!(
-            builtin_condition_mutex(&mut eval, vec![condition])
+            builtin_condition_mutex(&mut eval, &[condition])
                 .unwrap()
                 .bits(),
             mutex.bits()
@@ -2781,7 +2764,7 @@ fn p15_worker_signals_never_queue_native_transport() {
     let worker = eval.threads.thread_handle(native).unwrap();
     let id = eval.threads.get_thread(native).unwrap().id();
     let data = Value::list(vec![Value::fixnum(530)]);
-    builtin_thread_signal(&mut eval, vec![worker, Value::symbol("error"), data]).unwrap();
+    builtin_thread_signal(&mut eval, &[worker, Value::symbol("error"), data]).unwrap();
     assert!(
         eval.threads
             .get_thread(native)

@@ -1394,26 +1394,11 @@ where
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_delete_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_delete_with_ctx_slice(eval, &args)
+pub fn builtin_delete_with_ctx(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    builtin_delete_with_symbols(args, eval.symbols_with_pos_enabled)
 }
 
-#[doc(hidden)]
-pub fn builtin_delete_with_ctx_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    builtin_delete_with_symbols_slice(args, eval.symbols_with_pos_enabled)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-fn builtin_delete_with_symbols(args: Vec<Value>, symbols_with_pos_enabled: bool) -> EvalResult {
-    builtin_delete_with_symbols_slice(&args, symbols_with_pos_enabled)
-}
-
-fn builtin_delete_with_symbols_slice(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
+fn builtin_delete_with_symbols(args: &[Value], symbols_with_pos_enabled: bool) -> EvalResult {
     expect_args("delete", &args, 2)?;
     let elt = &args[0];
     match args[1].kind() {
@@ -1558,13 +1543,7 @@ pub(crate) fn builtin_delq_values(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_elt_in_state(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_elt_in_state_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_elt_in_state_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_elt_in_state(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("elt", &args, 2)?;
     builtin_elt_values_in_state(eval, args[0], args[1])
 }
@@ -1645,12 +1624,8 @@ pub(crate) fn builtin_elt_values(
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_nconc(args: Vec<Value>) -> EvalResult {
-    builtin_nconc_slice_values(&args)
-}
-
 #[doc(hidden)]
-pub fn builtin_nconc_slice(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_nconc(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_nconc_slice_values(args)
 }
 

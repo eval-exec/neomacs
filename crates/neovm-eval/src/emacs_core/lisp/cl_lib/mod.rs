@@ -970,7 +970,7 @@ pub(crate) fn builtin_cl_substitute(args: Vec<Value>) -> EvalResult {
 /// `(cl-sort SEQ PREDICATE)` -- CL alias for `sort`.
 #[cfg(test)]
 pub(crate) fn builtin_cl_sort(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    super::builtins::builtin_sort(eval, args)
+    super::builtins::builtin_sort(eval, &args)
 }
 
 /// `(cl-stable-sort SEQ PREDICATE)` -- CL alias for stable `sort`.
@@ -979,7 +979,7 @@ pub(crate) fn builtin_cl_stable_sort(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    super::builtins::builtin_sort(eval, args)
+    super::builtins::builtin_sort(eval, &args)
 }
 
 /// `(cl-remove-if PREDICATE SEQ)` -- remove elements satisfying PREDICATE.

@@ -90,7 +90,7 @@ fn base64_roundtrip() {
     crate::test_utils::init_test_tracing();
     let original = "The quick brown fox jumps over the lazy dog";
     let encoded = builtin_base64_encode_string(vec![Value::string(original), Value::T]).unwrap();
-    let decoded = builtin_base64_decode_string(vec![encoded]).unwrap();
+    let decoded = builtin_base64_decode_string(&[encoded]).unwrap();
     assert_eq!(decoded.as_utf8_str(), Some(original));
 }
 
@@ -98,7 +98,7 @@ fn base64_roundtrip() {
 fn base64_decode_invalid() {
     crate::test_utils::init_test_tracing();
     // Invalid base64 now signals an error (matching GNU Emacs)
-    let r = builtin_base64_decode_string(vec![Value::string("!!!!")]);
+    let r = builtin_base64_decode_string(&[Value::string("!!!!")]);
     assert!(r.is_err());
 }
 
@@ -106,7 +106,7 @@ fn base64_decode_invalid() {
 fn base64_decode_string_ignore_invalid() {
     crate::test_utils::init_test_tracing();
     let decoded =
-        builtin_base64_decode_string(vec![Value::string("!!!!"), Value::NIL, Value::T]).unwrap();
+        builtin_base64_decode_string(&[Value::string("!!!!"), Value::NIL, Value::T]).unwrap();
     let decoded = decoded.as_lisp_string().unwrap();
     assert_eq!(decoded.as_bytes(), b"");
     assert!(!decoded.is_multibyte());
@@ -116,7 +116,7 @@ fn base64_decode_string_ignore_invalid() {
 fn base64_decode_string_rejects_malformed_padding_like_gnu() {
     crate::test_utils::init_test_tracing();
     for input in ["Zg=", "Zm9vYmE", "Zm9vYmFy=", "Zg=Zg="] {
-        let decoded = builtin_base64_decode_string(vec![Value::string(input)]);
+        let decoded = builtin_base64_decode_string(&[Value::string(input)]);
         assert!(decoded.is_err(), "{input} should signal invalid base64");
     }
 }
@@ -154,7 +154,7 @@ fn base64_encode_string_preserves_unibyte_raw_bytes_like_gnu() {
 #[test]
 fn base64url_encode_no_pad() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_base64url_encode_string(vec![Value::string("a"), Value::T]).unwrap();
+    let r = builtin_base64url_encode_string(&[Value::string("a"), Value::T]).unwrap();
     // URL-safe, no padding
     assert_eq!(r.as_utf8_str(), Some("YQ"));
 }
@@ -162,7 +162,7 @@ fn base64url_encode_no_pad() {
 #[test]
 fn base64url_encode_with_pad() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_base64url_encode_string(vec![Value::string("a")]).unwrap();
+    let r = builtin_base64url_encode_string(&[Value::string("a")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("YQ=="));
 }
 
@@ -170,8 +170,8 @@ fn base64url_encode_with_pad() {
 fn base64url_roundtrip() {
     crate::test_utils::init_test_tracing();
     let original = "Hello+World/Foo";
-    let encoded = builtin_base64url_encode_string(vec![Value::string(original), Value::T]).unwrap();
-    let decoded = builtin_base64_decode_string(vec![encoded, Value::T]).unwrap();
+    let encoded = builtin_base64url_encode_string(&[Value::string(original), Value::T]).unwrap();
+    let decoded = builtin_base64_decode_string(&[encoded, Value::T]).unwrap();
     assert_eq!(decoded.as_utf8_str(), Some(original));
 }
 
@@ -208,7 +208,7 @@ fn base64url_uses_dash_underscore() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let url_enc = builtin_base64url_encode_string(vec![input, Value::NIL]).unwrap();
+    let url_enc = builtin_base64url_encode_string(&[input, Value::NIL]).unwrap();
     assert_eq!(std_enc.as_utf8_str(), Some("/w=="));
     assert_eq!(url_enc.as_utf8_str(), Some("_w=="));
 }
@@ -216,7 +216,7 @@ fn base64url_uses_dash_underscore() {
 #[test]
 fn base64url_encode_string_rejects_multibyte_non_ascii_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let encoded = builtin_base64url_encode_string(vec![Value::string("é"), Value::T]);
+    let encoded = builtin_base64url_encode_string(&[Value::string("é"), Value::T]);
     match encoded.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -248,7 +248,7 @@ fn base64_region_eval_encode_decode_roundtrip() {
         buf.insert("Hi");
     }
 
-    let encoded = builtin_base64_encode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)])
+    let encoded = builtin_base64_encode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(3)])
         .expect("encode region should succeed");
     assert_eq!(encoded, Value::fixnum(4));
     let encoded_text = eval
@@ -259,7 +259,7 @@ fn base64_region_eval_encode_decode_roundtrip() {
         .buffer_string();
     assert_eq!(encoded_text, "SGk=");
 
-    let decoded = builtin_base64_decode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)])
+    let decoded = builtin_base64_decode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(5)])
         .expect("decode region should succeed");
     assert_eq!(decoded, Value::fixnum(2));
     let decoded_text = eval
@@ -288,11 +288,9 @@ fn base64_region_eval_swapped_bounds_and_url_encoding() {
         buf.insert("ab");
     }
 
-    let encoded = builtin_base64url_encode_region(
-        &mut eval,
-        vec![Value::fixnum(3), Value::fixnum(1), Value::T],
-    )
-    .expect("url encode region should succeed");
+    let encoded =
+        builtin_base64url_encode_region(&mut eval, &[Value::fixnum(3), Value::fixnum(1), Value::T])
+            .expect("url encode region should succeed");
     assert_eq!(encoded, Value::fixnum(3));
     let encoded_text = eval
         .edit
@@ -335,7 +333,7 @@ fn base64_region_eval_accepts_marker_bounds() {
         false,
     );
 
-    let encoded = builtin_base64_encode_region(&mut eval, vec![start, end, Value::T])
+    let encoded = builtin_base64_encode_region(&mut eval, &[start, end, Value::T])
         .expect("encode region should accept markers");
     assert_eq!(encoded, Value::fixnum(4));
     let encoded_text = eval
@@ -368,7 +366,7 @@ fn base64_region_preserves_unibyte_raw_bytes() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
     }
 
-    let encoded = builtin_base64_encode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)])
+    let encoded = builtin_base64_encode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(2)])
         .expect("encode raw-byte region should succeed");
     assert_eq!(encoded, Value::fixnum(4));
     let encoded_text = eval
@@ -379,7 +377,7 @@ fn base64_region_preserves_unibyte_raw_bytes() {
         .buffer_string();
     assert_eq!(encoded_text, "/w==");
 
-    let decoded = builtin_base64_decode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)])
+    let decoded = builtin_base64_decode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(5)])
         .expect("decode raw-byte region should succeed");
     assert_eq!(decoded, Value::fixnum(1));
     let decoded_text = eval
@@ -411,7 +409,7 @@ fn base64_decode_region_noerror_semantics() {
 
     let ignored = builtin_base64_decode_region(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(3), Value::NIL, Value::T],
+        &[Value::fixnum(1), Value::fixnum(3), Value::NIL, Value::T],
     )
     .expect("noerror decode should succeed");
     assert_eq!(ignored, Value::fixnum(0));
@@ -431,7 +429,7 @@ fn base64_decode_region_noerror_semantics() {
             .expect("current buffer");
         buf.insert("%%");
     }
-    let strict = builtin_base64_decode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]);
+    let strict = builtin_base64_decode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(3)]);
     match strict.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -465,10 +463,8 @@ fn base64_region_eval_error_shapes() {
         buf.insert("Hi");
     }
 
-    let type_error = builtin_base64_encode_region(
-        &mut eval,
-        vec![Value::symbol("x"), Value::fixnum(2), Value::T],
-    );
+    let type_error =
+        builtin_base64_encode_region(&mut eval, &[Value::symbol("x"), Value::fixnum(2), Value::T]);
     match type_error.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -481,7 +477,7 @@ fn base64_region_eval_error_shapes() {
     }
 
     let range_error =
-        builtin_base64_encode_region(&mut eval, vec![Value::fixnum(0), Value::fixnum(2)]);
+        builtin_base64_encode_region(&mut eval, &[Value::fixnum(0), Value::fixnum(2)]);
     match range_error.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
@@ -525,7 +521,7 @@ fn base64_decode_region_multibyte_eight_bit_like_gnu() {
     }
 
     // "/w==" decodes to the single byte 0xFF.
-    let decoded = builtin_base64_decode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)])
+    let decoded = builtin_base64_decode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(5)])
         .expect("decode into multibyte buffer should not panic");
     // The number of inserted *characters* is 1 (one eight-bit char).
     assert_eq!(decoded, Value::fixnum(1));
@@ -573,7 +569,7 @@ fn base64_encode_region_rejects_multibyte_like_gnu() {
         buf.insert("héllo");
     }
 
-    let result = builtin_base64_encode_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(6)]);
+    let result = builtin_base64_encode_region(&mut eval, &[Value::fixnum(1), Value::fixnum(6)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -644,7 +640,7 @@ fn base64_encode_string_no_trailing_newline_on_full_line_like_gnu() {
 #[test]
 fn md5_empty() {
     crate::test_utils::init_test_tracing();
-    let r = call_fns_builtin!(builtin_md5, vec![Value::string("")]).unwrap();
+    let r = call_fns_builtin!(builtin_md5, &vec![Value::string("")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("d41d8cd98f00b204e9800998ecf8427e"));
 }
 
@@ -652,14 +648,14 @@ fn md5_empty() {
 fn md5_hello() {
     crate::test_utils::init_test_tracing();
     // md5("Hello") = 8b1a9953c4611296a827abf8c47804d7
-    let r = call_fns_builtin!(builtin_md5, vec![Value::string("Hello")]).unwrap();
+    let r = call_fns_builtin!(builtin_md5, &vec![Value::string("Hello")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("8b1a9953c4611296a827abf8c47804d7"));
 }
 
 #[test]
 fn md5_abc() {
     crate::test_utils::init_test_tracing();
-    let r = call_fns_builtin!(builtin_md5, vec![Value::string("abc")]).unwrap();
+    let r = call_fns_builtin!(builtin_md5, &vec![Value::string("abc")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("900150983cd24fb0d6963f7d28e17f72"));
 }
 
@@ -668,7 +664,7 @@ fn md5_fox() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_md5,
-        vec![Value::string("The quick brown fox jumps over the lazy dog")]
+        &vec![Value::string("The quick brown fox jumps over the lazy dog")]
     )
     .unwrap();
     assert_eq!(r.as_utf8_str(), Some("9e107d9d372bb6826bd81d3542a419d6"));
@@ -679,7 +675,7 @@ fn md5_string_range_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_md5,
-        vec![Value::string("abc"), Value::fixnum(2), Value::fixnum(1)]
+        &vec![Value::string("abc"), Value::fixnum(2), Value::fixnum(1)]
     ))
     .kinded()
     {
@@ -699,7 +695,7 @@ fn md5_string_index_type_error() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_md5,
-        vec![Value::string("abc"), Value::T, Value::fixnum(1)]
+        &vec![Value::string("abc"), Value::T, Value::fixnum(1)]
     ))
     .kinded()
     {
@@ -714,7 +710,7 @@ fn md5_string_index_type_error() {
 #[test]
 fn md5_invalid_object_errors() {
     crate::test_utils::init_test_tracing();
-    match (call_fns_builtin!(builtin_md5, vec![Value::NIL])).kinded() {
+    match (call_fns_builtin!(builtin_md5, &vec![Value::NIL])).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -732,7 +728,7 @@ fn md5_unknown_coding_system_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("abc"),
             Value::NIL,
             Value::NIL,
@@ -754,7 +750,7 @@ fn md5_unknown_coding_system_ignored_with_noerror() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("abc"),
             Value::NIL,
             Value::NIL,
@@ -771,7 +767,7 @@ fn md5_string_honors_utf16le_coding_system() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("é"),
             Value::NIL,
             Value::NIL,
@@ -787,7 +783,7 @@ fn md5_accepts_iso_8859_15_alias() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("abc"),
             Value::NIL,
             Value::NIL,
@@ -803,7 +799,7 @@ fn md5_accepts_iso_8859_9_alias() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("abc"),
             Value::NIL,
             Value::NIL,
@@ -819,7 +815,7 @@ fn md5_non_symbol_coding_system_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_md5,
-        vec![
+        &vec![
             Value::string("abc"),
             Value::NIL,
             Value::NIL,
@@ -859,12 +855,12 @@ fn md5_eval_buffer_core_semantics() {
         .expect("current buffer")
         .id();
 
-    let full = builtin_md5(&mut eval, vec![Value::make_buffer(id)]).unwrap();
+    let full = builtin_md5(&mut eval, &[Value::make_buffer(id)]).unwrap();
     assert_eq!(full.as_utf8_str(), Some("900150983cd24fb0d6963f7d28e17f72"));
 
     let swapped = builtin_md5(
         &mut eval,
-        vec![Value::make_buffer(id), Value::fixnum(4), Value::fixnum(3)],
+        &[Value::make_buffer(id), Value::fixnum(4), Value::fixnum(3)],
     )
     .unwrap();
     assert_eq!(
@@ -896,7 +892,7 @@ fn md5_eval_buffer_range_errors() {
         .expect("current buffer")
         .id();
 
-    match builtin_md5(&mut eval, vec![Value::make_buffer(id), Value::fixnum(5)]).kinded() {
+    match builtin_md5(&mut eval, &[Value::make_buffer(id), Value::fixnum(5)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
             assert_eq!(sig.data, vec![Value::fixnum(5), Value::NIL]);
@@ -918,7 +914,7 @@ fn md5_eval_buffer_index_type_error() {
 
     match builtin_md5(
         &mut eval,
-        vec![Value::make_buffer(id), Value::T, Value::fixnum(3)],
+        &[Value::make_buffer(id), Value::T, Value::fixnum(3)],
     )
     .kinded()
     {
@@ -940,7 +936,7 @@ fn md5_eval_deleted_buffer_errors() {
     let id = eval.edit.buffers.create_buffer("*md5-doomed*");
     assert!(eval.edit.buffers.kill_buffer(id));
 
-    match builtin_md5(&mut eval, vec![Value::make_buffer(id)]).kinded() {
+    match builtin_md5(&mut eval, &[Value::make_buffer(id)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -981,35 +977,32 @@ fn md5_and_secure_hash_preserve_unibyte_raw_bytes() {
         .expect("current buffer")
         .id();
 
-    let string_md5 = builtin_md5(&mut eval, vec![raw]).unwrap();
+    let string_md5 = builtin_md5(&mut eval, &[raw]).unwrap();
     assert_eq!(
         string_md5.as_utf8_str(),
         Some("00594fd4f42ba43fc1ca0427a0576295")
     );
 
-    let buffer_md5 = builtin_md5(&mut eval, vec![Value::make_buffer(id)]).unwrap();
+    let buffer_md5 = builtin_md5(&mut eval, &[Value::make_buffer(id)]).unwrap();
     assert_eq!(
         buffer_md5.as_utf8_str(),
         Some("00594fd4f42ba43fc1ca0427a0576295")
     );
 
-    let string_sha1 = builtin_secure_hash(&mut eval, vec![Value::symbol("sha1"), raw]).unwrap();
+    let string_sha1 = builtin_secure_hash(&mut eval, &[Value::symbol("sha1"), raw]).unwrap();
     assert_eq!(
         string_sha1.as_utf8_str(),
         Some("85e53271e14006f0265921d02d4d736cdc580b0b")
     );
 
-    let buffer_sha1 = builtin_secure_hash(
-        &mut eval,
-        vec![Value::symbol("sha1"), Value::make_buffer(id)],
-    )
-    .unwrap();
+    let buffer_sha1 =
+        builtin_secure_hash(&mut eval, &[Value::symbol("sha1"), Value::make_buffer(id)]).unwrap();
     assert_eq!(
         buffer_sha1.as_utf8_str(),
         Some("85e53271e14006f0265921d02d4d736cdc580b0b")
     );
 
-    let buffer_hash = builtin_buffer_hash(&mut eval, vec![Value::make_buffer(id)]).unwrap();
+    let buffer_hash = builtin_buffer_hash(&mut eval, &[Value::make_buffer(id)]).unwrap();
     assert_eq!(
         buffer_hash.as_utf8_str(),
         Some("85e53271e14006f0265921d02d4d736cdc580b0b")
@@ -1023,7 +1016,7 @@ fn secure_hash_sha256_known() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::symbol("sha256"), Value::string("abc")]
+        &vec![Value::symbol("sha256"), Value::string("abc")]
     )
     .unwrap();
     assert_eq!(
@@ -1037,7 +1030,7 @@ fn secure_hash_sha1_known() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::symbol("sha1"), Value::string("abc")]
+        &vec![Value::symbol("sha1"), Value::string("abc")]
     )
     .unwrap();
     assert_eq!(
@@ -1051,7 +1044,7 @@ fn secure_hash_md5_known() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::symbol("md5"), Value::string("abc")]
+        &vec![Value::symbol("md5"), Value::string("abc")]
     )
     .unwrap();
     assert_eq!(r.as_utf8_str(), Some("900150983cd24fb0d6963f7d28e17f72"));
@@ -1062,7 +1055,7 @@ fn secure_hash_binary_string_uses_unibyte_storage() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_secure_hash,
-        vec![
+        &vec![
             Value::symbol("sha1"),
             Value::string("abc"),
             Value::NIL,
@@ -1088,7 +1081,7 @@ fn secure_hash_subrange_semantics() {
     crate::test_utils::init_test_tracing();
     let r = call_fns_builtin!(
         builtin_secure_hash,
-        vec![
+        &vec![
             Value::symbol("sha256"),
             Value::string("abcdef"),
             Value::fixnum(1),
@@ -1107,7 +1100,7 @@ fn secure_hash_invalid_algorithm_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::symbol("no-such"), Value::string("abc")]
+        &vec![Value::symbol("no-such"), Value::string("abc")]
     ))
     .kinded()
     {
@@ -1127,7 +1120,7 @@ fn secure_hash_invalid_algorithm_type_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::fixnum(1), Value::string("abc")]
+        &vec![Value::fixnum(1), Value::string("abc")]
     ))
     .kinded()
     {
@@ -1144,7 +1137,7 @@ fn secure_hash_invalid_object_errors() {
     crate::test_utils::init_test_tracing();
     match (call_fns_builtin!(
         builtin_secure_hash,
-        vec![Value::symbol("sha256"), Value::fixnum(123)]
+        &vec![Value::symbol("sha256"), Value::fixnum(123)]
     ))
     .kinded()
     {
@@ -1182,11 +1175,8 @@ fn secure_hash_eval_buffer_sha1() {
         .current_buffer()
         .expect("current buffer")
         .id();
-    let r = builtin_secure_hash(
-        &mut eval,
-        vec![Value::symbol("sha1"), Value::make_buffer(id)],
-    )
-    .unwrap();
+    let r =
+        builtin_secure_hash(&mut eval, &[Value::symbol("sha1"), Value::make_buffer(id)]).unwrap();
     assert_eq!(
         r.as_utf8_str(),
         Some("a9993e364706816aba3e25717850c26c9cd0d89d")
@@ -1217,7 +1207,7 @@ fn secure_hash_encodes_multibyte_buffer_raw_byte_characters_for_writing() {
 
     let result = builtin_secure_hash(
         &mut eval,
-        vec![Value::symbol("sha256"), Value::make_buffer(id)],
+        &[Value::symbol("sha256"), Value::make_buffer(id)],
     )
     .expect("secure-hash should encode the buffer through its write coding");
 
@@ -1252,7 +1242,7 @@ fn secure_hash_eval_buffer_range_errors() {
 
     match builtin_secure_hash(
         &mut eval,
-        vec![
+        &[
             Value::symbol("sha1"),
             Value::make_buffer(id),
             Value::fixnum(5),
@@ -1281,7 +1271,7 @@ fn secure_hash_eval_buffer_index_type_error() {
 
     match builtin_secure_hash(
         &mut eval,
-        vec![
+        &[
             Value::symbol("sha1"),
             Value::make_buffer(id),
             Value::T,
@@ -1331,7 +1321,7 @@ fn secure_hash_eval_buffer_marker_range() {
     );
     let r = builtin_secure_hash(
         &mut eval,
-        vec![
+        &[
             Value::symbol("sha1"),
             Value::make_buffer(id),
             marker,
@@ -1352,11 +1342,7 @@ fn secure_hash_eval_deleted_buffer_errors() {
     let id = eval.edit.buffers.create_buffer("*secure-doomed*");
     assert!(eval.edit.buffers.kill_buffer(id));
 
-    match builtin_secure_hash(
-        &mut eval,
-        vec![Value::symbol("sha1"), Value::make_buffer(id)],
-    )
-    .kinded()
+    match builtin_secure_hash(&mut eval, &[Value::symbol("sha1"), Value::make_buffer(id)]).kinded()
     {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -1383,7 +1369,7 @@ fn buffer_hash_eval_current_buffer_sha1() {
         buf.point_max_emacs_byte_pos().get(),
     ));
     buf.insert("abc");
-    let r = builtin_buffer_hash(&mut eval, vec![]).unwrap();
+    let r = builtin_buffer_hash(&mut eval, &[]).unwrap();
     assert_eq!(
         r.as_utf8_str(),
         Some("a9993e364706816aba3e25717850c26c9cd0d89d")
@@ -1410,7 +1396,7 @@ fn buffer_hash_eval_by_name_sha1() {
         .current_buffer()
         .expect("current buffer")
         .name_value();
-    let r = builtin_buffer_hash(&mut eval, vec![name]).unwrap();
+    let r = builtin_buffer_hash(&mut eval, &[name]).unwrap();
     assert_eq!(
         r.as_utf8_str(),
         Some("a9993e364706816aba3e25717850c26c9cd0d89d")
@@ -1445,7 +1431,7 @@ fn buffer_hash_ignores_narrowing_like_gnu() {
     }
 
     // Hash of the whole, un-narrowed buffer.
-    let full_hash = builtin_buffer_hash(&mut eval, vec![]).unwrap();
+    let full_hash = builtin_buffer_hash(&mut eval, &[]).unwrap();
 
     // Narrow to lisp region 3..7, which is the accessible text "2345"
     // (bytes 2..6 for this ASCII content), matching GNU's
@@ -1459,7 +1445,7 @@ fn buffer_hash_ignores_narrowing_like_gnu() {
         buf.narrow_to_emacs_byte_range(neovm_edit::buffer::EmacsByteRange::from_usize(2, 6));
         assert_eq!(buf.buffer_string(), "2345", "narrowing is in effect");
     }
-    let narrowed_hash = builtin_buffer_hash(&mut eval, vec![]).unwrap();
+    let narrowed_hash = builtin_buffer_hash(&mut eval, &[]).unwrap();
 
     assert_eq!(
         narrowed_hash.as_utf8_str(),
@@ -1477,7 +1463,7 @@ fn buffer_hash_ignores_narrowing_like_gnu() {
 fn buffer_hash_eval_missing_name_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    match builtin_buffer_hash(&mut eval, vec![Value::string("*missing*")]).kinded() {
+    match builtin_buffer_hash(&mut eval, &[Value::string("*missing*")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -1656,7 +1642,7 @@ fn equal_including_properties_bench() {
 fn string_make_multibyte_passthrough_ascii() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abc");
-    let r = builtin_string_make_multibyte(vec![s]).unwrap();
+    let r = builtin_string_make_multibyte(&[s]).unwrap();
     assert!(neovm_value::value::eq_value(&s, &r));
     let ls = r.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
@@ -1669,7 +1655,7 @@ fn string_make_multibyte_promotes_unibyte_byte() {
     let v = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let r = builtin_string_make_multibyte(vec![v]).unwrap();
+    let r = builtin_string_make_multibyte(&[v]).unwrap();
     let ls = r.as_lisp_string().unwrap();
     assert!(ls.is_multibyte());
     let codes: Vec<u32> = crate::emacs_core::builtins::lisp_string_char_codes(ls);
@@ -1680,7 +1666,7 @@ fn string_make_multibyte_promotes_unibyte_byte() {
 fn string_make_unibyte_passthrough_ascii() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abc");
-    let r = builtin_string_make_unibyte(vec![s]).unwrap();
+    let r = builtin_string_make_unibyte(&[s]).unwrap();
     assert!(neovm_value::value::eq_value(&s, &r));
     let ls = r.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
@@ -1690,7 +1676,7 @@ fn string_make_unibyte_passthrough_ascii() {
 #[test]
 fn string_make_unibyte_truncates_unicode_char_code() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_string_make_unibyte(vec![Value::string("😀")]).unwrap();
+    let r = builtin_string_make_unibyte(&[Value::string("😀")]).unwrap();
     let ls = r.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     // 😀 is U+1F600, truncated to byte: low byte is 0x00
@@ -1715,7 +1701,7 @@ fn compare_strings_unifies_unibyte_and_multibyte_eight_bit() {
     let unibyte = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         unibyte,
         Value::NIL,
         Value::NIL,
@@ -1733,7 +1719,7 @@ fn compare_strings_unifies_unibyte_and_multibyte_eight_bit() {
 #[test]
 fn compare_strings_equal() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("hello"),
         Value::NIL,
         Value::NIL,
@@ -1748,7 +1734,7 @@ fn compare_strings_equal() {
 #[test]
 fn compare_strings_less() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("abc"),
         Value::NIL,
         Value::NIL,
@@ -1764,7 +1750,7 @@ fn compare_strings_less() {
 #[test]
 fn compare_strings_greater() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("abd"),
         Value::NIL,
         Value::NIL,
@@ -1779,7 +1765,7 @@ fn compare_strings_greater() {
 #[test]
 fn compare_strings_ignore_case() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("Hello"),
         Value::NIL,
         Value::NIL,
@@ -1796,7 +1782,7 @@ fn compare_strings_ignore_case() {
 fn compare_strings_subrange() {
     crate::test_utils::init_test_tracing();
     // Compare "hel" from "hello" (chars 1-3) with "hel" from "help" (chars 1-3)
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("hello"),
         Value::fixnum(1),
         Value::fixnum(3),
@@ -1811,7 +1797,7 @@ fn compare_strings_subrange() {
 #[test]
 fn compare_strings_length_diff() {
     crate::test_utils::init_test_tracing();
-    let r = builtin_compare_strings(vec![
+    let r = builtin_compare_strings(&[
         Value::string("ab"),
         Value::NIL,
         Value::NIL,
@@ -1828,7 +1814,7 @@ fn compare_strings_length_diff() {
 fn compare_strings_negative_bounds_and_too_large_end_match_gnu() {
     crate::test_utils::init_test_tracing();
 
-    let negative_bounds = builtin_compare_strings(vec![
+    let negative_bounds = builtin_compare_strings(&[
         Value::string("abcdef"),
         Value::fixnum(-3),
         Value::fixnum(-1),
@@ -1839,7 +1825,7 @@ fn compare_strings_negative_bounds_and_too_large_end_match_gnu() {
     .unwrap();
     assert_eq!(negative_bounds.as_int(), Some(1));
 
-    let clamped_end = builtin_compare_strings(vec![
+    let clamped_end = builtin_compare_strings(&[
         Value::string("abc"),
         Value::fixnum(0),
         Value::fixnum(99),
@@ -1881,7 +1867,7 @@ fn compare_strings_reversed_and_out_of_range_bounds_signal_like_gnu() {
             Value::NIL,
         ],
     ] {
-        match builtin_compare_strings(args).kinded() {
+        match builtin_compare_strings(&args).kinded() {
             Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "args-out-of-range"),
             other => panic!("expected args-out-of-range signal, got {other:?}"),
         }
@@ -1892,7 +1878,7 @@ fn compare_strings_reversed_and_out_of_range_bounds_signal_like_gnu() {
 fn compare_strings_ignore_case_uses_upcase_like_gnu() {
     crate::test_utils::init_test_tracing();
 
-    let result = builtin_compare_strings(vec![
+    let result = builtin_compare_strings(&[
         Value::string("İ"),
         Value::NIL,
         Value::NIL,
@@ -1908,15 +1894,15 @@ fn compare_strings_ignore_case_uses_upcase_like_gnu() {
 // ---- string-version-lessp ----
 
 fn call_string_version_lessp(args: Vec<Value>) -> EvalResult {
-    builtin_string_version_lessp(&mut Context::new(crate::test_utils::unit_runtime()), args)
+    builtin_string_version_lessp(&mut Context::new(crate::test_utils::unit_runtime()), &args)
 }
 
 fn call_string_collate_lessp(args: Vec<Value>) -> EvalResult {
-    builtin_string_collate_lessp(&mut Context::new(crate::test_utils::unit_runtime()), args)
+    builtin_string_collate_lessp(&mut Context::new(crate::test_utils::unit_runtime()), &args)
 }
 
 fn call_string_collate_equalp(args: Vec<Value>) -> EvalResult {
-    builtin_string_collate_equalp(&mut Context::new(crate::test_utils::unit_runtime()), args)
+    builtin_string_collate_equalp(&mut Context::new(crate::test_utils::unit_runtime()), &args)
 }
 
 #[test]
@@ -1986,7 +1972,7 @@ fn string_allocated_after_a_dropped_evaluator_stays_readable() {
         let args = vec![Value::string("001"), Value::string("1")];
         let mut ev = Context::new(crate::test_utils::unit_runtime());
         let r =
-            builtin_string_version_lessp(&mut ev, args).expect("string-version-lessp evaluates");
+            builtin_string_version_lessp(&mut ev, &args).expect("string-version-lessp evaluates");
         assert!(r.is_nil());
     }
 }
@@ -2295,7 +2281,7 @@ fn base64_encode_line_break() {
 fn base64_decode_ignores_whitespace() {
     crate::test_utils::init_test_tracing();
     // Encoded "Hello" with embedded whitespace
-    let r = builtin_base64_decode_string(vec![Value::string("SGVs\nbG8=")]).unwrap();
+    let r = builtin_base64_decode_string(&[Value::string("SGVs\nbG8=")]).unwrap();
     assert_eq!(r.as_utf8_str(), Some("Hello"));
 }
 

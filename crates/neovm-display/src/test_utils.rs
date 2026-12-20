@@ -1470,9 +1470,9 @@ mod unit_runtime {
             // The real completion seam, the same functions eval's unit table
             // and production publish -- display's unit runtime must not go
             // through a refusal stand-in for a path it can evaluate.
-            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice,
-            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice,
-            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice,
+            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_try_completion,
+            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_all_completions,
+            neovm_eval::emacs_core::eval::data::minibuffer_entry::builtin_test_completion,
             s::command_menu_bar_top_level_items,
             s::command_key_binding,
             s::command_where_is_internal,

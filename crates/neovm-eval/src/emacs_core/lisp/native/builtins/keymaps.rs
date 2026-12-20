@@ -218,16 +218,7 @@ fn expect_key_description(value: &Value) -> Result<Vec<KeyEvent>, Flow> {
 
 /// `(accessible-keymaps KEYMAP &optional PREFIXES)` -> list of accessible keymaps.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_accessible_keymaps(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_accessible_keymaps_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_accessible_keymaps_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_accessible_keymaps(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_accessible_keymaps_impl(KeymapLookupEnv::for_context(eval), &args, symbol_mode)
 }
@@ -278,13 +269,7 @@ pub(crate) fn builtin_accessible_keymaps_impl(
 
 /// (make-keymap) -> keymap
 #[doc(hidden)]
-#[inline]
-pub fn builtin_make_keymap(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_make_keymap_slice(_eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_keymap_slice(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_make_keymap(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_make_keymap_pure(&args)
 }
 
@@ -304,19 +289,7 @@ pub(crate) fn builtin_make_keymap_pure(args: &[Value]) -> EvalResult {
 
 /// (make-sparse-keymap &optional NAME) -> keymap
 #[doc(hidden)]
-#[inline]
-pub fn builtin_make_sparse_keymap(
-    _eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_sparse_keymap_slice(_eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_sparse_keymap_slice(
-    _eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_make_sparse_keymap(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("make-sparse-keymap", &args, 1)?;
     // GNU keymap.c: (make-sparse-keymap "prompt") → (keymap "prompt")
     if let Some(prompt) = args.first()
@@ -332,13 +305,7 @@ pub fn builtin_make_sparse_keymap_slice(
 
 /// `(copy-keymap KEYMAP)` -> keymap copy.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_copy_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_copy_keymap_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_copy_keymap_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_copy_keymap(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_copy_keymap_impl(eval.obarray(), &args, symbol_mode)
 }
@@ -355,13 +322,7 @@ pub(crate) fn builtin_copy_keymap_impl(
 
 /// (define-key KEYMAP KEY DEF &optional REMOVE) -> DEF
 #[doc(hidden)]
-#[inline]
-pub fn builtin_define_key(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_define_key_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_define_key_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_define_key(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("define-key", &args, 3)?;
     expect_max_args("define-key", &args, 4)?;
@@ -486,13 +447,7 @@ fn possibly_translate_key_sequence(eval: &mut super::eval::Context, key: Value) 
 
 /// (lookup-key KEYMAP KEY &optional ACCEPT-DEFAULTS) -> binding or nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_lookup_key(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_lookup_key_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_lookup_key_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_lookup_key(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("lookup-key", &args, 2)?;
     expect_max_args("lookup-key", &args, 3)?;
@@ -663,13 +618,7 @@ fn resolve_lookup_keymaps_in_runtime(
 
 /// (use-local-map KEYMAP)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_use_local_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_use_local_map_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_use_local_map_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_use_local_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("use-local-map", &args, 1)?;
     let keymap = if args[0].is_nil() {
         Value::NIL
@@ -682,13 +631,7 @@ pub fn builtin_use_local_map_slice(eval: &mut super::eval::Context, args: &[Valu
 
 /// (use-global-map KEYMAP)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_use_global_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_use_global_map_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_use_global_map_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_use_global_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("use-global-map", &args, 1)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
     eval.select_global_map(keymap);
@@ -697,16 +640,7 @@ pub fn builtin_use_global_map_slice(eval: &mut super::eval::Context, args: &[Val
 
 /// (current-local-map) -> keymap or nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_current_local_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_current_local_map_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_local_map_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_current_local_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_current_local_map_impl(eval.edit.buffers.current_local_map(), &args)
 }
 
@@ -720,16 +654,7 @@ pub(crate) fn builtin_current_local_map_impl(
 
 /// (current-global-map) -> keymap
 #[doc(hidden)]
-#[inline]
-pub fn builtin_current_global_map(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_current_global_map_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_global_map_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_current_global_map(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("current-global-map", &args, 0)?;
     Ok(eval.current_global_map())
 }
@@ -739,19 +664,7 @@ pub fn builtin_current_global_map_slice(
 /// Returns list of currently active keymaps in priority order.
 /// GNU Emacs order: minor-mode maps > local-map > global-map.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_current_active_maps(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_active_maps_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_active_maps_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_current_active_maps(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_current_active_maps_impl(eval, &args)
 }
 
@@ -767,16 +680,7 @@ pub(crate) fn builtin_current_active_maps_impl(
 
 /// `(current-minor-mode-maps)` -> list of active minor mode keymaps.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_current_minor_mode_maps(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_minor_mode_maps_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_minor_mode_maps_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1052,13 +956,7 @@ pub(crate) fn execute_keymap_iteration_callbacks(
 /// Call FUNCTION for each binding in KEYMAP and its parents.
 /// FUNCTION receives two arguments: the event and the binding definition.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_map_keymap_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_map_keymap_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("map-keymap", &args, 2)?;
     expect_max_args("map-keymap", &args, 3)?;
     let function = args[0];
@@ -1083,19 +981,7 @@ pub fn builtin_map_keymap_slice(eval: &mut super::eval::Context, args: &[Value])
 /// Call FUNCTION for each binding in KEYMAP (not its parents).
 /// Returns the parent keymap if it has one.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_map_keymap_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_map_keymap_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_map_keymap_internal_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_map_keymap_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("map-keymap-internal", &args, 2)?;
     let function = args[0];
     let root_scope = eval.save_specpdl_roots();
@@ -1148,13 +1034,7 @@ fn map_keymap_internal_impl(
 
 /// (keymap-parent KEYMAP) -> keymap or nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_keymap_parent_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_keymap_parent_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("keymap-parent", &args, 1)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
     list_keymap_parent_in_runtime(eval, &keymap, true)
@@ -1162,16 +1042,7 @@ pub fn builtin_keymap_parent_slice(eval: &mut super::eval::Context, args: &[Valu
 
 /// (set-keymap-parent KEYMAP PARENT) -> PARENT
 #[doc(hidden)]
-#[inline]
-pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_set_keymap_parent_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_set_keymap_parent_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("set-keymap-parent", &args, 2)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
@@ -1194,13 +1065,7 @@ pub fn builtin_set_keymap_parent_slice(
 
 /// (keymapp OBJ) -> t or nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_keymapp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_keymapp_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_keymapp_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_keymapp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     builtin_keymapp_impl(eval.obarray(), &args, symbol_mode)
 }
@@ -1227,16 +1092,7 @@ pub(crate) fn builtin_keymapp_impl(
 
 /// `(event-convert-list EVENT-DESC)` -> event object or nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_event_convert_list_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_event_convert_list_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("event-convert-list", &args, 1)?;
     let symbol_mode = eval.symbol_mode();
     let Some(items) = list_to_vec(&args[0]) else {
@@ -1257,13 +1113,7 @@ pub fn builtin_event_convert_list_slice(
 
 /// `(text-char-description CHARACTER)` -> printable text description.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_text_char_description(args: Vec<Value>) -> EvalResult {
-    builtin_text_char_description_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_text_char_description_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_text_char_description(args: &[Value]) -> EvalResult {
     expect_args("text-char-description", &args, 1)?;
     let description = describe_text_char(args[0])?;
     Ok(Value::heap_string(description.into_lisp_string()))
@@ -1271,13 +1121,7 @@ pub fn builtin_text_char_description_slice(args: &[Value]) -> EvalResult {
 
 /// `(single-key-description KEY &optional NO-ANGLES)` -> string
 #[doc(hidden)]
-#[inline]
-pub fn builtin_single_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
-    builtin_single_key_description_slice(&args, symbol_mode)
-}
-
-#[doc(hidden)]
-pub fn builtin_single_key_description_slice(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_single_key_description(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("single-key-description", &args, 1, 2)?;
     let no_angles = args.get(1).is_some_and(|v| v.is_truthy());
     let description = describe_single_key_text(&args[0], no_angles, symbol_mode)?;
@@ -1286,13 +1130,7 @@ pub fn builtin_single_key_description_slice(args: &[Value], symbol_mode: SymbolM
 
 /// `(key-description KEYS &optional PREFIX)` -> string
 #[doc(hidden)]
-#[inline]
-pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
-    builtin_key_description_slice(&args, symbol_mode)
-}
-
-#[doc(hidden)]
-pub fn builtin_key_description_slice(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
+pub fn builtin_key_description(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("key-description", &args, 1, 2)?;
     let mut events = if let Some(prefix) = args.get(1) {
         key_sequence_values(prefix, symbol_mode)?
@@ -1306,13 +1144,7 @@ pub fn builtin_key_description_slice(args: &[Value], symbol_mode: SymbolMode) ->
 
 /// `(recent-keys &optional INCLUDE-CMDS)` -> vector of recent input events.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_recent_keys(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_recent_keys_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_recent_keys_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_recent_keys(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     builtin_recent_keys_impl(eval, args)
 }
 

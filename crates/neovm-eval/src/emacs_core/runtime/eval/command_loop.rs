@@ -3402,7 +3402,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 self,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -3446,7 +3446,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 self,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -3604,7 +3604,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 guard.ctx,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -4778,7 +4778,7 @@ impl GcInhibitGuard<'_> {
             // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)
             // calls Fkill_emacs, which runs the hooks and exits. Unwinding as
             // a quit signal instead would let condition-case swallow the exit.
-            return super::super::builtins::symbols::builtin_kill_emacs(ctx, vec![]).map(|_| ());
+            return super::super::builtins::symbols::builtin_kill_emacs(ctx, &[]).map(|_| ());
         }
 
         if !throw_on_input.is_nil() && equal_value(&flag, &throw_on_input, 0) {

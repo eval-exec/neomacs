@@ -778,7 +778,7 @@ pub(super) fn signal_neomacs_tls_error(err: TlsBackendError) -> Flow {
 }
 
 #[doc(hidden)]
-pub use neovm_eval::emacs_core::print::{builtin_print_preprocess, builtin_print_preprocess_slice};
+pub use neovm_eval::emacs_core::print::builtin_print_preprocess;
 
 /// (syntax-propertize--in-process-p) -> nil
 /// (window--adjust-process-windows) -> nil
@@ -4535,7 +4535,7 @@ pub(super) fn make_process_coding_environment(
     }
     let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
-        operation_args,
+        &operation_args,
     );
     eval.restore_specpdl_roots(roots);
     env.operation_coding_system = result?;

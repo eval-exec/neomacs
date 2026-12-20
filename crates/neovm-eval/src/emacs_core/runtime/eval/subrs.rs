@@ -191,7 +191,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neovm--internal-panic",
-        |ctx, fixed_arg_0| neovm_internal_panic_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| neovm_internal_panic(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("apply", builtin_apply_slice, 1)),
@@ -200,7 +200,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "funcall-with-delayed-message",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_funcall_with_delayed_message_slice(
+            builtin_funcall_with_delayed_message(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -210,25 +210,25 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "defalias",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_defalias_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_defalias(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "provide",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_provide_slice(ctx, &[fixed_arg_0, fixed_arg_1]),
+        |ctx, fixed_arg_0, fixed_arg_1| builtin_provide(ctx, &[fixed_arg_0, fixed_arg_1]),
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "require",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_require_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_require(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "mapcan",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_mapcan_slice(ctx, &[fixed_arg_0, fixed_arg_1]),
+        |ctx, fixed_arg_0, fixed_arg_1| builtin_mapcan(ctx, &[fixed_arg_0, fixed_arg_1]),
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -244,11 +244,11 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "mapconcat",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_mapconcat_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_mapconcat(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("sort", builtin_sort_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("sort", builtin_sort, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "functionp",
             builtin_functionp_1,
@@ -258,7 +258,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "defvaralias",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_defvaralias_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_defvaralias(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -273,28 +273,28 @@ crate::emacs_core::subr::define_subrs! {
         },
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "default-toplevel-value",
-        |ctx, fixed_arg_0| default_toplevel_value_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| default_toplevel_value(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-default-toplevel-value",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            set_default_toplevel_value_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            set_default_toplevel_value(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-make-var-non-special",
-        |ctx, fixed_arg_0| builtin_internal_make_var_non_special_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_make_var_non_special(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "indirect-variable",
-        |ctx, fixed_arg_0| builtin_indirect_variable_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_indirect_variable(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     ))
         .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("handler-bind-1", builtin_handler_bind_1_slice, 1))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("handler-bind-1", builtin_handler_bind_1, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "symbol-value",
@@ -329,7 +329,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "macroexpand",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_macroexpand_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_macroexpand(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     ))
@@ -363,7 +363,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "signal",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::eval::signal_entry::builtin_signal_slice(
+            crate::emacs_core::eval::signal_entry::builtin_signal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -389,17 +389,17 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args", builtin_run_hook_with_args, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args-until-success", builtin_run_hook_with_args_until_success, 1)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args-until-failure", builtin_run_hook_with_args_until_failure_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-with-args-until-failure", builtin_run_hook_with_args_until_failure, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hook-wrapped", builtin_run_hook_wrapped, 2)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "featurep",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_featurep_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_featurep(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("garbage-collect", |ctx| {
-        builtin_garbage_collect_slice(ctx, &[])
+        builtin_garbage_collect(ctx, &[])
     }))
         .interactive(crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String("")),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
@@ -409,18 +409,18 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "barf-if-buffer-read-only",
-        |ctx, fixed_arg_0| builtin_barf_if_buffer_read_only_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_barf_if_buffer_read_only(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "bury-buffer-internal",
-        |ctx, fixed_arg_0| builtin_bury_buffer_internal_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_bury_buffer_internal(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "rename-buffer",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_rename_buffer_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_rename_buffer(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     ))
@@ -432,7 +432,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "base64-encode-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::fns::builtin_base64_encode_region_slice(
+            crate::emacs_core::fns::builtin_base64_encode_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -443,7 +443,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "base64-decode-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::fns::builtin_base64_decode_region_slice(
+            crate::emacs_core::fns::builtin_base64_decode_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -454,7 +454,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "base64url-encode-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::fns::builtin_base64url_encode_region_slice(
+            crate::emacs_core::fns::builtin_base64url_encode_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -465,7 +465,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "md5",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            crate::emacs_core::fns::builtin_md5_slice(
+            crate::emacs_core::fns::builtin_md5(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -481,7 +481,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "secure-hash",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            crate::emacs_core::fns::builtin_secure_hash_slice(
+            crate::emacs_core::fns::builtin_secure_hash(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -497,14 +497,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "buffer-hash",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::fns::builtin_buffer_hash_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::fns::builtin_buffer_hash(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "compare-buffer-substrings",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5| {
-            builtin_compare_buffer_substrings_slice(
+            builtin_compare_buffer_substrings(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -521,7 +521,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "internal--labeled-narrow-to-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_internal_labeled_narrow_to_region_slice(
+            builtin_internal_labeled_narrow_to_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -531,7 +531,7 @@ crate::emacs_core::subr::define_subrs! {
         .placeholder(NoEvalPlaceholder::Nil),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal--labeled-widen",
-        |ctx, fixed_arg_0| builtin_internal_labeled_widen_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_labeled_widen(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     ))
         .placeholder(NoEvalPlaceholder::Nil),
@@ -546,18 +546,18 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "local-variable-if-set-p",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_local_variable_if_set_p_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_local_variable_if_set_p(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "variable-binding-locus",
-        |ctx, fixed_arg_0| builtin_variable_binding_locus_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_variable_binding_locus(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "interactive-form",
-        |ctx, fixed_arg_0| builtin_interactive_form_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_interactive_form(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
@@ -569,7 +569,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "search-backward",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_search_backward_slice(
+            builtin_search_backward(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -590,7 +590,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "re-search-backward",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_re_search_backward_slice(
+            builtin_re_search_backward(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -608,14 +608,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "posix-looking-at",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_posix_looking_at_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_posix_looking_at(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "string-match",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_string_match_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3])
+            builtin_string_match(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3])
         },
         FixedMin4::Two,
     )),
@@ -627,7 +627,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "posix-string-match",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_posix_string_match_slice(
+            builtin_posix_string_match(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -651,7 +651,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "match-data--translate",
-        |ctx, fixed_arg_0| builtin_match_data_translate_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_match_data_translate(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     ))
         .requires_eval_state(),
@@ -663,7 +663,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "replace-match",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_replace_match_slice(
+            builtin_replace_match(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -678,23 +678,23 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "make-keymap",
-        |ctx, fixed_arg_0| builtin_make_keymap_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_make_keymap(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "make-sparse-keymap",
-        |ctx, fixed_arg_0| builtin_make_sparse_keymap_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_make_sparse_keymap(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "copy-keymap",
-        |ctx, fixed_arg_0| builtin_copy_keymap_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_copy_keymap(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "define-key",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_define_key_slice(
+            builtin_define_key(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -704,7 +704,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "lookup-key",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_lookup_key_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_lookup_key(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
@@ -714,58 +714,58 @@ crate::emacs_core::subr::define_subrs! {
     // registered just above (DIVERGENCES.md 152).
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "use-local-map",
-        |ctx, fixed_arg_0| builtin_use_local_map_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_use_local_map(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "use-global-map",
-        |ctx, fixed_arg_0| builtin_use_global_map_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_use_global_map(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-local-map", |ctx| {
-        builtin_current_local_map_slice(ctx, &[])
+        builtin_current_local_map(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-global-map", |ctx| {
-        builtin_current_global_map_slice(ctx, &[])
+        builtin_current_global_map(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "current-active-maps",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_current_active_maps_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_current_active_maps(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-minor-mode-maps", |ctx| {
-        builtin_current_minor_mode_maps_slice(ctx, &[])
+        builtin_current_minor_mode_maps(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "keymap-parent",
-        |ctx, fixed_arg_0| builtin_keymap_parent_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_keymap_parent(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-keymap-parent",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_set_keymap_parent_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_set_keymap_parent(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "keymapp",
-        |ctx, fixed_arg_0| builtin_keymapp_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_keymapp(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "accessible-keymaps",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_accessible_keymaps_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_accessible_keymaps(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "map-keymap",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_map_keymap_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_map_keymap(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -773,7 +773,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "map-keymap-internal",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_map_keymap_internal_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_map_keymap_internal(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     ))
@@ -788,7 +788,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "add-variable-watcher",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::advice::builtin_add_variable_watcher_slice(
+            crate::emacs_core::advice::builtin_add_variable_watcher(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -799,7 +799,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "remove-variable-watcher",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::advice::builtin_remove_variable_watcher_slice(
+            crate::emacs_core::advice::builtin_remove_variable_watcher(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -810,7 +810,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-variable-watchers",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::advice::builtin_get_variable_watchers_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::advice::builtin_get_variable_watchers(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     ))
@@ -828,7 +828,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "previous-single-char-property-change",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_previous_single_char_property_change_slice(
+            builtin_previous_single_char_property_change(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -838,14 +838,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "next-char-property-change",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_next_char_property_change_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_next_char_property_change(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "previous-property-change",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_previous_property_change_slice(
+            builtin_previous_property_change(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -855,7 +855,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "previous-char-property-change",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_previous_char_property_change_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_previous_char_property_change(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
@@ -887,7 +887,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "local-variable-p",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::custom::builtin_local_variable_p_slice(
+            crate::emacs_core::custom::builtin_local_variable_p(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -897,14 +897,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "buffer-local-variables",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::custom::builtin_buffer_local_variables_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::custom::builtin_buffer_local_variables(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "kill-local-variable",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::custom::builtin_kill_local_variable_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::custom::builtin_kill_local_variable(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     ))
@@ -916,7 +916,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "autoload",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            crate::emacs_core::autoload::builtin_autoload_slice(
+            crate::emacs_core::autoload::builtin_autoload(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -935,19 +935,19 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-idle-time", |ctx| {
-        builtin_current_idle_time_slice(ctx, &[])
+        builtin_current_idle_time(ctx, &[])
     })),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("format", builtin_format_slice, 1)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("format", builtin_format, 1)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("format-message", builtin_format_message_slice, 1)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-box", builtin_message_box_slice, 1))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-box", builtin_message_box, 1))
         .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-or-box", builtin_message_or_box_slice, 1))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("message-or-box", builtin_message_or_box, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-message", |ctx| builtin_current_message(ctx, &[]))),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-from-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::reader::builtin_read_from_string_slice(
+            crate::emacs_core::reader::builtin_read_from_string(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -956,19 +956,19 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "recent-keys",
-        |ctx, fixed_arg_0| builtin_recent_keys_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_recent_keys(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "princ",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_princ_slice(ctx, &[fixed_arg_0, fixed_arg_1]),
+        |ctx, fixed_arg_0, fixed_arg_1| builtin_princ(ctx, &[fixed_arg_0, fixed_arg_1]),
         FixedMin2::One,
     ))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "prin1",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_prin1_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_prin1(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::One,
     ))
@@ -976,27 +976,27 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "prin1-to-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_prin1_to_string_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_prin1_to_string(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::One,
     ))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "print",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_print_slice(ctx, &[fixed_arg_0, fixed_arg_1]),
+        |ctx, fixed_arg_0, fixed_arg_1| builtin_print(ctx, &[fixed_arg_0, fixed_arg_1]),
         FixedMin2::One,
     ))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "terpri",
-        |ctx, fixed_arg_0, fixed_arg_1| builtin_terpri_slice(ctx, &[fixed_arg_0, fixed_arg_1]),
+        |ctx, fixed_arg_0, fixed_arg_1| builtin_terpri(ctx, &[fixed_arg_0, fixed_arg_1]),
         FixedMin2::Zero,
     ))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "write-char",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_write_char_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_write_char(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     ))
@@ -1004,7 +1004,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "backtrace--locals",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::misc::builtin_backtrace_locals_slice(
+            crate::emacs_core::misc::builtin_backtrace_locals(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1014,7 +1014,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "backtrace-debug",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::misc::builtin_backtrace_debug_slice(
+            crate::emacs_core::misc::builtin_backtrace_debug(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1024,7 +1024,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "backtrace-eval",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::misc::builtin_backtrace_eval_slice(
+            crate::emacs_core::misc::builtin_backtrace_eval(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1034,7 +1034,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "backtrace-frame--internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::misc::builtin_backtrace_frame_internal_slice(
+            crate::emacs_core::misc::builtin_backtrace_frame_internal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1042,12 +1042,12 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Three,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("recursion-depth", |ctx| {
-        crate::emacs_core::misc::builtin_recursion_depth_slice(ctx, &[])
+        crate::emacs_core::misc::builtin_recursion_depth(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "kill-emacs",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_kill_emacs_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_kill_emacs(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Zero,
     ))
@@ -1056,7 +1056,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "make-thread",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::threads::builtin_make_thread_slice(
+            crate::emacs_core::threads::builtin_make_thread(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1066,7 +1066,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "neomacs-make-parallel-thread",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::threads::builtin_neomacs_make_parallel_thread_slice(
+            crate::emacs_core::threads::builtin_neomacs_make_parallel_thread(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1076,7 +1076,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-thread-parallel-p",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_neomacs_thread_parallel_p_slice(
+            crate::emacs_core::threads::builtin_neomacs_thread_parallel_p(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -1084,43 +1084,43 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("neomacs-parallel-stats", |ctx| {
-        crate::emacs_core::threads::builtin_neomacs_parallel_stats_slice(ctx, &[])
+        crate::emacs_core::threads::builtin_neomacs_parallel_stats(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread-join",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_join_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_thread_join(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("thread-yield", |ctx| {
-        crate::emacs_core::threads::builtin_thread_yield_slice(ctx, &[])
+        crate::emacs_core::threads::builtin_thread_yield(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread-name",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_name_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_thread_name(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread-live-p",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_live_p_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_thread_live_p(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "threadp",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_threadp_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_threadp(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "thread-signal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::threads::builtin_thread_signal_slice(
+            crate::emacs_core::threads::builtin_thread_signal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1128,57 +1128,57 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Three,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-thread", |ctx| {
-        crate::emacs_core::threads::builtin_current_thread_slice(ctx, &[])
+        crate::emacs_core::threads::builtin_current_thread(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("all-threads", |ctx| {
-        crate::emacs_core::threads::builtin_all_threads_slice(ctx, &[])
+        crate::emacs_core::threads::builtin_all_threads(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread-last-error",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_last_error_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_thread_last_error(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "make-mutex",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_make_mutex_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_make_mutex(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "mutex-name",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_mutex_name_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_mutex_name(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "mutex-lock",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_mutex_lock_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_mutex_lock(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "mutex-unlock",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_mutex_unlock_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_mutex_unlock(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "mutexp",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_mutexp_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_mutexp(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "make-condition-variable",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::threads::builtin_make_condition_variable_slice(
+            crate::emacs_core::threads::builtin_make_condition_variable(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1188,35 +1188,35 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "condition-variable-p",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_condition_variable_p_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_condition_variable_p(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "condition-name",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_condition_name_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_condition_name(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "condition-mutex",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_condition_mutex_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_condition_mutex(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "condition-wait",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_condition_wait_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_condition_wait(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "condition-notify",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::threads::builtin_condition_notify_slice(
+            crate::emacs_core::threads::builtin_condition_notify(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1241,7 +1241,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "mapatoms",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::builtins::symbols::builtin_mapatoms_slice(
+            crate::emacs_core::builtins::symbols::builtin_mapatoms(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1253,7 +1253,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "unintern",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::builtins::symbols::builtin_unintern_slice(
+            crate::emacs_core::builtins::symbols::builtin_unintern(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1272,7 +1272,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "plist-member",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_plist_member_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_plist_member(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -1280,7 +1280,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "documentation",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::doc::builtin_documentation_slice(
+            crate::emacs_core::doc::builtin_documentation(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1290,7 +1290,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "documentation-property",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::doc::builtin_documentation_property_slice(
+            crate::emacs_core::doc::builtin_documentation_property(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1300,7 +1300,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "eval-buffer",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            crate::emacs_core::lread::builtin_eval_buffer_slice(
+            crate::emacs_core::lread::builtin_eval_buffer(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -1317,7 +1317,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "eval-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::lread::builtin_eval_region_slice(
+            crate::emacs_core::lread::builtin_eval_region(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1328,7 +1328,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "error-message-string",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::print::builtin_error_message_string_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::print::builtin_error_message_string(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
@@ -1340,7 +1340,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "posix-search-forward",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::builtins::search::builtin_posix_search_forward_slice(
+            crate::emacs_core::builtins::search::builtin_posix_search_forward(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1353,7 +1353,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "posix-search-backward",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::builtins::search::builtin_posix_search_backward_slice(
+            crate::emacs_core::builtins::search::builtin_posix_search_backward(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1365,11 +1365,11 @@ crate::emacs_core::subr::define_subrs! {
                 "sPosix search backward: ",
             ),
         ),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hooks", run_hooks_traced_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("run-hooks", run_hooks_traced, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "load",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            load_traced_slice(
+            load_traced(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -1386,24 +1386,24 @@ crate::emacs_core::subr::define_subrs! {
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-aliases",
-        |ctx, fixed_arg_0| coding_system_aliases_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| coding_system_aliases(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-plist",
-        |ctx, fixed_arg_0| coding_system_plist_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| coding_system_plist(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "coding-system-put",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            coding_system_put_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            coding_system_put(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Three,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-base",
-        |ctx, fixed_arg_0| coding_system_base_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| coding_system_base(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1414,30 +1414,30 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "detect-coding-string",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            detect_coding_string_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            detect_coding_string(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "detect-coding-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            detect_coding_region_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            detect_coding_region(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "keyboard-coding-system",
-        |ctx, fixed_arg_0| keyboard_coding_system_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| keyboard_coding_system(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "terminal-coding-system",
-        |ctx, fixed_arg_0| terminal_coding_system_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| terminal_coding_system(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-priority-list",
-        |ctx, fixed_arg_0| coding_system_priority_list_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| coding_system_priority_list(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1488,7 +1488,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "make-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::builtins::strings::builtin_make_string_in_context_slice(
+            crate::emacs_core::builtins::strings::builtin_make_string_in_context(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1498,14 +1498,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "string-width",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_string_width_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_string_width(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "delete",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_delete_with_ctx_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_delete_with_ctx(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
@@ -1520,7 +1520,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "elt",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_elt_in_state_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_elt_in_state(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
@@ -1529,26 +1529,26 @@ crate::emacs_core::subr::define_subrs! {
         builtin_memql_2,
         FixedMin2::Two
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("nconc", builtin_nconc_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("daemonp", |ctx| builtin_daemonp_slice(ctx, &[]))),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("nconc", builtin_nconc, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("daemonp", |ctx| builtin_daemonp(ctx, &[]))),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("daemon-initialized", |ctx| {
-        builtin_daemon_initialized_slice(ctx, &[])
+        builtin_daemon_initialized(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "force-mode-line-update",
-        |ctx, fixed_arg_0| builtin_force_mode_line_update_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_force_mode_line_update(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("invocation-directory", |ctx| {
-        builtin_invocation_directory_slice(ctx, &[])
+        builtin_invocation_directory(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("invocation-name", |ctx| {
-        builtin_invocation_name_slice(ctx, &[])
+        builtin_invocation_name(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "define-fringe-bitmap",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_define_fringe_bitmap_slice(
+            builtin_define_fringe_bitmap(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -1563,7 +1563,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "destroy-fringe-bitmap",
-        |ctx, fixed_arg_0| builtin_destroy_fringe_bitmap_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_destroy_fringe_bitmap(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     // `make-auto-save-file-name' is not here: it is a `defun' at
@@ -1572,36 +1572,36 @@ crate::emacs_core::subr::define_subrs! {
     // (DIVERGENCES.md 152).
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "external-debugging-output",
-        |ctx, fixed_arg_0| builtin_external_debugging_output_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_external_debugging_output(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "describe-vector",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_describe_vector_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_describe_vector(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("gap-position", |ctx| {
-        builtin_gap_position_slice(ctx, &[])
+        builtin_gap_position(ctx, &[])
     }))
         .requires_eval_state(),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("gap-size", |ctx| builtin_gap_size_slice(ctx, &[])))
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("gap-size", |ctx| builtin_gap_size(ctx, &[])))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "garbage-collect-maybe",
-        |ctx, fixed_arg_0| builtin_garbage_collect_maybe_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_garbage_collect_maybe(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal--track-mouse",
-        |ctx, fixed_arg_0| builtin_internal_track_mouse_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_track_mouse(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "internal-complete-buffer",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_internal_complete_buffer_slice(
+            builtin_internal_complete_buffer(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1610,19 +1610,19 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-describe-syntax-value",
-        |ctx, fixed_arg_0| builtin_internal_describe_syntax_value_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_describe_syntax_value(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-event-symbol-parse-modifiers",
         |ctx, fixed_arg_0| {
-            builtin_internal_event_symbol_parse_modifiers_slice(ctx, &[fixed_arg_0])
+            builtin_internal_event_symbol_parse_modifiers(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-handle-focus-in",
-        |ctx, fixed_arg_0| builtin_internal_handle_focus_in_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_handle_focus_in(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     // byte-code: mirrors GNU Emacs Fbyte_code (src/bytecode.c).
@@ -1631,29 +1631,29 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "byte-code",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::builtins::builtin_byte_code_slice(
+            crate::emacs_core::builtins::builtin_byte_code(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("find-operation-coding-system", builtin_find_operation_coding_system_slice, 1))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("find-operation-coding-system", builtin_find_operation_coding_system, 1))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "keymap-prompt",
-        |ctx, fixed_arg_0| builtin_keymap_prompt_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_keymap_prompt(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "make-finalizer",
-        |ctx, fixed_arg_0| builtin_make_finalizer_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_make_finalizer(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "map-charset-chars",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_map_charset_chars_slice(
+            builtin_map_charset_chars(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -1669,7 +1669,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "mapbacktrace",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::misc::builtin_mapbacktrace_slice(
+            crate::emacs_core::misc::builtin_mapbacktrace(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -1679,45 +1679,45 @@ crate::emacs_core::subr::define_subrs! {
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "object-intervals",
-        |ctx, fixed_arg_0| builtin_object_intervals_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_object_intervals(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "position-symbol",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_position_symbol_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_position_symbol(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-cpu-log", |ctx| {
-        builtin_profiler_cpu_log_slice(ctx, &[])
+        builtin_profiler_cpu_log(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-cpu-running-p", |ctx| {
-        builtin_profiler_cpu_running_p_slice(ctx, &[])
+        builtin_profiler_cpu_running_p(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "profiler-cpu-start",
-        |ctx, fixed_arg_0| builtin_profiler_cpu_start_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_profiler_cpu_start(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-cpu-stop", |ctx| {
-        builtin_profiler_cpu_stop_slice(ctx, &[])
+        builtin_profiler_cpu_stop(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-memory-log", |ctx| {
-        builtin_profiler_memory_log_slice(ctx, &[])
+        builtin_profiler_memory_log(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-memory-running-p", |ctx| {
-        builtin_profiler_memory_running_p_slice(ctx, &[])
+        builtin_profiler_memory_running_p(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-memory-start", |ctx| {
-        builtin_profiler_memory_start_slice(ctx, &[])
+        builtin_profiler_memory_start(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("profiler-memory-stop", |ctx| {
-        builtin_profiler_memory_stop_slice(ctx, &[])
+        builtin_profiler_memory_stop(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "redisplay",
-        |ctx, fixed_arg_0| builtin_redisplay_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_redisplay(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1727,18 +1727,18 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set--this-command-keys",
-        |ctx, fixed_arg_0| builtin_set_this_command_keys_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_set_this_command_keys(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-buffer-major-mode",
-        |ctx, fixed_arg_0| builtin_set_buffer_major_mode_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_set_buffer_major_mode(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "set-buffer-redisplay",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_set_buffer_redisplay_slice(
+            builtin_set_buffer_redisplay(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1748,19 +1748,19 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-fringe-bitmap-face",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_set_fringe_bitmap_face_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_set_fringe_bitmap_face(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-minibuffer-window",
-        |ctx, fixed_arg_0| builtin_set_minibuffer_window_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_set_minibuffer_window(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread--blocker",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_blocker_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::threads::builtin_thread_blocker(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     ))
@@ -1768,7 +1768,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "transpose-regions",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_transpose_regions_slice(
+            builtin_transpose_regions(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -1790,14 +1790,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "value<",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_value_lt_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_value_lt(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "treesit-induce-sparse-tree",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_treesit_induce_sparse_tree_slice(
+            builtin_treesit_induce_sparse_tree(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1806,48 +1806,48 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-language-abi-version",
-        |ctx, fixed_arg_0| builtin_treesit_language_abi_version_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_language_abi_version(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-language-available-p",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_language_available_p_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_language_available_p(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-check",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_check_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_check(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit-node-child",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_node_child_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_treesit_node_child(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-child-by-field-name",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_child_by_field_name_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_child_by_field_name(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-child-count",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_child_count_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_child_count(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "treesit-node-descendant-for-range",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_treesit_node_descendant_for_range_slice(
+            builtin_treesit_node_descendant_for_range(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1856,27 +1856,27 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-node-end",
-        |ctx, fixed_arg_0| builtin_treesit_node_end_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_node_end(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-eq",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_eq_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_eq(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-field-name-for-child",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_field_name_for_child_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_field_name_for_child(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit-node-first-child-for-pos",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_node_first_child_for_pos_slice(
+            builtin_treesit_node_first_child_for_pos(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -1886,60 +1886,60 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit-node-match-p",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_node_match_p_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_treesit_node_match_p(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-next-sibling",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_next_sibling_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_next_sibling(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-node-parent",
-        |ctx, fixed_arg_0| builtin_treesit_node_parent_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_node_parent(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-node-prev-sibling",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_node_prev_sibling_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_node_prev_sibling(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-node-start",
-        |ctx, fixed_arg_0| builtin_treesit_node_start_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_node_start(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-node-string",
-        |ctx, fixed_arg_0| builtin_treesit_node_string_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_node_string(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-node-type",
-        |ctx, fixed_arg_0| builtin_treesit_node_type_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_node_type(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-parser-add-notifier",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_parser_add_notifier_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_parser_add_notifier(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-buffer",
-        |ctx, fixed_arg_0| builtin_treesit_parser_buffer_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_buffer(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "treesit-parser-create",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_treesit_parser_create_slice(
+            builtin_treesit_parser_create(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -1948,64 +1948,64 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-delete",
-        |ctx, fixed_arg_0| builtin_treesit_parser_delete_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_delete(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-included-ranges",
-        |ctx, fixed_arg_0| builtin_treesit_parser_included_ranges_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_included_ranges(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-language",
-        |ctx, fixed_arg_0| builtin_treesit_parser_language_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_language(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit-parser-list",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_parser_list_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_treesit_parser_list(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-notifiers",
-        |ctx, fixed_arg_0| builtin_treesit_parser_notifiers_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_notifiers(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-parser-remove-notifier",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_parser_remove_notifier_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_parser_remove_notifier(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-root-node",
-        |ctx, fixed_arg_0| builtin_treesit_parser_root_node_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_root_node(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-parser-set-included-ranges",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_parser_set_included_ranges_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_parser_set_included_ranges(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-tag",
-        |ctx, fixed_arg_0| builtin_treesit_parser_tag_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_tag(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-pattern-expand",
-        |ctx, fixed_arg_0| builtin_treesit_pattern_expand_in_state_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_pattern_expand_in_state(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "treesit-query-capture",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5| {
-            builtin_treesit_query_capture_slice(
+            builtin_treesit_query_capture(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -2022,19 +2022,19 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit-query-compile",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_query_compile_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_treesit_query_compile(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-query-expand",
-        |ctx, fixed_arg_0| builtin_treesit_query_expand_in_state_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_query_expand_in_state(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "treesit-search-forward",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_treesit_search_forward_slice(
+            builtin_treesit_search_forward(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -2044,7 +2044,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "treesit-search-subtree",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_treesit_search_subtree_slice(
+            builtin_treesit_search_subtree(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -2059,64 +2059,64 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-subtree-stat",
-        |ctx, fixed_arg_0| builtin_treesit_subtree_stat_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_subtree_stat(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-grammar-location",
-        |ctx, fixed_arg_0| builtin_treesit_grammar_location_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_grammar_location(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-tracking-line-column-p",
-        |ctx, fixed_arg_0| builtin_treesit_tracking_line_column_p_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_tracking_line_column_p(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-tracking-line-column-p",
         |ctx, fixed_arg_0| {
-            builtin_treesit_parser_tracking_line_column_p_slice(ctx, &[fixed_arg_0])
+            builtin_treesit_parser_tracking_line_column_p(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-query-eagerly-compiled-p",
-        |ctx, fixed_arg_0| builtin_treesit_query_eagerly_compiled_p_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_query_eagerly_compiled_p(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-embed-level",
-        |ctx, fixed_arg_0| builtin_treesit_parser_embed_level_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_embed_level(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-parser-set-embed-level",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_parser_set_embed_level_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_parser_set_embed_level(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "treesit-parse-string",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_treesit_parse_string_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_treesit_parse_string(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-parser-changed-regions",
-        |ctx, fixed_arg_0| builtin_treesit_parser_changed_regions_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_parser_changed_regions(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit--linecol-at",
-        |ctx, fixed_arg_0| builtin_treesit_linecol_at_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_treesit_linecol_at(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "treesit--linecol-cache-set",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_treesit_linecol_cache_set_slice(
+            builtin_treesit_linecol_cache_set(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -2124,32 +2124,32 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin3::Three,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("treesit--linecol-cache", |ctx| {
-        builtin_treesit_linecol_cache_slice(ctx, &[])
+        builtin_treesit_linecol_cache(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "define-hash-table-test",
         builtin_define_hash_table_test_3,
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-set", builtin_neomacs_clipboard_set_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-get", builtin_neomacs_clipboard_get_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-set", builtin_neomacs_primary_selection_set_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-get", builtin_neomacs_primary_selection_get_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-set", builtin_neomacs_clipboard_set, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-clipboard-get", builtin_neomacs_clipboard_get, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-set", builtin_neomacs_primary_selection_set, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-primary-selection-get", builtin_neomacs_primary_selection_get, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("neomacs-primary-selection-owner", |ctx| {
-        builtin_neomacs_primary_selection_owner_slice(ctx, &[])
+        builtin_neomacs_primary_selection_owner(ctx, &[])
     })),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-get", builtin_neomacs_selection_get_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-set", builtin_neomacs_selection_set_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-exists-p", builtin_neomacs_selection_exists_p_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-owner", builtin_neomacs_selection_owner_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-buffer-text-backend", builtin_neomacs_buffer_text_backend_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-default-buffer-text-backend", builtin_neomacs_default_buffer_text_backend_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-default-buffer-text-backend", builtin_neomacs_set_default_buffer_text_backend_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-buffer-text-backend", builtin_neomacs_set_buffer_text_backend_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-get", builtin_neomacs_selection_get, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-set", builtin_neomacs_selection_set, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-exists-p", builtin_neomacs_selection_exists_p, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-selection-owner", builtin_neomacs_selection_owner, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-buffer-text-backend", builtin_neomacs_buffer_text_backend, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-default-buffer-text-backend", builtin_neomacs_default_buffer_text_backend, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-default-buffer-text-backend", builtin_neomacs_set_default_buffer_text_backend, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-buffer-text-backend", builtin_neomacs_set_buffer_text_backend, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "buffer-local-toplevel-value",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::custom::builtin_buffer_local_toplevel_value_slice(
+            crate::emacs_core::custom::builtin_buffer_local_toplevel_value(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2159,7 +2159,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "set-buffer-local-toplevel-value",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::custom::builtin_set_buffer_local_toplevel_value_slice(
+            crate::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -2168,13 +2168,13 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-delete-indirect-variable",
-        |ctx, fixed_arg_0| builtin_internal_delete_indirect_variable_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_internal_delete_indirect_variable(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "thread-buffer-disposition",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::threads::builtin_thread_buffer_disposition_slice(
+            crate::emacs_core::threads::builtin_thread_buffer_disposition(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -2184,7 +2184,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "thread-set-buffer-disposition",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::threads::builtin_thread_set_buffer_disposition_slice(
+            crate::emacs_core::threads::builtin_thread_set_buffer_disposition(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2192,12 +2192,12 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("cancel-kbd-macro-events", |ctx| {
-        builtin_cancel_kbd_macro_events_slice(ctx, &[])
+        builtin_cancel_kbd_macro_events(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "internal--define-uninitialized-variable",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::builtins::symbols::builtin_internal_define_uninitialized_variable_slice(
+            crate::emacs_core::builtins::symbols::builtin_internal_define_uninitialized_variable(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2208,7 +2208,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "make-variable-buffer-local",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::custom::builtin_make_variable_buffer_local_slice(
+            crate::emacs_core::custom::builtin_make_variable_buffer_local(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -2223,7 +2223,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "backtrace--frames-from-thread",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::misc::builtin_backtrace_frames_from_thread_slice(
+            crate::emacs_core::misc::builtin_backtrace_frames_from_thread(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -2240,7 +2240,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "assoc-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::builtins_extra::builtin_assoc_string_in_state_slice(
+            crate::emacs_core::builtins_extra::builtin_assoc_string_in_state(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -2250,7 +2250,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "string-search",
         |_eval, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::builtins_extra::builtin_string_search_slice(&[
+            crate::emacs_core::builtins_extra::builtin_string_search(&[
                 fixed_arg_0,
                 fixed_arg_1,
                 fixed_arg_2,
@@ -2307,7 +2307,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "user-login-name",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::builtins_extra::builtin_user_login_name_slice(
+            crate::emacs_core::builtins_extra::builtin_user_login_name(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -2315,29 +2315,29 @@ crate::emacs_core::subr::define_subrs! {
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("user-real-login-name", |ctx| {
-        crate::emacs_core::builtins_extra::builtin_user_real_login_name_slice(ctx, &[])
+        crate::emacs_core::builtins_extra::builtin_user_real_login_name(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "user-full-name",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::builtins_extra::builtin_user_full_name_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::builtins_extra::builtin_user_full_name(ctx, &[fixed_arg_0])
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("system-name", |ctx| {
-        crate::emacs_core::builtins_extra::builtin_system_name_slice(ctx, &[])
+        crate::emacs_core::builtins_extra::builtin_system_name(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("emacs-pid", |_eval| {
         let args = [];
-        crate::emacs_core::builtins_extra::builtin_emacs_pid_slice(&args)
+        crate::emacs_core::builtins_extra::builtin_emacs_pid(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("memory-use-counts", |_eval| {
         let args = [];
-        crate::emacs_core::builtins_extra::builtin_memory_use_counts_slice(&args)
+        crate::emacs_core::builtins_extra::builtin_memory_use_counts(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("neomacs--heap-layout-stats", |_eval| {
         let args = [];
-        crate::emacs_core::builtins_extra::builtin_neomacs_heap_layout_stats_slice(&args)
+        crate::emacs_core::builtins_extra::builtin_neomacs_heap_layout_stats(&args)
     })),
     // -- Arithmetic --
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("+", crate::emacs_core::builtins::arithmetic::builtin_add_slice, 0)),
@@ -2561,7 +2561,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "plist-put",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            builtin_plist_put_with_ctx_slice(
+            builtin_plist_put_with_ctx(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -2571,7 +2571,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "rassoc",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::misc::builtin_rassoc_with_ctx_slice(
+            crate::emacs_core::misc::builtin_rassoc_with_ctx(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2630,7 +2630,7 @@ crate::emacs_core::subr::define_subrs! {
          fixed_arg_4,
          fixed_arg_5,
          fixed_arg_6| {
-            crate::emacs_core::fns::builtin_compare_strings_in_state_slice(
+            crate::emacs_core::fns::builtin_compare_strings_in_state(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -2648,7 +2648,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "string-version-lessp",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::fns::builtin_string_version_lessp_slice(
+            crate::emacs_core::fns::builtin_string_version_lessp(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2658,7 +2658,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "string-collate-lessp",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::fns::builtin_string_collate_lessp_slice(
+            crate::emacs_core::fns::builtin_string_collate_lessp(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -2668,7 +2668,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "string-collate-equalp",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::fns::builtin_string_collate_equalp_slice(
+            crate::emacs_core::fns::builtin_string_collate_equalp(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -2804,7 +2804,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "get-char-property-and-overlay",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::eval::data::textprop_entries::builtin_get_char_property_and_overlay_slice(
+            crate::emacs_core::eval::data::textprop_entries::builtin_get_char_property_and_overlay(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -2815,7 +2815,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "make-vector",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            crate::emacs_core::builtins::collections::builtin_make_vector_in_context_slice(
+            crate::emacs_core::builtins::collections::builtin_make_vector_in_context(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1],
             )
@@ -2900,16 +2900,16 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "clear-face-cache",
-        |ctx, fixed_arg_0| builtin_clear_face_cache_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_clear_face_cache(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("combine-after-change-execute", |ctx| {
-        builtin_combine_after_change_execute_slice(ctx, &[])
+        builtin_combine_after_change_execute(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "command-error-default-function",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            crate::emacs_core::eval::builtin_command_error_default_function_slice(
+            crate::emacs_core::eval::builtin_command_error_default_function(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -2934,67 +2934,67 @@ crate::emacs_core::subr::define_subrs! {
     // -- Coding system (eval-dependent via coding_systems field) --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "coding-system-p",
-        |ctx, fixed_arg_0| coding_system_p_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| coding_system_p(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "check-coding-system",
-        |ctx, fixed_arg_0| check_coding_system_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| check_coding_system(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "check-coding-systems-region",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            check_coding_systems_region_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            check_coding_systems_region(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("define-coding-system-internal", define_coding_system_internal_slice, 13))
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("define-coding-system-internal", define_coding_system_internal, 13))
         .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "define-coding-system-alias",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            define_coding_system_alias_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            define_coding_system_alias(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-coding-system-priority", set_coding_system_priority_slice, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("set-coding-system-priority", set_coding_system_priority, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-keyboard-coding-system-internal",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            set_keyboard_coding_system_internal_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            set_keyboard_coding_system_internal(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-safe-terminal-coding-system-internal",
-        |ctx, fixed_arg_0| set_safe_terminal_coding_system_internal_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| set_safe_terminal_coding_system_internal(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-terminal-coding-system-internal",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            set_terminal_coding_system_internal_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            set_terminal_coding_system_internal(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::One,
     )),
     // -- CCL (eval-dependent) --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "ccl-program-p",
-        |ctx, fixed_arg_0| builtin_ccl_program_p_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_ccl_program_p(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "ccl-execute",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_ccl_execute_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_ccl_execute(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "ccl-execute-on-string",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
-            builtin_ccl_execute_on_string_slice(
+            builtin_ccl_execute_on_string(
                 ctx,
                 &[
                     fixed_arg_0,
@@ -3010,14 +3010,14 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "register-ccl-program",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_register_ccl_program_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_register_ccl_program(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "register-code-conversion-map",
         |ctx, fixed_arg_0, fixed_arg_1| {
-            builtin_register_code_conversion_map_slice(ctx, &[fixed_arg_0, fixed_arg_1])
+            builtin_register_code_conversion_map(ctx, &[fixed_arg_0, fixed_arg_1])
         },
         FixedMin2::Two,
     )),
@@ -3025,7 +3025,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "defconst-1",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_defconst_1_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_defconst_1(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -3033,7 +3033,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "defvar-1",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_defvar_1_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_defvar_1(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::Two,
     ))
@@ -3041,7 +3041,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "locate-file-internal",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
-            crate::emacs_core::lread::builtin_locate_file_internal_slice(
+            crate::emacs_core::lread::builtin_locate_file_internal(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3],
             )
@@ -3052,7 +3052,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "Snarf-documentation",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::doc::builtin_snarf_documentation_slice(ctx, &[fixed_arg_0])
+            crate::emacs_core::doc::builtin_snarf_documentation(ctx, &[fixed_arg_0])
         },
         FixedMin1::One,
     )),
@@ -3813,15 +3813,15 @@ crate::emacs_core::subr::define_subrs! {
         },
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-case-table", |ctx| {
-        crate::emacs_core::eval::case_table_adapter::builtin_current_case_table_slice(ctx, &[])
+        crate::emacs_core::eval::case_table_adapter::builtin_current_case_table(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("standard-case-table", |ctx| {
-        crate::emacs_core::eval::case_table_adapter::builtin_standard_case_table_slice(ctx, &[])
+        crate::emacs_core::eval::case_table_adapter::builtin_standard_case_table(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-case-table",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::eval::case_table_adapter::builtin_set_case_table_slice(
+            crate::emacs_core::eval::case_table_adapter::builtin_set_case_table(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -3992,7 +3992,7 @@ crate::emacs_core::subr::define_subrs! {
         "substring-no-properties",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_substring_no_properties_slice(&args)
+            builtin_substring_no_properties(&args)
         },
         FixedMin3::One,
     )),
@@ -4000,7 +4000,7 @@ crate::emacs_core::subr::define_subrs! {
         "atan",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_atan_slice(&args)
+            builtin_atan(&args)
         },
         FixedMin2::One,
     )),
@@ -4008,7 +4008,7 @@ crate::emacs_core::subr::define_subrs! {
         "log",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_log_slice(&args)
+            builtin_log(&args)
         },
         FixedMin2::One,
     )),
@@ -4016,7 +4016,7 @@ crate::emacs_core::subr::define_subrs! {
         "random",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_random_slice(&args)
+            builtin_random(&args)
         },
         FixedMin1::Zero,
     )),
@@ -4024,7 +4024,7 @@ crate::emacs_core::subr::define_subrs! {
         "isnan",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_isnan_slice(&args)
+            builtin_isnan(&args)
         },
         FixedMin1::One,
     )),
@@ -4033,19 +4033,19 @@ crate::emacs_core::subr::define_subrs! {
         "ngettext",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_ngettext_slice(&args)
+            builtin_ngettext(&args)
         },
         FixedMin3::Three,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("secure-hash-algorithms", |_ctx| {
         let args = [];
-        builtin_secure_hash_algorithms_slice(&args)
+        builtin_secure_hash_algorithms(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "prefix-numeric-value",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_prefix_numeric_value_slice(&args)
+            builtin_prefix_numeric_value(&args)
         },
         FixedMin1::One,
     )),
@@ -4097,14 +4097,14 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("current-cpu-time", |_ctx| {
         let args = [];
-        builtin_current_cpu_time_slice(&args)
+        builtin_current_cpu_time(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("get-internal-run-time", |ctx| {
-        builtin_get_internal_run_time_slice(ctx, &[])
+        builtin_get_internal_run_time(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("flush-standard-output", |_ctx| {
         let args = [];
-        builtin_flush_standard_output_slice(&args)
+        builtin_flush_standard_output(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-truename-buffer",
@@ -4118,7 +4118,7 @@ crate::emacs_core::subr::define_subrs! {
         "single-key-description",
         |ctx, fixed_arg_0, fixed_arg_1| {
             let args = &[fixed_arg_0, fixed_arg_1];
-            builtin_single_key_description_slice(args, ctx.symbol_mode())
+            builtin_single_key_description(args, ctx.symbol_mode())
         },
         FixedMin2::One,
     )),
@@ -4126,7 +4126,7 @@ crate::emacs_core::subr::define_subrs! {
         "key-description",
         |ctx, fixed_arg_0, fixed_arg_1| {
             let args = &[fixed_arg_0, fixed_arg_1];
-            builtin_key_description_slice(args, ctx.symbol_mode())
+            builtin_key_description(args, ctx.symbol_mode())
         },
         FixedMin2::One,
     )),
@@ -4134,7 +4134,7 @@ crate::emacs_core::subr::define_subrs! {
         "event-convert-list",
         |ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_event_convert_list_slice(ctx, &args)
+            builtin_event_convert_list(ctx, &args)
         },
         FixedMin1::One,
     )),
@@ -4142,7 +4142,7 @@ crate::emacs_core::subr::define_subrs! {
         "text-char-description",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_text_char_description_slice(&args)
+            builtin_text_char_description(&args)
         },
         FixedMin1::One,
     )),
@@ -4163,25 +4163,25 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("display--line-is-continued-p", |_ctx| {
         let args = [];
-        builtin_display_line_is_continued_p_slice(&args)
+        builtin_display_line_is_continued_p(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "fontset-info",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_fontset_info_slice(&args)
+            builtin_fontset_info(&args)
         },
         FixedMin2::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("fontset-list", |_ctx| {
         let args = [];
-        builtin_fontset_list_slice(&args)
+        builtin_fontset_list(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "frame-fringe-width",
         |ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_frame_fringe_width_slice(ctx, &args)
+            builtin_frame_fringe_width(ctx, &args)
         },
         FixedMin1::Zero,
     )),
@@ -4189,13 +4189,13 @@ crate::emacs_core::subr::define_subrs! {
         "frame-pointer-visible-p",
         |ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_frame_pointer_visible_p_slice(ctx, &args)
+            builtin_frame_pointer_visible_p(ctx, &args)
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("garbage-collect-heapsize", |_ctx| {
         let args = [];
-        builtin_garbage_collect_heapsize_slice(&args)
+        builtin_garbage_collect_heapsize(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "get-unicode-property-internal",
@@ -4212,7 +4212,7 @@ crate::emacs_core::subr::define_subrs! {
         "handle-save-session",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_handle_save_session_slice(&args)
+            builtin_handle_save_session(&args)
         },
         FixedMin1::One,
     ))
@@ -4221,7 +4221,7 @@ crate::emacs_core::subr::define_subrs! {
         "internal--obarray-buckets",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_internal_obarray_buckets_slice(&args)
+            builtin_internal_obarray_buckets(&args)
         },
         FixedMin1::One,
     )),
@@ -4235,13 +4235,13 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("internal-stack-stats", |_ctx| {
         let args = [];
-        builtin_internal_stack_stats_slice(&args)
+        builtin_internal_stack_stats(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "internal-subr-documentation",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_internal_subr_documentation_slice(&args)
+            builtin_internal_subr_documentation(&args)
         },
         FixedMin1::One,
     )),
@@ -4262,7 +4262,7 @@ crate::emacs_core::subr::define_subrs! {
         "dump-emacs-portable--sort-predicate",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_dump_emacs_portable_sort_predicate_slice(&args)
+            builtin_dump_emacs_portable_sort_predicate(&args)
         },
         FixedMin2::Two,
     )),
@@ -4270,7 +4270,7 @@ crate::emacs_core::subr::define_subrs! {
         "dump-emacs-portable--sort-predicate-copied",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_dump_emacs_portable_sort_predicate_copied_slice(&args)
+            builtin_dump_emacs_portable_sort_predicate_copied(&args)
         },
         FixedMin2::Two,
     )),
@@ -4302,7 +4302,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "lread--substitute-object-in-subtree",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_lread_substitute_object_in_subtree_slice(
+            builtin_lread_substitute_object_in_subtree(
                 ctx,
                 &[fixed_arg_0, fixed_arg_1, fixed_arg_2],
             )
@@ -4311,14 +4311,14 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("malloc-info", |_ctx| {
         let args = [];
-        builtin_malloc_info_slice(&args)
+        builtin_malloc_info(&args)
     }))
     .interactive(crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String("")),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "malloc-trim",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_malloc_trim_slice(&args)
+            builtin_malloc_trim(&args)
         },
         FixedMin1::Zero,
     ))
@@ -4343,7 +4343,7 @@ crate::emacs_core::subr::define_subrs! {
         "marker-last-position",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_marker_last_position_slice(&args)
+            builtin_marker_last_position(&args)
         },
         FixedMin1::One,
     )),
@@ -4357,7 +4357,7 @@ crate::emacs_core::subr::define_subrs! {
                 fixed_arg_3,
                 fixed_arg_4
             ];
-            builtin_make_interpreted_closure_slice(&args)
+            builtin_make_interpreted_closure(&args)
         },
         FixedMin5::Three,
     )),
@@ -4370,17 +4370,17 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("memory-info", |_ctx| {
         let args = [];
-        builtin_memory_info_slice(&args)
+        builtin_memory_info(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("menu-or-popup-active-p", |_ctx| {
         let args = [];
-        builtin_menu_or_popup_active_p_slice(&args)
+        builtin_menu_or_popup_active_p(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "newline-cache-check",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_newline_cache_check_slice(&args)
+            builtin_newline_cache_check(&args)
         },
         FixedMin1::Zero,
     )),
@@ -4395,7 +4395,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "open-font",
         |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
-            builtin_open_font_slice(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+            builtin_open_font(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
         },
         FixedMin3::One,
     )),
@@ -4403,7 +4403,7 @@ crate::emacs_core::subr::define_subrs! {
         "optimize-char-table",
         |ctx, fixed_arg_0, fixed_arg_1| {
             let args = &[fixed_arg_0, fixed_arg_1];
-            builtin_optimize_char_table_slice(args, ctx.symbol_mode())
+            builtin_optimize_char_table(args, ctx.symbol_mode())
         },
         FixedMin2::One,
     )),
@@ -4421,7 +4421,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("pdumper-stats", |_ctx| {
         let args = [];
-        builtin_pdumper_stats_slice(&args)
+        builtin_pdumper_stats(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "put-unicode-property-internal",
@@ -4435,7 +4435,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "raise-frame",
-        |ctx, fixed_arg_0| builtin_raise_frame_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_raise_frame(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ))
     .placeholder(NoEvalPlaceholder::Nil)
@@ -4444,7 +4444,7 @@ crate::emacs_core::subr::define_subrs! {
         "re--describe-compiled",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_re_describe_compiled_slice(&args)
+            builtin_re_describe_compiled(&args)
         },
         FixedMin2::One,
     )),
@@ -4456,7 +4456,7 @@ crate::emacs_core::subr::define_subrs! {
         "remove-pos-from-symbol",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_remove_pos_from_symbol_slice(&args)
+            builtin_remove_pos_from_symbol(&args)
         },
         FixedMin1::One,
     )),
@@ -4476,7 +4476,7 @@ crate::emacs_core::subr::define_subrs! {
         "set-charset-plist",
         |ctx, fixed_arg_0, fixed_arg_1| {
             let args = &[fixed_arg_0, fixed_arg_1];
-            builtin_set_charset_plist_slice(args, ctx.symbol_mode())
+            builtin_set_charset_plist(args, ctx.symbol_mode())
         },
         FixedMin2::Two,
     )),
@@ -4502,7 +4502,7 @@ crate::emacs_core::subr::define_subrs! {
         "string-distance",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_string_distance_slice(&args)
+            builtin_string_distance(&args)
         },
         FixedMin3::Two,
     )),
@@ -4510,7 +4510,7 @@ crate::emacs_core::subr::define_subrs! {
         "subr-native-lambda-list",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_subr_native_lambda_list_slice(&args)
+            builtin_subr_native_lambda_list(&args)
         },
         FixedMin1::One,
     )),
@@ -4518,13 +4518,13 @@ crate::emacs_core::subr::define_subrs! {
         "subr-type",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_subr_type_slice(&args)
+            builtin_subr_type(&args)
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "suspend-emacs",
-        |ctx, fixed_arg_0| builtin_suspend_emacs_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| builtin_suspend_emacs(ctx, &[fixed_arg_0]),
         FixedMin1::Zero,
     ))
     .placeholder(NoEvalPlaceholder::Nil)
@@ -4532,7 +4532,7 @@ crate::emacs_core::subr::define_subrs! {
     #[cfg(not(any(windows, target_os = "macos")))]
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("tool-bar-get-system-style", |_ctx| {
         let args = [];
-        builtin_tool_bar_get_system_style_slice(&args)
+        builtin_tool_bar_get_system_style(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "translate-region-internal",
@@ -4544,7 +4544,7 @@ crate::emacs_core::subr::define_subrs! {
         "tty--output-buffer-size",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_tty_output_buffer_size_slice(&args)
+            builtin_tty_output_buffer_size(&args)
         },
         FixedMin1::Zero,
     )),
@@ -4552,7 +4552,7 @@ crate::emacs_core::subr::define_subrs! {
         "tty--set-output-buffer-size",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_tty_set_output_buffer_size_slice(&args)
+            builtin_tty_set_output_buffer_size(&args)
         },
         FixedMin2::One,
     )),
@@ -4560,7 +4560,7 @@ crate::emacs_core::subr::define_subrs! {
         "tty-frame-restack",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            builtin_tty_frame_restack_slice(&args)
+            builtin_tty_frame_restack(&args)
         },
         FixedMin3::Two,
     )),
@@ -4568,7 +4568,7 @@ crate::emacs_core::subr::define_subrs! {
         "tty-suppress-bold-inverse-default-colors",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_tty_suppress_bold_inverse_default_colors_slice(&args)
+            builtin_tty_suppress_bold_inverse_default_colors(&args)
         },
         FixedMin1::One,
     )),
@@ -4600,7 +4600,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("unix-sync", |_ctx| {
         let args = [];
-        builtin_unix_sync_slice(&args)
+        builtin_unix_sync(&args)
     }))
     .interactive(crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String("")),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
@@ -4614,7 +4614,7 @@ crate::emacs_core::subr::define_subrs! {
                 fixed_arg_4,
                 fixed_arg_5
             ];
-            builtin_x_begin_drag_slice(&args)
+            builtin_x_begin_drag(&args)
         },
         FixedMin6::One,
     )),
@@ -4623,7 +4623,7 @@ crate::emacs_core::subr::define_subrs! {
         "x-double-buffered-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_x_double_buffered_p_slice(&args)
+            builtin_x_double_buffered_p(&args)
         },
         FixedMin1::Zero,
     )),
@@ -4632,7 +4632,7 @@ crate::emacs_core::subr::define_subrs! {
         "x-menu-bar-open-internal",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_x_menu_bar_open_internal_slice(&args)
+            builtin_x_menu_bar_open_internal(&args)
         },
         FixedMin1::Zero,
     ))
@@ -4641,7 +4641,7 @@ crate::emacs_core::subr::define_subrs! {
         "lossage-size",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_lossage_size_slice(&args)
+            builtin_lossage_size(&args)
         },
         FixedMin1::Zero,
     ))
@@ -4652,13 +4652,13 @@ crate::emacs_core::subr::define_subrs! {
     ),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("treesit-available-p", |_ctx| {
         let args = [];
-        builtin_treesit_available_p_slice(&args)
+        builtin_treesit_available_p(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "treesit-compiled-query-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_compiled_query_p_slice(&args)
+            builtin_treesit_compiled_query_p(&args)
         },
         FixedMin1::One,
     )),
@@ -4666,7 +4666,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-library-abi-version",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_library_abi_version_slice(&args)
+            builtin_treesit_library_abi_version(&args)
         },
         FixedMin1::Zero,
     )),
@@ -4674,7 +4674,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-node-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_node_p_slice(&args)
+            builtin_treesit_node_p(&args)
         },
         FixedMin1::One,
     )),
@@ -4682,7 +4682,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-node-parser",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_node_parser_slice(&args)
+            builtin_treesit_node_parser(&args)
         },
         FixedMin1::One,
     )),
@@ -4690,7 +4690,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-parser-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_parser_p_slice(&args)
+            builtin_treesit_parser_p(&args)
         },
         FixedMin1::One,
     )),
@@ -4698,7 +4698,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-query-language",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_query_language_slice(&args)
+            builtin_treesit_query_language(&args)
         },
         FixedMin1::One,
     )),
@@ -4706,7 +4706,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-query-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_query_p_slice(&args)
+            builtin_treesit_query_p(&args)
         },
         FixedMin1::One,
     )),
@@ -4714,7 +4714,7 @@ crate::emacs_core::subr::define_subrs! {
         "treesit-query-source",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_treesit_query_source_slice(&args)
+            builtin_treesit_query_source(&args)
         },
         FixedMin1::One,
     )),
@@ -4722,7 +4722,7 @@ crate::emacs_core::subr::define_subrs! {
         "fillarray",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_fillarray_slice(&args)
+            builtin_fillarray(&args)
         },
         FixedMin2::Two,
     )),
@@ -4837,19 +4837,19 @@ crate::emacs_core::subr::define_subrs! {
         ),
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-frame-geometry", builtin_neomacs_frame_geometry_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-mouse-absolute-pixel-position", builtin_neomacs_mouse_absolute_pixel_position_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-mouse-absolute-pixel-position", builtin_neomacs_set_mouse_absolute_pixel_position_slice, 0)),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-core-backend", |_ctx, args| builtin_neomacs_core_backend_slice(args), 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-frame-geometry", builtin_neomacs_frame_geometry, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-mouse-absolute-pixel-position", builtin_neomacs_mouse_absolute_pixel_position, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-mouse-absolute-pixel-position", builtin_neomacs_set_mouse_absolute_pixel_position, 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-core-backend", |_ctx, args| builtin_neomacs_core_backend(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("debugger-trap", |_ctx| {
         let args = [];
-        builtin_debugger_trap_slice(&args)
+        builtin_debugger_trap(&args)
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "frame-windows-min-size",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3];
-            builtin_frame_windows_min_size_slice(&args)
+            builtin_frame_windows_min_size(&args)
         },
         FixedMin4::Four,
     )),
@@ -4857,7 +4857,7 @@ crate::emacs_core::subr::define_subrs! {
         "obarrayp",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_obarrayp_slice(&args)
+            builtin_obarrayp(&args)
         },
         FixedMin1::One,
     )),
@@ -4865,7 +4865,7 @@ crate::emacs_core::subr::define_subrs! {
         "documentation-stringp",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_documentation_stringp_slice(&args)
+            builtin_documentation_stringp(&args)
         },
         FixedMin1::One,
     )),
@@ -4888,7 +4888,7 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-standard-case-table",
         |ctx, fixed_arg_0| {
-            crate::emacs_core::eval::case_table_adapter::builtin_set_standard_case_table_slice(
+            crate::emacs_core::eval::case_table_adapter::builtin_set_standard_case_table(
                 ctx,
                 &[fixed_arg_0],
             )
@@ -4928,7 +4928,7 @@ crate::emacs_core::subr::define_subrs! {
         "lognot",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_lognot_slice(&args)
+            builtin_lognot(&args)
         },
         FixedMin1::One,
     )),
@@ -4999,7 +4999,7 @@ crate::emacs_core::subr::define_subrs! {
         "string-make-multibyte",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::fns::builtin_string_make_multibyte_slice(&args)
+            crate::emacs_core::fns::builtin_string_make_multibyte(&args)
         },
         FixedMin1::One,
     )),
@@ -5007,7 +5007,7 @@ crate::emacs_core::subr::define_subrs! {
         "string-make-unibyte",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::fns::builtin_string_make_unibyte_slice(&args)
+            crate::emacs_core::fns::builtin_string_make_unibyte(&args)
         },
         FixedMin1::One,
     )),
@@ -5025,7 +5025,7 @@ crate::emacs_core::subr::define_subrs! {
         "unibyte-char-to-multibyte",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::misc::builtin_unibyte_char_to_multibyte_slice(&args)
+            crate::emacs_core::misc::builtin_unibyte_char_to_multibyte(&args)
         },
         FixedMin1::One,
     )),
@@ -5033,11 +5033,11 @@ crate::emacs_core::subr::define_subrs! {
         "multibyte-char-to-unibyte",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::misc::builtin_multibyte_char_to_unibyte_slice(&args)
+            crate::emacs_core::misc::builtin_multibyte_char_to_unibyte(&args)
         },
         FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("vconcat", |_ctx, args| builtin_vconcat_slice(args), 0)),
+    crate::emacs_core::subr::world_subr!(SubrSpec::variadic("vconcat", |_ctx, args| builtin_vconcat(args), 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "clrhash",
         |_ctx, fixed_arg_0| builtin_clrhash_1(fixed_arg_0),
@@ -5048,7 +5048,7 @@ crate::emacs_core::subr::define_subrs! {
         "copysign",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            crate::emacs_core::floatfns::builtin_copysign_slice(&args)
+            crate::emacs_core::floatfns::builtin_copysign(&args)
         },
         FixedMin2::Two,
     )),
@@ -5056,7 +5056,7 @@ crate::emacs_core::subr::define_subrs! {
         "frexp",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_frexp_slice(&args)
+            crate::emacs_core::floatfns::builtin_frexp(&args)
         },
         FixedMin1::One,
     )),
@@ -5064,7 +5064,7 @@ crate::emacs_core::subr::define_subrs! {
         "ldexp",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            crate::emacs_core::floatfns::builtin_ldexp_slice(&args)
+            crate::emacs_core::floatfns::builtin_ldexp(&args)
         },
         FixedMin2::Two,
     )),
@@ -5072,7 +5072,7 @@ crate::emacs_core::subr::define_subrs! {
         "logb",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_logb_slice(&args)
+            crate::emacs_core::floatfns::builtin_logb(&args)
         },
         FixedMin1::One,
     )),
@@ -5080,7 +5080,7 @@ crate::emacs_core::subr::define_subrs! {
         "fceiling",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_fceiling_slice(&args)
+            crate::emacs_core::floatfns::builtin_fceiling(&args)
         },
         FixedMin1::One,
     )),
@@ -5088,7 +5088,7 @@ crate::emacs_core::subr::define_subrs! {
         "ffloor",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_ffloor_slice(&args)
+            crate::emacs_core::floatfns::builtin_ffloor(&args)
         },
         FixedMin1::One,
     )),
@@ -5096,7 +5096,7 @@ crate::emacs_core::subr::define_subrs! {
         "fround",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_fround_slice(&args)
+            crate::emacs_core::floatfns::builtin_fround(&args)
         },
         FixedMin1::One,
     )),
@@ -5104,7 +5104,7 @@ crate::emacs_core::subr::define_subrs! {
         "ftruncate",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::floatfns::builtin_ftruncate_slice(&args)
+            crate::emacs_core::floatfns::builtin_ftruncate(&args)
         },
         FixedMin1::One,
     )),
@@ -5113,7 +5113,7 @@ crate::emacs_core::subr::define_subrs! {
         "bitmap-spec-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_bitmap_spec_p_slice(&args)
+            builtin_bitmap_spec_p(&args)
         },
         FixedMin1::One,
     )),
@@ -5121,18 +5121,18 @@ crate::emacs_core::subr::define_subrs! {
         "byte-to-string",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_byte_to_string_slice(&args)
+            builtin_byte_to_string(&args)
         },
         FixedMin1::One,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("clear-buffer-auto-save-failure", |ctx| {
-        builtin_clear_buffer_auto_save_failure_slice(ctx, &[])
+        builtin_clear_buffer_auto_save_failure(ctx, &[])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "locale-info",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::misc::builtin_locale_info_slice(&args)
+            crate::emacs_core::misc::builtin_locale_info(&args)
         },
         FixedMin1::One,
     )),
@@ -5141,7 +5141,7 @@ crate::emacs_core::subr::define_subrs! {
         "subr-name",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::subr_info::builtin_subr_name_slice(&args)
+            crate::emacs_core::subr_info::builtin_subr_name(&args)
         },
         FixedMin1::One,
     )),
@@ -5149,7 +5149,7 @@ crate::emacs_core::subr::define_subrs! {
         "native-comp-function-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::subr_info::builtin_native_comp_function_p_slice(&args)
+            crate::emacs_core::subr_info::builtin_native_comp_function_p(&args)
         },
         FixedMin1::One,
     )),
@@ -5157,7 +5157,7 @@ crate::emacs_core::subr::define_subrs! {
         "interpreted-function-p",
         |_ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            crate::emacs_core::subr_info::builtin_interpreted_function_p_slice(&args)
+            crate::emacs_core::subr_info::builtin_interpreted_function_p(&args)
         },
         FixedMin1::One,
     )),
@@ -5542,7 +5542,7 @@ crate::emacs_core::subr::define_subrs! {
     // -- Lread --
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("get-load-suffixes", |ctx| {
         let args = [];
-        crate::emacs_core::lread::builtin_get_load_suffixes_slice(
+        crate::emacs_core::lread::builtin_get_load_suffixes(
             ctx.variables(),
             ctx.edit.buffers.current_buffer(),
             &args,
@@ -5553,7 +5553,7 @@ crate::emacs_core::subr::define_subrs! {
         "base64-decode-string",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
             let args = [fixed_arg_0, fixed_arg_1, fixed_arg_2];
-            crate::emacs_core::fns::builtin_base64_decode_string_slice(&args)
+            crate::emacs_core::fns::builtin_base64_decode_string(&args)
         },
         FixedMin3::One,
     )),
@@ -5561,7 +5561,7 @@ crate::emacs_core::subr::define_subrs! {
         "base64url-encode-string",
         |_ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            crate::emacs_core::fns::builtin_base64url_encode_string_slice(&args)
+            crate::emacs_core::fns::builtin_base64url_encode_string(&args)
         },
         FixedMin2::One,
     )),

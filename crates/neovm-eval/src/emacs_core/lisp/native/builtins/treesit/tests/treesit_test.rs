@@ -9,7 +9,7 @@ use neovm_value::error::FlowKind;
 fn rooted_json_parser_and_root(text: &str) -> (super::super::eval::Context, Value, Value) {
     let (mut eval, parser) = eval_with_json_parser(text);
     let parser = root_val(&mut eval, parser);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root");
     let root = root_val(&mut eval, root);
     (eval, parser, root)
 }
@@ -23,9 +23,9 @@ fn root_val(eval: &mut super::super::eval::Context, value: Value) -> Value {
 
 fn json_opening_bracket_node(eval: &mut super::super::eval::Context, parser: Value) -> Value {
     let root =
-        builtin_treesit_parser_root_node(eval, vec![parser]).expect("root node for json parser");
-    let array = builtin_treesit_node_child(eval, vec![root, Value::fixnum(0)]).expect("array node");
-    builtin_treesit_node_child(eval, vec![array, Value::fixnum(0)]).expect("opening bracket node")
+        builtin_treesit_parser_root_node(eval, &[parser]).expect("root node for json parser");
+    let array = builtin_treesit_node_child(eval, &[root, Value::fixnum(0)]).expect("array node");
+    builtin_treesit_node_child(eval, &[array, Value::fixnum(0)]).expect("opening bracket node")
 }
 
 fn expect_signal(result: EvalResult, symbol: &str) -> Box<neovm_value::error::SignalData> {
@@ -43,8 +43,8 @@ fn captured_texts(
     parser: Value,
     query: Value,
 ) -> Vec<String> {
-    let captures = builtin_treesit_query_capture(eval, vec![parser, query])
-        .expect("tree-sitter query captures");
+    let captures =
+        builtin_treesit_query_capture(eval, &[parser, query]).expect("tree-sitter query captures");
     neovm_value::value::list_to_vec(&captures)
         .expect("capture list")
         .into_iter()
@@ -119,7 +119,7 @@ fn treesit_query_compile_malformed_query_signals_query_error() {
     let signal = expect_signal(
         builtin_treesit_query_compile(
             &mut eval,
-            vec![Value::symbol("json"), Value::string(")"), Value::T],
+            &[Value::symbol("json"), Value::string(")"), Value::T],
         ),
         "treesit-query-error",
     );
@@ -152,7 +152,7 @@ fn treesit_query_compile_accepts_emacs_match_predicate_argument_order() {
     ])]);
 
     let compiled =
-        builtin_treesit_query_compile(&mut eval, vec![Value::symbol("json"), query, Value::T]);
+        builtin_treesit_query_compile(&mut eval, &[Value::symbol("json"), query, Value::T]);
 
     assert!(
         compiled.is_ok(),
@@ -302,7 +302,7 @@ fn treesit_query_predicate_receives_the_returned_capture_node() {
     ]));
 
     let captures =
-        builtin_treesit_query_capture(&mut eval, vec![parser, query]).expect("query captures");
+        builtin_treesit_query_capture(&mut eval, &[parser, query]).expect("query captures");
     let returned_node =
         neovm_value::value::list_to_vec(&captures).expect("capture list")[0].cons_cdr();
     let saved_node = eval
@@ -332,7 +332,7 @@ fn treesit_search_subtree_predicate_that_reparses_signals_buffer_changed() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
-        builtin_treesit_search_subtree(&mut eval, vec![root, pred]),
+        builtin_treesit_search_subtree(&mut eval, &[root, pred]),
         "treesit-buffer_changed",
     );
     assert_eq!(sig.data, vec![pred]);
@@ -341,11 +341,11 @@ fn treesit_search_subtree_predicate_that_reparses_signals_buffer_changed() {
 #[test]
 fn treesit_search_forward_predicate_that_reparses_signals_buffer_changed() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
-    let child = builtin_treesit_node_child(&mut eval, vec![root, Value::fixnum(0)]).expect("child");
+    let child = builtin_treesit_node_child(&mut eval, &[root, Value::fixnum(0)]).expect("child");
     let child = root_val(&mut eval, child);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
-        builtin_treesit_search_forward(&mut eval, vec![child, pred]),
+        builtin_treesit_search_forward(&mut eval, &[child, pred]),
         "treesit-buffer_changed",
     );
     assert_eq!(sig.data, vec![pred]);
@@ -356,7 +356,7 @@ fn treesit_induce_sparse_tree_predicate_that_reparses_signals_buffer_changed() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
-        builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred]),
+        builtin_treesit_induce_sparse_tree(&mut eval, &[root, pred]),
         "treesit-buffer_changed",
     );
     assert_eq!(sig.data, vec![pred]);
@@ -383,7 +383,7 @@ fn dotted_reparse_predicate(eval: &mut super::super::eval::Context) -> Value {
 fn treesit_search_subtree_dotted_predicate_that_reparses_does_not_signal() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = dotted_reparse_predicate(&mut eval);
-    let found = builtin_treesit_search_subtree(&mut eval, vec![root, pred]).expect("no signal");
+    let found = builtin_treesit_search_subtree(&mut eval, &[root, pred]).expect("no signal");
     assert!(found.is_nil());
     assert_eq!(
         eval.eval_str("(buffer-string)").expect("buffer text"),
@@ -394,11 +394,11 @@ fn treesit_search_subtree_dotted_predicate_that_reparses_does_not_signal() {
 #[test]
 fn treesit_search_subtree_string_predicate_returns_a_live_node() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
-    let found = builtin_treesit_search_subtree(&mut eval, vec![root, Value::string("number")])
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root");
+    let found = builtin_treesit_search_subtree(&mut eval, &[root, Value::string("number")])
         .expect("number node");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![found]).expect("node type"),
+        builtin_treesit_node_type(&mut eval, &[found]).expect("node type"),
         Value::string("number")
     );
 }
@@ -416,10 +416,10 @@ fn edit_only_nil_predicate(eval: &mut super::super::eval::Context) -> Value {
 fn treesit_search_subtree_edit_only_predicate_returns_nil() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = edit_only_nil_predicate(&mut eval);
-    let found = builtin_treesit_search_subtree(&mut eval, vec![root, pred]).expect("no signal");
+    let found = builtin_treesit_search_subtree(&mut eval, &[root, pred]).expect("no signal");
     assert!(found.is_nil());
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![root]).expect("root stays current"),
+        builtin_treesit_node_type(&mut eval, &[root]).expect("root stays current"),
         Value::string("document")
     );
 }
@@ -428,10 +428,10 @@ fn treesit_search_subtree_edit_only_predicate_returns_nil() {
 #[test]
 fn treesit_search_forward_edit_only_predicate_returns_nil() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
-    let child = builtin_treesit_node_child(&mut eval, vec![root, Value::fixnum(0)]).expect("child");
+    let child = builtin_treesit_node_child(&mut eval, &[root, Value::fixnum(0)]).expect("child");
     let child = root_val(&mut eval, child);
     let pred = edit_only_nil_predicate(&mut eval);
-    let found = builtin_treesit_search_forward(&mut eval, vec![child, pred]).expect("no signal");
+    let found = builtin_treesit_search_forward(&mut eval, &[child, pred]).expect("no signal");
     assert!(found.is_nil());
 }
 
@@ -440,7 +440,7 @@ fn treesit_search_forward_edit_only_predicate_returns_nil() {
 fn treesit_induce_sparse_tree_edit_only_predicate_returns_nil() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = edit_only_nil_predicate(&mut eval);
-    let tree = builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred]).expect("no signal");
+    let tree = builtin_treesit_induce_sparse_tree(&mut eval, &[root, pred]).expect("no signal");
     assert!(tree.is_nil());
 }
 
@@ -456,7 +456,7 @@ fn treesit_induce_sparse_tree_edit_only_process_fn_returns_pair() {
     .expect("process fn");
     let tree = builtin_treesit_induce_sparse_tree(
         &mut eval,
-        vec![
+        &[
             root,
             Value::string("pair"),
             Value::symbol("neomacs--treesit-edit-type"),
@@ -478,7 +478,7 @@ fn treesit_node_match_p_edit_only_predicate_returns_t() {
         .expect("edit-only true predicate");
     let matched = builtin_treesit_node_match_p(
         &mut eval,
-        vec![root, Value::symbol("neomacs--treesit-edit-true-p")],
+        &[root, Value::symbol("neomacs--treesit-edit-true-p")],
     )
     .expect("no signal");
     assert_eq!(matched, Value::T);
@@ -500,7 +500,7 @@ fn treesit_node_match_p_dotted_reparse_inside_or_stays_sound() {
                (list 'or (cons \"document\" 'neomacs--treesit-or-reparse-p) \"document\"))",
         )
         .expect("or predicate");
-    let matched = builtin_treesit_node_match_p(&mut eval, vec![root, pred]).expect("no signal");
+    let matched = builtin_treesit_node_match_p(&mut eval, &[root, pred]).expect("no signal");
     assert_eq!(matched, Value::T);
 }
 
@@ -521,9 +521,9 @@ fn treesit_search_subtree_dotted_reparse_returning_t_remaps_onto_live_tree() {
                (cons \"document\" 'neomacs--treesit-dotted-reparse-t))",
         )
         .expect("dotted predicate");
-    let found = builtin_treesit_search_subtree(&mut eval, vec![root, pred]).expect("no signal");
+    let found = builtin_treesit_search_subtree(&mut eval, &[root, pred]).expect("no signal");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![found]).expect("remapped node"),
+        builtin_treesit_node_type(&mut eval, &[found]).expect("remapped node"),
         Value::string("document")
     );
 }
@@ -545,33 +545,33 @@ fn order_log_entries(mut log: Value) -> Vec<(Value, Value)> {
 fn treesit_node_keeps_stale_positions_after_edit_outside_a_walk() {
     let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     let pair =
-        builtin_treesit_search_subtree(&mut eval, vec![root, Value::string("pair")]).expect("pair");
+        builtin_treesit_search_subtree(&mut eval, &[root, Value::string("pair")]).expect("pair");
     let pair = root_val(&mut eval, pair);
     assert_eq!(
-        builtin_treesit_node_start(&mut eval, vec![pair]).expect("start"),
+        builtin_treesit_node_start(&mut eval, &[pair]).expect("start"),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_treesit_node_end(&mut eval, vec![pair]).expect("end"),
+        builtin_treesit_node_end(&mut eval, &[pair]).expect("end"),
         Value::fixnum(8)
     );
     eval.eval_str("(progn (goto-char (point-min)) (insert \"   \"))")
         .expect("insert before the pair");
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![pair, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[pair, Value::symbol("outdated")])
             .expect("outdated")
             .is_nil()
     );
     assert_eq!(
-        builtin_treesit_node_start(&mut eval, vec![pair]).expect("stale start"),
+        builtin_treesit_node_start(&mut eval, &[pair]).expect("stale start"),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_treesit_node_end(&mut eval, vec![pair]).expect("stale end"),
+        builtin_treesit_node_end(&mut eval, &[pair]).expect("stale end"),
         Value::fixnum(8)
     );
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![pair]).expect("type"),
+        builtin_treesit_node_type(&mut eval, &[pair]).expect("type"),
         Value::string("pair")
     );
 }
@@ -588,19 +588,19 @@ fn treesit_search_subtree_edit_inside_walk_keeps_stale_pair_positions() {
     .expect("edit predicate");
     let found = builtin_treesit_search_subtree(
         &mut eval,
-        vec![root, Value::symbol("neomacs--treesit-insert-pair-p")],
+        &[root, Value::symbol("neomacs--treesit-insert-pair-p")],
     )
     .expect("no signal");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![found]).expect("type"),
+        builtin_treesit_node_type(&mut eval, &[found]).expect("type"),
         Value::string("pair")
     );
     assert_eq!(
-        builtin_treesit_node_start(&mut eval, vec![found]).expect("stale start"),
+        builtin_treesit_node_start(&mut eval, &[found]).expect("stale start"),
         Value::fixnum(2)
     );
     assert_eq!(
-        builtin_treesit_node_end(&mut eval, vec![found]).expect("stale end"),
+        builtin_treesit_node_end(&mut eval, &[found]).expect("stale end"),
         Value::fixnum(8)
     );
 }
@@ -627,7 +627,7 @@ fn treesit_induce_sparse_tree_calls_process_fn_before_children() {
     .expect("order callbacks");
     builtin_treesit_induce_sparse_tree(
         &mut eval,
-        vec![
+        &[
             root,
             Value::symbol("neomacs--treesit-order-pred"),
             Value::symbol("neomacs--treesit-order-proc"),
@@ -659,10 +659,10 @@ fn treesit_induce_sparse_tree_calls_process_fn_before_children() {
 #[test]
 fn treesit_induce_sparse_tree_negative_depth_returns_nil() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root");
     let tree = builtin_treesit_induce_sparse_tree(
         &mut eval,
-        vec![root, Value::string("pair"), Value::NIL, Value::fixnum(-1)],
+        &[root, Value::string("pair"), Value::NIL, Value::fixnum(-1)],
     )
     .expect("no signal");
     assert!(tree.is_nil(), "negative DEPTH must return nil, got {tree}");
@@ -684,17 +684,17 @@ fn treesit_search_subtree_set_included_ranges_inside_predicate_stays_current() {
     .expect("ranges predicate");
     let found = builtin_treesit_search_subtree(
         &mut eval,
-        vec![root, Value::symbol("neomacs--treesit-ranges-p")],
+        &[root, Value::symbol("neomacs--treesit-ranges-p")],
     )
     .expect("no signal");
     let found = root_val(&mut eval, found);
     eval.eval_str("(widen)").expect("widen");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![found]).expect("type"),
+        builtin_treesit_node_type(&mut eval, &[found]).expect("type"),
         Value::string("pair")
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![found, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[found, Value::symbol("outdated")])
             .expect("outdated")
             .is_nil()
     );
@@ -711,8 +711,7 @@ fn treesit_search_subtree_changed_included_ranges_inside_predicate_stays_current
     let ranges = eval
         .eval_str("(list (cons (point-min) (point-max)))")
         .expect("full-buffer ranges");
-    builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges])
-        .expect("arm ranges");
+    builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]).expect("arm ranges");
     eval.eval_str(
         "(defalias 'neomacs--treesit-clear-ranges-p \
            (lambda (n) \
@@ -723,17 +722,17 @@ fn treesit_search_subtree_changed_included_ranges_inside_predicate_stays_current
     .expect("ranges predicate");
     let found = builtin_treesit_search_subtree(
         &mut eval,
-        vec![root, Value::symbol("neomacs--treesit-clear-ranges-p")],
+        &[root, Value::symbol("neomacs--treesit-clear-ranges-p")],
     )
     .expect("no signal");
     let found = root_val(&mut eval, found);
     eval.eval_str("(widen)").expect("widen");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![found]).expect("type"),
+        builtin_treesit_node_type(&mut eval, &[found]).expect("type"),
         Value::string("pair")
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![found, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[found, Value::symbol("outdated")])
             .expect("outdated")
             .is_nil()
     );
@@ -763,25 +762,25 @@ fn treesit_search_subtree_saved_pair_keeps_stale_positions_after_point_min_inser
     .expect("save predicate");
     let found = builtin_treesit_search_subtree(
         &mut eval,
-        vec![root, Value::symbol("neomacs--treesit-save-pair-p")],
+        &[root, Value::symbol("neomacs--treesit-save-pair-p")],
     )
     .expect("no signal");
     assert!(found.is_nil());
     let saved = eval.eval_str("neomacs--treesit-saved").expect("saved pair");
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![saved]).expect("type"),
+        builtin_treesit_node_type(&mut eval, &[saved]).expect("type"),
         Value::string("pair")
     );
     assert_eq!(
-        builtin_treesit_node_start(&mut eval, vec![saved]).expect("stale start"),
+        builtin_treesit_node_start(&mut eval, &[saved]).expect("stale start"),
         Value::fixnum(10)
     );
     assert_eq!(
-        builtin_treesit_node_end(&mut eval, vec![saved]).expect("stale end"),
+        builtin_treesit_node_end(&mut eval, &[saved]).expect("stale end"),
         Value::fixnum(16)
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![saved, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[saved, Value::symbol("outdated")])
             .expect("outdated")
             .is_nil()
     );
@@ -799,7 +798,7 @@ fn treesit_query_predicate_rejects_parser_buffer_mutation() {
     ]));
 
     expect_signal(
-        builtin_treesit_query_capture(&mut eval, vec![parser, query]),
+        builtin_treesit_query_capture(&mut eval, &[parser, query]),
         "treesit-query-error",
     );
 }
@@ -810,7 +809,7 @@ fn treesit_query_capture_rejects_predicates_gnu_does_not_support() {
     let query = Value::string(r#"(string) @item (#not-eq? @item "\"other\"")"#);
 
     expect_signal(
-        builtin_treesit_query_capture(&mut eval, vec![parser, query]),
+        builtin_treesit_query_capture(&mut eval, &[parser, query]),
         "treesit-query-error",
     );
 }
@@ -822,7 +821,7 @@ fn treesit_query_capture_empty_range_at_buffer_start_returns_no_matches() {
 
     let captures = builtin_treesit_query_capture(
         &mut eval,
-        vec![parser, query, Value::fixnum(1), Value::fixnum(1)],
+        &[parser, query, Value::fixnum(1), Value::fixnum(1)],
     )
     .expect("empty range query");
 
@@ -890,16 +889,14 @@ fn treesit_node_match_resolves_a_single_thing_definition_from_gnu_alist_shape() 
     let (mut eval, parser) = eval_with_json_parser(r#"[\"first\"]"#);
     eval.eval_str("(setq treesit-thing-settings '((json (sentence \"array\"))))")
         .expect("single tree-sitter thing definition");
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser])
-        .expect("root node for json parser");
+    let root =
+        builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root node for json parser");
     let array =
-        builtin_treesit_node_child(&mut eval, vec![root, Value::fixnum(0)]).expect("array node");
+        builtin_treesit_node_child(&mut eval, &[root, Value::fixnum(0)]).expect("array node");
 
-    let matched = builtin_treesit_node_match_p(
-        &mut eval,
-        vec![array, Value::symbol("sentence"), Value::NIL],
-    )
-    .expect("defined thing predicate");
+    let matched =
+        builtin_treesit_node_match_p(&mut eval, &[array, Value::symbol("sentence"), Value::NIL])
+            .expect("defined thing predicate");
 
     assert_eq!(matched, Value::T);
 }
@@ -914,13 +911,13 @@ fn treesit_node_match_accepts_rx_bracket_character_class() {
     let pattern = Value::string("[([]");
 
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![opening_bracket])
+        builtin_treesit_node_type(&mut eval, &[opening_bracket])
             .expect("opening bracket node type"),
         Value::string("[")
     );
     assert_eq!(pattern.as_str_owned().as_deref(), Some("[([]"));
     assert_eq!(
-        builtin_treesit_node_match_p(&mut eval, vec![opening_bracket, pattern])
+        builtin_treesit_node_match_p(&mut eval, &[opening_bracket, pattern])
             .expect("Emacs regexp should match anonymous node type"),
         Value::T
     );
@@ -933,7 +930,7 @@ fn treesit_node_match_dotted_predicate_accepts_rx_bracket_character_class() {
     let predicate = Value::cons(Value::string("[([]"), Value::symbol("identity"));
 
     assert_eq!(
-        builtin_treesit_node_match_p(&mut eval, vec![opening_bracket, predicate])
+        builtin_treesit_node_match_p(&mut eval, &[opening_bracket, predicate])
             .expect("Emacs regexp should gate the callable predicate"),
         Value::T
     );
@@ -967,18 +964,18 @@ fn treesit_pattern_keyword_domain_matches_gnu_symbols() {
 fn treesit_parser_set_included_ranges_equal_list_does_not_reparse() {
     let (mut eval, parser) = eval_with_json_parser("{}");
     reset_treesit_reparse_count();
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("parse");
     let ranges = Value::list(vec![Value::cons(Value::fixnum(1), Value::fixnum(3))]);
-    builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]).expect("set");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("reparse after ranges");
+    builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]).expect("set");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("reparse after ranges");
     let after_change = treesit_reparse_count();
     let fresh = Value::list(vec![Value::cons(Value::fixnum(1), Value::fixnum(3))]);
     assert!(
         !neovm_value::value::eq_value(&ranges, &fresh),
         "the second list is a different object"
     );
-    builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, fresh]).expect("equal set");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root after equal set");
+    builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, fresh]).expect("equal set");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root after equal set");
     assert_eq!(
         treesit_reparse_count(),
         after_change,
@@ -1003,18 +1000,18 @@ fn treesit_parser_set_included_ranges_long_equal_list_does_not_reparse() {
     let text = format!("\"{}\"", "x".repeat(260));
     let (mut eval, parser) = eval_with_json_parser(&text);
     reset_treesit_reparse_count();
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("parse");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("parse");
     let ranges = long_included_range_list(250);
-    builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]).expect("set");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("reparse after ranges");
+    builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]).expect("set");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("reparse after ranges");
     let after_change = treesit_reparse_count();
     let fresh = long_included_range_list(250);
     assert!(
         !neovm_value::value::eq_value(&ranges, &fresh),
         "the second list is a different object"
     );
-    builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, fresh]).expect("equal set");
-    builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root after equal set");
+    builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, fresh]).expect("equal set");
+    builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root after equal set");
     assert_eq!(
         treesit_reparse_count(),
         after_change,
@@ -1028,12 +1025,12 @@ fn treesit_parser_set_included_ranges_accepts_valid_fixnum_ranges() {
     let ranges = Value::list(vec![Value::cons(Value::fixnum(1), Value::fixnum(3))]);
 
     assert_eq!(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges])
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges])
             .expect("valid included ranges"),
         Value::NIL
     );
     assert_eq!(
-        builtin_treesit_parser_included_ranges(&mut eval, vec![parser]).expect("included ranges"),
+        builtin_treesit_parser_included_ranges(&mut eval, &[parser]).expect("included ranges"),
         ranges
     );
 }
@@ -1046,7 +1043,7 @@ fn treesit_parser_set_included_ranges_requires_proper_list() {
     let bad_ranges = Value::symbol("not-a-list");
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, bad_ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, bad_ranges]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("consp"), bad_ranges]);
@@ -1063,7 +1060,7 @@ fn treesit_parser_set_included_ranges_rejects_dotted_list() {
     );
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("listp"), ranges]);
@@ -1076,7 +1073,7 @@ fn treesit_parser_set_included_ranges_requires_range_cons() {
     let ranges = Value::list(vec![bad_range]);
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("consp"), bad_range]);
@@ -1099,7 +1096,7 @@ fn treesit_parser_set_included_ranges_requires_fixnum_endpoints() {
     let ranges = Value::list(vec![Value::cons(marker, Value::fixnum(3))]);
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("integerp"), marker]);
@@ -1114,7 +1111,7 @@ fn treesit_parser_set_included_ranges_rejects_overlapping_ranges() {
     ]);
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]),
         "treesit-range-invalid",
     );
     assert_eq!(
@@ -1132,7 +1129,7 @@ fn treesit_parser_set_included_ranges_rejects_out_of_range_endpoint() {
     let ranges = Value::list(vec![Value::cons(Value::fixnum(1), Value::fixnum(4))]);
 
     let sig = expect_signal(
-        builtin_treesit_parser_set_included_ranges(&mut eval, vec![parser, ranges]),
+        builtin_treesit_parser_set_included_ranges(&mut eval, &[parser, ranges]),
         "treesit-range-invalid",
     );
     assert_eq!(
@@ -1147,8 +1144,8 @@ fn treesit_parser_set_included_ranges_rejects_out_of_range_endpoint() {
 #[test]
 fn treesit_node_position_apis_reject_markers_like_gnu() {
     let (mut eval, parser) = eval_with_json_parser("{}");
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser])
-        .expect("root node for json parser");
+    let root =
+        builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root node for json parser");
     let buffer_id = eval
         .edit
         .buffers
@@ -1162,13 +1159,13 @@ fn treesit_node_position_apis_reject_markers_like_gnu() {
     );
 
     let sig = expect_signal(
-        builtin_treesit_node_first_child_for_pos(&mut eval, vec![root, marker]),
+        builtin_treesit_node_first_child_for_pos(&mut eval, &[root, marker]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("integerp"), marker]);
 
     let sig = expect_signal(
-        builtin_treesit_node_descendant_for_range(&mut eval, vec![root, marker, Value::fixnum(2)]),
+        builtin_treesit_node_descendant_for_range(&mut eval, &[root, marker, Value::fixnum(2)]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("integerp"), marker]);
@@ -1190,7 +1187,7 @@ fn treesit_linecol_at_rejects_markers_like_gnu() {
     );
 
     let sig = expect_signal(
-        builtin_treesit_linecol_at(&mut eval, vec![marker]),
+        builtin_treesit_linecol_at(&mut eval, &[marker]),
         "wrong-type-argument",
     );
     assert_eq!(sig.data, vec![Value::symbol("numberp"), marker]);
@@ -1200,7 +1197,7 @@ fn treesit_linecol_at_rejects_markers_like_gnu() {
 fn treesit_insert_node_rejects_foreign_and_clone_tree_nodes() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
     // Force an initial parse so the parser holds a live tree.
-    let _root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root node");
+    let _root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root node");
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let epoch = eval
         .treesit
@@ -1289,7 +1286,7 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
             .expect("sparse tree process_fn");
 
         let before = eval.specpdl_len_for_test();
-        let tree = builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred, process_fn])
+        let tree = builtin_treesit_induce_sparse_tree(&mut eval, &[root, pred, process_fn])
             .expect("induce sparse tree across GC");
         assert_eq!(eval.specpdl_len_for_test(), before);
         let tree = root_val(&mut eval, tree);
@@ -1373,15 +1370,13 @@ fn treesit_predicate_or_and_not_roots_thing_settings_across_gc() {
                                           t))))))"#,
         )
         .expect("install thing settings");
-        let found =
-            builtin_treesit_search_subtree(&mut eval, vec![root, Value::symbol("gc-thing")])
-                .expect("search subtree with gc-thing");
+        let found = builtin_treesit_search_subtree(&mut eval, &[root, Value::symbol("gc-thing")])
+            .expect("search subtree with gc-thing");
         assert!(
             !found.is_nil(),
             "expected second `or` branch to match number"
         );
-        let found_type =
-            builtin_treesit_node_type(&mut eval, vec![found]).expect("found node type");
+        let found_type = builtin_treesit_node_type(&mut eval, &[found]).expect("found node type");
         assert_eq!(
             found_type.as_utf8_str(),
             Some("number"),
@@ -1455,19 +1450,19 @@ fn treesit_parser_changed_regions_roots_regions_and_notifiers_across_gc() {
     .expect("notifier1");
     builtin_treesit_parser_add_notifier(
         &mut eval,
-        vec![parser, Value::symbol("neomacs--gc-notifier-2")],
+        &[parser, Value::symbol("neomacs--gc-notifier-2")],
     )
     .expect("add notifier2");
     builtin_treesit_parser_add_notifier(
         &mut eval,
-        vec![parser, Value::symbol("neomacs--gc-notifier-1")],
+        &[parser, Value::symbol("neomacs--gc-notifier-1")],
     )
     .expect("add notifier1");
     eval.eval_str("(goto-char 3) (insert \", 2\")")
         .expect("edit json buffer");
     let before = eval.specpdl_len_for_test();
     let regions =
-        builtin_treesit_parser_changed_regions(&mut eval, vec![parser]).expect("changed regions");
+        builtin_treesit_parser_changed_regions(&mut eval, &[parser]).expect("changed regions");
     assert_eq!(eval.specpdl_len_for_test(), before);
     assert!(
         regions.is_cons() && regions.cons_car().is_cons(),
@@ -1496,12 +1491,12 @@ fn treesit_induce_sparse_tree_wide_callback_keeps_specpdl_depth_bounded() {
     // Pure-regexp `(or "array" "number")` fast path: must push 0 specpdl slots.
     {
         let (mut eval, parser) = eval_with_json_parser(&source);
-        let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+        let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root");
         let before = eval.specpdl_len_for_test();
         reset_sparse_tree_peak_specpdl(before);
         let tree = builtin_treesit_induce_sparse_tree(
             &mut eval,
-            vec![
+            &[
                 root,
                 Value::list(vec![
                     Value::symbol("or"),
@@ -1560,7 +1555,7 @@ fn treesit_induce_sparse_tree_wide_callback_keeps_specpdl_depth_bounded() {
             .expect("wide callback process_fn");
         let before = eval.specpdl_len_for_test();
         reset_sparse_tree_peak_specpdl(before);
-        let tree = builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred, process_fn])
+        let tree = builtin_treesit_induce_sparse_tree(&mut eval, &[root, pred, process_fn])
             .expect("callback sparse tree");
         assert_eq!(eval.specpdl_len_for_test(), before);
         let peak_delta = sparse_tree_peak_specpdl() - before;
@@ -1617,7 +1612,7 @@ fn treesit_language_remap_alist_is_buffer_local_and_validates_targets_like_gnu()
     eval.obarray
         .set_symbol_value("treesit-language-remap-alist", remap_dotted);
     assert_eq!(
-        builtin_treesit_language_available_p(&mut eval, vec![Value::symbol("alias-json")])
+        builtin_treesit_language_available_p(&mut eval, &[Value::symbol("alias-json")])
             .expect("available-p"),
         Value::NIL
     );
@@ -1632,7 +1627,7 @@ fn treesit_language_remap_alist_is_buffer_local_and_validates_targets_like_gnu()
     let parser_err = expect_signal(
         builtin_treesit_parser_create(
             &mut eval,
-            vec![Value::symbol("bad-lang"), Value::NIL, Value::T, Value::NIL],
+            &[Value::symbol("bad-lang"), Value::NIL, Value::T, Value::NIL],
         ),
         "wrong-type-argument",
     );
@@ -1643,7 +1638,7 @@ fn treesit_language_remap_alist_is_buffer_local_and_validates_targets_like_gnu()
     let query_err = expect_signal(
         builtin_treesit_query_compile(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("bad-lang"),
                 Value::string("(string) @s"),
                 Value::T,
@@ -1689,7 +1684,7 @@ fn treesit_query_capture_uncompiled_uses_parser_loaded_language_after_remap_clea
         .set_symbol_value("treesit-language-remap-alist", remap_dotted);
     let parser = builtin_treesit_parser_create(
         &mut eval,
-        vec![
+        &[
             Value::symbol("alias-json"),
             Value::NIL,
             Value::T,
@@ -1698,7 +1693,7 @@ fn treesit_query_capture_uncompiled_uses_parser_loaded_language_after_remap_clea
     )
     .expect("remapped parser creation");
     assert_eq!(
-        builtin_treesit_parser_language(&mut eval, vec![parser]).expect("parser language"),
+        builtin_treesit_parser_language(&mut eval, &[parser]).expect("parser language"),
         Value::symbol("alias-json")
     );
 
@@ -1742,7 +1737,7 @@ fn treesit_query_capture_compiled_matches_loaded_tslanguage_across_remap() {
         .set_symbol_value("treesit-language-remap-alist", remap_dotted);
     let parser = builtin_treesit_parser_create(
         &mut eval,
-        vec![
+        &[
             Value::symbol("alias-json"),
             Value::NIL,
             Value::T,
@@ -1758,7 +1753,7 @@ fn treesit_query_capture_compiled_matches_loaded_tslanguage_across_remap() {
         .set_symbol_value("treesit-language-remap-alist", Value::NIL);
     let compiled_json = builtin_treesit_query_compile(
         &mut eval,
-        vec![
+        &[
             Value::symbol("json"),
             Value::string("(string) @s"),
             Value::T,
@@ -1847,7 +1842,7 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
             .expect("dotted shrink predicate");
         let before = eval.specpdl_len_for_test();
         let _sig = expect_signal(
-            builtin_treesit_search_subtree(&mut eval, vec![root, pred]),
+            builtin_treesit_search_subtree(&mut eval, &[root, pred]),
             "treesit-buffer_changed",
         );
         assert_eq!(
@@ -1859,9 +1854,8 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
 
     {
         let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": [1, 2, 3]}"#);
-        let first_num =
-            builtin_treesit_search_subtree(&mut eval, vec![root, Value::string("number")])
-                .expect("first number");
+        let first_num = builtin_treesit_search_subtree(&mut eval, &[root, Value::string("number")])
+            .expect("first number");
         let first_num = root_val(&mut eval, first_num);
         let pred = eval
             .eval_str(
@@ -1877,7 +1871,7 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
             .expect("dotted shrink predicate");
         let before = eval.specpdl_len_for_test();
         let _sig = expect_signal(
-            builtin_treesit_search_forward(&mut eval, vec![first_num, pred]),
+            builtin_treesit_search_forward(&mut eval, &[first_num, pred]),
             "treesit-buffer_changed",
         );
         assert_eq!(
@@ -1891,7 +1885,7 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
 #[test]
 fn treesit_reparse_parser_clears_stale_nodes_before_walk_clone_edit() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let _root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root node");
+    let _root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("root node");
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let (orig_buffer_id, epoch0, child_raw) = {
         let entry = eval.treesit.parser(parser_id).expect("live parser");
@@ -2295,17 +2289,17 @@ fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
         (entry.generation(), entry.reparse_epoch())
     };
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("initial outdated predicate")
             .is_nil()
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("live")])
             .expect("initial live predicate"),
         Value::T
     );
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![root]).expect("initial type"),
+        builtin_treesit_node_type(&mut eval, &[root]).expect("initial type"),
         Value::string("document")
     );
 
@@ -2321,21 +2315,21 @@ fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
         );
     }
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("edited node remains epoch-current")
             .is_nil()
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("live")])
             .expect("edited live predicate"),
         Value::T
     );
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![root]).expect("edited type"),
+        builtin_treesit_node_type(&mut eval, &[root]).expect("edited type"),
         Value::string("document")
     );
 
-    builtin_treesit_parser_changed_regions(&mut eval, vec![parser]).expect("force reparse");
+    builtin_treesit_parser_changed_regions(&mut eval, &[parser]).expect("force reparse");
     {
         let entry = eval.treesit.parser(parser_id).expect("reparsed parser");
         assert!(entry.generation() > generation0);
@@ -2346,32 +2340,32 @@ fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
         "retired raw node must stay absent"
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("metadata-only outdated predicate after raw retirement"),
         Value::T
     );
     expect_signal(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")]),
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("live")]),
         "treesit-node-outdated",
     );
     expect_signal(
-        builtin_treesit_node_type(&mut eval, vec![root]),
+        builtin_treesit_node_type(&mut eval, &[root]),
         "treesit-node-outdated",
     );
 
-    let fresh = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("fresh root");
+    let fresh = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("fresh root");
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![fresh, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[fresh, Value::symbol("outdated")])
             .expect("fresh outdated predicate")
             .is_nil()
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![fresh, Value::symbol("live")])
+        builtin_treesit_node_check(&mut eval, &[fresh, Value::symbol("live")])
             .expect("fresh live predicate"),
         Value::T
     );
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![fresh]).expect("fresh type"),
+        builtin_treesit_node_type(&mut eval, &[fresh]).expect("fresh type"),
         Value::string("document")
     );
     assert!(
@@ -2384,7 +2378,7 @@ fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
 #[test]
 fn treesit_outdated_predicate_uses_epoch_after_raw_invalidation_without_reparse() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial root");
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let node_id = runtime::node_id(root).expect("intrinsic node id");
     let (buffer_id, generation0, epoch0) = {
@@ -2436,15 +2430,15 @@ fn treesit_outdated_predicate_uses_epoch_after_raw_invalidation_without_reparse(
         "safety invalidation purges raw entry"
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("timestamp predicate is independent of raw availability")
             .is_nil()
     );
     expect_signal(
-        builtin_treesit_node_type(&mut eval, vec![root]),
+        builtin_treesit_node_type(&mut eval, &[root]),
         "treesit-node-outdated",
     );
-    builtin_treesit_parser_changed_regions(&mut eval, vec![parser]).expect("force reparse");
+    builtin_treesit_parser_changed_regions(&mut eval, &[parser]).expect("force reparse");
     assert!(
         eval.treesit
             .parser(parser_id)
@@ -2453,7 +2447,7 @@ fn treesit_outdated_predicate_uses_epoch_after_raw_invalidation_without_reparse(
             > epoch0
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("actual reparse makes old node outdated"),
         Value::T
     );
@@ -2479,7 +2473,7 @@ fn treesit_node_identity_metadata_keeps_full_u64_epoch() {
 #[test]
 fn treesit_unchanged_edit_clean_keeps_nodes_current() {
     let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let root = builtin_treesit_parser_root_node(&mut eval, &[parser]).expect("initial root");
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let node_id = runtime::node_id(root).expect("node id");
     let (buffer_id, generation, epoch, freshness) = {
@@ -2533,16 +2527,16 @@ fn treesit_unchanged_edit_clean_keeps_nodes_current() {
         "unchanged edit retains current raw node"
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("current node")
             .is_nil()
     );
     assert_eq!(
-        builtin_treesit_node_type(&mut eval, vec![root]).expect("node remains readable"),
+        builtin_treesit_node_type(&mut eval, &[root]).expect("node remains readable"),
         Value::string("document")
     );
     assert!(
-        builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
+        builtin_treesit_parser_changed_regions(&mut eval, &[parser])
             .expect("unchanged regions")
             .is_nil()
     );
@@ -2554,7 +2548,7 @@ fn treesit_unchanged_edit_clean_keeps_nodes_current() {
         epoch
     );
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("still current after parse request")
             .is_nil()
     );
@@ -2614,12 +2608,11 @@ fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
         assert_eq!(entry.reparse_epoch(), epoch);
     }
     assert!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("real edit has not reparsed yet")
             .is_nil()
     );
-    builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
-        .expect("complete prior real edit");
+    builtin_treesit_parser_changed_regions(&mut eval, &[parser]).expect("complete prior real edit");
     assert!(
         eval.treesit
             .parser(parser_id)
@@ -2628,7 +2621,7 @@ fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
             > epoch
     );
     assert_eq!(
-        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+        builtin_treesit_node_check(&mut eval, &[root, Value::symbol("outdated")])
             .expect("real edit still causes eventual reparse"),
         Value::T
     );

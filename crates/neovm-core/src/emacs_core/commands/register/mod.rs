@@ -39,7 +39,7 @@ fn join_rectangle_lines_faithfully(lines: &[LispString]) -> EvalResult {
         }
         args.push(Value::heap_string(line.clone()));
     }
-    super::builtins::builtin_concat_slice(&args)
+    super::builtins::builtin_concat(&args)
 }
 
 // ---------------------------------------------------------------------------

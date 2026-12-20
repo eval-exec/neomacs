@@ -485,16 +485,7 @@ pub fn builtin_funcall_interactively_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_funcall_with_delayed_message(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_funcall_with_delayed_message_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_funcall_with_delayed_message_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -578,13 +569,7 @@ fn identity_symbol_id() -> neovm_value::intern::SymId {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_mapconcat_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mapconcat_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("mapconcat", &args, 2, 3)?;
     let func = args[0];
@@ -656,7 +641,7 @@ pub fn builtin_mapconcat_slice(eval: &mut super::eval::Context, args: &[Value]) 
         });
     }
 
-    let result = builtin_concat(concat_args);
+    let result = builtin_concat(&concat_args);
     eval.restore_vm_roots(roots);
     result
 }
@@ -738,13 +723,7 @@ fn mapconcat_identity_list_scan<const OBSERVED: bool>(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_mapcan(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_mapcan_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mapcan_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_mapcan(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if args.len() != 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -777,7 +756,7 @@ pub fn builtin_mapcan_slice(eval: &mut super::eval::Context, args: &[Value]) -> 
     }
     let mapped: Vec<Value> = mapped.into_iter().collect();
     eval.restore_vm_roots(roots);
-    builtin_nconc(mapped)
+    builtin_nconc(eval, &mapped)
 }
 
 /// Direction is a sort policy, distinct from whether the input is reused.
@@ -1304,13 +1283,8 @@ pub(crate) fn parse_sort_options(
     })
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_sort(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_sort_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub fn builtin_sort_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_sort(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let SortOptions {
         key_fn,
         lessp_fn,

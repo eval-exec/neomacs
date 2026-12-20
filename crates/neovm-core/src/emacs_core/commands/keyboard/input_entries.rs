@@ -430,9 +430,7 @@ pub(crate) fn builtin_waiting_for_user_input_p(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_waiting_for_user_input_p_ctx;
-pub(crate) use neovm_eval::emacs_core::builtins::builtin_waiting_for_user_input_p_ctx_slice;
 
 // ---------------------------------------------------------------------------
 // 17. read-char

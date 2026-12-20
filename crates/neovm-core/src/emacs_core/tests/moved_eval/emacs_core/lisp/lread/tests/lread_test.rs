@@ -30,7 +30,7 @@ fn eval_buffer_evaluates_current_buffer_forms() {
             .expect("current buffer");
         buf.insert("(setq lread-eb-a 11)\n(setq lread-eb-b (+ lread-eb-a 1))");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-a"),
@@ -60,7 +60,7 @@ fn eval_buffer_applies_read_symbol_shorthands_from_the_current_binding() {
            (set 'read-symbol-shorthands '((\"oi-\" . \"gptel-openrouter-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray()
             .symbol_value_copied("gptel-openrouter-unit-local"),
@@ -110,7 +110,7 @@ fn eval_buffer_refreshes_read_symbol_shorthands_between_forms() {
            (set 'read-symbol-shorthands '((\"aa-\" . \"longaa-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray().symbol_value_copied("longaa-unit-midbuffer"),
         Some(Value::fixnum(1)),
@@ -144,7 +144,7 @@ fn eval_buffer_read_uses_the_current_read_symbol_shorthands() {
            (set 'read-symbol-shorthands '((\"aa-\" . \"longaa-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray().symbol_value_copied("gptel-unit-captured"),
         Some(Value::string("longrd-unit-live")),
@@ -170,7 +170,7 @@ fn eval_buffer_with_custom_reader_eagerly_expands_compiler_macros_in_lexical_fun
                  items))\n",
         );
 
-    builtin_eval_buffer(&mut eval, vec![]).expect("evaluate lexical source buffer");
+    builtin_eval_buffer(&mut eval, &[]).expect("evaluate lexical source buffer");
 
     assert_eq!(
         crate::emacs_core::format_eval_result(&eval.eval_str("(lread-eager-compiler-macro-probe)"),),
@@ -195,7 +195,7 @@ fn eval_buffer_incomplete_form_signals_source_buffer_like_gnu_emacs() {
         .expect("current buffer")
         .insert("(defun incomplete (");
 
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -226,7 +226,7 @@ fn eval_buffer_preserves_unibyte_string_literals() {
         ]));
     }
 
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     let value = ev
         .obarray()
@@ -251,7 +251,7 @@ fn eval_buffer_accepts_shebang_reader_prefix() {
             .expect("current buffer");
         buf.insert("#!/usr/bin/env emacs --script\n(setq lread-eb-shebang 'ok)\n");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-shebang"),
@@ -271,7 +271,7 @@ fn eval_buffer_single_line_shebang_signals_end_of_file() {
             .expect("current buffer");
         buf.insert("#!/usr/bin/env emacs --script");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
@@ -295,7 +295,7 @@ fn eval_buffer_preserves_utf8_bom_reader_error_shape() {
             .expect("current buffer");
         buf.insert("\u{feff}(setq lread-eb-bom 'ok)\n");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "void-variable" && sig.data.len() == 1
@@ -319,7 +319,7 @@ fn eval_buffer_uses_source_text_without_switching_current() {
     let caller = ev.edit.buffers.create_buffer("*lread-eval-buffer-caller*");
     ev.edit.buffers.set_current(caller);
 
-    let result = builtin_eval_buffer(&mut ev, vec![Value::make_buffer(target)]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[Value::make_buffer(target)]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-current-name"),
@@ -342,7 +342,7 @@ fn eval_buffer_restores_current_buffer_after_source_switches_buffer() {
     let caller = ev.edit.buffers.create_buffer("*lread-eval-buffer-caller*");
     ev.edit.buffers.set_current(caller);
 
-    let result = builtin_eval_buffer(&mut ev, vec![Value::make_buffer(target)]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[Value::make_buffer(target)]).unwrap();
 
     assert!(result.is_nil());
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(caller));
@@ -365,7 +365,7 @@ fn eval_buffer_preserves_unibyte_filename_in_load_state() {
         neovm_value::heap_types::LispString::from_unibyte(vec![b'/', b't', b'm', b'p', b'/', 0xFF]);
     let result = builtin_eval_buffer(
         &mut ev,
-        vec![Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
+        &[Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -423,7 +423,7 @@ fn eval_buffer_load_in_progress_preserves_unibyte_current_load_list() {
     ]);
     let result = builtin_eval_buffer(
         &mut ev,
-        vec![Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
+        &[Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
     )
     .unwrap();
     assert!(result.is_truthy());
@@ -458,7 +458,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let missing = builtin_eval_buffer(&mut ev, vec![Value::string("*no-such-buffer*")]);
+    let missing = builtin_eval_buffer(&mut ev, &[Value::string("*no-such-buffer*")]);
     assert!(if matches!(
         missing.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -470,7 +470,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
         false
     });
 
-    let bad_type = builtin_eval_buffer(&mut ev, vec![Value::fixnum(1)]);
+    let bad_type = builtin_eval_buffer(&mut ev, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_type.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -485,7 +485,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
 
     let arity = builtin_eval_buffer(
         &mut ev,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::NIL,
@@ -524,7 +524,7 @@ fn eval_region_evaluates_forms_in_range() {
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
 
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-a"),
@@ -564,7 +564,7 @@ fn eval_region_uses_read_function_result_instead_of_source_text() {
 
     let result = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             end,
             Value::NIL,
@@ -629,7 +629,7 @@ fn eval_region_advances_from_reader_point_before_evaluating_returned_form() {
 
     let eval_result = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             end,
             Value::NIL,
@@ -695,7 +695,7 @@ fn eval_region_preserves_unibyte_string_literals() {
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
 
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     let value = ev
         .obarray()
@@ -723,7 +723,7 @@ fn eval_region_nil_or_reversed_bounds_are_noop() {
     ev.obarray_view_mut()
         .set_symbol_value("lread-er-noop", Value::fixnum(0));
 
-    let nil_bounds = builtin_eval_region(&mut ev, vec![Value::NIL, Value::NIL]).unwrap();
+    let nil_bounds = builtin_eval_region(&mut ev, &[Value::NIL, Value::NIL]).unwrap();
     assert!(nil_bounds.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-noop"),
@@ -735,7 +735,7 @@ fn eval_region_nil_or_reversed_bounds_are_noop() {
         buf.z_lisp_char_pos().as_i64()
     };
     let reversed =
-        builtin_eval_region(&mut ev, vec![Value::fixnum(point_max), Value::fixnum(1)]).unwrap();
+        builtin_eval_region(&mut ev, &[Value::fixnum(point_max), Value::fixnum(1)]).unwrap();
     assert!(reversed.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-noop"),
@@ -777,7 +777,7 @@ fn eval_region_accepts_marker_bounds_like_gnu() {
         )
     };
 
-    let result = builtin_eval_region(&mut ev, vec![start, end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[start, end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-marker"),
@@ -802,8 +802,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         buf.z_lisp_char_pos().as_i64()
     };
 
-    let bad_start =
-        builtin_eval_region(&mut ev, vec![Value::string("1"), Value::fixnum(point_max)]);
+    let bad_start = builtin_eval_region(&mut ev, &[Value::string("1"), Value::fixnum(point_max)]);
     assert!(if matches!(
         bad_start.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -817,7 +816,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let bad_end = builtin_eval_region(&mut ev, vec![Value::fixnum(1), Value::string("2")]);
+    let bad_end = builtin_eval_region(&mut ev, &[Value::fixnum(1), Value::string("2")]);
     assert!(if matches!(
         bad_end.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -832,7 +831,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
     });
 
     let big = Value::make_integer(Integer::from(1u64) << 100u32);
-    let bad_big = builtin_eval_region(&mut ev, vec![big, Value::fixnum(point_max)]);
+    let bad_big = builtin_eval_region(&mut ev, &[big, Value::fixnum(point_max)]);
     assert!(if matches!(
         bad_big.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -845,7 +844,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let range = builtin_eval_region(&mut ev, vec![Value::fixnum(1), Value::fixnum(999)]);
+    let range = builtin_eval_region(&mut ev, &[Value::fixnum(1), Value::fixnum(999)]);
     assert!(if matches!(
         range.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -858,7 +857,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let arity_low = builtin_eval_region(&mut ev, vec![]);
+    let arity_low = builtin_eval_region(&mut ev, &[]);
     assert!(if matches!(
         arity_low.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -873,7 +872,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
 
     let arity_high = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(point_max),
             Value::NIL,
@@ -911,7 +910,7 @@ fn eval_region_keeps_point_stable_without_side_effects() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     let point = ev
         .edit
@@ -940,7 +939,7 @@ fn eval_region_accepts_shebang_reader_prefix() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-shebang"),
@@ -964,7 +963,7 @@ fn eval_region_single_line_shebang_signals_end_of_file() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]);
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
@@ -992,7 +991,7 @@ fn eval_region_preserves_utf8_bom_reader_error_shape() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]);
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "void-variable" && sig.data.len() == 1
@@ -1528,8 +1527,7 @@ fn get_load_suffixes_returns_list() {
     // own table is the only correct expectation.
     let expected = load_suffixes_startup_values_for_os(std::env::consts::OS);
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), expected.len());
     for (item, suffix) in items.iter().zip(&expected) {
@@ -1551,8 +1549,7 @@ fn get_load_suffixes_cross_products_rep_suffixes() {
     );
 
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
     let rendered = list_to_vec(&result)
         .unwrap()
         .into_iter()
@@ -1588,8 +1585,7 @@ fn get_load_suffixes_returns_nil_when_representation_suffixes_are_nil() {
         .set_symbol_value("load-file-rep-suffixes", Value::NIL);
 
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
 
     assert!(result.is_nil());
 }
@@ -1609,9 +1605,8 @@ fn get_load_suffixes_ignores_irrelevant_non_string_jka_members() {
         Value::list(vec![Value::symbol("not-a-string")]),
     );
 
-    let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .expect("GNU only consults jka members for represented module suffixes");
+    let result = builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[])
+        .expect("GNU only consults jka members for represented module suffixes");
 
     assert_eq!(
         list_to_vec(&result)
@@ -1630,7 +1625,7 @@ fn get_load_suffixes_rejects_over_arity() {
     let result = builtin_get_load_suffixes(
         ev.variables(),
         ev.edit.buffers.current_buffer(),
-        vec![Value::NIL],
+        &[Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1907,7 +1902,7 @@ fn locate_file_internal_returns_nil_when_missing() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("definitely-missing-neovm-file"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),
@@ -1940,7 +1935,7 @@ fn locate_file_internal_finds_requested_suffix() {
 
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".elc")]),
@@ -1982,7 +1977,7 @@ fn locate_file_internal_rejects_tilde_prefixed_directory_without_dir_ok() {
 
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string(&tilde_name),
             Value::list(vec![Value::string("./")]),
             Value::NIL,
@@ -2054,7 +2049,7 @@ fn locate_file_internal_rejects_over_arity() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),

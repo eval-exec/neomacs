@@ -275,9 +275,8 @@ pub(crate) use completion::{CompletingThread, CompletionExit, RetiredCompletion}
 // re-exports the OFF direction to them.
 #[doc(hidden)]
 pub use opt_in::{
-    builtin_neomacs_make_parallel_thread, builtin_neomacs_make_parallel_thread_slice,
-    builtin_neomacs_parallel_stats, builtin_neomacs_parallel_stats_slice,
-    builtin_neomacs_thread_parallel_p, builtin_neomacs_thread_parallel_p_slice,
+    builtin_neomacs_make_parallel_thread, builtin_neomacs_parallel_stats,
+    builtin_neomacs_thread_parallel_p,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use opt_in::{
@@ -514,13 +513,7 @@ fn expect_cv_id(manager: &ThreadManager, value: &Value) -> Result<CondVarHandle,
 /// live (`thread_live_p`, :76/:1036-1045) and listed by `all-threads`
 /// (:1146-1160) before it has run.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_make_thread(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_make_thread_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_thread_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_make_thread(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     // A Green World runs threads as owners on their own OS threads; the
     // simulated exchange never runs beside admission.
     if super::eval::green_world(eval) {
@@ -790,16 +783,7 @@ fn finish_sim_thread_registration(
 /// Returns the thread's result, resuming a simulated blocked thread when needed,
 /// or re-signals a `thread-signal` error snapshot the GNU way.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_join(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_join_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_join_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1008,16 +992,7 @@ pub(crate) fn resume_blocked_thread(
 
 /// `(thread-yield)` -- yield the current thread.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_yield(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_yield_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_yield_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1043,16 +1018,7 @@ pub fn builtin_thread_yield_slice(
 
 /// `(thread-name THREAD)` -- return the thread's name or nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_name(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_name_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1068,16 +1034,7 @@ pub fn builtin_thread_name_slice(
 
 /// `(thread-live-p THREAD)` -- check if the thread is alive.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_live_p(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_live_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_live_p_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1090,16 +1047,7 @@ pub fn builtin_thread_live_p_slice(
 ///
 /// Returns t if OBJ is a known thread object.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_threadp(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_threadp_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_threadp_slice(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_threadp(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("threadp", &args, 1)?;
     Ok(Value::bool_val(
         ctx.threads.thread_id_from_handle(&args[0]).is_some(),
@@ -1110,16 +1058,7 @@ pub fn builtin_threadp_slice(
 ///
 /// In our simulation this records the pending error on the target thread.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_signal(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_signal_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_signal_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1178,16 +1117,7 @@ pub fn builtin_thread_signal_slice(
 
 /// `(current-thread)` -- return the current thread object.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_current_thread(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_thread_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_thread_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1200,16 +1130,7 @@ pub fn builtin_current_thread_slice(
 
 /// `(all-threads)` -- return a list of all thread objects.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_all_threads(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_all_threads_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_all_threads_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1231,16 +1152,7 @@ pub fn builtin_all_threads_slice(
 ///
 /// If CLEANUP is non-nil, clear the stored error after returning it.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_last_error(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_last_error_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_last_error_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1259,16 +1171,7 @@ pub fn builtin_thread_last_error_slice(
 
 /// `(thread--blocker THREAD)` -- return the object THREAD is waiting on.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_blocker(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_blocker_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_blocker_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1282,16 +1185,7 @@ pub fn builtin_thread_blocker_slice(
 
 /// `(thread-buffer-disposition THREAD)` -- return THREAD's buffer disposition.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_buffer_disposition(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_buffer_disposition_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_buffer_disposition_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1305,16 +1199,7 @@ pub fn builtin_thread_buffer_disposition_slice(
 
 /// `(thread-set-buffer-disposition THREAD VALUE)` -- set THREAD's buffer disposition.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_thread_set_buffer_disposition(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_thread_set_buffer_disposition_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_thread_set_buffer_disposition_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1338,16 +1223,7 @@ pub fn builtin_thread_set_buffer_disposition_slice(
 
 /// `(make-mutex &optional NAME)` -- create a mutex.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_make_mutex(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_mutex_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_mutex_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1375,16 +1251,7 @@ pub fn builtin_make_mutex_slice(
 
 /// `(mutexp OBJ)` -- type predicate for mutexes.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_mutexp(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_mutexp_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mutexp_slice(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_mutexp(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("mutexp", &args, 1)?;
     Ok(Value::bool_val(
         ctx.threads.mutex_id_from_handle(&args[0]).is_some(),
@@ -1393,16 +1260,7 @@ pub fn builtin_mutexp_slice(
 
 /// `(mutex-name MUTEX)` -- return the mutex's name or nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_mutex_name(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_mutex_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mutex_name_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1423,16 +1281,7 @@ pub fn builtin_mutex_name_slice(
 /// the main thread waits in place, a worker suspends with the typed retry the
 /// release point will re-run.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_mutex_lock(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_mutex_lock_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mutex_lock_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1537,16 +1386,7 @@ fn sim_mutex_lock_blocked(
 
 /// `(mutex-unlock MUTEX)` -- unlock a mutex.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_mutex_unlock(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_mutex_unlock_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_mutex_unlock_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1586,16 +1426,7 @@ pub fn builtin_mutex_unlock_slice(
 
 /// `(make-condition-variable MUTEX &optional NAME)` -- create a condition variable.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_make_condition_variable(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_condition_variable_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_condition_variable_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1625,16 +1456,7 @@ pub fn builtin_make_condition_variable_slice(
 
 /// `(condition-variable-p OBJ)` -- type predicate.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_condition_variable_p(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_condition_variable_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_condition_variable_p_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1648,16 +1470,7 @@ pub fn builtin_condition_variable_p_slice(
 
 /// `(condition-name COND)` -- return COND's name string, or nil when unnamed.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_condition_name(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_condition_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_condition_name_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1671,16 +1484,7 @@ pub fn builtin_condition_name_slice(
 
 /// `(condition-mutex COND)` -- return COND's associated mutex object.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_condition_mutex(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_condition_mutex_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_condition_mutex_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1698,16 +1502,7 @@ pub fn builtin_condition_mutex_slice(
 /// pending signal. Both waits release the global lock, so every other Lisp
 /// thread can run at the release point.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_condition_wait(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_condition_wait_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_condition_wait_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1865,16 +1660,7 @@ fn condition_mutex_not_held() -> Flow {
 /// count. It holds the global lock throughout, so nothing else runs between
 /// the release and the reacquisition.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_condition_notify(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_condition_notify_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_condition_notify_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

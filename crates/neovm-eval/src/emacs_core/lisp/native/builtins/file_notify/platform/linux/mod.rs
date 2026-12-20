@@ -20,10 +20,7 @@ use std::path::{Path, PathBuf};
 mod lisp;
 mod worker;
 
-pub(crate) use lisp::{
-    inotify_add_watch, inotify_add_watch_slice, inotify_rm_watch, inotify_rm_watch_slice,
-    inotify_valid_p, inotify_valid_p_slice,
-};
+pub(crate) use lisp::{inotify_add_watch, inotify_rm_watch, inotify_valid_p};
 
 #[cfg(test)]
 #[path = "tests/linux_test.rs"]

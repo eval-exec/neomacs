@@ -86,7 +86,7 @@ fn higher_order_capture_records_mapconcat_identity_list_cells() {
             let source = list_cell(list, index);
             let (result, reads) = capture(|| {
                 if whole_call {
-                    builtin_mapconcat(&mut eval, vec![Value::symbol("identity"), list]).map(|_| ())
+                    builtin_mapconcat(&mut eval, &[Value::symbol("identity"), list]).map(|_| ())
                 } else {
                     let mut parts = MapResultVec::new();
                     mapconcat_identity_list(list, &mut parts);

@@ -238,7 +238,7 @@ fn prin1_string_watched_bind_refusal_keeps_unlet_in_watchers_buffer() {
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(escape),
             Value::symbol("leaf-escape-watcher"),
         ],
@@ -320,7 +320,7 @@ fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![Value::from_sym_id(escape), Value::symbol("leaf-gc-watcher")],
+        &[Value::from_sym_id(escape), Value::symbol("leaf-gc-watcher")],
     )
     .unwrap();
 

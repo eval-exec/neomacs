@@ -297,7 +297,7 @@ fn optimize_char_table_custom_test_is_noop_until_callbacks_are_supported() {
     builtin_set_char_table_range(&[ct, Value::fixnum('B' as i64), second], None).unwrap();
 
     neovm_eval::emacs_core::builtins::symbols::builtin_optimize_char_table(
-        vec![ct, Value::symbol("custom-test")],
+        &vec![ct, Value::symbol("custom-test")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1286,11 +1286,9 @@ fn format_percent_s_prints_unicode_property_table_as_gnu_char_table() {
     )
     .unwrap();
 
-    let formatted = neovm_eval::emacs_core::builtins::builtin_format_slice(
-        &mut eval,
-        &[Value::string("%S"), table],
-    )
-    .unwrap();
+    let formatted =
+        neovm_eval::emacs_core::builtins::builtin_format(&mut eval, &[Value::string("%S"), table])
+            .unwrap();
     let rendered = formatted.as_runtime_string_owned().unwrap();
     assert!(rendered.starts_with("#^[nil nil char-code-property-table"));
     assert!(rendered.contains("#^^[1 0"));
@@ -1713,7 +1711,7 @@ fn char_table_range_rejects_non_character_fixnum_atoms_like_gnu() {
 fn fillarray_preserves_ascii_cache_while_rewriting_contents_like_gnu() {
     crate::test_utils::init_test_tracing();
     let ct = make_char_table_value(Value::symbol("case-table"), Value::symbol("base"));
-    neovm_eval::emacs_core::builtins::builtin_fillarray(vec![ct, Value::symbol("x")]).unwrap();
+    neovm_eval::emacs_core::builtins::builtin_fillarray(&[ct, Value::symbol("x")]).unwrap();
 
     assert_eq!(
         builtin_char_table_range(&[ct, Value::fixnum('a' as i64)], None).unwrap(),
