@@ -149,6 +149,7 @@ pub(crate) enum BuiltinCallScenario {
     StringBytes,
     StringLessp,
     GetTextProperty,
+    GetTextPropertyHit,
     MultibyteStringP,
     CharOrStringP,
     MaxChar,
@@ -174,6 +175,7 @@ impl BuiltinCallScenario {
             Self::StringBytes => ScenarioId::BuiltinCallStringBytes,
             Self::StringLessp => ScenarioId::BuiltinCallStringLessp,
             Self::GetTextProperty => ScenarioId::BuiltinCallGetTextProperty,
+            Self::GetTextPropertyHit => ScenarioId::BuiltinCallGetTextPropertyHit,
             Self::MultibyteStringP => ScenarioId::BuiltinCallMultibyteStringP,
             Self::CharOrStringP => ScenarioId::BuiltinCallCharOrStringP,
             Self::MaxChar => ScenarioId::BuiltinCallMaxChar,
@@ -203,6 +205,10 @@ impl BuiltinCallScenario {
             Self::GetTextProperty => BuiltinCallExpectation {
                 alias: "neomacs-perf-builtin-call-three",
                 result_value: "nil",
+            },
+            Self::GetTextPropertyHit => BuiltinCallExpectation {
+                alias: "neomacs-perf-builtin-call-get-text-property-hit",
+                result_value: "bold",
             },
             Self::MultibyteStringP => BuiltinCallExpectation {
                 alias: "neomacs-perf-builtin-call-multibyte",
@@ -253,6 +259,7 @@ impl TryFrom<ScenarioId> for BuiltinCallScenario {
             ScenarioId::BuiltinCallStringBytes => Ok(Self::StringBytes),
             ScenarioId::BuiltinCallStringLessp => Ok(Self::StringLessp),
             ScenarioId::BuiltinCallGetTextProperty => Ok(Self::GetTextProperty),
+            ScenarioId::BuiltinCallGetTextPropertyHit => Ok(Self::GetTextPropertyHit),
             ScenarioId::BuiltinCallMultibyteStringP => Ok(Self::MultibyteStringP),
             ScenarioId::BuiltinCallCharOrStringP => Ok(Self::CharOrStringP),
             ScenarioId::BuiltinCallMaxChar => Ok(Self::MaxChar),

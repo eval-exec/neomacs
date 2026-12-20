@@ -622,6 +622,7 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::BuiltinCallStringBytes
         | ScenarioId::BuiltinCallStringLessp
         | ScenarioId::BuiltinCallGetTextProperty
+        | ScenarioId::BuiltinCallGetTextPropertyHit
         | ScenarioId::BuiltinCallMultibyteStringP
         | ScenarioId::BuiltinCallCharOrStringP
         | ScenarioId::BuiltinCallMaxChar

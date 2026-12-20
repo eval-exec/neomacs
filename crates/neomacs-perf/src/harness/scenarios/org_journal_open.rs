@@ -179,7 +179,6 @@ struct JournalInputProvenance {
 /// With `journal_file` the caller's file is **copied** in and the source is
 /// never opened for writing; `verify_external_journal_unchanged` re-checks
 /// that after the run.
-
 fn prepare_org_journal_repository(
     run_directory: &Path,
     journal_file: Option<&Path>,
