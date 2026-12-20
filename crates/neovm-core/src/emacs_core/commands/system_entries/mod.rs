@@ -12,8 +12,17 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::symbol::CanonicalAccess;
 use crate::emacs_core::value::Value;
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_make_temp_file_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    crate::emacs_core::fileio::builtin_make_temp_file_internal(eval, args)
+    builtin_make_temp_file_internal_slice(eval, &args)
+}
+
+pub(crate) fn builtin_make_temp_file_internal_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
+    crate::emacs_core::fileio::builtin_make_temp_file_internal_slice(eval, args)
 }
 
 /// `(open-dribble-file FILE)` -> nil
@@ -29,7 +38,7 @@ pub(crate) fn builtin_make_temp_file_internal(eval: &mut Context, args: Vec<Valu
 /// (`KBoard::record_input_event`), which calls
 /// `dribble_write_event` whenever the dribble file handle is
 /// open.
-pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("open-dribble-file", &args, 1)?;
     if args[0].is_nil() {
         eval.command_loop_mut().keyboard.kboard.close_dribble_file();
@@ -55,9 +64,18 @@ pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: Vec<Value>) ->
     Ok(Value::NIL)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_redirect_debugging_output(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_redirect_debugging_output_slice(eval, &args)
+}
+
+pub(crate) fn builtin_redirect_debugging_output_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("redirect-debugging-output", &args, 1, 2)?;
     if args[0].is_nil() {
@@ -90,7 +108,7 @@ pub(crate) fn builtin_redirect_debugging_output(
     Ok(Value::NIL)
 }
 
-pub(crate) fn builtin_module_load(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_module_load(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("module-load", &args, 1)?;
     let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
         ctx.expect_lisp_string(args[0])?,
@@ -98,9 +116,18 @@ pub(crate) fn builtin_module_load(ctx: &mut Context, args: Vec<Value>) -> EvalRe
     crate::emacs_core::dynamic_module::load_module(ctx, path)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_dump_emacs_portable(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_dump_emacs_portable_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_dump_emacs_portable_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("dump-emacs-portable", &args, 1, 2)?;
 

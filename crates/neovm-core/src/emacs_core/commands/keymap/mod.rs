@@ -22,10 +22,16 @@ use super::value::{OrderedRuntimeBindingMap, Value, list_to_vec};
 mod describe_bindings;
 mod menu_bar_items;
 
+#[cfg(test)]
 pub(crate) use describe_bindings::{
     builtin_describe_buffer_bindings, builtin_help_describe_vector,
 };
-pub(crate) use menu_bar_items::{builtin_menu_bar_menu_at_x_y, menu_bar_top_level_items};
+pub(crate) use describe_bindings::{
+    builtin_describe_buffer_bindings_slice, builtin_help_describe_vector_slice,
+};
+#[cfg(test)]
+pub(crate) use menu_bar_items::builtin_menu_bar_menu_at_x_y;
+pub(crate) use menu_bar_items::{builtin_menu_bar_menu_at_x_y_slice, menu_bar_top_level_items};
 
 // Keymap lookup substrate moved to the eval manifest (stage-4 W1/E4).
 // Core command modules keep the historical paths through this re-export.
@@ -297,7 +303,7 @@ pub fn format_key_sequence(events: &[KeyEvent]) -> String {
 ///
 /// The body is a Lisp entry that follows the autoload filter path, so it is
 /// an R0 body of the core command layer (STAGE4 design §5).
-pub(crate) fn builtin_keymap_get_keyelt(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_keymap_get_keyelt(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("keymap--get-keyelt", &args, 2)?;
     get_keyelt_runtime(eval, args[0], !args[1].is_nil())
 }

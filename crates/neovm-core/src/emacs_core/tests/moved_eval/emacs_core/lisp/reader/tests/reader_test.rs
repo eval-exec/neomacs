@@ -242,7 +242,7 @@ fn read_positioning_symbols_reports_character_offsets_for_multibyte_strings() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::runtime_startup_context();
 
-    let value = builtin_read_impl(&mut ev, vec![Value::string("(\"β\" foo)")], true)
+    let value = builtin_read_impl(&mut ev, &[Value::string("(\"β\" foo)")], true)
         .expect("read positioning symbols from string");
     let items = list_to_vec(&value).expect("reader result is a list");
 
@@ -261,7 +261,7 @@ fn read_positioning_symbols_reports_absolute_lisp_positions_for_buffers() {
         buf.goto_emacs_byte_pos(after_prefix);
     }
 
-    let value = builtin_read_impl(&mut ev, vec![Value::make_buffer(buf_id)], true)
+    let value = builtin_read_impl(&mut ev, &[Value::make_buffer(buf_id)], true)
         .expect("read positioning symbol from buffer");
 
     assert_eq!(value.as_symbol_with_pos_pos(), Some(4));
@@ -284,8 +284,8 @@ fn read_positioning_symbols_reports_relative_character_offsets_for_markers() {
         false,
     );
 
-    let value = builtin_read_impl(&mut ev, vec![marker], true)
-        .expect("read positioning symbol from marker");
+    let value =
+        builtin_read_impl(&mut ev, &[marker], true).expect("read positioning symbol from marker");
 
     assert_eq!(value.as_symbol_with_pos_pos(), Some(1));
 }

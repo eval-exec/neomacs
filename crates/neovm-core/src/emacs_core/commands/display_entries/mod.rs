@@ -21,7 +21,7 @@ use neovm_value::value::*;
 /// Eval-dependent variant: defaults to selected frame.
 pub(crate) fn builtin_frame_id(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-id", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -39,7 +39,7 @@ pub(crate) fn builtin_frame_id(
     Ok(Value::fixnum(public_id as i64))
 }
 
-pub(crate) fn builtin_init_image_library(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_init_image_library(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args("init-image-library", &args, 1)?;
     let available = args[0]
         .as_symbol_name(symbol_mode)
@@ -57,7 +57,7 @@ pub(crate) fn builtin_init_image_library(args: Vec<Value>, symbol_mode: SymbolMo
 /// drags unable to resize.
 pub(crate) fn builtin_mouse_position_in_root_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-position-in-root-frame", &args, 0)?;
     let pos = builtin_mouse_position(eval, vec![])?;
@@ -128,17 +128,34 @@ pub(crate) fn mouse_position_coordinate(value: Value) -> Option<i64> {
     }
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_mouse_pixel_position(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_mouse_pixel_position_slice(eval, &args)
+}
+
+pub(crate) fn builtin_mouse_pixel_position_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-pixel-position", &args, 0)?;
     current_mouse_position_value(eval, true)
 }
 
+#[inline]
 pub(crate) fn builtin_mouse_position(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_mouse_position_slice(eval, &args)
+}
+
+pub(crate) fn builtin_mouse_position_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("mouse-position", &args, 0)?;
     current_mouse_position_value(eval, false)
@@ -211,17 +228,35 @@ fn pixel_to_char_mouse_position(
     )
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_old_selected_frame(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_old_selected_frame_slice(eval, &args)
+}
+
+pub(crate) fn builtin_old_selected_frame_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("old-selected-frame", &args, 0)?;
     crate::emacs_core::frame::builtin_selected_frame(eval, Vec::new())
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_query_fontset(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_query_fontset_slice(eval, &args)
+}
+
+pub(crate) fn builtin_query_fontset_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("query-fontset", &args, 1, 2)?;
     // GNU `Fquery_fontset` calls `check_window_system (NULL)` before touching
@@ -239,9 +274,18 @@ pub(crate) fn builtin_query_fontset(
     )
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_reconsider_frame_fonts(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_reconsider_frame_fonts_slice(eval, &args)
+}
+
+pub(crate) fn builtin_reconsider_frame_fonts_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("reconsider-frame-fonts", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -285,9 +329,18 @@ pub(crate) fn builtin_reconsider_frame_fonts(
 ///
 /// `decode_any_frame`, not the live decoder: GNU's is a bare `CHECK_FRAME`, so
 /// a dead frame is accepted here just as `framep` accepts one.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_tool_bar_pixel_width(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_tool_bar_pixel_width_slice(eval, &args)
+}
+
+pub(crate) fn builtin_tool_bar_pixel_width_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("tool-bar-pixel-width", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -299,9 +352,18 @@ pub(crate) fn builtin_tool_bar_pixel_width(
     Ok(Value::fixnum(0))
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_xw_display_color_p_ctx(
     ctx: &crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_xw_display_color_p_ctx_slice(ctx, &args)
+}
+
+pub(crate) fn builtin_xw_display_color_p_ctx_slice(
+    ctx: &crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("xw-display-color-p", &args, 0, 1)?;
     if let Some(display) = args.first() {
@@ -359,7 +421,7 @@ fn tty_display_dimension(
 
 pub(crate) fn builtin_tty_display_pixel_width(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (width, _) = tty_display_dimension(ctx, "tty-display-pixel-width", &args)?;
     Ok(Value::fixnum(width))
@@ -367,15 +429,24 @@ pub(crate) fn builtin_tty_display_pixel_width(
 
 pub(crate) fn builtin_tty_display_pixel_height(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let (_, height) = tty_display_dimension(ctx, "tty-display-pixel-height", &args)?;
     Ok(Value::fixnum(height))
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_frame_set_was_invisible(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_frame_set_was_invisible_slice(eval, &args)
+}
+
+pub(crate) fn builtin_frame_set_was_invisible_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame--set-was-invisible", &args, 2)?;
     expect_live_frame_or_nil(eval, &args[0])?;
@@ -384,7 +455,7 @@ pub(crate) fn builtin_frame_set_was_invisible(
 
 pub(crate) fn builtin_frame_after_make_frame(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("frame-after-make-frame", &args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -420,7 +491,7 @@ pub(crate) fn builtin_frame_after_make_frame(
 
 pub(crate) fn builtin_frame_font_cache(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-font-cache", &args, 0, 1)?;
     if let Some(frame) = args.first() {
@@ -458,10 +529,7 @@ fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
     }
 }
 
-pub(crate) fn builtin_fontset_font(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_fontset_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("fontset-font", &args, 2, 3)?;
     let ch = expect_characterp_from_int(&args[1])?;
     let quoting = crate::emacs_core::coding::effective_text_quoting_style(
@@ -477,9 +545,18 @@ pub(crate) fn builtin_fontset_font(
     )
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_lower_frame(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_lower_frame_slice(eval, &args)
+}
+
+pub(crate) fn builtin_lower_frame_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("lower-frame", &args, 0, 1)?;
     if let Some(frame) = args.first() {
@@ -496,7 +573,7 @@ pub(crate) fn builtin_lower_frame(
 
 pub(crate) fn builtin_remember_mouse_glyph(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("remember-mouse-glyph", &args, 3)?;
     if !args[0].is_nil() && !display::live_frame_designator_p(eval, &args[0]) {
@@ -535,7 +612,7 @@ fn expect_int(value: &Value) -> Result<i64, Flow> {
 
 pub(crate) fn builtin_set_mouse_pixel_position(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-pixel-position", &args, 3)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -555,7 +632,7 @@ pub(crate) fn builtin_set_mouse_pixel_position(
 
 pub(crate) fn builtin_set_mouse_position(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-position", &args, 3)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -582,9 +659,18 @@ pub(crate) fn builtin_set_mouse_position(
     Ok(Value::NIL)
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_display_update_for_mouse_movement(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_display_update_for_mouse_movement_slice(eval, &args)
+}
+
+pub(crate) fn builtin_display_update_for_mouse_movement_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("display--update-for-mouse-movement", &args, 3)?;
     // GNU `Fdisplay__update_for_mouse_movement` (src/dispnew.c:4239) uses
@@ -609,7 +695,7 @@ pub(crate) fn builtin_display_update_for_mouse_movement(
 
 pub(crate) fn builtin_frame_scroll_bar_height(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-height", &args, 0, 1)?;
     let resolved = {
@@ -633,7 +719,7 @@ pub(crate) fn builtin_frame_scroll_bar_height(
 
 pub(crate) fn builtin_frame_scroll_bar_width(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-width", &args, 0, 1)?;
     let resolved = {
@@ -654,7 +740,7 @@ pub(crate) fn builtin_frame_scroll_bar_width(
 
 pub(crate) fn builtin_frame_root_frame(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("frame-root-frame", &args, 0, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -699,7 +785,7 @@ fn face_boolean_x_resource_value(
 
 pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range(
         "internal-set-lisp-face-attribute-from-resource",
@@ -775,7 +861,7 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(eval, setter_args)
 }
 
-pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("new-fontset", &args, 2)?;
     let name = expect_string_lossy(&args[0])?;
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
@@ -795,7 +881,7 @@ pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Val
 
 pub(crate) fn builtin_set_fontset_font(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("set-fontset-font", &args, 3, 5)?;
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");

@@ -432,9 +432,18 @@ fn format_mode_string(mode: u32, meta: &fs::Metadata) -> String {
 
 /// Context-backed variant of `directory-files-and-attributes`.
 /// Expands DIRECTORY through Lisp state before handler dispatch or local I/O.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_directory_files_and_attributes(
     eval: &mut Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_directory_files_and_attributes_slice(eval, &args)
+}
+
+pub(crate) fn builtin_directory_files_and_attributes_slice(
+    eval: &mut Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("directory-files-and-attributes", &args, 1, 6)?;
     expect_lisp_string("directory-files-and-attributes", &args[0])?;
@@ -592,7 +601,13 @@ fn directory_files_and_attributes_from_reader(
 /// Context-backed variant of `file-name-completion`.
 /// This supports arbitrary callable predicates and matches Emacs behavior of
 /// binding `default-directory` to DIRECTORY while predicate is invoked.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_file_name_completion(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_file_name_completion_slice(eval, &args)
+}
+
+pub(crate) fn builtin_file_name_completion_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("file-name-completion", &args, 2, 3)?;
     let file = expect_lisp_string("file-name-completion", &args[0])?;
     let directory_arg = expect_lisp_string("file-name-completion", &args[1])?;
@@ -637,9 +652,18 @@ pub(crate) fn builtin_file_name_completion(eval: &mut Context, args: Vec<Value>)
 
 /// Context-backed variant of `file-name-all-completions`.
 /// Resolves relative DIRECTORY against dynamic/default `default-directory`.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_file_name_all_completions(
     eval: &mut Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_file_name_all_completions_slice(eval, &args)
+}
+
+pub(crate) fn builtin_file_name_all_completions_slice(
+    eval: &mut Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("file-name-all-completions", &args, 2, 2)?;
 
@@ -1439,7 +1463,13 @@ fn predicate_callable_name(predicate: &Value) -> Option<&str> {
 
 /// Context-backed variant of `file-attributes`.
 /// Expands FILENAME and dispatches file-name handlers like GNU `file-attributes`.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_file_attributes(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_file_attributes_slice(eval, &args)
+}
+
+pub(crate) fn builtin_file_attributes_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("file-attributes", &args, 1, 2)?;
 
     // GNU dired.c:Ffile_attributes wraps expand-file-name in an all-error
@@ -1478,9 +1508,18 @@ pub(crate) fn builtin_file_attributes(eval: &mut Context, args: Vec<Value>) -> E
 /// Return t if the first element (filename) of F1 is less than that of F2.
 /// F1 and F2 are each (NAME . ATTRIBUTES) cons cells as returned by
 /// `directory-files-and-attributes`.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_file_attributes_lessp(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_file_attributes_lessp_slice(eval, &args)
+}
+
+pub(crate) fn builtin_file_attributes_lessp_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("file-attributes-lessp", &args, 2, 2)?;
 
@@ -1526,7 +1565,13 @@ fn file_attributes_lessp_car(val: &Value) -> Result<Value, Flow> {
 ///
 /// Return a list of user names on the system.
 /// Reads `/etc/passwd` and returns account names in oracle-compatible order.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_system_users(args: Vec<Value>) -> EvalResult {
+    builtin_system_users_slice(&args)
+}
+
+pub(crate) fn builtin_system_users_slice(args: &[Value]) -> EvalResult {
     expect_args_range("system-users", &args, 0, 0)?;
 
     let mut users = read_colon_file_names(&system_users_passwd_path());
@@ -1546,7 +1591,13 @@ pub(crate) fn builtin_system_users(args: Vec<Value>) -> EvalResult {
 ///
 /// Return a list of group names on the system.
 /// Reads `/etc/group` and returns group names in oracle-compatible order.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_system_groups(args: Vec<Value>) -> EvalResult {
+    builtin_system_groups_slice(&args)
+}
+
+pub(crate) fn builtin_system_groups_slice(args: &[Value]) -> EvalResult {
     expect_args_range("system-groups", &args, 0, 0)?;
     let groups = read_colon_file_names(&system_groups_path());
     if groups.is_empty() {

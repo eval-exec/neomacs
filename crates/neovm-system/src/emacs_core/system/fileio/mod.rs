@@ -1766,9 +1766,18 @@ fn make_temp_file_internal_impl(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_temp_file_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_make_temp_file_internal_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_temp_file_internal_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("make-temp-file-internal", &args, 4)?;
     let prefix = expect_lisp_string_strict(&args[0])?;

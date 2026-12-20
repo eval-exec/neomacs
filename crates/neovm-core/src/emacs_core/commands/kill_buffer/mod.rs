@@ -153,9 +153,18 @@ fn unlock_buffer_file_before_retirement(
     result.map(|_| ())
 }
 
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_kill_buffer(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_kill_buffer_slice(eval, &args)
+}
+
+pub(crate) fn builtin_kill_buffer_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("kill-buffer", &args, 1)?;
     let id = match args.first() {
@@ -265,7 +274,7 @@ pub(crate) fn builtin_kill_buffer(
     if eval.edit.buffers.current_buffer_id() == Some(id) {
         let other = {
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            other_buffer_impl_in_state(frames, &mut buffers, vec![Value::make_buffer(id)])?
+            other_buffer_impl_in_state(frames, &mut buffers, &[Value::make_buffer(id)])?
         };
         if let Some(next) = other.as_buffer_id() {
             eval.set_current_buffer_unrecorded(next)?;
@@ -299,7 +308,7 @@ pub(crate) fn builtin_kill_buffer(
     if current.is_some() && current == minibuffer {
         let other = {
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            other_buffer_impl_in_state(frames, &mut buffers, vec![Value::make_buffer(id)])?
+            other_buffer_impl_in_state(frames, &mut buffers, &[Value::make_buffer(id)])?
         };
         if other.as_buffer_id() == Some(id) {
             return Ok(Value::NIL);
@@ -454,7 +463,7 @@ pub(crate) fn builtin_kill_buffer(
                             other_buffer_impl_in_state(
                                 frames,
                                 &mut buffers,
-                                vec![Value::make_buffer(previous)],
+                                &[Value::make_buffer(previous)],
                             )?
                         };
                         other.as_buffer_id().unwrap_or_else(|| {

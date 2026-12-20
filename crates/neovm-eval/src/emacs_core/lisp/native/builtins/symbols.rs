@@ -2500,7 +2500,13 @@ pub(crate) fn intern_soft_impl(eval: &mut super::eval::Context, args: &[Value]) 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_obarray_make(args: Vec<Value>) -> EvalResult {
+    builtin_obarray_make_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_obarray_make_slice(args: &[Value]) -> EvalResult {
     expect_args_range("obarray-make", &args, 0, 1)?;
     let size =
         neovm_value::alloc::ObarrayBits::try_from(args.first().copied().unwrap_or(Value::NIL))?;
@@ -3692,14 +3698,20 @@ pub fn builtin_position_symbol_slice(ctx: &mut super::eval::Context, args: &[Val
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_record(args: Vec<Value>) -> EvalResult {
+    builtin_record_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_record_slice(args: &[Value]) -> EvalResult {
     if args.is_empty() {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
             vec![Value::symbol("record"), Value::fixnum(0)],
         ));
     }
-    Ok(Value::make_record(args))
+    Ok(Value::make_record(args.to_vec()))
 }
 
 #[doc(hidden)]
@@ -4222,7 +4234,12 @@ pub fn builtin_tty_suppress_bold_inverse_default_colors_slice(args: &[Value]) ->
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+#[inline]
 pub(crate) fn builtin_unicode_property_table_internal(args: Vec<Value>) -> EvalResult {
+    builtin_unicode_property_table_internal_slice(&args)
+}
+
+pub(crate) fn builtin_unicode_property_table_internal_slice(args: &[Value]) -> EvalResult {
     expect_args("unicode-property-table-internal", &args, 1)?;
     Ok(Value::NIL)
 }
@@ -6569,7 +6586,13 @@ pub fn builtin_lread_substitute_object_in_subtree_slice(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_byte_code(args: Vec<Value>) -> EvalResult {
+    builtin_make_byte_code_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_byte_code_slice(args: &[Value]) -> EvalResult {
     if args.len() < 4 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

@@ -2045,7 +2045,13 @@ pub fn builtin_neomacs_image_extent_in_context_slice(
 
 /// (imagep OBJECT) -> t if OBJECT looks like an image descriptor.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_imagep(args: Vec<Value>) -> EvalResult {
+    builtin_imagep_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_imagep_slice(args: &[Value]) -> EvalResult {
     expect_args("imagep", &args, 1)?;
     Ok(Value::bool_val(is_image_spec(&args[0])))
 }

@@ -1572,7 +1572,13 @@ pub fn builtin_frame_initial_p_slice(
 
 /// (terminal-list) -> list of live terminal handles.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_terminal_list(args: Vec<Value>) -> EvalResult {
+    builtin_terminal_list_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_terminal_list_slice(args: &[Value]) -> EvalResult {
     expect_max_args("terminal-list", &args, 0)?;
     let terminals = with_terminal_manager(|slot| {
         slot.borrow()

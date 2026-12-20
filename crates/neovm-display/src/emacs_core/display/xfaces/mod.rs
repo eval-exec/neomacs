@@ -166,7 +166,13 @@ fn face_attr_key_name(value: &Value) -> Option<&str> {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
+    builtin_face_attributes_as_vector_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_face_attributes_as_vector_slice(args: &[Value]) -> EvalResult {
     crate::emacs_core::display::expect_args("face-attributes-as-vector", &args, 1)?;
 
     let mut attrs = vec![unspecified_face_symbol(); LFACE_VECTOR_SIZE];
@@ -5094,7 +5100,13 @@ pub fn builtin_internal_get_lisp_face_attribute_slice(
 /// `(internal-lisp-face-attribute-values ATTR)` -- return valid discrete values
 /// for known boolean-like face attributes.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_lisp_face_attribute_values(args: Vec<Value>) -> EvalResult {
+    builtin_internal_lisp_face_attribute_values_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_lisp_face_attribute_values_slice(args: &[Value]) -> EvalResult {
     expect_args("internal-lisp-face-attribute-values", &args, 1)?;
     let attr_name = face_attr_value_name(&args[0])?;
     if LFaceAttr::from_keyword(resolve_sym(attr_name)).is_some_and(LFaceAttr::is_discrete_boolean) {
@@ -5531,9 +5543,18 @@ pub(crate) fn builtin_color_defined_p(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_xw_color_defined_p_ctx(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_xw_color_defined_p_ctx_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_xw_color_defined_p_ctx_slice(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("xw-color-defined-p", &args, 1)?;
     expect_max_args("xw-color-defined-p", &args, 2)?;
@@ -5688,9 +5709,18 @@ pub(crate) fn builtin_color_values(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_xw_color_values_ctx(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_xw_color_values_ctx_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_xw_color_values_ctx_slice(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("xw-color-values", &args, 1)?;
     expect_max_args("xw-color-values", &args, 2)?;
@@ -5720,7 +5750,13 @@ pub fn builtin_xw_color_values_ctx(
 /// `(color-values-from-color-spec COLOR-SPEC)` -- parse hex color spec and
 /// return raw `(R G B)` 16-bit channel values.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_color_values_from_color_spec(args: Vec<Value>) -> EvalResult {
+    builtin_color_values_from_color_spec_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_color_values_from_color_spec_slice(args: &[Value]) -> EvalResult {
     expect_args("color-values-from-color-spec", &args, 1)?;
     let color_spec = expect_color_string(&args[0])?;
     let Some((r, g, b)) = parse_color_spec(color_spec.as_bytes()) else {
@@ -5780,9 +5816,18 @@ fn color_is_gray(r: i64, g: i64, b: i64) -> bool {
 /// `(color-supported-p COLOR &optional FRAME BACKGROUND-P)` -- t if COLOR
 /// resolves on this build's color parser.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_color_supported_p(
     ctx: &neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_color_supported_p_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_color_supported_p_slice(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("color-supported-p", &args, 1)?;
     expect_max_args("color-supported-p", &args, 3)?;
@@ -6221,9 +6266,18 @@ pub fn builtin_face_font(
 /// arguments (including GNU `decode_live_frame` on FRAME, src/xfaces.c:3997)
 /// and return nil (X resource lookup is not implemented).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_face_x_get_resource(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_face_x_get_resource_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_face_x_get_resource_slice(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("internal-face-x-get-resource", &args, 2)?;
     expect_max_args("internal-face-x-get-resource", &args, 3)?;
@@ -6249,7 +6303,13 @@ pub fn builtin_internal_face_x_get_resource(
 
 /// `(internal-set-font-selection-order ORDER)` -- validate order list shape and return nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_set_font_selection_order(args: Vec<Value>) -> EvalResult {
+    builtin_internal_set_font_selection_order_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_set_font_selection_order_slice(args: &[Value]) -> EvalResult {
     expect_args("internal-set-font-selection-order", &args, 1)?;
     let order = &args[0];
     if !order.is_nil() && !order.is_cons() {
@@ -6353,9 +6413,18 @@ fn apply_alternative_font_family_alist(
 /// `(internal-set-alternative-font-family-alist ALIST)` -- normalize string
 /// entries to symbols and return the normalized list.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_set_alternative_font_family_alist(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_set_alternative_font_family_alist_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_set_alternative_font_family_alist_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("internal-set-alternative-font-family-alist", &args, 1)?;
     apply_alternative_font_family_alist(eval, args[0])
@@ -6395,7 +6464,13 @@ fn apply_alternative_font_registry_alist(raw: Value) -> EvalResult {
 /// `(internal-set-alternative-font-registry-alist ALIST)` -- downcase string
 /// entries and return the normalized list.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_set_alternative_font_registry_alist(args: Vec<Value>) -> EvalResult {
+    builtin_internal_set_alternative_font_registry_alist_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_set_alternative_font_registry_alist_slice(args: &[Value]) -> EvalResult {
     expect_args("internal-set-alternative-font-registry-alist", &args, 1)?;
     apply_alternative_font_registry_alist(args[0])
 }
@@ -6410,7 +6485,13 @@ pub fn builtin_internal_set_alternative_font_registry_alist(args: Vec<Value>) ->
 /// Each line has the format `R G B  name` where R/G/B are 0-255 decimal.
 /// Lines starting with `!` or `#` are comments and are skipped.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_x_load_color_file(args: Vec<Value>) -> EvalResult {
+    builtin_x_load_color_file_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_x_load_color_file_slice(args: &[Value]) -> EvalResult {
     expect_args("x-load-color-file", &args, 1)?;
     let filename = match args[0].kind() {
         ValueKind::String => font_string_text(&args[0]).expect("checked string"),

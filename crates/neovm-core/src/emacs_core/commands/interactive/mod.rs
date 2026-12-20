@@ -165,13 +165,13 @@ pub(crate) fn builtin_called_interactively_p(eval: &mut Context, args: Vec<Value
 /// command for COMMAND.
 ///
 /// Respects local/global keymaps when KEYMAP is omitted or nil.
-pub(crate) fn builtin_command_remapping(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_command_remapping(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_command_remapping_impl(eval, args)
 }
 
 pub(crate) fn builtin_command_remapping_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_min_args("command-remapping", &args, 1)?;
@@ -2534,13 +2534,18 @@ fn self_insert_should_auto_fill(eval: &Context, ch: char) -> bool {
 /// `(keyboard-quit)` -- cancel the current command sequence.
 /// `(key-binding KEY &optional ACCEPT-DEFAULTS NO-REMAP POSITION)`
 /// Return the binding for KEY in the current keymaps.
+#[inline]
 pub fn builtin_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_key_binding_slice(eval, &args)
+}
+
+pub fn builtin_key_binding_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_key_binding_impl(eval, args)
 }
 
 pub(crate) fn builtin_key_binding_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("key-binding", &args, 1)?;
     expect_max_args("key-binding", &args, 4)?;
@@ -2599,7 +2604,16 @@ pub(crate) fn builtin_key_binding_impl(
 
 /// `(minor-mode-key-binding KEY &optional ACCEPT-DEFAULTS)`
 /// Look up KEY in active minor mode keymaps.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_minor_mode_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_minor_mode_key_binding_slice(eval, &args)
+}
+
+pub(crate) fn builtin_minor_mode_key_binding_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     expect_min_args("minor-mode-key-binding", &args, 1)?;
     expect_max_args("minor-mode-key-binding", &args, 2)?;
     let accept_default = args.get(1).is_some_and(|v| v.is_truthy());
@@ -2711,7 +2725,12 @@ fn where_is_sequence_is_non_key_event(
 
 /// `(where-is-internal DEFINITION &optional KEYMAP FIRSTONLY NOINDIRECT NO-REMAP)`
 /// Return list of key sequences that invoke DEFINITION.
+#[inline]
 pub fn builtin_where_is_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_where_is_internal_slice(eval, &args)
+}
+
+pub fn builtin_where_is_internal_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("where-is-internal", &args, 1)?;
     expect_max_args("where-is-internal", &args, 5)?;
@@ -3076,13 +3095,19 @@ fn where_is_remap_pseudo_key_command(sequence: &[Value], symbol_mode: SymbolMode
 }
 
 /// `(this-command-keys)` -> string of keys that invoked current command.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_this_command_keys(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_this_command_keys_slice(eval, &args)
+}
+
+pub(crate) fn builtin_this_command_keys_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_this_command_keys_impl(eval.read_command_keys(), args)
 }
 
 pub(crate) fn builtin_this_command_keys_impl(
     read_command_keys: &[Value],
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("this-command-keys", &args, 0)?;
     if !read_command_keys.is_empty() {
@@ -3092,13 +3117,22 @@ pub(crate) fn builtin_this_command_keys_impl(
 }
 
 /// `(this-command-keys-vector)` -> vector of keys that invoked current command.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_this_command_keys_vector(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_this_command_keys_vector_slice(eval, &args)
+}
+
+pub(crate) fn builtin_this_command_keys_vector_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     builtin_this_command_keys_vector_impl(eval.read_command_keys(), args)
 }
 
 pub(crate) fn builtin_this_command_keys_vector_impl(
     read_command_keys: &[Value],
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("this-command-keys-vector", &args, 0)?;
     if !read_command_keys.is_empty() {
@@ -3107,23 +3141,34 @@ pub(crate) fn builtin_this_command_keys_vector_impl(
     Ok(Value::vector(Vec::<Value>::new()))
 }
 
+#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys;
 #[allow(unused_imports)] // preserve the historical in-crate helper path
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_impl;
+pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_slice;
 use neovm_eval::emacs_core::builtins::single_command_key_vector_in_state;
 
 pub(crate) fn builtin_this_single_command_raw_keys_impl(
     read_raw_command_keys: &[Value],
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("this-single-command-raw-keys", &args, 0)?;
     Ok(single_command_key_vector_in_state(read_raw_command_keys))
 }
 
 /// `(this-single-command-raw-keys)` -> vector of raw keys for current command.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_this_single_command_raw_keys(
     eval: &mut Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_this_single_command_raw_keys_slice(eval, &args)
+}
+
+pub(crate) fn builtin_this_single_command_raw_keys_slice(
+    eval: &mut Context,
+    args: &[Value],
 ) -> EvalResult {
     builtin_this_single_command_raw_keys_impl(eval.read_raw_command_keys(), args)
 }
@@ -3133,7 +3178,16 @@ pub(crate) fn builtin_this_single_command_raw_keys(
 /// Clears current command-key context used by `this-command-keys*`.
 /// When KEEP-RECORD is nil or omitted, also clears recent input history used
 /// by `recent-keys`.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_clear_this_command_keys(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_clear_this_command_keys_slice(eval, &args)
+}
+
+pub(crate) fn builtin_clear_this_command_keys_slice(
+    eval: &mut Context,
+    args: &[Value],
+) -> EvalResult {
     builtin_clear_this_command_keys_in_runtime(eval, args)
 }
 
@@ -3155,7 +3209,7 @@ impl CommandKeyRuntime for Context {
 
 pub(crate) fn builtin_clear_this_command_keys_in_runtime(
     runtime: &mut impl CommandKeyRuntime,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("clear-this-command-keys", &args, 1)?;
     let keep_record = args.first().is_some_and(|arg| arg.is_truthy());

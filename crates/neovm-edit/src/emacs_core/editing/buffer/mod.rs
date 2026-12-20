@@ -240,7 +240,13 @@ pub(crate) fn run_buffer_change_major_mode_hook<H: EditHost>(host: &mut H) -> Ev
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_get_buffer_create_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_buffer_create_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_min_args("get-buffer-create", &args, 1)?;
     expect_max_args("get-buffer-create", &args, 2)?;
     match args[0].kind() {
@@ -389,9 +395,18 @@ pub(crate) fn finish_make_indirect_buffer_hooks<H: EditHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_buffer(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_get_buffer_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_buffer_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_args("get-buffer", &args, 1)?;
@@ -568,7 +583,13 @@ pub fn builtin_get_truename_buffer_slice<H: EditHost>(host: &mut H, args: &[Valu
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_file_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_get_file_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_file_buffer_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("get-file-buffer", &args, 1)?;
     let resolved = host.resolve_filename(expect_lisp_string(&args[0])?);
     let resolved_path = super::file_name::lisp_file_name_to_path_buf(&resolved);
@@ -1562,7 +1583,16 @@ pub fn builtin_insert_buffer_substring_slice<H: EditHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_kill_all_local_variables_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_kill_all_local_variables_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_args_range("kill-all-local-variables", &args, 0, 1)?;
     let kill_permanent = {
         let (edit, _) = host.edit_and_vars();
@@ -1608,7 +1638,13 @@ pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Val
 
 /// `(ntake N LIST)` -> LIST
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ntake(args: Vec<Value>) -> EvalResult {
+    builtin_ntake_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ntake_slice(args: &[Value]) -> EvalResult {
     expect_args("ntake", &args, 2)?;
     let TakeCount::Positive(n) = TakeCount::try_from(args[0])? else {
         return Ok(Value::NIL);

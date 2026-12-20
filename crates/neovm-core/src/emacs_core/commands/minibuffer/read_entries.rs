@@ -187,7 +187,15 @@ impl MinibufferCommandOutcome {
 /// - Any other object is a READCHARFUN: call it with no arguments for each
 ///   character, and with one character to push that character back
 ///   (GNU `src/lread.c:323-327`, `486-496`).
+#[inline]
 pub fn builtin_read(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_slice(ctx, &args)
+}
+
+pub fn builtin_read_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     builtin_read_impl(ctx, args, false)
 }
 
@@ -241,9 +249,18 @@ impl ResolvedReadStream {
 /// Shared implementation for `read` and `read-positioning-symbols`.
 /// In positioned mode, every interned symbol (except nil) is
 /// wrapped in a `symbol-with-pos` object carrying GNU's read-character offset.
+#[inline]
 pub fn builtin_read_impl(
     ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
+    locate_syms: bool,
+) -> EvalResult {
+    builtin_read_impl_slice(ctx, &args, locate_syms)
+}
+
+pub fn builtin_read_impl_slice(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
     locate_syms: bool,
 ) -> EvalResult {
     let symbol_position_mode = SymbolPositionMode::from(locate_syms);
@@ -449,7 +466,12 @@ pub fn builtin_read_impl(
 /// and returns the user's input when they press RET (exit-minibuffer).
 /// In batch mode, reads one line from standard input and applies the same
 /// READ/DEFAULT result processing as an interactive minibuffer read.
+#[inline]
 pub(crate) fn builtin_read_from_minibuffer(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_from_minibuffer_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_from_minibuffer_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_read_from_minibuffer_in_runtime(eval, &args)? {
         return Ok(result);
     }
@@ -698,7 +720,12 @@ pub(super) fn apply_empty_string_default(val: Value, default: Value) -> Value {
 /// `(read-string PROMPT &optional INITIAL HISTORY DEFAULT INHERIT-INPUT-METHOD)`
 ///
 /// Read a string from the minibuffer.  Delegates to `read-from-minibuffer`.
+#[inline]
 pub(crate) fn builtin_read_string(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_string_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_string_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = builtin_read_string_in_runtime(eval, &args)? {
         return Ok(result);
     }
@@ -795,7 +822,12 @@ const COMPLETING_READ_MAX_ARGS: usize = 8;
 /// In interactive mode, delegates to read-from-minibuffer with
 /// minibuffer-local-completion-map (or minibuffer-local-must-match-map
 /// if REQUIRE-MATCH is non-nil).
+#[inline]
 pub(crate) fn builtin_completing_read(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_completing_read_slice(eval, &args)
+}
+
+pub(crate) fn builtin_completing_read_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     validate_completing_read_arity(&args)?;
     if let Some(function) = completing_read_function_value(eval) {
         return eval.apply(function, completing_read_function_args(args));
@@ -872,13 +904,15 @@ pub(crate) fn validate_completing_read_arity(args: &[Value]) -> Result<(), Flow>
     Ok(())
 }
 
-fn completing_read_function_args(mut args: Vec<Value>) -> Vec<Value> {
+fn completing_read_function_args(args: &[Value]) -> Vec<Value> {
     // GNU's fixed-arity Fcompleting_read receives nil for omitted optional
     // arguments, then calls completing-read-function with all eight values.
     // Keep that adapter interface stable even though Neomacs builtins receive
     // only the arguments supplied by the Lisp caller.
-    args.resize(COMPLETING_READ_MAX_ARGS, Value::NIL);
-    args
+    let mut padded = Vec::with_capacity(COMPLETING_READ_MAX_ARGS);
+    padded.extend_from_slice(args);
+    padded.resize(COMPLETING_READ_MAX_ARGS, Value::NIL);
+    padded
 }
 
 pub(crate) fn completing_read_function_value(eval: &Context) -> Option<Value> {
@@ -1326,7 +1360,13 @@ pub(crate) fn completing_read_minibuffer_args(
 /// Ask user a yes-or-no question requiring "yes" or "no" typed in full.
 /// In interactive mode, uses read-from-minibuffer.
 /// In batch mode, signals end-of-file.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_yes_or_no_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_yes_or_no_p_slice(eval, &args)
+}
+
+pub(crate) fn builtin_yes_or_no_p_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     validate_yes_or_no_p_args(&args)?;
     if let Some(result) = yes_or_no_p_dialog_result(eval, &args)? {
         return Ok(result);
@@ -1471,7 +1511,12 @@ fn yes_or_no_p_should_use_dialog(runtime: &impl KeyboardInputRuntime) -> bool {
 /// `completion-ignore-case' to t and delegates to `completing-read', then
 /// interns the (non-empty) result.  In batch mode `completing-read' writes the
 /// prompt to stdout and signals `end-of-file' on empty stdin, matching GNU.
+#[inline]
 pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_coding_system_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_coding_system_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("read-coding-system", &args, 1)?;
     expect_max_args("read-coding-system", &args, 2)?;
     if !args[0].is_string() {
@@ -1488,9 +1533,18 @@ pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: Vec<Value>) -
 /// Like `read-coding-system' but rejects null input.  GNU loops in Lisp until a
 /// non-empty coding system is read; in batch mode the underlying
 /// `completing-read' signals `end-of-file' before any such check.
+#[cfg(test)]
+#[inline]
 pub(crate) fn builtin_read_non_nil_coding_system(
     eval: &mut Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_read_non_nil_coding_system_slice(eval, &args)
+}
+
+pub(crate) fn builtin_read_non_nil_coding_system_slice(
+    eval: &mut Context,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(

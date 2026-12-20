@@ -174,9 +174,17 @@ pub(crate) fn plan_execute_kbd_macro(
 /// the last macro instead of starting a new one.  Signals an error if
 /// already recording.  With APPEND and nil NO-EXEC, replay the previous
 /// macro before starting the new appended definition, matching GNU Emacs.
+#[inline]
 pub(crate) fn builtin_start_kbd_macro(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_start_kbd_macro_slice(eval, &args)
+}
+
+pub(crate) fn builtin_start_kbd_macro_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("start-kbd-macro", &args, 2)?;
     let append = args.first().is_some_and(|v| v.is_truthy());
@@ -188,9 +196,17 @@ pub(crate) fn builtin_start_kbd_macro(
 /// (end-kbd-macro &optional REPEAT LOOPFUNC) -> nil
 ///
 /// Stop recording a keyboard macro and optionally replay it.
+#[inline]
 pub(crate) fn builtin_end_kbd_macro(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_end_kbd_macro_slice(eval, &args)
+}
+
+pub(crate) fn builtin_end_kbd_macro_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("end-kbd-macro", &args, 2)?;
     let repeat = if let Some(value) = args.first() {
@@ -212,9 +228,17 @@ pub(crate) fn builtin_end_kbd_macro(
 /// (call-last-kbd-macro &optional REPEAT LOOPFUNC) -> nil
 ///
 /// Execute the last keyboard macro.
+#[inline]
 pub(crate) fn builtin_call_last_kbd_macro(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_call_last_kbd_macro_slice(eval, &args)
+}
+
+pub(crate) fn builtin_call_last_kbd_macro_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("call-last-kbd-macro", &args, 2)?;
     if eval.defining_kbd_macro() {
@@ -274,9 +298,17 @@ pub(crate) fn builtin_call_last_kbd_macro(
 ///
 /// Execute MACRO (a vector, string, or symbol) COUNT times.
 /// If MACRO is a symbol, its function definition is used.
+#[inline]
 pub(crate) fn builtin_execute_kbd_macro(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_execute_kbd_macro_slice(eval, &args)
+}
+
+pub(crate) fn builtin_execute_kbd_macro_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let (macro_events, count, loopfunc) = plan_execute_kbd_macro(eval, &args)?;
     execute_kbd_macro_events_with_runtime_state(eval, &macro_events, count, loopfunc)
@@ -356,9 +388,17 @@ pub(crate) fn builtin_kmacro_p(args: Vec<Value>) -> EvalResult {
 ///
 /// Add EVENT to the keyboard macro currently being recorded.
 /// If not currently recording, this is a no-op.
+#[inline]
 pub(crate) fn builtin_store_kbd_macro_event(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_store_kbd_macro_event_slice(eval, &args)
+}
+
+pub(crate) fn builtin_store_kbd_macro_event_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("store-kbd-macro-event", &args, 1)?;
     eval.store_kbd_macro_runtime_event(args[0]);
