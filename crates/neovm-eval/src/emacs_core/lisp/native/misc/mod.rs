@@ -99,7 +99,6 @@ pub fn expect_character_code(val: &Value) -> Result<i64, Flow> {
 /// `(copy-alist ALIST)` -- shallow copy an association list.
 /// Each top-level cons is copied; the car/cdr of each entry are shared.
 #[doc(hidden)]
-#[doc(hidden)]
 pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
     if !alist.is_nil() && !alist.is_cons() {
         return Err(signal(
@@ -108,7 +107,7 @@ pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
         ));
     }
 
-    let copy = super::builtins::builtin_copy_sequence(vec![alist])?;
+    let copy = super::builtins::copy_sequence_value(alist)?;
     let mut cursor = copy;
     while cursor.is_cons() {
         let element = cursor.cons_car();
@@ -120,6 +119,7 @@ pub fn builtin_copy_alist_1(alist: Value) -> EvalResult {
     Ok(copy)
 }
 
+#[doc(hidden)]
 pub fn builtin_copy_alist(args: Vec<Value>) -> EvalResult {
     expect_args("copy-alist", &args, 1)?;
     builtin_copy_alist_1(args[0])

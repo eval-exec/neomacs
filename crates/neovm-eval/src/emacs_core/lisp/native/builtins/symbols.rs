@@ -1129,7 +1129,6 @@ pub(crate) fn put_in_obarray_values(
     Ok(value)
 }
 
-#[doc(hidden)]
 #[inline]
 #[doc(hidden)]
 pub fn builtin_symbol_plist_1(eval: &mut super::eval::Context, sym_arg: Value) -> EvalResult {
@@ -1137,6 +1136,7 @@ pub fn builtin_symbol_plist_1(eval: &mut super::eval::Context, sym_arg: Value) -
     Ok(eval.obarray().symbol_plist_id(symbol))
 }
 
+#[doc(hidden)]
 pub fn builtin_symbol_plist_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("symbol-plist", &args, 1)?;
     builtin_symbol_plist_1(eval, args[0])
@@ -1305,7 +1305,6 @@ pub fn builtin_register_ccl_program(
     Ok(program_id)
 }
 
-#[doc(hidden)]
 #[inline]
 #[doc(hidden)]
 pub fn builtin_setplist_2(
@@ -1318,6 +1317,7 @@ pub fn builtin_setplist_2(
     Ok(plist)
 }
 
+#[doc(hidden)]
 pub fn builtin_setplist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("setplist", &args, 2)?;
     builtin_setplist_2(eval, args[0], args[1])

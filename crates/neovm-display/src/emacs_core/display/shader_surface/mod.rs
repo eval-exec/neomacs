@@ -215,7 +215,7 @@ fn resolve_channel_value(
 /// when Lisp drops the handle, the next garbage collection frees the GPU
 /// objects, so an un-destroyed surface no longer leaks until exit. Signals
 /// an error otherwise — including WGSL compile errors with naga diagnostics.
-fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn create(eval: &mut Context, args: &[Value]) -> EvalResult {
     if !args.len().is_multiple_of(2) {
         return Err(surface_error(
             "neomacs-surface-create: expected keyword/value pairs",
@@ -327,7 +327,7 @@ fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// id). NAME is the symbol/string used in `:uniforms` at create time; VALUE
 /// is a number or a vector of 1..=4 numbers. Cheap: writes a uniform slot,
 /// no shader recompile.
-fn set_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_uniform(eval: &mut Context, args: &[Value]) -> EvalResult {
     let id = surface_id_from_value(args[0]).ok_or_else(|| {
         surface_error("neomacs-surface-set-uniform: ID must be a surface handle or id")
     })?;
@@ -356,7 +356,7 @@ fn set_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// frees a dropped handle's surface anyway — but immediate for hot swaps
 /// (e.g. the shader playground). If the handle is later swept by GC, the
 /// second free of the already-missing id is a render-thread no-op.
-fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn destroy(eval: &mut Context, args: &[Value]) -> EvalResult {
     let id = surface_id_from_value(args[0]).ok_or_else(|| {
         surface_error("neomacs-surface-destroy: ID must be a surface handle or id")
     })?;
@@ -376,7 +376,7 @@ fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// (neomacs-surface-available-p) — non-nil when a GUI display host that can
 /// render shader surfaces is attached (directly or over the hosted Green
 /// service route).
-fn available(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn available(eval: &mut Context, _args: &[Value]) -> EvalResult {
     Ok(Value::bool_val(eval.has_frame_host_route()))
 }
 
@@ -392,7 +392,7 @@ fn available(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
 /// accessor and its slot can be updated live with
 /// `neomacs-frame-shader-set-uniform`. nil SOURCE removes the shader.
 /// Signals on compile errors.
-fn set_frame_shader(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_frame_shader(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     let language = match args.get(1).copied().filter(|value| !value.is_nil()) {
         None => ShaderSurfaceLanguage::Wgsl,
@@ -443,7 +443,7 @@ fn set_frame_shader(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// was declared in `neomacs-frame-shader's UNIFORMS alist; VALUE is a number
 /// or a vector of 1..=4 numbers. Cheap: writes a uniform slot, no shader
 /// recompile. Signals an error when no frame shader is installed.
-fn set_frame_shader_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_frame_shader_uniform(eval: &mut Context, args: &[Value]) -> EvalResult {
     let entry = parse_uniform_entry(Value::cons(args[0], args[1]))?;
     let host = match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {

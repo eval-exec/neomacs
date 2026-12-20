@@ -20,7 +20,10 @@ mod lisp;
 mod worker;
 
 #[cfg(target_os = "windows")]
-pub(crate) use lisp::{w32notify_add_watch, w32notify_rm_watch, w32notify_valid_p};
+pub(crate) use lisp::{
+    w32notify_add_watch, w32notify_add_watch_slice, w32notify_rm_watch, w32notify_rm_watch_slice,
+    w32notify_valid_p, w32notify_valid_p_slice,
+};
 
 #[cfg(any(target_os = "windows", test))]
 #[enumflags2::bitflags]

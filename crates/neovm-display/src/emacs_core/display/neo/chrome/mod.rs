@@ -26,7 +26,7 @@ fn number_argument(value: Value) -> Result<f32, Flow> {
 
 /// `(neomacs-set-scroll-indicators ENABLED)` -- toggle the scroll-position
 /// indicators and active-window focus ring in the render thread.
-fn set_scroll_indicators(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_scroll_indicators(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-set-scroll-indicators", &args, 1)?;
     let enabled = !args[0].is_nil();
     eval.frame_host_for_function(
@@ -38,7 +38,7 @@ fn set_scroll_indicators(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 
 /// `(neomacs-set-extra-spacing LINE-SPACING LETTER-SPACING)` -- set the
 /// renderer's additional spacing in logical pixels.
-fn set_extra_spacing(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+fn set_extra_spacing(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("neomacs-set-extra-spacing", &args, 2)?;
     let line_spacing = number_argument(args[0])?;
     let letter_spacing = number_argument(args[1])?;

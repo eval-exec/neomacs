@@ -5524,15 +5524,15 @@ pub(crate) fn builtin_matching_paren_in_buffers(
     Ok(Value::NIL)
 }
 
-/// `(standard-syntax-table)` — return the standard syntax table.
-#[doc(hidden)]
-/// `(standard-syntax-table)` -- zero-allocation 0-arg entry point.
+/// `(standard-syntax-table)` — zero-allocation 0-arg entry point.
 #[inline]
 #[doc(hidden)]
 pub fn builtin_standard_syntax_table_0() -> EvalResult {
     ensure_standard_syntax_table_object()
 }
 
+/// `(standard-syntax-table)` — return the standard syntax table.
+#[doc(hidden)]
 pub fn builtin_standard_syntax_table(args: Vec<Value>) -> EvalResult {
     if !args.is_empty() {
         return Err(signal(

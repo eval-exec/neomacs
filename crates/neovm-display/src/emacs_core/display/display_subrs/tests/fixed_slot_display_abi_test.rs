@@ -99,7 +99,7 @@ fn existing_typed_display_and_many_font_entries_keep_their_abi() {
         named_spec(crate::emacs_core::font::SUBRS, "font-spec"),
         SubrSpec::new(
             "font-spec",
-            NativeFn::NoContextVec(|_arguments| Ok(Value::NIL)),
+            NativeFn::ContextSlice(|_ctx, _arguments| Ok(Value::NIL)),
             SubrArity::new(0, None),
         ),
     );
@@ -107,35 +107,61 @@ fn existing_typed_display_and_many_font_entries_keep_their_abi() {
 
 #[test]
 fn display_subrs_registrar_has_zero_vec_wrappers_and_zero_context_vec_specs() {
-    let source = include_str!("../mod.rs");
-    let vec_wrappers: Vec<(usize, &str)> = source
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| {
+    let registrars: [(&str, &str); 9] = [
+        ("display_subrs/mod.rs", include_str!("../mod.rs")),
+        ("font/subrs.rs", include_str!("../../font/subrs.rs")),
+        ("video/subrs.rs", include_str!("../../video/subrs.rs")),
+        (
+            "neo/terminal/subrs.rs",
+            include_str!("../../neo/terminal/subrs.rs"),
+        ),
+        (
+            "neo/chrome/subrs.rs",
+            include_str!("../../neo/chrome/subrs.rs"),
+        ),
+        (
+            "neo/modifiers/subrs.rs",
+            include_str!("../../neo/modifiers/subrs.rs"),
+        ),
+        (
+            "neo/effects/subrs.rs",
+            include_str!("../../neo/effects/subrs.rs"),
+        ),
+        (
+            "shader_surface/subrs.rs",
+            include_str!("../../shader_surface/subrs.rs"),
+        ),
+        ("xwidget/subrs.rs", include_str!("../../xwidget/subrs.rs")),
+    ];
+
+    let mut vec_wrappers = Vec::new();
+    let mut vec_native_fns = Vec::new();
+    for (label, source) in registrars {
+        for (idx, line) in source.lines().enumerate() {
             let trimmed = line.trim_start();
-            !trimmed.starts_with("//") && line.contains("::std::vec![")
-        })
-        .map(|(idx, line)| (idx + 1, line.trim()))
-        .collect();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if line.contains("::std::vec![") {
+                vec_wrappers.push(format!("{label}:{}: {}", idx + 1, line.trim()));
+            }
+            if line.contains("NativeFn::ContextVec")
+                || line.contains("NativeFn::PureVec")
+                || line.contains("NativeFn::NoContextVec")
+            {
+                vec_native_fns.push(format!("{label}:{}: {}", idx + 1, line.trim()));
+            }
+        }
+    }
+
     assert!(
         vec_wrappers.is_empty(),
-        "display_subrs/mod.rs must not allocate temporary `::std::vec![` argument buffers in fixed-arity wrappers; pass `&[...]` to a slice entry point instead:\n{vec_wrappers:#?}"
+        "neovm-display subr registrars must not allocate temporary `::std::vec![` argument buffers in fixed-arity wrappers; pass `&[...]` to a slice entry point instead:\n{}",
+        vec_wrappers.join("\n")
     );
-
-    let vec_native_fns: Vec<(usize, &str)> = source
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| {
-            let trimmed = line.trim_start();
-            !trimmed.starts_with("//")
-                && (line.contains("NativeFn::ContextVec")
-                    || line.contains("NativeFn::PureVec")
-                    || line.contains("NativeFn::NoContextVec"))
-        })
-        .map(|(idx, line)| (idx + 1, line.trim()))
-        .collect();
     assert!(
         vec_native_fns.is_empty(),
-        "display_subrs/mod.rs must not register `NativeFn::*Vec` specs; use `SubrSpec::fixed*` or `NativeFn::ContextSlice` instead:\n{vec_native_fns:#?}"
+        "neovm-display subr registrars must not register `NativeFn::*Vec` specs; use `SubrSpec::fixed*` or `NativeFn::ContextSlice` instead:\n{}",
+        vec_native_fns.join("\n")
     );
 }

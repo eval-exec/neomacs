@@ -448,7 +448,6 @@ pub fn builtin_string_to_number(
 /// `(number-to-string NUMBER)` — mirrors GNU `Fnumber_to_string`
 /// (`src/data.c`). Bignums format via `malachite::Integer`'s Display.
 #[doc(hidden)]
-#[doc(hidden)]
 pub fn builtin_number_to_string_1(
     ctx: &crate::emacs_core::eval::Context,
     value: Value,
