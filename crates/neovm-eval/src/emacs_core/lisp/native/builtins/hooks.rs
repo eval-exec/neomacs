@@ -9,7 +9,10 @@ use neovm_value::gc_trace::GcTrace;
 // Hook system
 // ===========================================================================
 
-pub(crate) fn builtin_run_hooks(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_run_hooks_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     // Allocation is per frame, on that frame's first item-bearing redisplay.
     // An erroring `window-setup-hook` must not leave the bar unallocated:
     // GNU packs the bar from `update_frame_tool_bar`, not from this hook's
@@ -33,9 +36,18 @@ pub fn builtin_run_hook_with_args_until_success(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_run_hook_with_args_until_failure(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_run_hook_with_args_until_failure_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_run_hook_with_args_until_failure_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("run-hook-with-args-until-failure", &args, 1)?;
     hook_runtime::run_named_hook_with_args_until_failure(eval, &args)
@@ -321,7 +333,13 @@ fn features_symbol_id() -> neovm_value::intern::SymId {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_featurep(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_featurep_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_featurep_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("featurep", &args, 1)?;
     expect_max_args("featurep", &args, 2)?;

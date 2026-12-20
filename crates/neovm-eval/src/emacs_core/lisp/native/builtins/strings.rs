@@ -243,7 +243,13 @@ pub(crate) fn builtin_substring_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_substring_no_properties(args: Vec<Value>) -> EvalResult {
+    builtin_substring_no_properties_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_substring_no_properties_slice(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring-no-properties", &args, false)
     })
@@ -697,7 +703,13 @@ fn preserve_emacs_downcase_string_payload(code: i64) -> bool {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_ngettext(args: Vec<Value>) -> EvalResult {
+    builtin_ngettext_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_ngettext_slice(args: &[Value]) -> EvalResult {
     expect_args("ngettext", &args, 3)?;
     let singular = expect_string_lossy(&args[0])?;
     let plural = expect_string_lossy(&args[1])?;
@@ -3402,11 +3414,20 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_string_in_context(
     context: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    make_string(args).map_err(|failure| failure.into_flow_in_context(context))
+    builtin_make_string_in_context_slice(context, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_string_in_context_slice(
+    context: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    make_string_slice(args).map_err(|failure| failure.into_flow_in_context(context))
 }
 
 /// A byte extent bounded by GNU STRING_BYTES_BOUND (lisp.h:1621-1622).
@@ -3427,7 +3448,13 @@ impl StringByteLength {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 fn make_string(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+    make_string_slice(&args)
+}
+
+fn make_string_slice(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_min_args("make-string", &args, 2)?;
     expect_max_args("make-string", &args, 3)?;
     let count = expect_wholenump(&args[0])? as usize;
@@ -3567,7 +3594,13 @@ pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_byte_to_string(args: Vec<Value>) -> EvalResult {
+    builtin_byte_to_string_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_byte_to_string_slice(args: &[Value]) -> EvalResult {
     expect_args("byte-to-string", &args, 1)?;
     let byte = expect_fixnum(&args[0])?;
     if !(0..=255).contains(&byte) {
@@ -3625,7 +3658,13 @@ pub fn bitmap_spec_p(object: Value) -> bool {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
+    builtin_bitmap_spec_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_bitmap_spec_p_slice(args: &[Value]) -> EvalResult {
     expect_args("bitmap-spec-p", &args, 1)?;
     Ok(Value::bool_val(bitmap_spec_p(args[0])))
 }
@@ -3654,7 +3693,16 @@ pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
 /// counterpart here, so it is accepted and ignored as GNU accepts it on a
 /// terminal frame.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_clear_face_cache_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_clear_face_cache_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_max_args("clear-face-cache", &args, 1)?;
     let thoroughly = args.first().copied().is_some_and(Value::is_truthy);
     ctx.face_change_count += 1;
@@ -3663,9 +3711,18 @@ pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_clear_buffer_auto_save_failure(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_clear_buffer_auto_save_failure_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_clear_buffer_auto_save_failure_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("clear-buffer-auto-save-failure", &args, 0)?;
     // GNU `fileio.c:6537`: `current_buffer->auto_save_failure_time = 0`.
@@ -3684,7 +3741,13 @@ pub fn builtin_clear_buffer_auto_save_failure(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_string_width(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_string_width_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_width_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("string-width", &args, 1)?;
     expect_max_args("string-width", &args, 3)?;
     let ls = ctx.lisp_string(args[0]).ok_or_else(|| {

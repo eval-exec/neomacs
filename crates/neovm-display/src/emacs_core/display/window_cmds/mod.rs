@@ -2460,11 +2460,20 @@ pub(crate) fn set_mouse_absolute_pixel_position_for_frame(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_mouse_absolute_pixel_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
+    builtin_neomacs_mouse_absolute_pixel_position_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_mouse_absolute_pixel_position_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("neomacs-mouse-absolute-pixel-position", args, 0)?;
     let selected_gui_fid = eval.frame_manager().selected_frame().and_then(|frame| {
         (!frame.initial && frame.effective_window_system().is_some()).then_some(frame.id)
     });
@@ -2478,11 +2487,20 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position(
 /// coordinates minus the selected frame's native origin) and asks the live
 /// display host to warp the native OS pointer when supported.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("neomacs-set-mouse-absolute-pixel-position", &args, 2)?;
+    builtin_neomacs_set_mouse_absolute_pixel_position_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_set_mouse_absolute_pixel_position_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args("neomacs-set-mouse-absolute-pixel-position", args, 2)?;
     let x = expect_fixnum(&args[0])?;
     let y = expect_fixnum(&args[1])?;
     let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
@@ -2500,8 +2518,8 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
 /// names stay registered in the eval table.
 pub(crate) fn install_neomacs_mouse_absolute_pixel_position() {
     neovm_eval::emacs_core::builtins::install_mouse_absolute_pixel_position(
-        builtin_neomacs_mouse_absolute_pixel_position,
-        builtin_neomacs_set_mouse_absolute_pixel_position,
+        builtin_neomacs_mouse_absolute_pixel_position_slice,
+        builtin_neomacs_set_mouse_absolute_pixel_position_slice,
     );
 }
 

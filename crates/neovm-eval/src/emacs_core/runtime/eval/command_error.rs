@@ -134,9 +134,18 @@ impl super::Context {
 /// help.el's `help-command-error-confusable-suggestions` delegates here, so
 /// this is what every unhandled command/filter/sentinel error is reported by.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_command_error_default_function(
     eval: &mut super::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_command_error_default_function_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_command_error_default_function_slice(
+    eval: &mut super::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("command-error-default-function", &args, 3)?;
     eval.command_error_default_report(args[0], args[1])?;

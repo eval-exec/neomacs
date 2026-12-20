@@ -2835,9 +2835,19 @@ fn checked_metadata<'a>(
 /// `(coding-system-aliases CODING-SYSTEM)` -- return a list of aliases for a
 /// coding system (including the name itself as the first element).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_aliases(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_coding_system_aliases_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_aliases_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-aliases", &args, 1)?;
@@ -3397,9 +3407,19 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
 /// `(coding-system-plist CODING-SYSTEM)` -- return a plist describing
 /// CODING-SYSTEM metadata.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_plist(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_coding_system_plist_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_plist_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-plist", &args, 1)?;
@@ -3594,9 +3614,19 @@ fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
 
 /// `(coding-system-put CODING-SYSTEM PROP VAL)` -- set a property of a coding system.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_put(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_coding_system_put_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_put_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-put", &args, 3)?;
@@ -3722,9 +3752,19 @@ fn plist_has_symbol_key(mut plist: Value, key: SymId, mode: SymbolMode) -> bool 
 /// `(coding-system-base CODING-SYSTEM)` -- return the base coding system
 /// (stripping -unix, -dos, -mac suffixes).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_base(
     mgr: &CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_coding_system_base_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_base_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-base", &args, 1)?;
@@ -3751,7 +3791,7 @@ pub fn builtin_coding_system_base(
 
 fn builtin_coding_system_base_uncached(
     mgr: &CodingSystemManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     if args[0].is_nil() {
@@ -4183,9 +4223,19 @@ pub(crate) fn builtin_coding_system_change_text_conversion(
 /// `(coding-system-p OBJECT)` -- return t when OBJECT names a known coding
 /// system or alias, nil otherwise.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_p(
     mgr: &CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_coding_system_p_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_p_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-p", &args, 1)?;
@@ -4201,9 +4251,19 @@ pub fn builtin_coding_system_p(
 /// `(check-coding-system CODING-SYSTEM)` -- validate CODING-SYSTEM.
 /// Returns CODING-SYSTEM when valid, nil for nil, and signals on invalid input.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_check_coding_system(
     mgr: &CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_check_coding_system_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_check_coding_system_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("check-coding-system", &args, 1)?;
@@ -4928,9 +4988,18 @@ fn scan_unencodable_positions(
 /// GNU `Fcheck_coding_systems_region`: they return nil before validating the
 /// coding-system list.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_check_coding_systems_region<H: TextHost>(
     eval: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_check_coding_systems_region_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_check_coding_systems_region_slice<H: TextHost>(
+    eval: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("check-coding-systems-region", &args, 3)?;
 
@@ -5300,9 +5369,20 @@ pub fn builtin_define_coding_system_internal(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_define_coding_system_internal_with_quoting_style(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+    quoting_style: TextQuotingStyle,
+) -> EvalResult {
+    builtin_define_coding_system_internal_with_quoting_style_slice(mgr, &args, mode, quoting_style)
+}
+
+#[doc(hidden)]
+pub fn builtin_define_coding_system_internal_with_quoting_style_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
     quoting_style: TextQuotingStyle,
 ) -> EvalResult {
@@ -5604,9 +5684,19 @@ pub fn builtin_define_coding_system_alias(
 /// GNU publishes, in its creation order: the three subsidiaries, then the
 /// alias itself.
 #[doc(hidden)]
+#[inline]
 pub fn define_coding_system_alias_with_subsidiaries(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> Result<Vec<SymId>, Flow> {
+    define_coding_system_alias_with_subsidiaries_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn define_coding_system_alias_with_subsidiaries_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> Result<Vec<SymId>, Flow> {
     expect_args("define-coding-system-alias", &args, 2)?;
@@ -5677,9 +5767,19 @@ pub fn define_coding_system_alias_with_subsidiaries(
 /// category are ignored), and the remaining categories keep their prior order.
 /// A category is also rebound to the named coding system (GNU `setup_coding_system`).
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_coding_system_priority(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_set_coding_system_priority_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_coding_system_priority_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     if args.is_empty() {
@@ -5689,7 +5789,7 @@ pub fn builtin_set_coding_system_priority(
     // Validate and resolve each argument to its category + the coding system
     // name to bind to that category (GNU `CHECK_CODING_SYSTEM_GET_SPEC`).
     let mut requested: Vec<(&'static str, SymId)> = Vec::with_capacity(args.len());
-    for arg in &args {
+    for arg in args {
         if arg.is_nil() {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
@@ -7568,13 +7668,21 @@ pub fn builtin_detect_coding_string(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
-    detect_coding_string_with_null_policy(mgr, args, mode, false)
+    detect_coding_string_with_null_policy(mgr, &args, mode, false)
 }
 
 /// Detect with the evaluator's current dynamic NUL-inhibition binding.
+#[inline]
 pub fn builtin_detect_coding_string_in_context<H: TextHost>(
     ctx: &H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_detect_coding_string_in_context_slice(ctx, &args)
+}
+
+pub fn builtin_detect_coding_string_in_context_slice<H: TextHost>(
+    ctx: &H,
+    args: &[Value],
 ) -> EvalResult {
     detect_coding_string_with_null_policy(
         ctx.coding_systems(),
@@ -7588,7 +7696,7 @@ pub fn builtin_detect_coding_string_in_context<H: TextHost>(
 
 fn detect_coding_string_with_null_policy(
     mgr: &CodingSystemManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
     global: bool,
 ) -> EvalResult {
@@ -7644,13 +7752,21 @@ pub fn builtin_detect_coding_region(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
-    detect_coding_region_with_null_policy(mgr, buffers, args, mode, false)
+    detect_coding_region_with_null_policy(mgr, buffers, &args, mode, false)
 }
 
 /// Detect a region using the evaluator's current dynamic NUL-inhibition binding.
+#[inline]
 pub fn builtin_detect_coding_region_in_context<H: TextHost>(
     ctx: &H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_detect_coding_region_in_context_slice(ctx, &args)
+}
+
+pub fn builtin_detect_coding_region_in_context_slice<H: TextHost>(
+    ctx: &H,
+    args: &[Value],
 ) -> EvalResult {
     detect_coding_region_with_null_policy(
         ctx.coding_systems(),
@@ -7666,7 +7782,7 @@ pub fn builtin_detect_coding_region_in_context<H: TextHost>(
 fn detect_coding_region_with_null_policy(
     mgr: &CodingSystemManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
     global: bool,
 ) -> EvalResult {
@@ -7704,7 +7820,16 @@ fn detect_coding_region_with_null_policy(
 /// `(keyboard-coding-system &optional TERMINAL)` -- return the current
 /// keyboard coding system. The TERMINAL argument is ignored.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_keyboard_coding_system(mgr: &CodingSystemManager, args: Vec<Value>) -> EvalResult {
+    builtin_keyboard_coding_system_slice(mgr, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_keyboard_coding_system_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
+) -> EvalResult {
     expect_max_args("keyboard-coding-system", &args, 1)?;
     Ok(Value::symbol(mgr.keyboard_coding))
 }
@@ -7712,7 +7837,16 @@ pub fn builtin_keyboard_coding_system(mgr: &CodingSystemManager, args: Vec<Value
 /// `(terminal-coding-system &optional TERMINAL)` -- return the current
 /// terminal coding system. The TERMINAL argument is ignored.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_terminal_coding_system(mgr: &CodingSystemManager, args: Vec<Value>) -> EvalResult {
+    builtin_terminal_coding_system_slice(mgr, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_terminal_coding_system_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
+) -> EvalResult {
     expect_max_args("terminal-coding-system", &args, 1)?;
     Ok(Value::symbol(mgr.terminal_coding))
 }
@@ -7721,9 +7855,19 @@ pub fn builtin_terminal_coding_system(mgr: &CodingSystemManager, args: Vec<Value
 /// `(set-keyboard-coding-system CODING-SYSTEM &optional TERMINAL)` -- set the
 /// keyboard coding system. Raw TTY byte batches are decoded incrementally with
 /// this coding system before entering the key-sequence translation maps.
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 pub(crate) fn builtin_set_keyboard_coding_system(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_set_keyboard_coding_system_slice(mgr, &args, mode)
+}
+
+pub(crate) fn builtin_set_keyboard_coding_system_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("set-keyboard-coding-system", &args, 1)?;
@@ -7773,9 +7917,19 @@ pub(crate) fn builtin_set_keyboard_coding_system(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(set-terminal-coding-system CODING-SYSTEM &optional TERMINAL)` -- set the
 /// terminal coding system. Stub: records the value but has no functional effect.
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 pub(crate) fn builtin_set_terminal_coding_system(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_set_terminal_coding_system_slice(mgr, &args, mode)
+}
+
+pub(crate) fn builtin_set_terminal_coding_system_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("set-terminal-coding-system", &args, 1)?;
@@ -7801,41 +7955,71 @@ pub(crate) fn builtin_set_terminal_coding_system(
 /// internal keyboard coding setter. Mirrors the surface validation but always
 /// returns nil.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_keyboard_coding_system_internal(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    builtin_set_keyboard_coding_system_internal_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_keyboard_coding_system_internal_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_min_args("set-keyboard-coding-system-internal", &args, 1)?;
     expect_max_args("set-keyboard-coding-system-internal", &args, 2)?;
-    let _ = builtin_set_keyboard_coding_system(mgr, args, mode)?;
+    let _ = builtin_set_keyboard_coding_system_slice(mgr, args, mode)?;
     Ok(Value::NIL)
 }
 
 /// `(set-terminal-coding-system-internal CODING-SYSTEM &optional TERMINAL)` --
 /// internal terminal coding setter.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_terminal_coding_system_internal(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    builtin_set_terminal_coding_system_internal_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_terminal_coding_system_internal_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_min_args("set-terminal-coding-system-internal", &args, 1)?;
     expect_max_args("set-terminal-coding-system-internal", &args, 2)?;
-    let _ = builtin_set_terminal_coding_system(mgr, args, mode)?;
+    let _ = builtin_set_terminal_coding_system_slice(mgr, args, mode)?;
     Ok(Value::NIL)
 }
 
 /// `(set-safe-terminal-coding-system-internal CODING-SYSTEM)` -- internal safe
 /// terminal coding setter.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_safe_terminal_coding_system_internal(
     mgr: &mut CodingSystemManager,
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    builtin_set_safe_terminal_coding_system_internal_slice(mgr, &args, mode)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_safe_terminal_coding_system_internal_slice(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     expect_args("set-safe-terminal-coding-system-internal", &args, 1)?;
-    let _ = builtin_set_terminal_coding_system(mgr, args, mode)?;
+    let _ = builtin_set_terminal_coding_system_slice(mgr, args, mode)?;
     Ok(Value::NIL)
 }
 
@@ -7879,9 +8063,18 @@ pub fn builtin_set_text_conversion_style_slice(args: &[Value]) -> EvalResult {
 /// priority list of coding systems for detection. If HIGHESTP is non-nil,
 /// return only the highest-priority system.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_coding_system_priority_list(
     mgr: &CodingSystemManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_coding_system_priority_list_slice(mgr, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_coding_system_priority_list_slice(
+    mgr: &CodingSystemManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("coding-system-priority-list", &args, 1)?;
     let highest_only = args.first().is_some_and(|v| v.is_truthy());

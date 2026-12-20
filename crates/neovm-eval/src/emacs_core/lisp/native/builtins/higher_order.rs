@@ -481,9 +481,18 @@ pub fn builtin_funcall_interactively_slice(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_funcall_with_delayed_message(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_funcall_with_delayed_message_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_funcall_with_delayed_message_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("funcall-with-delayed-message", &args, 3)?;
     let _delay = expect_number(&args[0])?;
@@ -565,7 +574,13 @@ fn identity_symbol_id() -> neovm_value::intern::SymId {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_mapconcat_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_mapconcat_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("mapconcat", &args, 2, 3)?;
     let func = args[0];
@@ -719,7 +734,13 @@ fn mapconcat_identity_list_scan<const OBSERVED: bool>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_mapcan(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_mapcan_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_mapcan_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if args.len() != 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

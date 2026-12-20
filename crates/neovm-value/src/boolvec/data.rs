@@ -224,7 +224,12 @@ pub fn builtin_make_bool_vector(args: Vec<Value>) -> EvalResult {
     make_bool_vector(args).map_err(crate::alloc::AllocationFailure::into_flow)
 }
 
+#[inline]
 pub fn make_bool_vector(args: Vec<Value>) -> Result<Value, crate::alloc::AllocationFailure> {
+    make_bool_vector_slice(&args)
+}
+
+pub fn make_bool_vector_slice(args: &[Value]) -> Result<Value, crate::alloc::AllocationFailure> {
     expect_args("make-bool-vector", &args, 2)?;
     let length = check_fixnat(&args[0])? as usize;
     let init = args[1].is_truthy();

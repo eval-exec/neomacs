@@ -843,9 +843,18 @@ pub fn current_read_symbol_shorthands(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_read_from_string(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_read_from_string_slice(ctx, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_read_from_string_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     let shorthands = current_read_symbol_shorthands(ctx);
-    let result = read_from_string_impl_inner(
+    let result = read_from_string_impl_inner_slice(
         ctx,
         args,
         SymbolPositionMode::Bare,
@@ -866,9 +875,21 @@ pub(crate) fn read_from_string_impl(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn read_from_string_impl_inner(
     ctx: &mut super::eval::Context,
     args: Vec<Value>,
+    symbol_position_mode: SymbolPositionMode,
+    _shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
+    _mode: SymbolMode,
+) -> EvalResult {
+    read_from_string_impl_inner_slice(ctx, &args, symbol_position_mode, _shorthands, _mode)
+}
+
+#[doc(hidden)]
+pub fn read_from_string_impl_inner_slice(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
     symbol_position_mode: SymbolPositionMode,
     _shorthands: Option<&super::value_reader::ReadSymbolShorthands>,
     _mode: SymbolMode,

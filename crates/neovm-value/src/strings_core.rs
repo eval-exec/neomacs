@@ -669,7 +669,13 @@ pub fn builtin_string_to_multibyte(args: Vec<Value>) -> EvalResult {
 
 /// `(string-as-unibyte STRING)` -- reinterpret as unibyte byte sequence.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_string_as_unibyte(args: Vec<Value>) -> EvalResult {
+    builtin_string_as_unibyte_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_as_unibyte_slice(args: &[Value]) -> EvalResult {
     expect_args("string-as-unibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -702,7 +708,13 @@ pub fn builtin_string_as_unibyte(args: Vec<Value>) -> EvalResult {
 
 /// `(string-as-multibyte STRING)` -- reinterpret unibyte storage as multibyte.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_string_as_multibyte(args: Vec<Value>) -> EvalResult {
+    builtin_string_as_multibyte_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_string_as_multibyte_slice(args: &[Value]) -> EvalResult {
     expect_args("string-as-multibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(

@@ -2439,13 +2439,25 @@ fn build_sparse_tree(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_available_p(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_available_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_available_p_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-available-p", &args, 0)?;
     Ok(Value::T)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_compiled_query_p(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_compiled_query_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_compiled_query_p_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-compiled-query-p", &args, 1)?;
     Ok(if runtime::is_compiled_query(args[0]) {
         Value::T
@@ -2455,9 +2467,18 @@ pub fn builtin_treesit_compiled_query_p(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_induce_sparse_tree(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_induce_sparse_tree_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_induce_sparse_tree_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-induce-sparse-tree", &args, 2, 4)?;
     let depth = match args.get(3).copied().unwrap_or(Value::NIL) {
@@ -2550,9 +2571,18 @@ pub fn builtin_treesit_induce_sparse_tree(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_language_abi_version(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_language_abi_version_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_language_abi_version_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-language-abi-version", &args, 0, 1)?;
     let Some(language_arg) = args.first() else {
@@ -2573,9 +2603,18 @@ pub fn builtin_treesit_language_abi_version(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_language_available_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_language_available_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_language_available_p_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-language-available-p", &args, 1, 2)?;
     let language = parse_symbol_arg("treesit-language-available-p", &args[0], eval.symbol_mode())?;
@@ -2589,7 +2628,13 @@ pub fn builtin_treesit_language_available_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_library_abi_version(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_library_abi_version_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_library_abi_version_slice(args: &[Value]) -> EvalResult {
     expect_args_range("treesit-library-abi-version", &args, 0, 1)?;
     if args.first().is_some_and(|value| !value.is_nil()) {
         Ok(Value::fixnum(MIN_COMPATIBLE_LANGUAGE_VERSION as i64))
@@ -2599,7 +2644,16 @@ pub fn builtin_treesit_library_abi_version(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_check_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_check_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-node-check", &args, 2)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -2661,7 +2715,16 @@ pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: Vec<Val
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_child(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_child_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_child_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args_range("treesit-node-child", &args, 2, 3)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -2694,9 +2757,18 @@ pub fn builtin_treesit_node_child(eval: &mut super::eval::Context, args: Vec<Val
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_child_by_field_name(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_child_by_field_name_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_child_by_field_name_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-node-child-by-field-name", &args, 2)?;
     if args[0].is_nil() {
@@ -2713,9 +2785,18 @@ pub fn builtin_treesit_node_child_by_field_name(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_child_count(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_child_count_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_child_count_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-child-count", &args, 1, 2)?;
     if args[0].is_nil() {
@@ -2732,9 +2813,18 @@ pub fn builtin_treesit_node_child_count(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_descendant_for_range(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_descendant_for_range_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_descendant_for_range_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-descendant-for-range", &args, 3, 4)?;
     if args[0].is_nil() {
@@ -2765,7 +2855,16 @@ pub fn builtin_treesit_node_descendant_for_range(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_end(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_end_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_end_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-node-end", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -2786,7 +2885,16 @@ pub fn builtin_treesit_node_end(eval: &mut super::eval::Context, args: Vec<Value
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_eq(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_eq_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_eq_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-node-eq", &args, 2)?;
     if args[0].is_nil() || args[1].is_nil() {
         return Ok(Value::NIL);
@@ -2802,9 +2910,18 @@ pub fn builtin_treesit_node_eq(eval: &mut super::eval::Context, args: Vec<Value>
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_field_name_for_child(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_field_name_for_child_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_field_name_for_child_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-node-field-name-for-child", &args, 2)?;
     if args[0].is_nil() {
@@ -2828,9 +2945,18 @@ pub fn builtin_treesit_node_field_name_for_child(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_first_child_for_pos(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_first_child_for_pos_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_first_child_for_pos_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-first-child-for-pos", &args, 2, 3)?;
     if args[0].is_nil() {
@@ -2860,9 +2986,18 @@ pub fn builtin_treesit_node_first_child_for_pos(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_match_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_match_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_match_p_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-match-p", &args, 2, 3)?;
     if args[0].is_nil() {
@@ -2907,9 +3042,18 @@ pub fn builtin_treesit_node_match_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_next_sibling(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_next_sibling_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_next_sibling_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-next-sibling", &args, 1, 2)?;
     if args[0].is_nil() {
@@ -2929,7 +3073,13 @@ pub fn builtin_treesit_node_next_sibling(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_p(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_p_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-node-p", &args, 1)?;
     Ok(if runtime::is_node(args[0]) {
         Value::T
@@ -2939,9 +3089,18 @@ pub fn builtin_treesit_node_p(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_parent(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_parent_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_parent_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-node-parent", &args, 1)?;
     if args[0].is_nil() {
@@ -2955,7 +3114,13 @@ pub fn builtin_treesit_node_parent(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_parser(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_parser_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_parser_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-node-parser", &args, 1)?;
     let Some(node) = args[0].as_treesit_node_data() else {
         return Err(node_type_error("treesit-node-parser", args[0]));
@@ -2964,9 +3129,18 @@ pub fn builtin_treesit_node_parser(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_prev_sibling(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_prev_sibling_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_prev_sibling_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-node-prev-sibling", &args, 1, 2)?;
     if args[0].is_nil() {
@@ -2986,7 +3160,16 @@ pub fn builtin_treesit_node_prev_sibling(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_start(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_start_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_start_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-node-start", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -3011,9 +3194,18 @@ pub fn builtin_treesit_node_start(eval: &mut super::eval::Context, args: Vec<Val
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_string(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_node_string_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_string_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-node-string", &args, 1)?;
     if args[0].is_nil() {
@@ -3025,7 +3217,16 @@ pub fn builtin_treesit_node_string(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_node_type(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_node_type_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_node_type_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-node-type", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::NIL);
@@ -3036,9 +3237,18 @@ pub fn builtin_treesit_node_type(eval: &mut super::eval::Context, args: Vec<Valu
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_add_notifier(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_add_notifier_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_add_notifier_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-add-notifier", &args, 2)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-add-notifier", args[0])?;
@@ -3064,9 +3274,18 @@ pub fn builtin_treesit_parser_add_notifier(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_buffer(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_buffer_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_buffer_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-buffer", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-buffer", args[0])?;
@@ -3078,9 +3297,18 @@ pub fn builtin_treesit_parser_buffer(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_create(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_create_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_create_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-parser-create", &args, 1, 4)?;
     let language = parse_symbol_arg("treesit-parser-create", &args[0], eval.symbol_mode())?;
@@ -3142,9 +3370,18 @@ pub fn builtin_treesit_parser_create(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_delete(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_delete_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_delete_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-delete", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-delete", args[0])?;
@@ -3164,9 +3401,18 @@ pub fn builtin_treesit_parser_delete(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_included_ranges(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_included_ranges_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_included_ranges_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-included-ranges", &args, 1)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-included-ranges", args[0])?;
@@ -3174,9 +3420,18 @@ pub fn builtin_treesit_parser_included_ranges(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_language(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_language_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_language_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-language", &args, 1)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-language", args[0])?;
@@ -3184,9 +3439,18 @@ pub fn builtin_treesit_parser_language(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_list(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_list_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_list_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-parser-list", &args, 0, 3)?;
     let (orig_buffer_id, root_buffer_id, _) = resolve_buffer_ids(eval, args.first())?;
@@ -3212,9 +3476,18 @@ pub fn builtin_treesit_parser_list(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_notifiers(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_notifiers_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_notifiers_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-notifiers", &args, 1)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-notifiers", args[0])?;
@@ -3222,7 +3495,13 @@ pub fn builtin_treesit_parser_notifiers(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_p(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_parser_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_p_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-parser-p", &args, 1)?;
     Ok(if runtime::is_parser(args[0]) {
         Value::T
@@ -3232,9 +3511,18 @@ pub fn builtin_treesit_parser_p(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_remove_notifier(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_remove_notifier_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_remove_notifier_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-remove-notifier", &args, 2)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-remove-notifier", args[0])?;
@@ -3260,9 +3548,18 @@ pub fn builtin_treesit_parser_remove_notifier(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_root_node(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_root_node_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_root_node_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-root-node", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-root-node", args[0])?;
@@ -3282,9 +3579,18 @@ pub fn builtin_treesit_parser_root_node(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_set_included_ranges(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_set_included_ranges_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_set_included_ranges_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-set-included-ranges", &args, 2)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-set-included-ranges", args[0])?;
@@ -3408,7 +3714,16 @@ pub fn builtin_treesit_parser_set_included_ranges(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_tag(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_parser_tag_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_tag_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit-parser-tag", &args, 1)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-tag", args[0])?;
     parser_record_slot(args[0], PARSER_SLOT_TAG)
@@ -3417,18 +3732,27 @@ pub fn builtin_treesit_parser_tag(eval: &mut super::eval::Context, args: Vec<Val
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_treesit_pattern_expand(args: Vec<Value>) -> EvalResult {
-    builtin_treesit_pattern_expand_with_symbols(args, SymbolMode::Bare)
+    builtin_treesit_pattern_expand_with_symbols(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_pattern_expand_in_state(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_treesit_pattern_expand_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_pattern_expand_in_state_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     builtin_treesit_pattern_expand_with_symbols(args, eval.symbol_mode())
 }
 
-fn builtin_treesit_pattern_expand_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+fn builtin_treesit_pattern_expand_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("treesit-pattern-expand", &args, 1)?;
     Ok(Value::string(expand_pattern_value(args[0], mode)?))
 }
@@ -3758,9 +4082,18 @@ fn query_match_passes_predicates(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_capture(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_query_capture_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_capture_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-query-capture", &args, 2, 6)?;
     if !query_like_p(args[1]) {
@@ -3971,9 +4304,18 @@ pub fn builtin_treesit_query_capture(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_compile(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_query_compile_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_compile_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-query-compile", &args, 2, 3)?;
     let query = args[1];
@@ -4001,9 +4343,18 @@ pub fn builtin_treesit_query_compile(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_eagerly_compiled_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_query_eagerly_compiled_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_eagerly_compiled_p_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-query-eagerly-compiled-p", &args, 1)?;
     let id = runtime::query_id(args[0])
@@ -4019,18 +4370,27 @@ pub fn builtin_treesit_query_eagerly_compiled_p(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_treesit_query_expand(args: Vec<Value>) -> EvalResult {
-    builtin_treesit_query_expand_with_symbols(args, SymbolMode::Bare)
+    builtin_treesit_query_expand_with_symbols(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_expand_in_state(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_treesit_query_expand_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_expand_in_state_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     builtin_treesit_query_expand_with_symbols(args, eval.symbol_mode())
 }
 
-fn builtin_treesit_query_expand_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+fn builtin_treesit_query_expand_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("treesit-query-expand", &args, 1)?;
     let source = match args[0] {
         value if runtime::is_compiled_query(value) => query_record_slot(value, QUERY_SLOT_SOURCE)?,
@@ -4044,7 +4404,13 @@ fn builtin_treesit_query_expand_with_symbols(args: Vec<Value>, mode: SymbolMode)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_language(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_query_language_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_language_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-query-language", &args, 1)?;
     let _ = runtime::query_id(args[0])
         .ok_or_else(|| compiled_query_type_error("treesit-query-language", args[0]))?;
@@ -4052,7 +4418,13 @@ pub fn builtin_treesit_query_language(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_p(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_query_p_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_p_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-query-p", &args, 1)?;
     Ok(if query_like_p(args[0]) {
         Value::T
@@ -4062,7 +4434,13 @@ pub fn builtin_treesit_query_p(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_query_source(args: Vec<Value>) -> EvalResult {
+    builtin_treesit_query_source_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_query_source_slice(args: &[Value]) -> EvalResult {
     expect_args("treesit-query-source", &args, 1)?;
     let _ = runtime::query_id(args[0])
         .ok_or_else(|| compiled_query_type_error("treesit-query-source", args[0]))?;
@@ -4070,9 +4448,18 @@ pub fn builtin_treesit_query_source(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_search_forward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_search_forward_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_search_forward_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-search-forward", &args, 2, 4)?;
     let handle = ensure_current_node(eval, "treesit-search-forward", args[0])?;
@@ -4133,9 +4520,18 @@ pub fn builtin_treesit_search_forward(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_search_subtree(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_search_subtree_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_search_subtree_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-search-subtree", &args, 2, 5)?;
     let handle = ensure_current_node(eval, "treesit-search-subtree", args[0])?;
@@ -4202,9 +4598,18 @@ pub fn builtin_treesit_search_subtree(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_subtree_stat(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_subtree_stat_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_subtree_stat_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-subtree-stat", &args, 1)?;
     let handle = ensure_current_node(eval, "treesit-subtree-stat", args[0])?;
@@ -4217,9 +4622,18 @@ pub fn builtin_treesit_subtree_stat(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_grammar_location(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_grammar_location_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_grammar_location_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-grammar-location", &args, 1)?;
     let language = parse_symbol_arg("treesit-grammar-location", &args[0], eval.symbol_mode())?;
@@ -4230,9 +4644,18 @@ pub fn builtin_treesit_grammar_location(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_tracking_line_column_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_tracking_line_column_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_tracking_line_column_p_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("treesit-tracking-line-column-p", &args, 0, 1)?;
     let buffer_id = match args.first().copied().unwrap_or(Value::NIL) {
@@ -4251,9 +4674,18 @@ pub fn builtin_treesit_tracking_line_column_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_tracking_line_column_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_tracking_line_column_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_tracking_line_column_p_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-tracking-line-column-p", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-tracking-line-column-p", args[0])?;
@@ -4266,9 +4698,18 @@ pub fn builtin_treesit_parser_tracking_line_column_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_embed_level(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_embed_level_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_embed_level_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-embed-level", &args, 1)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-embed-level", args[0])?;
@@ -4276,9 +4717,18 @@ pub fn builtin_treesit_parser_embed_level(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_set_embed_level(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_set_embed_level_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_set_embed_level_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-set-embed-level", &args, 2)?;
     let _ = expect_live_parser_id(eval, "treesit-parser-set-embed-level", args[0])?;
@@ -4298,9 +4748,18 @@ pub fn builtin_treesit_parser_set_embed_level(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parse_string(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parse_string_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parse_string_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parse-string", &args, 2)?;
     let language = expect_symbol_or_nil("treesit-parse-string", args[1], eval.symbol_mode())?;
@@ -4346,9 +4805,18 @@ pub fn builtin_treesit_parse_string(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_parser_changed_regions(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_parser_changed_regions_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_parser_changed_regions_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit-parser-changed-regions", &args, 1)?;
     let parser_id = expect_live_parser_id(eval, "treesit-parser-changed-regions", args[0])?;
@@ -4383,7 +4851,16 @@ pub fn builtin_treesit_parser_changed_regions(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_linecol_at(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_treesit_linecol_at_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_linecol_at_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("treesit--linecol-at", &args, 1)?;
     let pos = expect_number(&args[0])? as i64;
     let buffer_id = eval
@@ -4409,9 +4886,18 @@ pub fn builtin_treesit_linecol_at(eval: &mut super::eval::Context, args: Vec<Val
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_linecol_cache_set(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_linecol_cache_set_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_linecol_cache_set_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit--linecol-cache-set", &args, 3)?;
     let buffer_id = eval
@@ -4430,9 +4916,18 @@ pub fn builtin_treesit_linecol_cache_set(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_treesit_linecol_cache(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_treesit_linecol_cache_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_treesit_linecol_cache_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("treesit--linecol-cache", &args, 0)?;
     let buffer_id = eval

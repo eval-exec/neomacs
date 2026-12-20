@@ -1359,9 +1359,18 @@ pub fn map_flow(flow: Flow) -> EvalError {
 /// ERROR-DATA is `(ERROR-SYMBOL . DATA)` as bound by `condition-case`.
 /// Looks up `error-message` on the symbol's plist and appends the data.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_error_message_string(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_error_message_string_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_error_message_string_slice(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() != 1 {
         return Err(signal(

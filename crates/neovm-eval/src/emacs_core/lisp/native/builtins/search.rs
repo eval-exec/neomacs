@@ -1670,7 +1670,16 @@ fn propertize_window_for_forward_regexp(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_search_backward(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_search_backward_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_search_backward_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     let mode = eval.symbol_mode();
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2211,7 +2220,16 @@ fn buffer_regexp_search_fast(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_re_search_backward(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_re_search_backward_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_re_search_backward_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_re_search_backward_once(eval, &args, quit_ctrl)
     })
@@ -2303,9 +2321,18 @@ fn re_search_backward_with_state_posix_and_syntax_properties(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_posix_search_forward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_posix_search_forward_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_posix_search_forward_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_posix_search_forward_once(eval, &args, quit_ctrl)
@@ -2362,9 +2389,18 @@ fn builtin_posix_search_forward_once(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_posix_search_backward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_posix_search_backward_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_posix_search_backward_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_posix_search_backward_once(eval, &args, quit_ctrl)
@@ -2740,7 +2776,16 @@ fn builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_posix_looking_at(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_posix_looking_at_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_posix_looking_at_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_posix_looking_at_once(eval, &args, quit_ctrl)
     })
@@ -3329,7 +3374,16 @@ pub(crate) fn builtin_string_match_p_with_case_fold(
 // at src/eval.c:2163, over src/search.c:485 -- and never through a Lisp name.
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_posix_string_match(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_posix_string_match_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_posix_string_match_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_posix_string_match_once(eval, &args, quit_ctrl)
     })
@@ -4050,9 +4104,18 @@ pub(crate) fn builtin_match_data_translate_with_state(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_match_data_translate(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_match_data_translate_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_match_data_translate_slice(
+    eval: &mut super::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     builtin_match_data_translate_with_state(&eval.edit.buffers, &mut eval.match_data, &args)
 }
@@ -4621,7 +4684,13 @@ fn rebase_match_data_onto_prepared_range(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    builtin_replace_match_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_replace_match_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     // GNU `src/search.c:2485-2505` consults `case-symbols-as-words`
     // when classifying the matched text for FIXEDCASE=nil. Read it

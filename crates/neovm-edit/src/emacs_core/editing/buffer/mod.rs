@@ -408,7 +408,13 @@ pub fn builtin_get_buffer(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_find_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_find_buffer_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_find_buffer_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     let symbol_mode = host.symbol_mode();
     let dynamic: &[OrderedRuntimeBindingMap] = &[];
     expect_args("find-buffer", &args, 2)?;
@@ -467,9 +473,18 @@ pub fn builtin_find_buffer<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_all_overlays(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_delete_all_overlays_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_all_overlays_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("delete-all-overlays", &args, 1)?;
@@ -712,9 +727,18 @@ pub fn builtin_buffer_name(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_file_name(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_file_name_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_file_name_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-file-name", &args, 1)?;
@@ -733,9 +757,18 @@ pub fn builtin_buffer_file_name(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_base_buffer(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_base_buffer_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_base_buffer_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-base-buffer", &args, 1)?;
@@ -756,9 +789,18 @@ pub fn builtin_buffer_base_buffer(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_last_name(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_last_name_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_last_name_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let buffers = edit_buffers;
     expect_max_args("buffer-last-name", &args, 1)?;
@@ -893,7 +935,13 @@ fn current_buffer_substring_text(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_string<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_buffer_string_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_string_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("buffer-string", &args, 0)?;
     let (start, end, text) = {
         let (edit, _) = host.edit_and_vars();
@@ -1416,7 +1464,13 @@ pub fn replace_region_source_value_in_state(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_buffer_swap_text_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_swap_text_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("buffer-swap-text", &args, 1)?;
     let (other_id, current_id) = {
         let (edit, _vars) = host.edit_and_vars();
@@ -1447,7 +1501,16 @@ pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> 
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_insert_buffer_substring<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_insert_buffer_substring_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_insert_buffer_substring_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_args_range("insert-buffer-substring", &args, 1, 3)?;
     // GNU editfns.c:1728 resolves a required BUFFER through get-buffer.
     let (buffer_id, default_start, default_end) = {
@@ -1687,9 +1750,19 @@ pub fn eq_fixnum_zero(value: &Value) -> bool {
 /// command wrapper and passed in; this editor-layer body only compares, so it
 /// takes edit state (`BufferManager`) and stays monomorphic.
 #[doc(hidden)]
+#[inline]
 pub fn compare_buffer_substrings_with_canon(
     buffers: &BufferManager,
     args: Vec<Value>,
+    canon: Option<Value>,
+) -> EvalResult {
+    compare_buffer_substrings_with_canon_slice(buffers, &args, canon)
+}
+
+#[doc(hidden)]
+pub fn compare_buffer_substrings_with_canon_slice(
+    buffers: &BufferManager,
+    args: &[Value],
     canon: Option<Value>,
 ) -> EvalResult {
     compare_buffer_substrings_with_translation(buffers, args, |code| {
@@ -1703,10 +1776,10 @@ pub fn compare_buffer_substrings_with_canon(
 
 fn compare_buffer_substrings_with_translation(
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     fold: impl Fn(u32) -> u32,
 ) -> EvalResult {
-    expect_args("compare-buffer-substrings", &args, 6)?;
+    expect_args("compare-buffer-substrings", args, 6)?;
 
     let left_buffer = resolve_buffer_designator_allow_nil_current_in_manager(buffers, &args[0])?;
     let right_buffer = resolve_buffer_designator_allow_nil_current_in_manager(buffers, &args[3])?;
@@ -1815,7 +1888,13 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_constrain_to_field<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_constrain_to_field_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_constrain_to_field_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("constrain-to-field", &args, 2, 5)?;
     builtin_constrain_to_field_5(host, &args)
 }
@@ -2252,7 +2331,13 @@ pub fn find_field_bounds_in_state<'a, Vars: EditVariableRead<'a>>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_field_beginning<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_field_beginning_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_field_beginning_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-beginning", &args, 3)?;
     let (edit, vars) = host.edit_and_vars();
     let limit = match args.get(2) {
@@ -2281,7 +2366,13 @@ pub fn builtin_field_beginning<H: EditHost>(host: &mut H, args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_field_end<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_field_end_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_field_end_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-end", &args, 3)?;
     let (edit, vars) = host.edit_and_vars();
     let limit = match args.get(2) {
@@ -2304,7 +2395,13 @@ pub fn builtin_field_end<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalRes
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_field_string<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_field_string_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_field_string_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("field-string", &args, 1)?;
     let (beg, end) = {
         let (edit, vars) = host.edit_and_vars();
@@ -2314,9 +2411,18 @@ pub fn builtin_field_string<H: EditHost>(host: &mut H, args: Vec<Value>) -> Eval
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_field_string_no_properties<H: EditHost>(
     host: &mut H,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_field_string_no_properties_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_field_string_no_properties_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("field-string-no-properties", &args, 1)?;
     let (beg, end) = {
@@ -2330,7 +2436,13 @@ pub fn builtin_field_string_no_properties<H: EditHost>(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_delete_field<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_delete_field_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_delete_field_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("delete-field", &args, 1)?;
     let (beg, end) = {
         let (edit, vars) = host.edit_and_vars();
@@ -2342,7 +2454,13 @@ pub fn builtin_delete_field<H: EditHost>(host: &mut H, args: Vec<Value>) -> Eval
 /// `(clear-string STRING)` -> nil
 /// Zeroes every byte, makes STRING unibyte, and removes text properties.
 #[doc(hidden)]
+#[inline]
 pub fn builtin_clear_string(args: Vec<Value>) -> EvalResult {
+    builtin_clear_string_slice(&args)
+}
+
+#[doc(hidden)]
+pub fn builtin_clear_string_slice(args: &[Value]) -> EvalResult {
     expect_args("clear-string", &args, 1)?;
     let _ = expect_lisp_string(&args[0])?;
     if args[0].is_string() {
@@ -4033,7 +4151,13 @@ impl SubstitutionCharacters {
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_subst_char_in_region<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_subst_char_in_region_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_subst_char_in_region_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args_range("subst-char-in-region", &args, 4, 5)?;
 
     // One read phase carries the argument coercions, the current-buffer
@@ -4218,9 +4342,18 @@ fn subst_char_in_region_scan(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_enable_undo(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_enable_undo_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_enable_undo_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -4276,9 +4409,18 @@ pub fn builtin_buffer_enable_undo(
 // DIVERGENCES.md 150.
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_size(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_size_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_size_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_max_args("buffer-size", &args, 1)?;
     if args.is_empty() || args[0].is_nil() {
@@ -4437,7 +4579,16 @@ pub fn builtin_buffer_modified_p_1(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_set_buffer_modified_p<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_set_buffer_modified_p_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_set_buffer_modified_p_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     expect_args("set-buffer-modified-p", &args, 1)?;
     let (current_id, was_modified, lock_target) = {
         let (edit, _) = host.edit_and_vars();
@@ -4529,9 +4680,18 @@ fn optional_buffer_tick_target_in_manager(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_modified_tick_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_modified_tick_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let target =
         optional_buffer_tick_target_in_manager(edit_buffers, "buffer-modified-tick", &args)?;
@@ -4544,9 +4704,18 @@ pub fn builtin_buffer_modified_tick(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_buffer_chars_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_buffer_chars_modified_tick_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_buffer_chars_modified_tick_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     let target =
         optional_buffer_tick_target_in_manager(edit_buffers, "buffer-chars-modified-tick", &args)?;
@@ -4559,9 +4728,18 @@ pub fn builtin_buffer_chars_modified_tick(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_internal_set_buffer_modified_tick(
     edit_buffers: &mut crate::buffer::BufferManager,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_internal_set_buffer_modified_tick_slice(edit_buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_internal_set_buffer_modified_tick_slice(
+    edit_buffers: &mut crate::buffer::BufferManager,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("internal--set-buffer-modified-tick", &args, 1, 2)?;
     let tick = expect_fixnum(&args[0])?;
@@ -4712,7 +4890,16 @@ pub fn other_buffer_impl(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_generate_new_buffer_name<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_generate_new_buffer_name_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_generate_new_buffer_name_slice<H: EditHost>(
+    host: &mut H,
+    args: &[Value],
+) -> EvalResult {
     let symbol_mode = host.symbol_mode();
     expect_min_args("generate-new-buffer-name", &args, 1)?;
     expect_max_args("generate-new-buffer-name", &args, 2)?;
@@ -4978,7 +5165,13 @@ pub fn builtin_position_bytes_1(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_get_byte_slice(host, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_byte_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_max_args("get-byte", &args, 2)?;
 
     // STRING path: POSITION is a zero-based character index.

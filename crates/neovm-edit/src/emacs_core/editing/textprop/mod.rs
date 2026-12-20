@@ -4473,12 +4473,22 @@ pub(crate) fn builtin_text_property_not_all_in_state<'a, Vars: EditVariableRead<
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_char_property_and_overlay_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     buffers: &BufferManager,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_get_char_property_and_overlay_with_window_lookup(
+    builtin_get_char_property_and_overlay_in_state_slice(vars, buffers, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_get_char_property_and_overlay_in_state_slice<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buffers: &BufferManager,
+    args: &[Value],
+) -> EvalResult {
+    builtin_get_char_property_and_overlay_with_window_lookup_slice(
         vars,
         buffers,
         |_| WindowBufferLookup::NotAvailable,
@@ -4487,6 +4497,7 @@ pub fn builtin_get_char_property_and_overlay_in_state<'a, Vars: EditVariableRead
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_get_char_property_and_overlay_with_window_lookup<
     'a,
     Vars: EditVariableRead<'a>,
@@ -4497,12 +4508,31 @@ pub fn builtin_get_char_property_and_overlay_with_window_lookup<
     window_lookup: F,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_get_char_property_and_overlay_with_window_lookup_slice(
+        vars,
+        buffers,
+        window_lookup,
+        &args,
+    )
+}
+
+#[doc(hidden)]
+pub fn builtin_get_char_property_and_overlay_with_window_lookup_slice<
+    'a,
+    Vars: EditVariableRead<'a>,
+    F: Fn(WindowId) -> WindowBufferLookup,
+>(
+    vars: Vars,
+    buffers: &BufferManager,
+    window_lookup: F,
+    args: &[Value],
+) -> EvalResult {
     let (value, overlay) = get_char_property_and_overlay_with_window_lookup(
         "get-char-property-and-overlay",
         vars,
         buffers,
         window_lookup,
-        &args,
+        args,
     )?;
     Ok(Value::cons(value, overlay))
 }
@@ -5382,7 +5412,28 @@ pub(crate) fn builtin_previous_single_char_property_change_in_buffers<
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
+    'a,
+    Vars: EditVariableRead<'a>,
+    F: Fn(WindowId) -> WindowBufferLookup,
+>(
+    vars: Vars,
+    window_lookup: F,
+    buffers: &crate::buffer::BufferManager,
+    args: Vec<Value>,
+    mode: SymbolMode,
+) -> EvalResult {
+    builtin_previous_single_char_property_change_in_buffers_with_symbols_slice(
+        vars,
+        window_lookup,
+        buffers,
+        &args,
+        mode,
+    )
+}
+
+pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols_slice<
     'a,
     Vars: EditVariableRead<'a>,
     F: Fn(WindowId) -> WindowBufferLookup,
@@ -5390,15 +5441,14 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
     vars: Vars,
     _window_lookup: F,
     buffers: &crate::buffer::BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
     expect_min_args("previous-single-char-property-change", &args, 2)?;
     expect_max_args("previous-single-char-property-change", &args, 4)?;
 
     if args.get(2).is_some_and(|v| v.is_string()) {
-        let result =
-            builtin_previous_single_property_change_in_state(vars, buffers, &args.clone())?;
+        let result = builtin_previous_single_property_change_in_state(vars, buffers, args)?;
         if !result.is_nil() {
             return Ok(result);
         }

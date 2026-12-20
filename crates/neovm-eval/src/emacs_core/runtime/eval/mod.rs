@@ -7771,7 +7771,14 @@ pub(crate) fn default_toplevel_value_in_state(
 
 /// `(default-toplevel-value SYMBOL)`.
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
 pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    default_toplevel_value_slice(ctx, &args)
+}
+
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+pub(crate) fn default_toplevel_value_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("default-toplevel-value", &args, 1)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     if let Some(binding) = default_toplevel_binding(ctx.specpdl.as_slice(), symbol) {
@@ -7796,7 +7803,7 @@ pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> Eva
     // resolves aliases. A let through an alias records the resolved target,
     // so querying the alias itself intentionally falls back to its currently
     // visible default instead of exposing the target's saved outer value.
-    super::data::default_value(ctx, args)
+    super::data::default_value_1(ctx, args[0])
 }
 
 /// `(set-default-toplevel-value SYMBOL VALUE)`.
@@ -7805,7 +7812,13 @@ pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> Eva
 /// value of an outer dynamic binding is eval-owned. With no such binding, the
 /// complete write delegates to data.c's `set_default_internal` path.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    set_default_toplevel_value_slice(ctx, &args)
+}
+
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn set_default_toplevel_value_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-default-toplevel-value", &args, 2)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     let value = args[1];
@@ -9127,7 +9140,9 @@ mod owner_mirrors;
 pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
-pub use command_error::builtin_command_error_default_function;
+pub use command_error::{
+    builtin_command_error_default_function, builtin_command_error_default_function_slice,
+};
 pub use neovm_value::symbol::BufferlessAccess;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]

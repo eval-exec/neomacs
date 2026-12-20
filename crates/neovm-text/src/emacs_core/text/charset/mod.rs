@@ -3885,15 +3885,21 @@ fn expect_make_char_code_byte(value: &Value) -> Result<i64, Flow> {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_make_char(args: Vec<Value>) -> EvalResult {
-    builtin_make_char_with_symbols(args, SymbolMode::Bare)
+    builtin_make_char_with_symbols(&args, SymbolMode::Bare)
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_make_char_in_state<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
+    builtin_make_char_in_state_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_make_char_in_state_slice<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     builtin_make_char_with_symbols(args, eval.symbol_mode())
 }
 
-fn builtin_make_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
+fn builtin_make_char_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     if args.is_empty() || args.len() > 5 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -3910,7 +3916,7 @@ fn builtin_make_char_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalRes
                 vec![Value::symbol("charsetp"), args[0]],
             )
         })?;
-        let code = make_char_position_code(info, &args)?;
+        let code = make_char_position_code(info, args)?;
         Ok(reg.decode_char(name, code))
     })?;
 
